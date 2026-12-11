@@ -1,9 +1,9 @@
 // Background signal engine: signal/indicator functions copied from uploaded index.html.
-// BTCUSD 5m only; verified Delta candles only; no simulated/Binance trading alerts.
+// BTCUSD configurable timeframes; verified Delta candles only; no simulated/Binance trading alerts.
 'use strict';
 const fs = require('node:fs');
 const SYMBOLS = ['BTCUSD'];
-const TF_CONFIG = {'5m':{ms:300000},'15m':{ms:900000},'1h':{ms:3600000},'4h':{ms:14400000}};
+const TF_CONFIG = {'5m':{ms:300000},'15m':{ms:900000},'30m':{ms:1800000},'1h':{ms:3600000},'4h':{ms:14400000}};
 const state = {candlesByKey:{},deltaCandleKeys:{},lastEvaluatedCandle:{},alertBaselineReady:{},lastSignalState:{},entryExitAlertsOn:true,volThreshold:1.0,alertsPaused:false};
 const alerts=[];
 function triggerAlert(msg,type='info'){alerts.push({msg,type});}
@@ -352,7 +352,7 @@ function ensureSeries(sym,tf){return state.candlesByKey[getSeriesKey(sym,tf)] ||
   }
 
 async function getDeltaCandles(sym,tf){
- const seconds={'5m':300,'15m':900,'1h':3600,'4h':14400}[tf];
+ const seconds={'5m':300,'15m':900,'30m':1800,'1h':3600,'4h':14400}[tf];
  const end=Math.floor(Date.now()/1000),start=end-seconds*245;
  const hosts=['https://api.india.delta.exchange','https://api.delta.exchange'];
  for(const host of hosts){
@@ -386,38 +386,42 @@ async function sendTelegram(msg){
 }
 async function main(){
  const path='btc-monitor-state.json';
- let saved={};try{saved=JSON.parse(fs.readFileSync(path,'utf8'));}catch{}
- const sym='BTCUSD',tf='5m';
- for(const interval of ['5m','15m','1h','4h']){
+ const settings=JSON.parse(fs.readFileSync('btc-alert-settings.json','utf8'));
+ const allowed=['5m','15m','30m','1h'];
+ if(allowed.some(tf=>typeof settings[tf]!=='boolean'))throw Error('Invalid timeframe settings');
+ const active=allowed.filter(tf=>settings[tf]);
+ let saved={};try{saved=JSON.parse(fs.readFileSync(path,'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
+ const byTf=saved.byTf||{};
+ if(!saved.byTf&&saved.initialized)byTf['5m']={initialized:true,lastCandle:saved.lastCandle,lastSignal:saved.lastSignal};
+ const persist=()=>fs.writeFileSync(path,JSON.stringify({byTf},null,2)+'\n');
+ for(const tf of allowed)if(!settings[tf])delete byTf[tf];
+ persist();
+ console.log('Active timeframes:',active.join(', ')||'NONE');
+ if(!active.length)return;
+ const sym='BTCUSD';
+ for(const interval of new Set([...active,'15m','1h','4h'])){
   const key=getSeriesKey(sym,interval);
   state.candlesByKey[key]=await getDeltaCandles(sym,interval);
   state.deltaCandleKeys[key]=true;
  }
- const key=getSeriesKey(sym,tf),candles=ensureSeries(sym,tf);
- const closed=candles.filter(c=>c.t+TF_CONFIG[tf].ms<=Date.now());
- if(closed.length<200)throw new Error('Not enough completed Delta candles');
- const last=closed.at(-1).t;
- // Fresh installations establish a baseline without sending old signals.
- if(!saved.initialized){
-  saved={initialized:true,lastCandle:last,lastSignal:'NONE'};
-  fs.writeFileSync(path,JSON.stringify(saved,null,2)+'\n');
-  console.log('Baseline initialized; no historical alerts sent');return;
+ for(const tf of active){
+  const candles=ensureSeries(sym,tf).filter(c=>c.t+TF_CONFIG[tf].ms<=Date.now());
+  if(candles.length<200)throw Error('Not enough completed candles '+tf);
+  const last=candles.at(-1).t, close=last+TF_CONFIG[tf].ms;
+  const old=byTf[tf];
+  if(!old?.initialized){byTf[tf]={initialized:true,lastCandle:last,lastSignal:'NONE'};persist();console.log(tf,'Baseline initialized');continue;}
+  if(last<=old.lastCandle){console.log(tf,'No new completed candle');continue;}
+  if(Date.now()-close>12*60*1000){old.lastCandle=last;old.lastSignal='NONE';persist();console.log(tf,'Stale candle skipped');continue;}
+  const evalKey=sym+'_'+tf;
+  state.alertBaselineReady[evalKey]=true;
+  state.lastSignalState[evalKey+'_signal']=old.lastSignal||'NONE';
+  alerts.length=0;
+  const ind=computeIndicators(candles),atrInfo=getAnchorATRs(sym,tf,candles),orb=calc1hORB(sym,tf,candles);
+  evaluateCrossoversAndSignals(sym,tf,candles,ind,atrInfo,orb);
+  const ist=new Date(close).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',hour12:true});
+  for(const alert of alerts)await sendTelegram(alert.msg+'\nCandle close: '+ist+' IST');
+  byTf[tf]={initialized:true,lastCandle:last,lastSignal:state.lastSignalState[evalKey+'_signal']||'NONE'};
+  persist();console.log(tf,'Completed candle',new Date(last).toISOString(),'alerts',alerts.length);
  }
- if(last<=saved.lastCandle){console.log('No new completed candle');return;}
- // Do not emit stale signals after a missed schedule / outage.
- if(Date.now()-(last+TF_CONFIG[tf].ms)>12*60*1000){
-  saved.lastCandle=last;fs.writeFileSync(path,JSON.stringify(saved,null,2)+'\n');
-  console.log('Stale candle skipped');return;
- }
- const evalKey=sym+'_'+tf;
- state.alertBaselineReady[evalKey]=true;
- state.lastSignalState[evalKey+'_signal']=saved.lastSignal||'NONE';
- const ind=computeIndicators(candles),atrInfo=getAnchorATRs(sym,tf,candles),orb=calc1hORB(sym,tf,candles);
- evaluateCrossoversAndSignals(sym,tf,candles,ind,atrInfo,orb);
- for(const alert of alerts)await sendTelegram(alert.msg);
- saved.lastCandle=last;
- saved.lastSignal=state.lastSignalState[evalKey+'_signal']||'NONE';
- fs.writeFileSync(path,JSON.stringify(saved,null,2)+'\n');
- console.log('Completed candle',new Date(last).toISOString(),'alerts',alerts.length);
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1;});
