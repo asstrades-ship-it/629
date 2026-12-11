@@ -1,4 +1,3 @@
-
 name: BTC Background BUY SELL Monitor
 
 on:
@@ -44,8 +43,22 @@ jobs:
             exit 1
           fi
 
+      - name: Restore Monitor State
+        uses: actions/cache/restore@v4
+        with:
+          path: btc-monitor-state.json
+          key: btc-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            btc-state-
+
       - name: Run BTC Background Monitor
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: node btc-monitor.js
+
+      - name: Save Monitor State
+        uses: actions/cache/save@v4
+        with:
+          path: btc-monitor-state.json
+          key: btc-state-${{ github.run_id }}-${{ github.run_attempt }}
