@@ -2,7 +2,7 @@
   'use strict';
 
   const API =
-    'https://delta-monitor-background.srimatsyatrades.workers.dev/settings';
+    'https://delta-monitor-background.asstrades.workers.dev/settings';
 
   const TFS = ['5m', '15m', '30m', '1h'];
 
