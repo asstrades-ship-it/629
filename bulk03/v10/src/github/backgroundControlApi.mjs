@@ -1,0 +1,17 @@
+import {backgroundStore} from './backgroundStore.mjs';
+export async function backgroundControlApi(request,env){
+ const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
+ const path=new URL(request.url).pathname;
+ if(path!=='/background/settings'&&path!=='/background/claim')return json({ok:false},404);
+ if(typeof env.CONTROL_TOKEN!=='string'||env.CONTROL_TOKEN.length<32||request.headers.get('Authorization')!=='Bearer '+env.CONTROL_TOKEN)return json({ok:false,error:'UNAUTHORIZED'},401);
+ if(!env.CONTROL_DB)return json({ok:false,error:'DB_UNAVAILABLE'},503);
+ const store=backgroundStore(env.CONTROL_DB);
+ try{
+ if(path==='/background/settings'&&request.method==='GET')return json({ok:true,settings:await store.read()});
+ if(request.method!=='POST')return json({ok:false},405);
+ const body=await request.json();
+ if(path==='/background/settings')return json({ok:true,settings:await store.save(body)});
+ if(!['GITHUB','CLOUD'].includes(body.provider))return json({ok:false,error:'INVALID_PROVIDER'},400);
+ return json({ok:true,claimed:await store.claim(body.provider),researchOnly:true,liveDelivery:false,autoOrders:false});
+ }catch{return json({ok:false,error:'CONTROL_REQUEST_FAILED'},400);}
+}
