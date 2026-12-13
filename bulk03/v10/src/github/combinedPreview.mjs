@@ -9,5 +9,7 @@ export async function combinedPreview({market='BTCUSD',tf='15m',chartType='candl
  const candles=await load(tf),mtf={};
  for(const t of ['5m','15m','30m','1h','4h','1d']){try{const c=t===tf?candles:await load(t);const atr=calcAtr(c).at(-1),price=c.at(-1).close;mtf[t]={atr,low:price-atr,high:price+atr};}catch{mtf[t]=null;}}
  const snapshot=dashboardSnapshot(candles,{market,tf,mtf});
- return {snapshot,text:dashboardText(snapshot),chart:{overlays:Object.fromEntries(Object.entries(overlayPreferences(hlcOverlays(candles),preferences)).map(([k,v])=>[k,{...v,values:v.values.slice(-60)}])),type:chartType,candles:(chartType==='ha'?heikinAshi(candles):candles).slice(-60),series:Object.fromEntries(Object.entries(snapshot.series).map(([k,v])=>[k,v.slice(-60)]))},liveDelivery:false};
+ const overlays=overlayPreferences(hlcOverlays(candles),preferences);
+ const hlcText=Object.entries(overlays).filter(([,v])=>v.enabled).map(([k,v])=>{const n=v.values.at(-1);return k+' '+(Number.isFinite(n)?n.toFixed(2)+' | '+(snapshot.candle.close>n?'ABOVE':snapshot.candle.close<n?'BELOW':'AT'):'Unavailable');}).join('\n');
+ return {snapshot,text:dashboardText(snapshot)+'\nENABLED HLC OVERLAYS\n'+hlcText,chart:{overlays:Object.fromEntries(Object.entries(overlays).map(([k,v])=>[k,{...v,values:v.values.slice(-60)}])),type:chartType,candles:(chartType==='ha'?heikinAshi(candles):candles).slice(-60),series:Object.fromEntries(Object.entries(snapshot.series).map(([k,v])=>[k,v.slice(-60)]))},liveDelivery:false};
 }
