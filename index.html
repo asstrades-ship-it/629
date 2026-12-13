@@ -1791,6 +1791,10 @@
     }
   }
 
+  function candleFeedFresh(candles,tf,now=Date.now()){
+    const t=candles?.at(-1)?.t,ms=TF_CONFIG[tf]?.ms;
+    return Number.isFinite(t)&&Number.isFinite(ms)&&t<=now&&now-t<=2*ms+60000;
+  }
   function renderAll() {
     const candles = ensureSeries(state.symbol, state.tf);
     const ind = computeIndicators(candles);
@@ -1807,15 +1811,16 @@
 
     document.getElementById('chartTitle').textContent = `${state.symbol} · ${TF_CONFIG[state.tf].label} Chart (${state.chartMode === 'ha' ? 'Heikin Ashi' : 'Candlestick'})`;
     const feedDot = document.getElementById('feedDot');
-    const isDeltaLive = state.deltaCandleKeys[getSeriesKey(state.symbol, state.tf)] === true;
+    const verified = state.deltaCandleKeys[getSeriesKey(state.symbol, state.tf)] === true;
+    const isDeltaLive = verified && candleFeedFresh(candles,state.tf);
     if (feedDot) feedDot.className = `status-dot ${isDeltaLive ? 'live' : (state.lastDataSource.includes('Fallback') ? 'offline' : 'demo')}`;
-    document.getElementById('statusText').textContent = `Feed: ${isDeltaLive ? 'Verified Delta Exchange candles' : state.lastDataSource + ' — alerts disabled until Delta candles connect'} · Updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+    document.getElementById('statusText').textContent = `Feed: ${isDeltaLive ? 'Verified Delta Exchange candles' : verified ? 'STALE DATA — alerts paused' : state.lastDataSource + ' — alerts disabled until Delta candles connect'} · Updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
     const warning = document.getElementById('dataWarning');
     if (warning) {
       warning.classList.toggle('show', !isDeltaLive);
       warning.textContent = isDeltaLive
         ? 'Delta Exchange candle feed connected. Signals are evaluated only after candle close. Confirm the symbol/contract on Delta Exchange before placing any manual trade.'
-        : 'DEMO / FALLBACK DATA — verified Delta Exchange candles are not connected for this symbol and timeframe. No trading alerts are generated from sample or fallback candles.';
+        : verified ? 'STALE DATA — latest candle is delayed. Alerts paused until fresh candles arrive.' : 'DEMO / FALLBACK DATA — verified Delta Exchange candles are not connected for this symbol and timeframe. No trading alerts are generated from sample or fallback candles.';
     }
 
     const e21 = ind.ema21[i];
@@ -2062,7 +2067,7 @@
       for (const sym of targets) {
         const key = getSeriesKey(sym, state.tf);
         const candles = ensureSeries(sym, state.tf);
-        if (state.deltaCandleKeys[key] !== true) continue;
+        if (state.deltaCandleKeys[key] !== true || !candleFeedFresh(candles,state.tf)) continue;
         const ind = computeIndicators(candles);
         const atrInfo = getAnchorATRs(sym, state.tf, candles);
         const orb = calc1hORB(sym, state.tf, candles);
