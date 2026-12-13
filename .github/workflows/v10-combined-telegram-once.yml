@@ -49,7 +49,7 @@ jobs:
               assert r.ok and r.json()['ok']
               r=requests.post(base+'/sendMessage',json={'chat_id':chat,'text':msg},timeout=20)
               assert r.ok and r.json()['ok']
-              extra='ONE-TIME MTF TEST — NOT A LIVE SIGNAL\n'+d['mtfText']
+              extra='ONE-TIME BULK 1 MTF TEST — NOT A LIVE SIGNAL\n'+d['mtfText']
               chunk=''
               for line in extra.splitlines():
                   if len(chunk)+len(line)+1>3500:
