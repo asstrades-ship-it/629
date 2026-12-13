@@ -1,0 +1,53 @@
+name: V10 Combined Telegram Once
+on:
+  push:
+    branches: [bulk03-research-test]
+    paths: ['.github/workflows/v10-combined-telegram-once.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install matplotlib==3.10.8 requests==2.32.5
+      - run: |
+          node --input-type=module <<'JS'
+          import {combinedPreview} from './bulk03/v10/src/github/combinedPreview.mjs';
+          import {writeFileSync} from 'node:fs';
+          const d=await combinedPreview({market:'BTCUSD',tf:'15m'});
+          if(d.liveDelivery!==false||d.snapshot.account!=='ASSTRADES'||d.snapshot.autoOrders!==false)throw Error('SAFETY_LOCK');
+          writeFileSync('preview.json',JSON.stringify(d));
+          JS
+          python bulk03/v10/src/github/renderCombined.py preview.json chart.png
+      - name: Send one approved research test
+        env:
+          BOT: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python <<'PY'
+          import requests,os,json
+          try:
+              base='https://api.telegram.org/bot'+os.environ['BOT']
+              chat=os.environ['CHAT']
+              identity=requests.get(base+'/getMe',timeout=15).json()
+              assert identity['ok'] and identity['result']['username'].lower()=='asstradesbot'
+              d=json.load(open('preview.json'))
+              msg='ONE-TIME TEST — NOT A LIVE SIGNAL\n'+d['text']
+              assert len(msg)<=4096
+              with open('chart.png','rb') as f:
+                  r=requests.post(base+'/sendPhoto',data={'chat_id':chat,'caption':'ASSTRADES V10 | BTCUSD 15m | Combined research test'},files={'photo':f},timeout=30)
+              assert r.ok and r.json()['ok']
+              r=requests.post(base+'/sendMessage',json={'chat_id':chat,'text':msg},timeout=20)
+              assert r.ok and r.json()['ok']
+          except Exception:
+              raise SystemExit('COMBINED_TELEGRAM_TEST_FAILED') from None
+          print('COMBINED_TELEGRAM_TEST_SENT')
+          PY
