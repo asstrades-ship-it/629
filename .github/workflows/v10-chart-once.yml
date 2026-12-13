@@ -1,0 +1,71 @@
+name: V10 Telegram Chart Test
+on:
+  push:
+    branches: [bulk03-research-test]
+    paths: ['.github/workflows/v10-chart-once.yml']
+permissions:
+  contents: read
+jobs:
+  chart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install matplotlib==3.10.8 requests==2.32.5
+      - name: Render and send isolated research chart
+        env:
+          BOT: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python <<'PY'
+          import os,time,requests,matplotlib
+          matplotlib.use('Agg')
+          import matplotlib.pyplot as p
+          from matplotlib.patches import Rectangle
+          from datetime import datetime,timezone,timedelta
+          end=int(time.time())//900*900
+          r=requests.get('https://api.india.delta.exchange/v2/history/candles',params=dict(symbol='BTCUSD',resolution='15m',start=end-260*900,end=end-1),timeout=20)
+          r.raise_for_status()
+          rows=sorted([c for c in r.json()['result'] if int(c['time'])<end],key=lambda c:int(c['time']))
+          assert len(rows)>=200 and int(rows[-1]['time'])==end-900
+          assert all(int(b['time'])-int(a['time'])==900 for a,b in zip(rows,rows[1:]))
+          closes=[float(c['close']) for c in rows]
+          def wma(n):
+              return [sum((j+1)*v for j,v in enumerate(closes[i-n+1:i+1]))/(n*(n+1)/2) if i>=n-1 else float('nan') for i in range(len(closes))]
+          def ema(n):
+              a=2/(n+1); out=[closes[0]]
+              for v in closes[1:]:out.append(a*v+(1-a)*out[-1])
+              return out
+          vw=[]; day=None; pv=vol=0
+          for c in rows:
+              d=int(c['time'])//86400
+              if d!=day:day=d;pv=vol=0
+              v=float(c['volume']);pv+=v*(float(c['high'])+float(c['low'])+float(c['close']))/3;vol+=v
+              vw.append(pv/vol if vol else float('nan'))
+          fig,ax=p.subplots(figsize=(9,7),dpi=130)
+          for i,c in enumerate(rows[-60:]):
+              o,h,l,k=[float(c[x]) for x in ('open','high','low','close')]
+              color='blue' if k>=o else 'red'
+              ax.vlines(i,l,h,color=color,linewidth=1)
+              ax.add_patch(Rectangle((i-.32,min(o,k)),.64,max(abs(k-o),.01),color=color))
+          for label,series,color in [('WMA12',wma(12),'black'),('WMA144',wma(144),'#0099aa'),('EMA21',ema(21),'#16a34a'),('EMA50',ema(50),'green'),('EMA200',ema(200),'magenta'),('VWAP',vw,'#6a6aff')]:
+              ax.plot(range(60),series[-60:],color=color,label=f'{label} {series[-1]:.2f}',linewidth=1)
+          ax.autoscale_view();ax.legend(ncol=2,fontsize=9);ax.grid(alpha=.15)
+          stamp=datetime.fromtimestamp(end,timezone(timedelta(hours=5,minutes=30))).strftime('%d/%m/%Y %H:%M IST')
+          ax.set_title('ASSTRADES V10 | BTCUSD 15m | '+stamp+'\nResearch chart test - no trade signal')
+          ax.set_xticks([]);fig.tight_layout();fig.savefig('chart.png');p.close(fig)
+          token=os.environ['BOT'];chat=os.environ['CHAT']
+          try:
+              base='https://api.telegram.org/bot'+token
+              identity=requests.get(base+'/getMe',timeout=15).json()
+              assert identity.get('ok') and identity['result']['username'].lower()=='asstradesbot'
+              with open('chart.png','rb') as f:
+                  result=requests.post(base+'/sendPhoto',data={'chat_id':chat,'caption':'ASSTRADES V10 | BTCUSD 15m | CHART TEST | Research only | No orders'},files={'photo':f},timeout=30)
+              assert result.ok and result.json().get('ok')
+          except Exception:
+              raise SystemExit('TELEGRAM_CHART_TEST_FAILED') from None
+          print('TELEGRAM_CHART_TEST_SENT')
+          PY
