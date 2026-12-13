@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {loadResearchPushSubscription as load} from '../src/github/remotePushSubscription.mjs';
+const baseUrl='https://delta-monitor-pro-v10.asstrades.workers.dev';
+const token='x'.repeat(32);
+const sub={endpoint:'https://fcm.googleapis.com/fcm/send/test',keys:{p256dh:'test',auth:'test'}};
+const mock=b=>async()=>Response.json(b);
+test('disabled push does not return subscription',async()=>assert.deepEqual(await load({baseUrl,token,fetchFn:mock({ok:true,account:'ASSTRADES',enabled:false,subscription:sub})}),{subscription:null,reason:'PUSH_DISABLED'}));
+test('enabled push returns isolated subscription',async()=>assert.deepEqual((await load({baseUrl,token,fetchFn:mock({ok:true,account:'ASSTRADES',enabled:true,subscription:sub})})).subscription,sub));
+test('reject wrong account',async()=>assert.rejects(load({baseUrl,token,fetchFn:mock({ok:true,account:'SMT',enabled:true,subscription:sub})}),/PUSH_ACCOUNT_MISMATCH/));
+test('reject foreign endpoint',async()=>assert.rejects(load({baseUrl,token,fetchFn:mock({ok:true,account:'ASSTRADES',enabled:true,subscription:{...sub,endpoint:'https://example.com'}})}),/PUSH_ENDPOINT_INVALID/));
+test('reject foreign control host before fetch',async()=>assert.rejects(load({baseUrl:'https://example.com',token,fetchFn:()=>assert.fail()}),/INVALID_CONTROL_CONFIG/));
+test('report HTTP failure without credentials',async()=>assert.rejects(load({baseUrl,token,fetchFn:async()=>new Response('',{status:401})}),/PUSH_CONFIG_HTTP_401/));
