@@ -22,7 +22,8 @@ jobs:
           node --input-type=module <<'JS'
           import {combinedPreview} from './bulk03/v10/src/github/combinedPreview.mjs';
           import {writeFileSync} from 'node:fs';
-          const d=await combinedPreview({market:'BTCUSD',tf:'15m'});
+          const d=await combinedPreview({market:'BTCUSD',tf:'15m',preferences:{WMA12H:{enabled:true},WMA12L:{enabled:true},VWAPH:{enabled:true},VWAPC:{enabled:true},VWAPL:{enabled:true}}});
+          if(!d.text.includes('ENABLED HLC OVERLAYS'))throw Error('HLC_SUMMARY_MISSING');
           if(d.liveDelivery!==false||d.snapshot.account!=='ASSTRADES'||d.snapshot.autoOrders!==false)throw Error('SAFETY_LOCK');
           writeFileSync('preview.json',JSON.stringify(d));
           JS
