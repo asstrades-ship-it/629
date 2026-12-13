@@ -1,0 +1,26 @@
+export function createDeliverySenders({botToken,chatId,subscription,sendNotification,fetchFn=fetch}={}){
+ const senders={};
+ if(botToken&&chatId){
+ const call=async(method,body)=>{
+ const r=await fetchFn('https://api.telegram.org/bot'+botToken+'/'+method,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
+ if(!r.ok)throw Error('TELEGRAM_HTTP_FAILURE');
+ const data=await r.json();if(data.ok!==true)throw Error('TELEGRAM_REJECTED');return data.result;
+ };
+ senders.telegram=async event=>{
+ if(event.channel!=='telegram'||!event.id.startsWith('ASSTRADES-V10:BTCUSD:')||!Array.isArray(event.messages)||!event.messages.length)throw Error('INVALID_EVENT');
+ const bot=await call('getMe',{});
+ if(bot?.username?.toLowerCase()!=='asstradesbot')throw Error('BOT_ISOLATION');
+ for(const message of event.messages){
+ if(typeof message!=='string'||!message.startsWith('RESEARCH TEST — NOT A LIVE SIGNAL')||message.length>4096)throw Error('INVALID_MESSAGE');
+ await call('sendMessage',{chat_id:chatId,text:message});
+ }
+ };
+ }
+ if(subscription&&typeof sendNotification==='function'){
+ senders.push=async event=>{
+ if(event.channel!=='push'||!event.id.startsWith('ASSTRADES-V10:BTCUSD:')||!event.payload?.title?.startsWith('ASSTRADES V10 TEST')||!subscription.endpoint||!subscription.keys?.p256dh||!subscription.keys?.auth)throw Error('INVALID_PUSH_EVENT');
+ await sendNotification(subscription,JSON.stringify(event.payload),{TTL:120});
+ };
+ }
+ return senders;
+}
