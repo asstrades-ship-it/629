@@ -1,5 +1,11 @@
 export async function pushSubscriptionApi(request,env){
- const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
+ const origin=request.headers.get('Origin');
+ const allowed='https://asstrades-ship-it.github.io';
+ const headers={'Cache-Control':'no-store','Vary':'Origin'};
+ if(origin===allowed)Object.assign(headers,{'Access-Control-Allow-Origin':allowed,'Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type'});
+ const json=(data,status=200)=>Response.json(data,{status,headers});
+ if(origin&&origin!==allowed)return json({ok:false,error:'ORIGIN_DENIED'},403);
+ if(request.method==='OPTIONS')return origin===allowed?new Response(null,{status:204,headers}):json({ok:false},403);
  if(typeof env.CONTROL_TOKEN!=='string'||env.CONTROL_TOKEN.length<32||request.headers.get('Authorization')!=='Bearer '+env.CONTROL_TOKEN)return json({ok:false,error:'UNAUTHORIZED'},401);
  if(!env.CONTROL_DB)return json({ok:false,error:'DB_UNAVAILABLE'},503);
  try{
