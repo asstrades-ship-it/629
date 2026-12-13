@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ASSTRADES · DELTA MONITOR BULK-03-FIXED</title>
+  <style>
+    :root {
+      --bg: #ffffff; --fg: #0f172a; --border: #cbd5e1;
+      --up: #0000ff; --down: #ff0000; --wma12: #000000;
+      --wma144: #00ffff; --ema21: #00ff00; --ema50: #008000;
+      --ema200: #ff00ff; --vwap: #6a6aff;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: var(--bg); color: var(--fg); padding: 10px; font-size: 13px; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 10px; }
+    .pill-off { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 4px; border: 1px solid #991b1b; background: #fee2e2; color: #991b1b; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 8px; margin-bottom: 10px; }
+    .card { border: 1px solid var(--border); border-radius: 6px; padding: 8px; background: #f8fafc; margin-bottom: 10px; }
+    label { display: block; font-size: 11px; font-weight: 700; margin-bottom: 3px; color: #334155; }
+    select, input, button { width: 100%; padding: 6px 8px; border: 1px solid #475569; border-radius: 4px; background: #fff; color: #0f172a; font-size: 12px; }
+    button { font-weight: 700; cursor: pointer; }
+    button.primary { background: #0f172a; color: #fff; }
+    .swatches { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; }
+    .swatch { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; border: 1px solid #000; }
+    pre { background: #0f172a; color: #e2e8f0; padding: 8px; border-radius: 4px; font-size: 11px; overflow-x: auto; max-height: 220px; }
+    .grid-2 > div { min-width: 0; }
+    select, input, button { min-height: 44px; font-size: 16px; max-width: 100%; }
+    header, .card { overflow-wrap: anywhere; }
+    @media (max-width: 420px) { .grid-2 { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <strong>ASSTRADES · DELTA MONITOR BULK-03-FIXED</strong>
+      <div style="font-size:11px;color:#475569;">Worker: delta-monitor-background · DB: delta-monitor-db</div>
+    </div>
+    <div><span class="pill-off">REMOTE STATUS: UNKNOWN · RESEARCH BUILD</span></div>
+  </header>
+  <div class="card">
+    <div class="grid-2">
+      <div><label for="marketSelect">Market</label><select id="marketSelect" multiple size="4"><option value="BTCUSD" selected>BTCUSD</option><option value="ETHUSD">ETHUSD</option><option value="SOLUSD">SOLUSD</option><option value="XRPUSD">XRPUSD</option><option value="XAUTUSD">XAUTUSD</option><option value="SLVONUSD">SLVONUSD</option><option value="OILUSD">OILUSD</option></select></div>
+      <div><label for="bgTfSelect">Background TF</label><select id="bgTfSelect" multiple size="4"><option value="5m">5m</option><option value="15m" selected>15m</option><option value="30m">30m</option><option value="1h">1h</option></select></div>
+      <div><label for="chartTfSelect">Chart TF</label><select id="chartTfSelect"><option value="1m">1m</option><option value="3m">3m</option><option value="5m">5m</option><option value="15m" selected>15m</option><option value="30m">30m</option><option value="1h">1h</option><option value="2h">2h</option><option value="3h">3h</option><option value="4h">4h</option><option value="6h">6h</option><option value="D">D</option><option value="W">W</option><option value="M">M</option></select></div>
+      <div><label for="modeSelect">Execution Mode</label><select id="modeSelect"><option value="STOP_ALL" selected>STOP_ALL</option><option value="CLOUD_ACTIVE">CLOUD_ACTIVE</option><option value="GITHUB_ACTIVE">GITHUB_ACTIVE</option></select></div>
+    </div>
+    <div class="grid-2">
+      <div><label for="capitalInput">Capital (INR)</label><input id="capitalInput" type="number" value="10000" /></div>
+      <div><label for="riskInput">Risk %</label><input id="riskInput" type="number" value="5" /></div>
+      <div><label for="rrSelect">Net RR</label><select id="rrSelect"><option value="3" selected>1:3</option><option value="5">1:5</option></select></div>
+      <div><label for="sizingMode">Sizing</label><select id="sizingMode"><option value="fixed" selected>Fixed Capital</option><option value="compounding">Compounding</option></select></div>
+    </div>
+    <div class="grid-2">
+      <div><label for="strategySelect">Strategy (S01-S26)</label><select id="strategySelect" multiple size="5"><option value="S01">S01 | WMA12 Pure Close Crossover</option><option value="S02">S02 | EMA21 Pure Close Crossover</option><option value="S03">S03 | WMA12 Support and Resistance</option><option value="S04">S04 | EMA21 Support and Resistance</option><option value="S05">S05 | WMA12 Breakout and Retest</option><option value="S06">S06 | EMA21 Breakout and Retest</option><option value="S07">S07 | Combined WMA12 + EMA21 MA Zone</option><option value="S08">S08 | MA Zone Breakout / Breakdown</option><option value="S09">S09 | MA Zone Retest</option><option value="S10">S10 | Previous Candle High / Low Close Break</option><option value="S11">S11 | Daily VWAP Crossover</option><option value="S12">S12 | AVWAP 15m Crossover</option><option value="S13">S13 | AVWAP 1H Crossover</option><option value="S14">S14 | AVWAP 4H Crossover</option><option value="S15">S15 | AVWAP 15m vs 1H Crossover</option><option value="S16">S16 | AVWAP 15m vs 4H Crossover</option><option value="S17">S17 | AVWAP 1H vs 4H Crossover</option><option value="S18">S18 | Combined AVWAP Alignment</option><option value="S19">S19 | WMA12 / WMA144 Crossover</option><option value="S20">S20 | EMA50 / EMA200 Crossover</option><option value="S21">S21 | ORB Breakout</option><option value="S22">S22 | ORB Retest</option><option value="S23">S23 | MA Zone + Previous Candle Break</option><option value="S24">S24 | MA Zone + Retest + Previous Candle Break</option><option value="S25">S25 | MA Zone + VWAP Confirmation</option><option value="S26">S26 | All Combined Strategy</option></select></div>
+      <div><label for="tokenInput">SETTINGS_TOKEN</label><input id="tokenInput" type="password" placeholder="SETTINGS_TOKEN" /></div>
+    </div>
+    <div class="grid-2">
+      <div><label for="volumeEnabled">Volume filter</label><select id="volumeEnabled"><option value="false">OFF</option><option value="true">ON</option></select></div>
+      <div><label for="volumeType">Volume MA20</label><select id="volumeType"><option>SMA20</option><option>EMA20</option></select></div>
+      <div><label for="volumeMultiplier">Volume multiplier</label><select id="volumeMultiplier"><option>1</option><option>1.5</option><option>2</option></select></div>
+    </div>
+    <div class="grid-2">
+      <button class="primary" id="saveBtn" type="button">Save Settings</button>
+      <button id="loadBtn" type="button">Load Settings</button>
+      <button id="stopAllBtn" type="button">Force STOP_ALL</button>
+      <button id="historyBtn" type="button">Alert History</button>
+    </div>
+  </div>
+  <div class="card">
+    <div class="swatches">
+      <span class="swatch"><span class="dot" style="background:#000000"></span>WMA12 #000000</span>
+      <span class="swatch"><span class="dot" style="background:#00FFFF"></span>WMA144 #00FFFF</span>
+      <span class="swatch"><span class="dot" style="background:#00FF00"></span>EMA21 #00FF00</span>
+      <span class="swatch"><span class="dot" style="background:#008000"></span>EMA50 #008000</span>
+      <span class="swatch"><span class="dot" style="background:#FF00FF"></span>EMA200 #FF00FF</span>
+      <span class="swatch"><span class="dot" style="background:#6A6AFF"></span>Daily VWAP #6A6AFF</span>
+      <span class="swatch"><span class="dot" style="background:Yellow"></span>AVWAP15m Yellow</span>
+      <span class="swatch"><span class="dot" style="background:Orange"></span>AVWAP1H Orange</span>
+      <span class="swatch"><span class="dot" style="background:Purple"></span>AVWAP4H Purple</span>
+    </div>
+  </div>
+  <div class="card"><pre id="outputBox">Remote status unknown. Load Settings to verify.</pre></div>
+  <script>
+    const WORKER_URL = location.origin; // isolated same-origin research preview only
+    const volumeConfig = () => ({enabled:document.getElementById("volumeEnabled").value==="true",maType:document.getElementById("volumeType").value,multiplier:Number(document.getElementById("volumeMultiplier").value)});
+    const out = (x) => { document.getElementById("outputBox").textContent = typeof x === "string" ? x : JSON.stringify(x, null, 2); };
+    const selected = id => Array.from(document.getElementById(id).selectedOptions, o => o.value);
+    const restore = (id, values) => { if(Array.isArray(values)) for(const o of document.getElementById(id).options) o.selected=values.includes(o.value); };
+    const authHdr = () => ({ "Content-Type": "application/json", "X-Settings-Token": document.getElementById("tokenInput").value.trim() });
+    document.getElementById("saveBtn").onclick = async () => {
+      const r = await fetch(`${WORKER_URL}/api/settings`, { method: "POST", headers: authHdr(), body: JSON.stringify({ executionMode: document.getElementById("modeSelect").value, scannerEnabled: document.getElementById("modeSelect").value !== "STOP_ALL", markets:selected("marketSelect"), timeframes:selected("bgTfSelect"), strategies:selected("strategySelect"), volumeFilter:volumeConfig(), liveTelegram: false, autoOrders: false }) });
+      out(await r.json());
+    };
+    document.getElementById("loadBtn").onclick = async () => {
+      const r = await fetch(`${WORKER_URL}/api/settings`, { headers: authHdr() });
+      const data=await r.json();
+      if(r.ok){restore("marketSelect",data.markets);restore("bgTfSelect",data.timeframes);restore("strategySelect",data.strategies);document.getElementById("modeSelect").value=data.executionMode;const v=data.volumeFilter||{enabled:false,maType:"SMA20",multiplier:1};document.getElementById("volumeEnabled").value=String(v.enabled);document.getElementById("volumeType").value=v.maType;document.getElementById("volumeMultiplier").value=String(v.multiplier);}
+      out(data);
+    };
+    document.getElementById("stopAllBtn").onclick = async () => {
+      document.getElementById("modeSelect").value = "STOP_ALL";
+      const r = await fetch(`${WORKER_URL}/api/settings`, { method: "POST", headers: authHdr(), body: JSON.stringify({ executionMode: "STOP_ALL", scannerEnabled: false, liveTelegram: false, autoOrders: false }) });
+      out(await r.json());
+    };
+    document.getElementById("historyBtn").onclick = async () => {
+      const r = await fetch(`${WORKER_URL}/api/alerts`, { headers: authHdr() });
+      out(await r.json());
+    };
+    for (const id of ["saveBtn","loadBtn","stopAllBtn","historyBtn"]) {
+      const button = document.getElementById(id), handler = button.onclick;
+      button.onclick = async () => {
+        for (const b of document.querySelectorAll("button")) b.disabled = true;
+        try { await handler(); } catch { out("Connection failed. Remote scanner status UNKNOWN; do not assume STOP_ALL."); }
+        finally { for (const b of document.querySelectorAll("button")) b.disabled = false; }
+      };
+    }
+  </script>
+</body>
+</html>

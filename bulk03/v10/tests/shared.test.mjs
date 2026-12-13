@@ -1,0 +1,6 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {claimResearchEvent} from '../src/github/persistentLedger.mjs';
+import {classifyTelegramOutcome} from '../src/execution/deliveryResearch.mjs';
+test('shared claim across two independent callers',async()=>{let stored;const fetchFn=async(u,o)=>{if(o.method==='PUT'){if(stored)return new Response('',{status:409});stored=JSON.parse(o.body).content;return new Response('',{status:201});}return stored?Response.json({content:stored}):new Response('',{status:404});};const opts={token:'mock',repository:'asstrades-ship-it/delta-btc-monitor',branch:'ledger',fetchFn};const results=await Promise.all([claimResearchEvent({eventId:'BTC|S01'},opts),claimResearchEvent({eventId:'BTC|S01'},opts)]);assert.deepEqual(results.sort(),[false,true]);});
+test('Telegram simulated outcomes fail closed',()=>{assert.equal(classifyTelegramOutcome({status:200,body:{ok:true,result:{message_id:1}}}),'SENT');assert.equal(classifyTelegramOutcome({status:200,body:{ok:true}}),'UNCERTAIN');assert.equal(classifyTelegramOutcome({status:503}),'UNCERTAIN');assert.equal(classifyTelegramOutcome({transportError:true}),'UNCERTAIN');assert.equal(classifyTelegramOutcome({status:400,body:{ok:false}}),'FAILED');});

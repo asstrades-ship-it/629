@@ -1,0 +1,5 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {claimResearchEvent} from '../src/github/persistentLedger.mjs';import {transitionDeliveryState} from '../src/execution/executionGuard.mjs';
+const opts={token:'test',repository:'asstrades-ship-it/delta-btc-monitor'};const event={eventId:'BTCUSD|S01|15m|BUY|123'};
+test('persistent claim survives fresh invocation',async()=>{let saved;const fetchFn=async(u,o)=>{if(o.method==='PUT'){saved=JSON.parse(o.body).content;return new Response('',{status:201});}return saved?Response.json({content:saved}):new Response('',{status:404});};assert.equal(await claimResearchEvent(event,{...opts,fetchFn}),true);assert.equal(await claimResearchEvent(event,{...opts,fetchFn}),false);});
+test('persistent ledger fails closed on errors and wrong account',async()=>{await assert.rejects(claimResearchEvent(event,{...opts,fetchFn:async()=>new Response('',{status:403})}),/READ_FAILED/);await assert.rejects(claimResearchEvent(event,{...opts,repository:'other/repo'}),/CONFIG_INVALID/);});
+test('sending claim cannot be reclaimed',()=>assert.equal(transitionDeliveryState('SENDING','CLAIM').allowed,false));
