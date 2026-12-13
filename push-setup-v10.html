@@ -11,7 +11,19 @@ async function existingKey(){
  else $('keyStatus').textContent='No existing subscription. Enter your original VAPID public key.';
  }catch{$('keyStatus').textContent='Enter your original VAPID public key.';}
 }
-existingKey();
+async function autoKey(){
+ await existingKey();
+ if($('key').value)return;
+ try{
+ const r=await fetch('./v10-public-push-key.json',{cache:'no-store'});
+ if(!r.ok)throw Error('KEY_NOT_PUBLISHED');
+ const b=await r.json();
+ if(b.account!=='ASSTRADES'||typeof b.publicKey!=='string'||!/^[A-Za-z0-9_-]{87}$/.test(b.publicKey))throw Error('INVALID_KEY');
+ if(!$('key').value)$('key').value=b.publicKey;
+ $('keyStatus').textContent='ASSTRADES public key loaded. Enter control token to register.';
+ }catch{$('keyStatus').textContent='Public key not published yet. Run V10 Publish Public VAPID Key or enter original public key.';}
+}
+autoKey();
 async function save(body){const token=$('token').value;if(token.length<32)throw Error('CONTROL_TOKEN_REQUIRED');const r=await fetch(api,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw Error('REGISTRATION_HTTP_'+r.status);if(!(await r.json()).ok)throw Error('REGISTRATION_FAILED');}
 async function run(fn){$('enable').disabled=$('start').disabled=$('read').disabled=$('stop').disabled=true;try{await fn();}catch(e){$('status').textContent='Setup failed: '+e.message;}finally{$('enable').disabled=$('start').disabled=$('read').disabled=$('stop').disabled=false;$('token').value='';}}
 $('enable').onclick=()=>run(async()=>{if($('token').value.length<32)throw Error('CONTROL_TOKEN_REQUIRED');await navigator.serviceWorker.register('./sw.js');await registerMobilePush({publicKey:$('key').value.trim(),save});$('status').textContent='Registered. Automatic delivery OFF; test pending.';});
