@@ -666,7 +666,7 @@
       <button type="button" class="ind-pill active" data-ind="orb1h"><span class="swatch" style="background:#f97316;"></span>ORB 1h (H/M/L)</button>
     </div>
 
-    <details id="hlcPanel"><summary>HLC line settings</summary><div id="hlcOptions"></div></details><div class="chart-box">
+    <details id="hlcPanel" open><summary>HLC ON/OFF · Line width · Style</summary><div id="hlcOptions"></div></details><div class="chart-box">
       <div class="chart-readout" id="chartReadout">Hover or touch chart to inspect OHLC, Volume &amp; Indicators</div>
       <canvas id="priceCanvas"></canvas>
     </div>
@@ -1231,6 +1231,10 @@
     const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     state.history.unshift({ time: timeStr, msg, type });
     if (state.history.length > 40) state.history.pop();
+    storageSet('ASSTRADES_V10_ALERT_HISTORY',JSON.stringify(state.history));
+    renderAlertHistory();
+  }
+  function renderAlertHistory(){
     const listEl = document.getElementById('historyList');
     if (!listEl) return;
     listEl.replaceChildren();
@@ -1518,6 +1522,7 @@
     const legendCount=[...new Set(['wma12','wma144','ema21','ema50','ema200','vwap',...Object.keys(hlcPrefs)])].filter(k=>(hlcPrefs[k]?.enabled??state.showInd[k])&&ind[k]).length;
     const legendSpace=Math.ceil(legendCount/2)*14+8;
     const height = 360+legendSpace;
+    canvas.style.height=height+'px';
     if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
       canvas.width = width * dpr;
       canvas.height = height * dpr;
@@ -2232,9 +2237,11 @@
 
   document.getElementById('clearHistoryBtn').addEventListener('click', () => {
     state.history = [];
+    storageSet('ASSTRADES_V10_ALERT_HISTORY','[]');
     document.getElementById('historyList').innerHTML = '<div class="history-item"><span style="color:var(--muted);">No crossover alerts triggered yet.</span></div>';
   });
 
+  try{const saved=JSON.parse(storageGet('ASSTRADES_V10_ALERT_HISTORY')||'[]');if(Array.isArray(saved)){state.history=saved.filter(h=>h&&typeof h.msg==='string'&&typeof h.time==='string').slice(0,40);if(state.history.length)renderAlertHistory();}}catch{}
   // Canvas Hover / Touch Inspection
   const canvasEl = document.getElementById('priceCanvas');
   function handlePointerChart(clientX) {
@@ -2281,7 +2288,7 @@
     document.getElementById('installPwaBtn').style.display = 'none';
   });
 
-;(()=>{const root=document.getElementById('hlcOptions');if(!root)return;for(const [base] of [['wma12',12,calcWMA],['wma144',144,calcWMA],['ema21',21,calcEMA],['ema50',50,calcEMA],['ema200',200,calcEMA],['vwap',0,null]])for(const src of ['h','c','l']){const key=src==='c'&&base!=='vwap'?base:base+src,p=hlcPrefs[key]??={enabled:src==='c'&&base!=='vwap',width:3,style:src==='h'?'dashed':src==='l'?'dotted':'solid'};const row=document.createElement('div'),check=document.createElement('input'),w=document.createElement('select'),s=document.createElement('select');check.type='checkbox';check.id='hlc-'+key;check.checked=p.enabled;const pill=document.querySelector('.ind-pill[data-ind="'+key+'"]');if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}for(let i=1;i<=6;i++)w.add(new Option(i+'px',i));for(const v of ['solid','dashed','dotted'])s.add(new Option(v,v));w.value=p.width;s.value=p.style;row.append(check,key.toUpperCase()+' ',w,s);root.append(row);check.onchange=w.onchange=s.onchange=()=>{Object.assign(p,{enabled:check.checked,width:Number(w.value),style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}try{localStorage.setItem('ASSTRADES_PRO_HLC',JSON.stringify(hlcPrefs))}catch{}window.dispatchEvent(new Event('resize'));};}})();
+;(()=>{const root=document.getElementById('hlcOptions');if(!root)return;for(const [base] of [['wma12',12,calcWMA],['wma144',144,calcWMA],['ema21',21,calcEMA],['ema50',50,calcEMA],['ema200',200,calcEMA],['vwap',0,null]])for(const src of ['h','c','l']){const key=src==='c'&&base!=='vwap'?base:base+src,p=hlcPrefs[key]??={enabled:(src==='c'&&base!=='vwap')||base==='wma12',width:3,style:src==='h'?'dashed':src==='l'?'dotted':'solid'};const row=document.createElement('div'),check=document.createElement('input'),w=document.createElement('select'),s=document.createElement('select');check.type='checkbox';check.id='hlc-'+key;check.checked=p.enabled;const pill=document.querySelector('.ind-pill[data-ind="'+key+'"]');if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}for(let i=1;i<=6;i++)w.add(new Option(i+'px',i));for(const v of ['solid','dashed','dotted'])s.add(new Option(v,v));w.value=p.width;s.value=p.style;row.append(check,key.toUpperCase()+' ',w,s);root.append(row);check.onchange=w.onchange=s.onchange=()=>{Object.assign(p,{enabled:check.checked,width:Number(w.value),style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}try{localStorage.setItem('ASSTRADES_PRO_HLC',JSON.stringify(hlcPrefs))}catch{}window.dispatchEvent(new Event('resize'));};}})();
 
   // Bootstrap all series & start live polling
   SYMBOLS.forEach(s => {
