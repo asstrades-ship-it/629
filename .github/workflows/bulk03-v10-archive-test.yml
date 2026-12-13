@@ -1,0 +1,29 @@
+name: BULK03 V10 archive research tests
+on:
+  push:
+    branches: [bulk03-research-test]
+    paths:
+      - '.github/workflows/bulk03-v10-archive-test.yml'
+      - 'bulk03/DELTA-MONITOR-BULK-03-V10-CI-RESEARCH.zip'
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify and extract archive
+        run: |
+          echo '6d1e6f9aa00b961d90eb8429eb5c026c866405076b84168d7b8c9fe4409f9d75  bulk03/DELTA-MONITOR-BULK-03-V10-CI-RESEARCH.zip' | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bulk03-v10"
+          unzip -q bulk03/DELTA-MONITOR-BULK-03-V10-CI-RESEARCH.zip -d "$RUNNER_TEMP/bulk03-v10"
+      - name: Run research tests only
+        run: |
+          cd "$RUNNER_TEMP/bulk03-v10"
+          npm test
