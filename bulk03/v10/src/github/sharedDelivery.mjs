@@ -1,0 +1,18 @@
+import {mobilePushPayload} from './mobilePush.mjs';
+import {validateSharedSnapshot} from './sharedAlertSnapshot.mjs';
+export function planSharedDelivery(snapshot,previous,{nowMs=Date.now()}={}){
+ if(!validateSharedSnapshot(snapshot,{market:'BTCUSD',tf:snapshot?.tf,nowMs})||!['5m','15m'].includes(snapshot.tf))throw Error('INVALID_SNAPSHOT');
+ const push=mobilePushPayload(snapshot);
+ const status=s=>JSON.stringify([s?.marketZone,s?.signal?.action??s?.signal]);
+ const comparable=previous?.account==='ASSTRADES'&&previous.market===snapshot.market&&previous.tf===snapshot.tf;
+ if(comparable&&previous.candleTs>=snapshot.candleTs)return [];
+ const changed=comparable&&status(previous)!==status(snapshot);
+ const events=Array.isArray(snapshot.changes)?snapshot.changes:[];
+ if(!changed&&!events.length)return [];
+ const id=push.tag;
+ const summary=[snapshot.summary,snapshot.mtfSummary].filter(x=>typeof x==='string').join('\n\n');
+ const chunks=[];let chunk='';
+ for(const line of summary.split('\n')){for(const part of Array.from(line.matchAll(/.{1,3000}/gu),m=>m[0])){if(chunk.length+part.length+1>3500){chunks.push(chunk);chunk='';}chunk+=(chunk?'\n':'')+part;}}
+ if(chunk)chunks.push(chunk);
+ return [{channel:'telegram',id:id+':telegram',messages:chunks.map(x=>'RESEARCH TEST — NOT A LIVE SIGNAL\n'+x)},{channel:'push',id:id+':push',payload:push}];
+}
