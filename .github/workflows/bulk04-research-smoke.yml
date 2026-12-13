@@ -1,0 +1,36 @@
+name: BULK04 research dashboard smoke
+on:
+  push:
+    branches: [bulk03-research-test]
+    paths: ['.github/workflows/bulk04-research-smoke.yml']
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: bulk03/v10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Installed source regression
+        run: npm test
+      - name: Dashboard and public market API
+        run: |
+          node src/research/server.mjs > /tmp/research-server.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" || true' EXIT
+          for i in $(seq 1 15); do
+            if curl -fsS http://127.0.0.1:8767/ -o /tmp/research-dashboard.html; then break; fi
+            sleep 1
+          done
+          test -s /tmp/research-dashboard.html
+          curl -fsS http://127.0.0.1:8767/research/progress
+          curl --max-time 60 -fsS http://127.0.0.1:8767/research/products
+          echo
