@@ -1,0 +1,31 @@
+name: BULK11 mobile preview package
+on:
+  push:
+    branches: [bulk03-research-test]
+    paths: ['.github/workflows/bulk11-mobile-preview.yml']
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - working-directory: bulk03/v10
+        run: npm test
+      - run: |
+          mkdir -p preview
+          python - <<'PY'
+          from pathlib import Path
+          s=Path('bulk03/v10/dashboard/research.html').read_text()
+          s=s.split('<script>')[0]
+          s=s.replace('<body>','<body><p>OFFLINE UI PREVIEW — server not connected. No live alerts or backtest execution.</p>')
+          s=s.replace('<button ','<button disabled ')
+          Path('preview/index.html').write_text(s+'</body></html>')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asstrades-v10-mobile-preview
+          path: preview/index.html
