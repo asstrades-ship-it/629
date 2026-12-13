@@ -542,7 +542,7 @@
       <div class="metric">
         <div class="label">Target 2 (2R) / Exit Rule</div>
         <div class="value bull-text" id="planTp2Price">—</div>
-        <div class="sub" id="planExitRule">Exit if 20 EMA + VWAP flip</div>
+        <div class="sub" id="planExitRule">Exit if 21 EMA + VWAP flip</div>
       </div>
     </div>
   </div>
@@ -600,7 +600,7 @@
         <div class="sub" id="mHighLowSpread">—</div>
       </div>
       <div class="metric">
-        <div class="label"><span class="swatch" style="background:#00FF00;"></span>20 EMA (Both Sides)</div>
+        <div class="label"><span class="swatch" style="background:#00FF00;"></span>21 EMA (Both Sides)</div>
         <div class="value" id="mEma20Pts">—</div>
         <div class="sub" id="mEma20PtsSub">—</div>
       </div>
@@ -659,7 +659,7 @@
     <div class="ind-toggles" id="indicatorToggles">
       <button type="button" class="ind-pill active" data-ind="wma12"><span class="swatch" style="background:#000000;border:1px solid #94a3b8;"></span>12 WMA</button>
       <button type="button" class="ind-pill active" data-ind="wma144"><span class="swatch" style="background:#00FFFF;"></span>144 WMA</button>
-      <button type="button" class="ind-pill active" data-ind="ema20"><span class="swatch" style="background:#00FF00;"></span>20 EMA</button>
+      <button type="button" class="ind-pill active" data-ind="ema21"><span class="swatch" style="background:#00FF00;"></span>21 EMA</button>
       <button type="button" class="ind-pill active" data-ind="ema50"><span class="swatch" style="background:#006400;"></span>50 EMA</button>
       <button type="button" class="ind-pill active" data-ind="ema200"><span class="swatch" style="background:#FF00FF;"></span>200 EMA</button>
       <button type="button" class="ind-pill active" data-ind="vwap"><span class="swatch" style="background:#6A6AFF;"></span>VWAP</button>
@@ -720,7 +720,7 @@
         <div class="sub" id="mWma144Diff">—</div>
       </div>
       <div class="metric">
-        <div class="label"><span class="swatch" style="background:#00FF00;"></span>20 EMA</div>
+        <div class="label"><span class="swatch" style="background:#00FF00;"></span>21 EMA</div>
         <div class="value" id="mEma20">—</div>
         <div class="sub" id="mEma20Diff">—</div>
       </div>
@@ -778,7 +778,7 @@
   const LINE_COLORS = {
     wma12:  '#000000',
     wma144: '#00FFFF',
-    ema20:  '#00FF00',
+    ema21:  '#00FF00',
     ema50:  '#006400',
     ema200: '#FF00FF',
     vwap:   '#6A6AFF'
@@ -815,7 +815,7 @@
     showInd: {
       wma12: true,
       wma144: true,
-      ema20: true,
+      ema21: true,
       ema50: true,
       ema200: true,
       vwap: true,
@@ -1113,8 +1113,8 @@
     return { adx, plusDI, minusDI };
   }
 
-  const hlcPrefs=(()=>{try{return JSON.parse(localStorage.getItem('ASSTRADES_PRO_HLC')||'{}')||{}}catch{return {}}})();
-  function hlcExtra(candles){const out={};for(const [key,n,fn] of [['wma12',12,calcWMA],['wma144',144,calcWMA],['ema20',20,calcEMA],['ema21',21,calcEMA],['ema50',50,calcEMA],['ema200',200,calcEMA],['vwap',0,null]])for(const src of ['h','c','l']){if(src==='c'&&key!=='vwap'&&key!=='ema21')continue;out[key+src]=fn?fn(candles.map(c=>c[src]),n):calcVWAP(candles.map(c=>({...c,h:c[src],l:c[src],c:c[src]})));}return out;}
+  const hlcPrefs=(()=>{try{const p=JSON.parse(localStorage.getItem('ASSTRADES_PRO_HLC')||'{}')||{};for(const s of ['','h','l']){if(p['ema20'+s]&&!p['ema21'+s])p['ema21'+s]=p['ema20'+s];delete p['ema20'+s];}if(p.ema21c){p.ema21=p.ema21c;delete p.ema21c;}return p;}catch{return {}}})();
+  function hlcExtra(candles){const out={};for(const [key,n,fn] of [['wma12',12,calcWMA],['wma144',144,calcWMA],['ema21',21,calcEMA],['ema50',50,calcEMA],['ema200',200,calcEMA],['vwap',0,null]])for(const src of ['h','c','l']){if(src==='c'&&key!=='vwap')continue;out[key+src]=fn?fn(candles.map(c=>c[src]),n):calcVWAP(candles.map(c=>({...c,h:c[src],l:c[src],c:c[src]})));}return out;}
   function computeIndicators(candles) {
     const closes = candles.map(c => c.c);
     const dmi = calcADX(candles, 14);
@@ -1122,7 +1122,7 @@
       ...hlcExtra(candles),
       wma12:  calcWMA(closes, 12),
       wma144: calcWMA(closes, 144),
-      ema20:  calcEMA(closes, 20),
+      ema21:  calcEMA(closes, 21),
       ema50:  calcEMA(closes, 50),
       ema200: calcEMA(closes, 200),
       vwap:   calcVWAP(candles),
@@ -1143,11 +1143,11 @@
     if (i < 50) return { direction: 'UNAVAILABLE', label: 'Waiting for closed 15m candle' };
     const closed = candles.slice(0, i + 1);
     const mtf = computeIndicators(closed);
-    const price = closed[i].c, e20 = mtf.ema20[i], e50 = mtf.ema50[i];
-    if (![e20, e50].every(Number.isFinite)) return { direction: 'UNAVAILABLE', label: '15m EMA warming up' };
-    if (price > e20 && e20 > e50) return { direction: 'BULLISH', label: 'Bullish · 15m 20 EMA > 50 EMA', price, e20, e50 };
-    if (price < e20 && e20 < e50) return { direction: 'BEARISH', label: 'Bearish · 15m 20 EMA < 50 EMA', price, e20, e50 };
-    return { direction: 'NEUTRAL', label: 'Neutral · 15m EMAs mixed', price, e20, e50 };
+    const price = closed[i].c, e21 = mtf.ema21[i], e50 = mtf.ema50[i];
+    if (![e21, e50].every(Number.isFinite)) return { direction: 'UNAVAILABLE', label: '15m EMA warming up' };
+    if (price > e21 && e21 > e50) return { direction: 'BULLISH', label: 'Bullish · 15m 21 EMA > 50 EMA', price, e21, e50 };
+    if (price < e21 && e21 < e50) return { direction: 'BEARISH', label: 'Bearish · 15m 21 EMA < 50 EMA', price, e21, e50 };
+    return { direction: 'NEUTRAL', label: 'Neutral · 15m EMAs mixed', price, e21, e50 };
   }
 
   function calc1hORB(sym, activeTf, activeCandles) {
@@ -1316,7 +1316,7 @@
     const checks = [
       { key: 'wma12', label: '12 WMA', val: ind.wma12[i], prevVal: ind.wma12[i - 1] },
       { key: 'wma144', label: '144 WMA', val: ind.wma144[i], prevVal: ind.wma144[i - 1] },
-      { key: 'ema20', label: '20 EMA', val: ind.ema20[i], prevVal: ind.ema20[i - 1] },
+      { key: 'ema21', label: '21 EMA', val: ind.ema21[i], prevVal: ind.ema21[i - 1] },
       { key: 'ema50', label: '50 EMA', val: ind.ema50[i], prevVal: ind.ema50[i - 1] },
       { key: 'ema200', label: '200 EMA', val: ind.ema200[i], prevVal: ind.ema200[i - 1] },
       { key: 'vwap', label: 'VWAP', val: ind.vwap[i], prevVal: ind.vwap[i - 1] }
@@ -1343,24 +1343,24 @@
     state.alertBaselineReady[evalKey] = true;
 
     if (!state.entryExitAlertsOn) return;
-    const e20 = ind.ema20[i], e50 = ind.ema50[i], e200 = ind.ema200[i], vw = ind.vwap[i];
+    const e21 = ind.ema21[i], e50 = ind.ema50[i], e200 = ind.ema200[i], vw = ind.vwap[i];
     const rsi = ind.rsi14[i], adx = ind.adx14[i];
-    if (![e20, e50, vw].every(Number.isFinite)) return;
+    if (![e21, e50, vw].every(Number.isFinite)) return;
     const recentVols = candles.slice(Math.max(0, i - 20), i).map(x => x.v || 0);
     const avgVol = recentVols.length ? recentVols.reduce((a, b) => a + b, 0) / recentVols.length : 0;
     const volRatio = avgVol > 0 ? (candles[i].v || 0) / avgVol : 0;
     const atr = atrInfo.tfAtr || atrInfo.atr1h || Math.abs(curr - e50);
     const mtfTrend = getClosed15mTrend(sym);
-    const bullTrend = curr > e20 && e20 > e50 && (!Number.isFinite(e200) || e50 >= e200) && curr > vw;
-    const bearTrend = curr < e20 && e20 < e50 && (!Number.isFinite(e200) || e50 <= e200) && curr < vw;
+    const bullTrend = curr > e21 && e21 > e50 && (!Number.isFinite(e200) || e50 >= e200) && curr > vw;
+    const bearTrend = curr < e21 && e21 < e50 && (!Number.isFinite(e200) || e50 <= e200) && curr < vw;
     const trendStrengthOk = Number.isFinite(adx) && adx >= 20;
     const longFilters = Number.isFinite(rsi) && rsi > 50 && trendStrengthOk && mtfTrend.direction === 'BULLISH';
     const shortFilters = Number.isFinite(rsi) && rsi < 50 && trendStrengthOk && mtfTrend.direction === 'BEARISH';
     let sigType = 'NONE';
     if (bullTrend && longFilters && volRatio >= state.volThreshold && candles[i].c >= candles[i].o) sigType = 'LONG_ENTRY';
     else if (bearTrend && shortFilters && volRatio >= state.volThreshold && candles[i].c < candles[i].o) sigType = 'SHORT_ENTRY';
-    else if (prev >= ind.ema20[i - 1] && curr < e20 && curr < vw) sigType = 'LONG_EXIT';
-    else if (prev <= ind.ema20[i - 1] && curr > e20 && curr > vw) sigType = 'SHORT_EXIT';
+    else if (prev >= ind.ema21[i - 1] && curr < e21 && curr < vw) sigType = 'LONG_EXIT';
+    else if (prev <= ind.ema21[i - 1] && curr > e21 && curr > vw) sigType = 'SHORT_EXIT';
 
     const sigKey = `${sym}_${tf}_signal`;
     const lastSig = state.lastSignalState[sigKey] || 'NONE';
@@ -1370,9 +1370,9 @@
       } else if (sigType === 'SHORT_ENTRY') {
         triggerAlert(`SHORT ENTRY ${sym} (${tf}) @ ${formatPrice(curr, sym)} | RSI ${rsi.toFixed(1)} | ADX ${adx.toFixed(1)} | 15m BEAR | SL ${formatPrice(curr + atr * 1.5, sym)} | TP1 ${formatPrice(curr - atr * 1.5, sym)} | TP2 ${formatPrice(curr - atr * 3, sym)} | Vol ${volRatio.toFixed(2)}x`, 'bear');
       } else if (sigType === 'LONG_EXIT') {
-        triggerAlert(`EXIT LONG ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed below 20 EMA & VWAP`, 'bear');
+        triggerAlert(`EXIT LONG ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed below 21 EMA & VWAP`, 'bear');
       } else if (sigType === 'SHORT_EXIT') {
-        triggerAlert(`EXIT SHORT ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed above 20 EMA & VWAP`, 'bull');
+        triggerAlert(`EXIT SHORT ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed above 21 EMA & VWAP`, 'bull');
       }
     }
     state.lastSignalState[sigKey] = sigType;
@@ -1381,7 +1381,7 @@
   function updateTradePlan(candles, ind, atrInfo, mtfTrend) {
     const i = candles.length - 1;
     const curr = candles[i].c;
-    const e20 = ind.ema20[i];
+    const e21 = ind.ema21[i];
     const e50 = ind.ema50[i];
     const e200 = ind.ema200[i];
     const vw = ind.vwap[i];
@@ -1404,8 +1404,8 @@
     const tp2El = document.getElementById('planTp2Price');
     const exitRule = document.getElementById('planExitRule');
 
-    const bullAligned = Number.isFinite(e20) && Number.isFinite(e50) && curr > e20 && e20 > e50 && (!Number.isFinite(vw) || curr > vw);
-    const bearAligned = Number.isFinite(e20) && Number.isFinite(e50) && curr < e20 && e20 < e50 && (!Number.isFinite(vw) || curr < vw);
+    const bullAligned = Number.isFinite(e21) && Number.isFinite(e50) && curr > e21 && e21 > e50 && (!Number.isFinite(vw) || curr > vw);
+    const bearAligned = Number.isFinite(e21) && Number.isFinite(e50) && curr < e21 && e21 < e50 && (!Number.isFinite(vw) || curr < vw);
     const longReady = bullAligned && volRatio >= state.volThreshold && Number.isFinite(rsi) && rsi > 50 && Number.isFinite(adx) && adx >= 20 && mtfTrend.direction === 'BULLISH';
     const shortReady = bearAligned && volRatio >= state.volThreshold && Number.isFinite(rsi) && rsi < 50 && Number.isFinite(adx) && adx >= 20 && mtfTrend.direction === 'BEARISH';
     const riskDistance = atr * 1.5;
@@ -1419,7 +1419,7 @@
     }
 
     if (bullAligned) {
-      const zoneLow = Math.min(w12 || e20, e20);
+      const zoneLow = Math.min(w12 || e21, e21);
       const sl = curr - riskDistance;
       const tp1 = curr + riskDistance;
       const tp2 = curr + riskDistance * 2;
@@ -1434,9 +1434,9 @@
       tp1El.textContent = formatPrice(tp1, state.symbol);
       tp1Pts.textContent = `Reward: +${formatPrice(tp1 - curr, state.symbol)} (+1R · 1.5x active TF ATR)`;
       tp2El.textContent = formatPrice(tp2, state.symbol);
-      exitRule.textContent = `TP2 +2R · Exit if candle closes below ${formatPrice(e20, state.symbol)} (20 EMA) & VWAP`;
+      exitRule.textContent = `TP2 +2R · Exit if candle closes below ${formatPrice(e21, state.symbol)} (21 EMA) & VWAP`;
     } else if (bearAligned) {
-      const zoneHigh = Math.max(w12 || e20, e20);
+      const zoneHigh = Math.max(w12 || e21, e21);
       const sl = curr + riskDistance;
       const tp1 = curr - riskDistance;
       const tp2 = curr - riskDistance * 2;
@@ -1451,7 +1451,7 @@
       tp1El.textContent = formatPrice(tp1, state.symbol);
       tp1Pts.textContent = `Reward: -${formatPrice(curr - tp1, state.symbol)} (+1R · 1.5x active TF ATR)`;
       tp2El.textContent = formatPrice(tp2, state.symbol);
-      exitRule.textContent = `TP2 +2R · Exit if candle closes above ${formatPrice(e20, state.symbol)} (20 EMA) & VWAP`;
+      exitRule.textContent = `TP2 +2R · Exit if candle closes above ${formatPrice(e21, state.symbol)} (21 EMA) & VWAP`;
     } else {
       badge.textContent = 'NEUTRAL / CHOP — WAIT FOR ALIGNMENT';
       badge.className = 'plan-badge wait';
@@ -1549,7 +1549,7 @@
       maxV = Math.max(maxV, slice[i].v || 0);
     }
 
-    const lineKeys = [...new Set(['wma12', 'wma144', 'ema20', 'ema50', 'ema200', 'vwap',...Object.keys(hlcPrefs).filter(k=>hlcPrefs[k].enabled)])];
+    const lineKeys = [...new Set(['wma12', 'wma144', 'ema21', 'ema50', 'ema200', 'vwap',...Object.keys(hlcPrefs).filter(k=>hlcPrefs[k].enabled)])];
     for (const k of lineKeys) {
       if (!(hlcPrefs[k]?.enabled ?? state.showInd[k]) || !ind[k]) continue;
       for (let i = startIdx; i < total; i++) {
@@ -1700,7 +1700,7 @@
     const lineMeta = [
       { key: 'wma12',  name: '12W',  color: LINE_COLORS.wma12 },
       { key: 'wma144', name: '144W', color: LINE_COLORS.wma144 },
-      { key: 'ema20',  name: '20E',  color: LINE_COLORS.ema20 },
+      { key: 'ema21',  name: '21E',  color: LINE_COLORS.ema21 },
       { key: 'ema50',  name: '50E',  color: LINE_COLORS.ema50 },
       { key: 'ema200', name: '200E', color: LINE_COLORS.ema200 },
       { key: 'vwap',   name: 'VWAP', color: LINE_COLORS.vwap }
@@ -1769,7 +1769,7 @@
       if (readoutEl) {
         readoutEl.textContent =
           `${dt} | O:${formatPrice(bar.o, state.symbol)} H:${formatPrice(bar.h, state.symbol)} L:${formatPrice(bar.l, state.symbol)} C:${formatPrice(bar.c, state.symbol)} | Vol:${formatVol(slice[idx].v)} | ` +
-          `20E:${formatPrice(ind.ema20[globalIdx], state.symbol)} 50E:${formatPrice(ind.ema50[globalIdx], state.symbol)} VWAP:${formatPrice(ind.vwap[globalIdx], state.symbol)}`;
+          `21E:${formatPrice(ind.ema21[globalIdx], state.symbol)} 50E:${formatPrice(ind.ema50[globalIdx], state.symbol)} VWAP:${formatPrice(ind.vwap[globalIdx], state.symbol)}`;
       }
     }
   }
@@ -1801,15 +1801,15 @@
         : 'DEMO / FALLBACK DATA — verified Delta Exchange candles are not connected for this symbol and timeframe. No trading alerts are generated from sample or fallback candles.';
     }
 
-    const e20 = ind.ema20[i];
+    const e21 = ind.ema21[i];
     const e50 = ind.ema50[i];
     const e200 = ind.ema200[i];
     const biasEl = document.getElementById('biasText');
-    if (Number.isFinite(e20) && Number.isFinite(e50) && price > e20 && e20 > e50) {
-      biasEl.textContent = 'Bias: Bullish (Price > 20E > 50E)';
+    if (Number.isFinite(e21) && Number.isFinite(e50) && price > e21 && e21 > e50) {
+      biasEl.textContent = 'Bias: Bullish (Price > 21E > 50E)';
       biasEl.className = 'bull-text';
-    } else if (Number.isFinite(e20) && Number.isFinite(e50) && price < e20 && e20 < e50) {
-      biasEl.textContent = 'Bias: Bearish (Price < 20E < 50E)';
+    } else if (Number.isFinite(e21) && Number.isFinite(e50) && price < e21 && e21 < e50) {
+      biasEl.textContent = 'Bias: Bearish (Price < 21E < 50E)';
       biasEl.className = 'bear-text';
     } else {
       biasEl.textContent = 'Bias: Mixed / Transition';
@@ -1866,7 +1866,7 @@
         : `Below ${formatPrice(diff, state.symbol)} (${pct.toFixed(2)}%) · Above +${formatPrice(Math.abs(diff), state.symbol)}`;
     }
 
-    setTwoSidedEma('mEma20Pts', 'mEma20PtsSub', e20);
+    setTwoSidedEma('mEma20Pts', 'mEma20PtsSub', e21);
     setTwoSidedEma('mEma50Pts', 'mEma50PtsSub', e50);
     setTwoSidedEma('mEma200Pts', 'mEma200PtsSub', e200);
 
@@ -1874,7 +1874,7 @@
     const bottomItems = [
       { id: 'mWma12',  sub: 'mWma12Diff',  val: ind.wma12[i] },
       { id: 'mWma144', sub: 'mWma144Diff', val: ind.wma144[i] },
-      { id: 'mEma20',  sub: 'mEma20Diff',  val: e20 },
+      { id: 'mEma20',  sub: 'mEma20Diff',  val: e21 },
       { id: 'mEma50',  sub: 'mEma50Diff',  val: e50 },
       { id: 'mEma200', sub: 'mEma200Diff', val: e200 },
       { id: 'mVwap',   sub: 'mVwapDiff',   val: ind.vwap[i] }
@@ -2254,7 +2254,7 @@
     document.getElementById('installPwaBtn').style.display = 'none';
   });
 
-;(()=>{const root=document.getElementById('hlcOptions');if(!root)return;for(const [base] of [['wma12',12,calcWMA],['wma144',144,calcWMA],['ema20',20,calcEMA],['ema21',21,calcEMA],['ema50',50,calcEMA],['ema200',200,calcEMA],['vwap',0,null]])for(const src of ['h','c','l']){const key=src==='c'&&base!=='vwap'&&base!=='ema21'?base:base+src,p=hlcPrefs[key]??={enabled:src==='c'&&base!=='ema21'&&base!=='vwap',width:3,style:src==='h'?'dashed':src==='l'?'dotted':'solid'};const row=document.createElement('div'),check=document.createElement('input'),w=document.createElement('select'),s=document.createElement('select');check.type='checkbox';check.id='hlc-'+key;check.checked=p.enabled;const pill=document.querySelector('.ind-pill[data-ind="'+key+'"]');if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}for(let i=1;i<=6;i++)w.add(new Option(i+'px',i));for(const v of ['solid','dashed','dotted'])s.add(new Option(v,v));w.value=p.width;s.value=p.style;row.append(check,key.toUpperCase()+' ',w,s);root.append(row);check.onchange=w.onchange=s.onchange=()=>{Object.assign(p,{enabled:check.checked,width:Number(w.value),style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}try{localStorage.setItem('ASSTRADES_PRO_HLC',JSON.stringify(hlcPrefs))}catch{}window.dispatchEvent(new Event('resize'));};}})();
+;(()=>{const root=document.getElementById('hlcOptions');if(!root)return;for(const [base] of [['wma12',12,calcWMA],['wma144',144,calcWMA],['ema21',21,calcEMA],['ema50',50,calcEMA],['ema200',200,calcEMA],['vwap',0,null]])for(const src of ['h','c','l']){const key=src==='c'&&base!=='vwap'?base:base+src,p=hlcPrefs[key]??={enabled:src==='c'&&base!=='vwap',width:3,style:src==='h'?'dashed':src==='l'?'dotted':'solid'};const row=document.createElement('div'),check=document.createElement('input'),w=document.createElement('select'),s=document.createElement('select');check.type='checkbox';check.id='hlc-'+key;check.checked=p.enabled;const pill=document.querySelector('.ind-pill[data-ind="'+key+'"]');if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}for(let i=1;i<=6;i++)w.add(new Option(i+'px',i));for(const v of ['solid','dashed','dotted'])s.add(new Option(v,v));w.value=p.width;s.value=p.style;row.append(check,key.toUpperCase()+' ',w,s);root.append(row);check.onchange=w.onchange=s.onchange=()=>{Object.assign(p,{enabled:check.checked,width:Number(w.value),style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}try{localStorage.setItem('ASSTRADES_PRO_HLC',JSON.stringify(hlcPrefs))}catch{}window.dispatchEvent(new Event('resize'));};}})();
 
   // Bootstrap all series & start live polling
   SYMBOLS.forEach(s => {
