@@ -1,3 +1,7 @@
+import {collectMaLevels,independentEntries,smartMaPlan} from '../engine/smartMaTargets.mjs';
+import {STATUS_TFS,timeframeStatus,statusTransition} from '../engine/mtfStatus.mjs';
+import {maCrossovers} from '../engine/mtfCrossovers.mjs';
+import {formatMtfEvent} from './mtfAlertScanner.mjs';
 import {hlcOverlays,overlayPreferences} from '../engine/hlc.mjs';
 import {dashboardSnapshot,heikinAshi} from '../engine/dashboardSnapshot.mjs';
 import {dashboardText} from './dashboardText.mjs';
@@ -6,10 +10,15 @@ import {calcAtr} from '../engine/indicators.mjs';
 export async function combinedPreview({market='BTCUSD',tf='15m',chartType='candle',preferences={},fetchFn=fetch,nowMs=Date.now()}={}){
  if(!['BTCUSD','ETHUSD','SOLUSD','XRPUSD','XAUTUSD','SLVONUSD','OILUSD'].includes(market)||!['5m','15m','30m','1h'].includes(tf)||!['candle','ha'].includes(chartType))throw Error('INVALID_SETTINGS');
  async function load(t){const span=RESOLUTION_MS[t];if(!span)throw Error('UNSUPPORTED_TF');const end=Math.floor(nowMs/span)*span;const u=new URL('https://api.india.delta.exchange/v2/history/candles');for(const [k,v] of Object.entries({symbol:market,resolution:t,start:(end-260*span)/1000,end:end/1000-1}))u.searchParams.set(k,v);const r=await fetchFn(u.toString(),{signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('UPSTREAM_HTTP_'+r.status);const body=await r.json();const rows=body.result.map(c=>({...c,ts:Number(c.time)*1000})).filter(c=>c.ts<end).sort((a,b)=>a.ts-b.ts);const d=validateCandles(rows,{timeframe:t,nowMs});if(!d.ok||d.candles.length<200||d.candles.at(-1).ts!==end-span)throw Error('INVALID_OR_STALE_HISTORY');return d.candles;}
- const candles=await load(tf),mtf={};
- for(const t of ['5m','15m','30m','1h','4h','1d']){try{const c=t===tf?candles:await load(t);const atr=calcAtr(c).at(-1),price=c.at(-1).close;mtf[t]={atr,low:price-atr,high:price+atr};}catch{mtf[t]=null;}}
+ const candles=await load(tf),mtf={},histories={[tf]:candles};
+ for(const t of STATUS_TFS){try{const c=t===tf?candles:await load(t);histories[t]=c;const atr=calcAtr(c).at(-1),price=c.at(-1).close;mtf[t]={atr,low:price-atr,high:price+atr};}catch{mtf[t]=null;}}
  const snapshot=dashboardSnapshot(candles,{market,tf,mtf});
+ const {levels,missing}=collectMaLevels(histories,nowMs);
+ const plans=independentEntries(candles,tf,nowMs).map(e=>({...e,...smartMaPlan({...e,atr:snapshot.atr,levels,missing})}));
+ const statusLines=STATUS_TFS.map(t=>{const s=timeframeStatus(histories[t],t,nowMs);return t+': '+(s?s.status+' | '+s.price.toFixed(2):'WAIT DATA');});
+ const changes=STATUS_TFS.flatMap(t=>{const h=histories[t];if(!h)return [];const s=timeframeStatus(h,t,nowMs),p=timeframeStatus(h.slice(0,-1),t,nowMs-RESOLUTION_MS[t]);return [statusTransition(market,p,s),...maCrossovers(market,t,h,nowMs)].filter(Boolean);});
+ const planLines=['WMA12C','EMA21C'].map(k=>{const p=plans.find(x=>x.strategy===k);return p?k+' '+p.side+' | '+p.status+' | Entry '+p.entry.toFixed(2)+' | SL '+p.sl.toFixed(2)+' | '+p.fixed.map(x=>x.rr+'R '+x.price.toFixed(2)).join(' | ')+' | Next MA '+(p.nearestObstacle? p.nearestObstacle.tf+' '+p.nearestObstacle.indicator+' '+p.nearestObstacle.price.toFixed(2):'Unavailable'):k+': WAIT — no fresh crossover';});
  const overlays=overlayPreferences(hlcOverlays(candles),preferences);
  const hlcText=Object.entries(overlays).filter(([,v])=>v.enabled).map(([k,v])=>{const n=v.values.at(-1);return k+' '+(Number.isFinite(n)?n.toFixed(2)+' | '+(snapshot.candle.close>n?'ABOVE':snapshot.candle.close<n?'BELOW':'AT'):'Unavailable');}).join('\n');
- return {snapshot,text:dashboardText(snapshot)+'\nENABLED HLC OVERLAYS\n'+hlcText,chart:{overlays:Object.fromEntries(Object.entries(overlays).map(([k,v])=>[k,{...v,values:v.values.slice(-60)}])),type:chartType,candles:(chartType==='ha'?heikinAshi(candles):candles).slice(-60),series:Object.fromEntries(Object.entries(snapshot.series).map(([k,v])=>[k,v.slice(-60)]))},liveDelivery:false};
+ return {snapshot,plans,changes,mtfText:['MTF STATUS',...statusLines,'INDEPENDENT ENTRY PLANS',...planLines,'LATEST CANDLE CHANGES',...changes.map(formatMtfEvent)].join('\n'),text:dashboardText(snapshot)+'\nENABLED HLC OVERLAYS\n'+hlcText,chart:{overlays:Object.fromEntries(Object.entries(overlays).map(([k,v])=>[k,{...v,values:v.values.slice(-60)}])),type:chartType,candles:(chartType==='ha'?heikinAshi(candles):candles).slice(-60),series:Object.fromEntries(Object.entries(snapshot.series).map(([k,v])=>[k,v.slice(-60)]))},liveDelivery:false};
 }
