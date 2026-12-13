@@ -472,7 +472,7 @@
           <button type="button" id="enablePhoneNotifyBtn">Enable phone notifications</button>
           <button type="button" id="testPhoneNotifyBtn" style="margin-top:7px;">Test phone notification</button>
           <div id="phoneNotifyStatus" style="font-size:.75rem;color:var(--muted);margin-top:7px;">Permission not checked</div>
-          <a id="enableBackgroundPushBtn" href="./push-setup.html" style="display:block;margin-top:7px;color:#60a5fa">Enable Mobile Push / STOP</a>
+          <a id="enableBackgroundPushBtn" href="./push-setup-v10.html" style="display:block;margin-top:7px;color:#60a5fa">Enable Mobile Push / STOP</a>
           <div id="backgroundPushStatus" style="font-size:.75rem;color:var(--muted);margin-top:7px;">Background Push: open setup to register device; automatic delivery not yet enabled.</div>
         </div>
         <div style="background:var(--panel-2);padding:12px;border-radius:10px;">
@@ -2313,22 +2313,15 @@
   setInterval(refreshAllLiveData, 30000);
 })();
 </script>
-<script src="./delta-cloud-settings.js">
-</script>
+<details style="margin:12px"><summary>Legacy Cloud settings (separate account configuration)</summary><p>Use V10 controls below for new research alerts. Legacy settings are unchanged.</p><button type="button" id="loadLegacyCloud">Open legacy settings</button></details><script>document.getElementById("loadLegacyCloud").onclick=function(){this.disabled=true;const s=document.createElement("script");s.src="./delta-cloud-settings.js";document.body.appendChild(s);};</script>
 <section id="backgroundControl" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px">
 <h3>ASSTRADES | Background control</h3>
-<label>Provider <select id="bgProvider"><option>GITHUB</option><option>CLOUD</option></select></label>
-<label>Interval <select id="bgInterval"><option>5m</option><option selected>15m</option></select></label>
-<p id="bgStatus" role="status">Open secure control to manage background settings</p><a href="https://delta-monitor-pro-v10.asstrades.workers.dev/background/control" target="_blank" rel="noopener noreferrer">Open secure START / STOP</a>
-<button id="bgStart" disabled>START</button> <button id="bgStop" disabled>STOP</button>
-<p>Research mode · Auto orders OFF · Live delivery OFF</p>
+<p>GitHub: BTCUSD 5m / 15m research scanner. Cloud scanner not verified.</p>
+<p>Manage actual provider, interval and START / STOP in secure control. No draft settings are applied here.</p>
+<p><a style="color:#60a5fa" href="https://delta-monitor-pro-v10.asstrades.workers.dev/background/control" target="_blank" rel="noopener noreferrer">Open secure START / STOP</a></p>
+<p><a style="color:#60a5fa" href="./push-setup-v10.html">Mobile Push registration / START / STOP</a></p>
+<p>Telegram and Mobile Push background delivery: approved tests only. Auto orders OFF · Live delivery OFF.</p>
 </section>
-<script>
-(()=>{const key='ASSTRADES_BG_DRAFT',p=document.getElementById('bgProvider'),t=document.getElementById('bgInterval');
-try{const s=JSON.parse(localStorage.getItem(key)||'{}');if(['GITHUB','CLOUD'].includes(s.provider))p.value=s.provider;if(['5m','15m'].includes(s.tf))t.value=s.tf;}catch{}
-p.onchange=t.onchange=()=>{try{localStorage.setItem(key,JSON.stringify({provider:p.value,tf:t.value}));}catch{}};
-})();
-</script>
 <section id="sharedAlertPanel" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px">
 <h3>ASSTRADES | Telegram alert snapshot</h3>
 <select id="sharedMarket"><option>BTCUSD</option><option>ETHUSD</option><option>SOLUSD</option><option>XRPUSD</option><option>XAUTUSD</option><option>SLVONUSD</option><option>OILUSD</option></select>
@@ -2341,11 +2334,12 @@ p.onchange=t.onchange=()=>{try{localStorage.setItem(key,JSON.stringify({provider
 (()=>{const get=id=>document.getElementById(id);let seq=0;
 async function refresh(){const n=++seq,market=get('sharedMarket').value,tf=get('sharedTf').value;
 get('sharedStatus').textContent='Loading research snapshot';get('sharedText').textContent='';
-try{if(market!=='BTCUSD'||!['5m','15m'].includes(tf))throw Error('Background snapshot currently BTCUSD 5m/15m only');const res=await fetch('https://delta-monitor-pro-v10.asstrades.workers.dev/background/snapshot?tf='+encodeURIComponent(tf),{cache:'no-store'});if(!res.ok)throw Error('Unavailable');const s=await res.json();if(n!==seq)return;
+try{if(market!=='BTCUSD'||!['5m','15m'].includes(tf))throw Error('Background snapshot currently BTCUSD 5m/15m only');const res=await fetch('https://delta-monitor-pro-v10.asstrades.workers.dev/background/snapshot?tf='+encodeURIComponent(tf),{cache:'no-store'});if(!res.ok)throw Error('HTTP_'+res.status);const s=await res.json();if(n!==seq)return;
+const now=Date.now(),span=tf==='5m'?300000:900000;if(!Number.isFinite(s.candleTs)||s.candleTs%span!==0||s.candleTs+span>now||now-(s.candleTs+span)>span+60000)throw Error('CANDLE_STALE');
 if(s.version!==1||s.account!=='ASSTRADES'||s.market!==market||s.tf!==tf||s.researchOnly!==true||s.autoOrders!==false||s.liveDelivery!==false||!Number.isFinite(s.generatedAt)||s.generatedAt>Date.now()||Date.now()-s.generatedAt>900000)throw Error('Invalid or stale');
 get('sharedStatus').textContent='Research snapshot | '+new Date(s.generatedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST';
 get('sharedText').textContent=[s.summary,s.mtfSummary].filter(x=>typeof x==='string').join('\n\n');
-}catch(e){if(n===seq)get('sharedStatus').textContent='WAIT DATA — snapshot unavailable or stale';}}
+}catch(e){if(n===seq)get('sharedStatus').textContent='WAIT DATA — '+(e.message==='CANDLE_STALE'?'candle stale or unclosed':/^HTTP_\\d+$/.test(e.message)?e.message:'snapshot unavailable or stale');}}
 get('sharedRefresh').onclick=refresh;get('sharedMarket').onchange=refresh;get('sharedTf').onchange=refresh;refresh();setInterval(refresh,60000);
 })();
 </script>
