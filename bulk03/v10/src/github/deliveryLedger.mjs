@@ -1,0 +1,35 @@
+export const deliverySchema = `CREATE TABLE IF NOT EXISTS v10_delivery_ledger (
+ account TEXT NOT NULL CHECK(account='ASSTRADES'),
+ event_id TEXT NOT NULL,
+ channel TEXT NOT NULL CHECK(channel IN ('telegram','push')),
+ state TEXT NOT NULL CHECK(state IN ('CLAIMED','SENT','FAILED')),
+ updated_at INTEGER NOT NULL,
+ PRIMARY KEY(account,event_id,channel)
+);`;
+export function deliveryLedger(db){
+ return {
+ async claim(event,tf,now=Date.now()){
+ if(!['telegram','push'].includes(event.channel)||typeof event.id!=='string'||!event.id.startsWith('ASSTRADES-V10:BTCUSD:')||event.id.length>512||!['5m','15m'].includes(tf))throw Error('INVALID_EVENT');
+ const r=await db.prepare("INSERT OR IGNORE INTO v10_delivery_ledger(account,event_id,channel,state,updated_at) SELECT 'ASSTRADES',?,?,'CLAIMED',? FROM v10_background_settings WHERE account='ASSTRADES' AND mode='GITHUB_ACTIVE' AND tf=?").bind(event.id,event.channel,now,tf).run();
+ return r.meta?.changes===1;
+ },
+ async finish(event,success,now=Date.now()){
+ const r=await db.prepare("UPDATE v10_delivery_ledger SET state=?,updated_at=? WHERE account='ASSTRADES' AND event_id=? AND channel=? AND state='CLAIMED'").bind(success?'SENT':'FAILED',now,event.id,event.channel).run();
+ return r.meta?.changes===1;
+ }
+ };
+}
+export async function deliverResearchEvents({events,tf,ledger,senders,approved=false}){
+ if(approved!==true)throw Error('DELIVERY_NOT_APPROVED');
+ const results=[];
+ for(const event of events){
+ const send=senders[event.channel];
+ if(typeof send!=='function')continue;
+ if(!await ledger.claim(event,tf)){results.push({channel:event.channel,status:'SKIPPED'});continue;}
+ let success=false;
+ try{await send(event);success=true;}catch{}
+ await ledger.finish(event,success);
+ results.push({channel:event.channel,status:success?'SENT':'FAILED'});
+ }
+ return results;
+}
