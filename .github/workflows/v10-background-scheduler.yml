@@ -8,6 +8,10 @@ on:
         description: 'Send one research Telegram test if a new event exists'
         type: boolean
         default: false
+      confirm_push_test:
+        description: 'Send one research mobile push test if a new event exists'
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -46,9 +50,15 @@ jobs:
         if: steps.gate.outputs.enabled == 'true'
         with:
           node-version: '22'
+      - name: Install push transport
+        if: steps.gate.outputs.enabled == 'true' && github.event_name == 'workflow_dispatch' && inputs.confirm_push_test
+        run: npm install --no-save --ignore-scripts --no-audit --no-fund web-push@3.6.7
       - name: Scan claimed slot
         env:
           APPROVED_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm_telegram_test }}
+          APPROVED_PUSH: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm_push_test }}
+          VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         if: steps.gate.outputs.enabled == 'true'
@@ -58,12 +68,26 @@ jobs:
           import {runBackground} from './bulk03/v10/src/github/backgroundRunner.mjs';
           import {coordinateDelivery} from './bulk03/v10/src/github/deliveryCoordinator.mjs';
           import {remoteDeliveryLedger} from './bulk03/v10/src/github/remoteDeliveryLedger.mjs';
+          import {loadResearchPushSubscription} from './bulk03/v10/src/github/remotePushSubscription.mjs';
           const r=await runBackground({baseUrl:process.env.CONTROL_URL,token:process.env.CONTROL_TOKEN});
-          if(r.scanned&&r.published&&process.env.APPROVED_TEST==='true'){
+          if(r.scanned&&r.published&&(process.env.APPROVED_TEST==='true'||process.env.APPROVED_PUSH==='true')){
             const response=await fetch(process.env.CONTROL_URL+'/background/settings',{headers:{Authorization:'Bearer '+process.env.CONTROL_TOKEN},redirect:'error',signal:AbortSignal.timeout(10000)});
             if(!response.ok)throw Error('CONTROL_HTTP_'+response.status);
             const {settings}=await response.json();
-            const result=await coordinateDelivery({snapshot:r.snapshot,settings,approved:true,ledger:remoteDeliveryLedger({baseUrl:process.env.CONTROL_URL,token:process.env.CONTROL_TOKEN}),transport:{botToken:process.env.TELEGRAM_BOT_TOKEN,chatId:process.env.TELEGRAM_CHAT_ID}});
+            const transport={};
+            if(process.env.APPROVED_TEST==='true')Object.assign(transport,{botToken:process.env.TELEGRAM_BOT_TOKEN,chatId:process.env.TELEGRAM_CHAT_ID});
+            if(process.env.APPROVED_PUSH==='true'){
+              try{
+                const p=await loadResearchPushSubscription({baseUrl:process.env.CONTROL_URL,token:process.env.CONTROL_TOKEN});
+                console.log(p.reason);
+                if(p.subscription){
+                  const {default:webpush}=await import('web-push');
+                  webpush.setVapidDetails('https://asstrades-ship-it.github.io/delta-btc-monitor/',process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY);
+                  Object.assign(transport,{subscription:p.subscription,sendNotification:webpush.sendNotification.bind(webpush)});
+                }
+              }catch{console.log('PUSH_SETUP_FAILED');}
+            }
+            const result=await coordinateDelivery({snapshot:r.snapshot,settings,approved:true,ledger:remoteDeliveryLedger({baseUrl:process.env.CONTROL_URL,token:process.env.CONTROL_TOKEN}),transport});
             console.log(JSON.stringify({deliveryTest:result}));
           }
           console.log(JSON.stringify({scanned:r.scanned,reason:r.reason??null,liveDelivery:false,autoOrders:false}));
