@@ -1,3 +1,4 @@
+import {publishSnapshot} from './publishSnapshot.mjs';
 import {exportSharedSnapshot} from './exportSharedSnapshot.mjs';
 export async function runBackground({baseUrl,token,fetchFn=fetch,exportFn=exportSharedSnapshot}={}){
  const base=new URL(baseUrl);
@@ -16,5 +17,6 @@ export async function runBackground({baseUrl,token,fetchFn=fetch,exportFn=export
  const latest=(await call('settings')).settings;
  if(latest.mode!==s.mode||latest.tf!==s.tf||latest.account!=='ASSTRADES'||latest.autoOrders!==false||latest.liveDelivery!==false||latest.researchOnly!==true)return {scanned:false,reason:'SETTINGS_CHANGED'};
  const snapshot=await exportFn({market:'BTCUSD',tf:s.tf,destination:'snapshots/BTCUSD-'+s.tf+'.json'});
- return {scanned:true,snapshot,liveDelivery:false,autoOrders:false};
+ if(exportFn===exportSharedSnapshot)await publishSnapshot({baseUrl,token,snapshot,fetchFn});
+ return {scanned:true,snapshot,published:exportFn===exportSharedSnapshot,liveDelivery:false,autoOrders:false};
 }
