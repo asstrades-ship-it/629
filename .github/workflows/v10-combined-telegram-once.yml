@@ -17,6 +17,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: node --test bulk03/v10/tests/*.test.mjs
       - run: pip install matplotlib==3.10.8 requests==2.32.5
       - run: |
           node --input-type=module <<'JS'
@@ -48,6 +49,17 @@ jobs:
               assert r.ok and r.json()['ok']
               r=requests.post(base+'/sendMessage',json={'chat_id':chat,'text':msg},timeout=20)
               assert r.ok and r.json()['ok']
+              extra='ONE-TIME MTF TEST — NOT A LIVE SIGNAL\n'+d['mtfText']
+              chunk=''
+              for line in extra.splitlines():
+                  if len(chunk)+len(line)+1>3500:
+                      r=requests.post(base+'/sendMessage',json={'chat_id':chat,'text':chunk},timeout=20)
+                      assert r.ok and r.json()['ok']
+                      chunk=''
+                  chunk+=line+'\n'
+              if chunk:
+                  r=requests.post(base+'/sendMessage',json={'chat_id':chat,'text':chunk},timeout=20)
+                  assert r.ok and r.json()['ok']
           except Exception:
               raise SystemExit('COMBINED_TELEGRAM_TEST_FAILED') from None
           print('COMBINED_TELEGRAM_TEST_SENT')
