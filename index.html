@@ -2329,7 +2329,7 @@ p.onchange=t.onchange=()=>{try{localStorage.setItem(key,JSON.stringify({provider
 (()=>{const get=id=>document.getElementById(id);let seq=0;
 async function refresh(){const n=++seq,market=get('sharedMarket').value,tf=get('sharedTf').value;
 get('sharedStatus').textContent='Loading research snapshot';get('sharedText').textContent='';
-try{const res=await fetch('./snapshots/'+market+'-'+tf+'.json',{cache:'no-store'});if(!res.ok)throw Error('Unavailable');const s=await res.json();if(n!==seq)return;
+try{if(market!=='BTCUSD'||!['5m','15m'].includes(tf))throw Error('Background snapshot currently BTCUSD 5m/15m only');const res=await fetch('https://delta-monitor-pro-v10.asstrades.workers.dev/background/snapshot?tf='+encodeURIComponent(tf),{cache:'no-store'});if(!res.ok)throw Error('Unavailable');const s=await res.json();if(n!==seq)return;
 if(s.version!==1||s.account!=='ASSTRADES'||s.market!==market||s.tf!==tf||s.researchOnly!==true||s.autoOrders!==false||s.liveDelivery!==false||!Number.isFinite(s.generatedAt)||s.generatedAt>Date.now()||Date.now()-s.generatedAt>900000)throw Error('Invalid or stale');
 get('sharedStatus').textContent='Research snapshot | '+new Date(s.generatedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST';
 get('sharedText').textContent=[s.summary,s.mtfSummary].filter(x=>typeof x==='string').join('\n\n');
