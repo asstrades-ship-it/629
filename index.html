@@ -1515,7 +1515,9 @@
     const dpr = window.devicePixelRatio || 1;
     const rect = canvas.getBoundingClientRect();
     const width = Math.max(280, Math.floor(rect.width || canvas.parentElement.clientWidth || 640));
-    const height = 360;
+    const legendCount=[...new Set(['wma12','wma144','ema21','ema50','ema200','vwap',...Object.keys(hlcPrefs)])].filter(k=>(hlcPrefs[k]?.enabled??state.showInd[k])&&ind[k]).length;
+    const legendSpace=Math.ceil(legendCount/2)*14+8;
+    const height = 360+legendSpace;
     if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
       canvas.width = width * dpr;
       canvas.height = height * dpr;
@@ -1527,7 +1529,7 @@
 
     const padLeft = 10;
     const padRight = 76;
-    const padTop = 14;
+    const padTop = 14+legendSpace;
     const padBottom = 24;
     const volHeight = 52;
     const plotW = width - padLeft - padRight;
@@ -1697,6 +1699,7 @@
     }
 
     // Moving Averages & VWAP
+    const legendValues=[];
     const lineMeta = [
       { key: 'wma12',  name: '12W',  color: LINE_COLORS.wma12 },
       { key: 'wma144', name: '144W', color: LINE_COLORS.wma144 },
@@ -1736,17 +1739,20 @@
       }
       ctx.stroke();
 
-      if (Number.isFinite(lastVal) && lastY !== null) {
-        const labelTxt = `${m.name} ${formatPrice(lastVal, state.symbol)}`;
-        const lw = ctx.measureText(labelTxt).width + 6;
-        const lx = Math.max(padLeft + 2, Math.min(width - padRight - lw - 2, lastX - lw - 4));
-        const ly = Math.max(padTop + 10, Math.min(padTop + plotH - 4, lastY - 3));
-        ctx.fillStyle = 'rgba(255,255,255,0.88)';
-        ctx.fillRect(lx - 2, ly - 9, lw, 12);
-        ctx.fillStyle = m.color === '#00FFFF' ? '#0284c7' : m.color;
-        ctx.fillText(labelTxt, lx + 1, ly);
-      }
+      if(Number.isFinite(lastVal)) legendValues.push({name:m.name,value:formatPrice(lastVal,state.symbol),color:m.color});
     }
+    ctx.setLineDash([]);
+    ctx.font='bold 10px Inter, sans-serif';
+    const colWidth=(width-16)/2;
+    ctx.fillStyle='#ffffff';
+    ctx.fillRect(0,0,width,padTop-3);
+    legendValues.forEach((m,i)=>{
+      const x=8+(i%2)*colWidth,y=13+Math.floor(i/2)*14;
+      ctx.fillStyle=m.color;
+      ctx.fillRect(x,y-7,10,3);
+      ctx.fillStyle='#172033';
+      ctx.fillText(m.name+' '+m.value,x+14,y,colWidth-18);
+    });
 
     ctx.setLineDash([]);
     // Hover Crosshair
