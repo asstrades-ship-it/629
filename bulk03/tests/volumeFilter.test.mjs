@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {volumeFilter} from '../src/engine/volumeFilter.mjs';
+const candles = (...values) => values.map(volume=>({volume}));
+const base = Array(20).fill(100);
+test('default SMA excludes current candle',()=>{const r=volumeFilter(candles(...base,150));assert.equal(r.baseline,100);assert.equal(r.ratio,1.5);assert.equal(r.pass,true)});
+test('EMA weights recent historical volume',()=>{const r=volumeFilter(candles(...base,310,200),{method:'EMA'});assert.equal(r.baseline,120);assert.equal(r.pass,true)});
+test('multiplier thresholds',()=>{for(const multiplier of [1,1.5,2]){assert.equal(volumeFilter(candles(...base,100*multiplier),{multiplier}).pass,true);assert.equal(volumeFilter(candles(...base,100*multiplier-1),{multiplier}).pass,false)}});
+test('disabled bypass',()=>assert.deepEqual(volumeFilter([],{enabled:false}),{pass:true,state:'DISABLED'}));
+test('insufficient data',()=>assert.equal(volumeFilter(candles(...base)).state,'WAIT_DATA'));
+test('invalid volume and zero baseline',()=>{assert.equal(volumeFilter(candles(...base,-1)).pass,false);assert.equal(volumeFilter(candles(...Array(20).fill(0),100)).state,'WAIT_DATA')});
+test('invalid settings',()=>assert.throws(()=>volumeFilter(candles(...base,100),{method:'OTHER'})));
