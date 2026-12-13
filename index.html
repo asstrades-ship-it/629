@@ -1705,6 +1705,8 @@
 
     // Moving Averages & VWAP
     const legendValues=[];
+    const inspectIndex=state.hoverIndex!==null&&state.hoverIndex>=0&&state.hoverIndex<count?state.hoverIndex:count-1;
+    const inspectGlobal=startIdx+inspectIndex;
     const lineMeta = [
       { key: 'wma12',  name: '12W',  color: LINE_COLORS.wma12 },
       { key: 'wma144', name: '144W', color: LINE_COLORS.wma144 },
@@ -1744,7 +1746,8 @@
       }
       ctx.stroke();
 
-      if(Number.isFinite(lastVal)) legendValues.push({name:m.name,value:formatPrice(lastVal,state.symbol),color:m.color});
+      const inspectVal=ind[m.key][inspectGlobal];
+      legendValues.push({name:m.name,value:Number.isFinite(inspectVal)?formatPrice(inspectVal,state.symbol):'—',color:m.color});
     }
     ctx.setLineDash([]);
     ctx.font='bold 10px Inter, sans-serif';
@@ -1775,11 +1778,14 @@
       ctx.stroke();
       ctx.restore();
 
-      const dt = new Date(slice[idx].t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+    {
+      const idx=inspectIndex,globalIdx=inspectGlobal,bar=displayBars[idx];
+      const dt = new Date(slice[idx].t).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hour12:false})+' IST';
       const readoutEl = document.getElementById('chartReadout');
       if (readoutEl) {
         readoutEl.textContent =
-          `${dt} | O:${formatPrice(bar.o, state.symbol)} H:${formatPrice(bar.h, state.symbol)} L:${formatPrice(bar.l, state.symbol)} C:${formatPrice(bar.c, state.symbol)} | Vol:${formatVol(slice[idx].v)} | ` +
+          `${state.hoverIndex===null?'LATEST':'INSPECT'} | ${dt} | O:${formatPrice(bar.o, state.symbol)} H:${formatPrice(bar.h, state.symbol)} L:${formatPrice(bar.l, state.symbol)} C:${formatPrice(bar.c, state.symbol)} | Vol:${formatVol(slice[idx].v)} | ` +
           `21E:${formatPrice(ind.ema21[globalIdx], state.symbol)} 50E:${formatPrice(ind.ema50[globalIdx], state.symbol)} VWAP:${formatPrice(ind.vwap[globalIdx], state.symbol)}`;
       }
     }
@@ -2261,6 +2267,7 @@
   canvasEl.addEventListener('touchmove', (e) => {
     if (e.touches && e.touches[0]) handlePointerChart(e.touches[0].clientX);
   }, { passive: true });
+  for(const event of ['touchend','touchcancel'])canvasEl.addEventListener(event,()=>{state.hoverIndex=null;renderAll();},{passive:true});
   canvasEl.addEventListener('mouseleave', () => {
     state.hoverIndex = null;
     renderAll();
