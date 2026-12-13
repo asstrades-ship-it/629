@@ -2082,7 +2082,8 @@
   document.querySelectorAll('.ind-pill').forEach(pill => {
     pill.addEventListener('click', () => {
       const key = pill.dataset.ind;
-      state.showInd[key] = !state.showInd[key];
+      state.showInd[key] = !(hlcPrefs[key]?.enabled ?? state.showInd[key]);
+      if(hlcPrefs[key]){hlcPrefs[key].enabled=state.showInd[key];const control=document.getElementById('hlc-'+key);if(control)control.checked=state.showInd[key];try{localStorage.setItem('ASSTRADES_PRO_HLC',JSON.stringify(hlcPrefs))}catch{}}
       pill.classList.toggle('active', state.showInd[key]);
       renderAll();
     });
@@ -2253,7 +2254,7 @@
     document.getElementById('installPwaBtn').style.display = 'none';
   });
 
-;(()=>{const root=document.getElementById('hlcOptions');if(!root)return;for(const [base] of [['wma12',12,calcWMA],['wma144',144,calcWMA],['ema20',20,calcEMA],['ema21',21,calcEMA],['ema50',50,calcEMA],['ema200',200,calcEMA],['vwap',0,null]])for(const src of ['h','c','l']){const key=src==='c'&&base!=='vwap'&&base!=='ema21'?base:base+src,p=hlcPrefs[key]??={enabled:src==='c'&&base!=='ema21'&&base!=='vwap',width:3,style:src==='h'?'dashed':src==='l'?'dotted':'solid'};const row=document.createElement('div'),check=document.createElement('input'),w=document.createElement('select'),s=document.createElement('select');check.type='checkbox';check.checked=p.enabled;for(let i=1;i<=6;i++)w.add(new Option(i+'px',i));for(const v of ['solid','dashed','dotted'])s.add(new Option(v,v));w.value=p.width;s.value=p.style;row.append(check,key.toUpperCase()+' ',w,s);root.append(row);check.onchange=w.onchange=s.onchange=()=>{Object.assign(p,{enabled:check.checked,width:Number(w.value),style:s.value});try{localStorage.setItem('ASSTRADES_PRO_HLC',JSON.stringify(hlcPrefs))}catch{}window.dispatchEvent(new Event('resize'));};}})();
+;(()=>{const root=document.getElementById('hlcOptions');if(!root)return;for(const [base] of [['wma12',12,calcWMA],['wma144',144,calcWMA],['ema20',20,calcEMA],['ema21',21,calcEMA],['ema50',50,calcEMA],['ema200',200,calcEMA],['vwap',0,null]])for(const src of ['h','c','l']){const key=src==='c'&&base!=='vwap'&&base!=='ema21'?base:base+src,p=hlcPrefs[key]??={enabled:src==='c'&&base!=='ema21'&&base!=='vwap',width:3,style:src==='h'?'dashed':src==='l'?'dotted':'solid'};const row=document.createElement('div'),check=document.createElement('input'),w=document.createElement('select'),s=document.createElement('select');check.type='checkbox';check.id='hlc-'+key;check.checked=p.enabled;const pill=document.querySelector('.ind-pill[data-ind="'+key+'"]');if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}for(let i=1;i<=6;i++)w.add(new Option(i+'px',i));for(const v of ['solid','dashed','dotted'])s.add(new Option(v,v));w.value=p.width;s.value=p.style;row.append(check,key.toUpperCase()+' ',w,s);root.append(row);check.onchange=w.onchange=s.onchange=()=>{Object.assign(p,{enabled:check.checked,width:Number(w.value),style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}try{localStorage.setItem('ASSTRADES_PRO_HLC',JSON.stringify(hlcPrefs))}catch{}window.dispatchEvent(new Event('resize'));};}})();
 
   // Bootstrap all series & start live polling
   SYMBOLS.forEach(s => {
