@@ -1,0 +1,38 @@
+name: BULK05 real historical data validation
+on:
+  push:
+    branches: [bulk03-research-test]
+    paths: ['.github/workflows/bulk05-history-check.yml']
+permissions:
+  contents: read
+jobs:
+  history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate BTCUSD closed day and warmup history
+        working-directory: bulk03/v10
+        run: |
+          node --input-type=module <<'JS'
+          import {fetchHistory} from './src/research/batch.mjs';
+          const step=300000;
+          const end=Math.floor(Date.now()/86400000)*86400000;
+          const start=end-(3000+288)*step;
+          const candles=await fetchHistory('BTCUSD',start,end);
+          if(candles.length!==3288)throw Error('HISTORY_COUNT');
+          console.log(JSON.stringify({market:'BTCUSD',count:candles.length,start:new Date(start),end:new Date(end),status:'HISTORY_VALIDATED'}));
+          const r=await fetch('https://api.india.delta.exchange/v2/products/BTCUSD',{signal:AbortSignal.timeout(20000)});
+          if(!r.ok)throw Error('PRODUCT_HTTP_'+r.status);
+          const j=await r.json();
+          if(j.success!==true||j.result?.symbol!=='BTCUSD')throw Error('PRODUCT_MISMATCH');
+          const p=j.result;
+          const keys=['symbol','contract_value','contract_unit_currency','tick_size','initial_margin','maintenance_margin','maker_commission_rate','taker_commission_rate','contract_type','notional_type','funding_rate'];
+          console.log(JSON.stringify(Object.fromEntries(keys.map(k=>[k,p[k]??null]))));
+          console.log('RESEARCH_ONLY: fee, margin, funding and INR conversion require review before PNL backtest.');
+          JS
