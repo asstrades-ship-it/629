@@ -24,7 +24,9 @@ jobs:
           import {writeFileSync} from 'node:fs';
           const nowMs=Date.now();
           for(const chartType of ['candle','ha']){
-            const d=await combinedPreview({chartType,nowMs});
+            const d=await combinedPreview({chartType,nowMs,preferences:{WMA12H:{enabled:true,width:5},WMA12L:{enabled:false}}});
+            const summary=d.text.split('ENABLED HLC OVERLAYS\n')[1];
+            if(!summary||!summary.includes('WMA12H '+d.chart.overlays.WMA12H.values.at(-1).toFixed(2))||summary.includes('WMA12L ')||d.chart.overlays.WMA12H.width!==5)throw Error('HLC_SYNC_FAILED');
             if(d.liveDelivery!==false)throw Error('SAFETY_LOCK');
             writeFileSync(chartType+'.json',JSON.stringify(d));
             writeFileSync(chartType+'.txt',d.text);
