@@ -2,7 +2,7 @@ import {getDailySessionStartMs} from '../core/istTime.mjs';
 import {calcWma,calcEma,computeIndicatorBundle} from './indicators.mjs';
 export function hlcOverlays(candles){
  const b=computeIndicatorBundle(candles),out={};
- for(const [name,fn,n,key,color] of [['WMA12',calcWma,12,'wma12','#000000'],['WMA144',calcWma,144,'wma144','#00FFFF'],['EMA20',calcEma,20,'ema20','#EAB308'],['EMA21',calcEma,21,'ema21','#00FF00'],['EMA50',calcEma,50,'ema50','#008000'],['EMA200',calcEma,200,'ema200','#FF00FF']]){
+ for(const [name,fn,n,key,color] of [['WMA12',calcWma,12,'wma12','#000000'],['WMA144',calcWma,144,'wma144','#00FFFF'],['EMA21',calcEma,21,'ema21','#00FF00'],['EMA50',calcEma,50,'ema50','#008000'],['EMA200',calcEma,200,'ema200','#FF00FF']]){
  for(const [suffix,source,style] of [['H','high','dashed'],['C','close','solid'],['L','low','dotted']])out[name+suffix]={values:suffix==='C'&&b[key]?b[key]:fn(candles.map(c=>c[source]),n),color,style};
  }
  for(const [suffix,source,style] of [['H','high','dashed'],['C','close','solid'],['L','low','dotted']]){
