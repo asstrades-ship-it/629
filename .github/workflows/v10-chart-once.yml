@@ -61,7 +61,7 @@ jobs:
               color='blue' if k>=o else 'red'
               ax.vlines(i,l,h,color=color,linewidth=1)
               ax.add_patch(Rectangle((i-.32,min(o,k)),.64,max(abs(k-o),.01),color=color))
-          for label,series,color in [('WMA12',wma(12),'black'),('WMA144',wma(144),'#0099aa'),('EMA21',ema(21),'#00ff00'),('EMA50',ema(50),'green'),('EMA200',ema(200),'magenta'),('VWAP',vw,'#6a6aff')]:
+          for label,series,color in [('WMA12',wma(12),'black'),('WMA144',wma(144),'#00ffff'),('EMA21',ema(21),'#00ff00'),('EMA50',ema(50),'green'),('EMA200',ema(200),'magenta'),('VWAP',vw,'#6a6aff')]:
               ax.plot(range(60),series[-60:],color=color,label=f'{label} {series[-1]:.2f}',linewidth=widths[label]*72/130)
           ax.autoscale_view();ax.legend(ncol=2,fontsize=9);ax.grid(alpha=.15)
           stamp=datetime.fromtimestamp(end,timezone(timedelta(hours=5,minutes=30))).strftime('%d/%m/%Y %H:%M IST')
