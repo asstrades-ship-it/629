@@ -2269,5 +2269,25 @@
 </script>
 <script src="./delta-cloud-settings.js">
 </script>
+<section id="sharedAlertPanel" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px">
+<h3>ASSTRADES | Telegram alert snapshot</h3>
+<select id="sharedMarket"><option>BTCUSD</option><option>ETHUSD</option><option>SOLUSD</option><option>XRPUSD</option><option>XAUTUSD</option><option>SLVONUSD</option><option>OILUSD</option></select>
+<select id="sharedTf"><option>5m</option><option selected>15m</option><option>30m</option><option>1h</option></select>
+<button id="sharedRefresh">Refresh alert</button>
+<div id="sharedStatus" role="status">WAIT DATA — snapshot not loaded</div>
+<pre id="sharedText" style="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit"></pre>
+</section>
+<script>
+(()=>{const get=id=>document.getElementById(id);let seq=0;
+async function refresh(){const n=++seq,market=get('sharedMarket').value,tf=get('sharedTf').value;
+get('sharedStatus').textContent='Loading research snapshot';get('sharedText').textContent='';
+try{const res=await fetch('./snapshots/'+market+'-'+tf+'.json',{cache:'no-store'});if(!res.ok)throw Error('Unavailable');const s=await res.json();if(n!==seq)return;
+if(s.version!==1||s.account!=='ASSTRADES'||s.market!==market||s.tf!==tf||s.researchOnly!==true||s.autoOrders!==false||s.liveDelivery!==false||!Number.isFinite(s.generatedAt)||s.generatedAt>Date.now()||Date.now()-s.generatedAt>900000)throw Error('Invalid or stale');
+get('sharedStatus').textContent='Research snapshot | '+new Date(s.generatedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST';
+get('sharedText').textContent=[s.summary,s.mtfSummary].filter(x=>typeof x==='string').join('\n\n');
+}catch(e){if(n===seq)get('sharedStatus').textContent='WAIT DATA — snapshot unavailable or stale';}}
+get('sharedRefresh').onclick=refresh;get('sharedMarket').onchange=refresh;get('sharedTf').onchange=refresh;refresh();setInterval(refresh,60000);
+})();
+</script>
 </body>
 </html>
