@@ -7,7 +7,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#070b14">
-<title>Delta Multi-Symbol 12/144 WMA, 20/50/200 EMA &amp; VWAP Alert Monitor</title>
+<title>DELTA MONITOR PRO V10 — ASSTRADES</title>
 <style>
   :root {
     --bg: #070b14;
@@ -413,15 +413,15 @@
   <div class="card">
     <div class="top-bar">
       <div class="title-wrap">
-        <h1>Delta Multi-Symbol MA &amp; VWAP Monitor</h1>
-        <p>12/144 WMA · 20/50/200 EMA · VWAP · RSI 14 · ADX 14 · 15m Trend · Wilder ATR · Volume SMA 20</p>
+        <h1>DELTA MONITOR PRO V10</h1>
+        <p>12/144 WMA · 21/50/200 EMA · VWAP · RSI 14 · ADX 14 · 15m Trend · Wilder ATR · Volume SMA 20</p>
       </div>
       <div class="actions-row">
         <select id="symbolSelect" aria-label="Select Symbol">
           <option value="BTCUSD">BTCUSD</option>
           <option value="ETHUSD">ETHUSD</option>
           <option value="SOLUSD">SOLUSD</option>
-          <option value="XRPUSD">XRPUSD</option>
+          <option value="XRPUSD">XRPUSD</option><option value="XAUTUSD">XAUTUSD</option><option value="SLVONUSD">SLVONUSD</option><option value="OILUSD">OILUSD</option>
         </select>
         <button type="button" id="installPwaBtn" style="display:none;">Install App</button>
         <button type="button" id="soundToggleBtn" class="active">Sound ON</button>
@@ -432,7 +432,7 @@
           <option value="1.2">Vol ≥ 1.2x</option>
           <option value="1.5">Vol ≥ 1.5x</option>
         </select>
-        <button type="button" id="monitorAllBtn" class="active">Monitor all 4 symbols</button>
+        <button type="button" id="monitorAllBtn" class="active">Monitor all 7 symbols</button>
         <button type="button" id="pauseAlertsBtn">Stop alerts</button>
         <button type="button" id="testSoundBtn">Test sound</button>
         <button type="button" id="testAlertBtn">Test EMA alert</button>
@@ -473,7 +473,7 @@
           <button type="button" id="testPhoneNotifyBtn" style="margin-top:7px;">Test phone notification</button>
           <div id="phoneNotifyStatus" style="font-size:.75rem;color:var(--muted);margin-top:7px;">Permission not checked</div>
           <a id="enableBackgroundPushBtn" href="./push-setup.html" style="display:block;margin-top:7px;color:#60a5fa">Enable Mobile Push / STOP</a>
-          <div id="backgroundPushStatus" style="font-size:.75rem;color:var(--muted);margin-top:7px;">Background Push: Not subscribed. Secure push backend not configured yet.</div>
+          <div id="backgroundPushStatus" style="font-size:.75rem;color:var(--muted);margin-top:7px;">Background Push: open setup to register device; automatic delivery not yet enabled.</div>
         </div>
         <div style="background:var(--panel-2);padding:12px;border-radius:10px;">
           <strong>Telegram</strong>
@@ -760,7 +760,7 @@
 (function () {
   'use strict';
 
-  const SYMBOLS = ['BTCUSD', 'ETHUSD', 'SOLUSD', 'XRPUSD'];
+  const SYMBOLS = ['BTCUSD', 'ETHUSD', 'SOLUSD', 'XRPUSD', 'XAUTUSD', 'SLVONUSD', 'OILUSD'];
   const TF_CONFIG = {
     '1m':  { label: '1m',    ms: 60 * 1000,               scale: 0.25 },
     '5m':  { label: '5m',    ms: 5 * 60 * 1000,          scale: 0.55 },
@@ -1846,7 +1846,7 @@
     mtfEl.className = `value ${mtfTrend.direction === 'BULLISH' ? 'bull-text' : mtfTrend.direction === 'BEARISH' ? 'bear-text' : 'warn-text'}`;
     document.getElementById('m15mTrendSub').textContent = mtfTrend.label;
 
-    // Candle High / Low & Both-Sided 20/50/200 EMA
+    // Candle High / Low & Both-Sided 21/50/200 EMA
     document.getElementById('mHighLowPts').textContent = `${formatPrice(last.h, state.symbol)} / ${formatPrice(last.l, state.symbol)}`;
     document.getElementById('mHighLowSpread').textContent = `Spread: ${formatPrice(last.h - last.l, state.symbol)}`;
 
@@ -2268,6 +2268,40 @@
 })();
 </script>
 <script src="./delta-cloud-settings.js">
+</script>
+<section id="backgroundControl" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px">
+<h3>ASSTRADES | Background control</h3>
+<label>Provider <select id="bgProvider"><option>GITHUB</option><option>CLOUD</option></select></label>
+<label>Interval <select id="bgInterval"><option>5m</option><option selected>15m</option></select></label>
+<p id="bgStatus" role="status">Open secure control to manage background settings</p><a href="https://delta-monitor-pro-v10.asstrades.workers.dev/background/control" target="_blank" rel="noopener noreferrer">Open secure START / STOP</a>
+<button id="bgStart" disabled>START</button> <button id="bgStop" disabled>STOP</button>
+<p>Research mode · Auto orders OFF · Live delivery OFF</p>
+</section>
+<script>
+(()=>{const key='ASSTRADES_BG_DRAFT',p=document.getElementById('bgProvider'),t=document.getElementById('bgInterval');
+try{const s=JSON.parse(localStorage.getItem(key)||'{}');if(['GITHUB','CLOUD'].includes(s.provider))p.value=s.provider;if(['5m','15m'].includes(s.tf))t.value=s.tf;}catch{}
+p.onchange=t.onchange=()=>{try{localStorage.setItem(key,JSON.stringify({provider:p.value,tf:t.value}));}catch{}};
+})();
+</script>
+<section id="sharedAlertPanel" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px">
+<h3>ASSTRADES | Telegram alert snapshot</h3>
+<select id="sharedMarket"><option>BTCUSD</option><option>ETHUSD</option><option>SOLUSD</option><option>XRPUSD</option><option>XAUTUSD</option><option>SLVONUSD</option><option>OILUSD</option></select>
+<select id="sharedTf"><option>5m</option><option selected>15m</option><option>30m</option><option>1h</option></select>
+<button id="sharedRefresh">Refresh alert</button>
+<div id="sharedStatus" role="status">WAIT DATA — snapshot not loaded</div>
+<pre id="sharedText" style="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit"></pre>
+</section>
+<script>
+(()=>{const get=id=>document.getElementById(id);let seq=0;
+async function refresh(){const n=++seq,market=get('sharedMarket').value,tf=get('sharedTf').value;
+get('sharedStatus').textContent='Loading research snapshot';get('sharedText').textContent='';
+try{const res=await fetch('./snapshots/'+market+'-'+tf+'.json',{cache:'no-store'});if(!res.ok)throw Error('Unavailable');const s=await res.json();if(n!==seq)return;
+if(s.version!==1||s.account!=='ASSTRADES'||s.market!==market||s.tf!==tf||s.researchOnly!==true||s.autoOrders!==false||s.liveDelivery!==false||!Number.isFinite(s.generatedAt)||s.generatedAt>Date.now()||Date.now()-s.generatedAt>900000)throw Error('Invalid or stale');
+get('sharedStatus').textContent='Research snapshot | '+new Date(s.generatedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST';
+get('sharedText').textContent=[s.summary,s.mtfSummary].filter(x=>typeof x==='string').join('\n\n');
+}catch(e){if(n===seq)get('sharedStatus').textContent='WAIT DATA — snapshot unavailable or stale';}}
+get('sharedRefresh').onclick=refresh;get('sharedMarket').onchange=refresh;get('sharedTf').onchange=refresh;refresh();setInterval(refresh,60000);
+})();
 </script>
 </body>
 </html>
