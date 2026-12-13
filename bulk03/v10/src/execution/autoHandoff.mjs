@@ -1,5 +1,6 @@
 // Research-only slot arbitration. A claim is never reassigned within a slot.
 import {quotaGuard} from './quotaGuard.mjs';
+import {quotaGuard} from './quotaGuard.mjs';
 import {claimResearchEvent} from '../github/persistentLedger.mjs';
 export async function autoHandoff(runner,env,fetchFn=fetch,now=Date.now(),claim=claimResearchEvent){
  if(env.AUTO_HANDOFF!=='true')return {allowed:false,reason:'AUTO_DISABLED'};
@@ -17,6 +18,11 @@ export async function autoHandoff(runner,env,fetchFn=fetch,now=Date.now(),claim=
  if(c.account!=='ASSTRADES'||c.mode!=='AUTO_RESEARCH')return {allowed:false,reason:'STOP_ALL'};
  if(env.QUOTA_GUARD==='true'){
  const q=quotaGuard({account:c.account,mode:'AUTO',usagePercent:c.usagePercent,measuredAt:c.measuredAt,now});
+ if(runner==='CLOUD'&&!q.cloud)return {allowed:false,reason:q.reason};
+ if(runner==='GITHUB'&&!q.github)return {allowed:false,reason:q.reason};
+ }
+ if(env.QUOTA_GUARD==='true'){
+ const q=quotaGuard({account:c.account,mode:'AUTO',usagePercent:c.cloudUsagePercent,measuredAt:c.cloudUsageMeasuredAt,now});
  if(runner==='CLOUD'&&!q.cloud)return {allowed:false,reason:q.reason};
  if(runner==='GITHUB'&&!q.github)return {allowed:false,reason:q.reason};
  }
