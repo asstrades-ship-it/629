@@ -666,7 +666,7 @@
       <button type="button" class="ind-pill active" data-ind="orb1h"><span class="swatch" style="background:#f97316;"></span>ORB 1h (H/M/L)</button>
     </div>
 
-    <div class="chart-box">
+    <details id="hlcPanel"><summary>HLC line settings</summary><div id="hlcOptions"></div></details><div class="chart-box">
       <div class="chart-readout" id="chartReadout">Hover or touch chart to inspect OHLC, Volume &amp; Indicators</div>
       <canvas id="priceCanvas"></canvas>
     </div>
@@ -1113,10 +1113,13 @@
     return { adx, plusDI, minusDI };
   }
 
+  const hlcPrefs=(()=>{try{return JSON.parse(localStorage.getItem('ASSTRADES_PRO_HLC')||'{}')||{}}catch{return {}}})();
+  function hlcExtra(candles){const out={};for(const [key,n,fn] of [['wma12',12,calcWMA],['wma144',144,calcWMA],['ema20',20,calcEMA],['ema21',21,calcEMA],['ema50',50,calcEMA],['ema200',200,calcEMA],['vwap',0,null]])for(const src of ['h','c','l']){if(src==='c'&&key!=='vwap'&&key!=='ema21')continue;out[key+src]=fn?fn(candles.map(c=>c[src]),n):calcVWAP(candles.map(c=>({...c,h:c[src],l:c[src],c:c[src]})));}return out;}
   function computeIndicators(candles) {
     const closes = candles.map(c => c.c);
     const dmi = calcADX(candles, 14);
     return {
+      ...hlcExtra(candles),
       wma12:  calcWMA(closes, 12),
       wma144: calcWMA(closes, 144),
       ema20:  calcEMA(closes, 20),
@@ -1546,9 +1549,9 @@
       maxV = Math.max(maxV, slice[i].v || 0);
     }
 
-    const lineKeys = ['wma12', 'wma144', 'ema20', 'ema50', 'ema200', 'vwap'];
+    const lineKeys = [...new Set(['wma12', 'wma144', 'ema20', 'ema50', 'ema200', 'vwap',...Object.keys(hlcPrefs).filter(k=>hlcPrefs[k].enabled)])];
     for (const k of lineKeys) {
-      if (!state.showInd[k] || !ind[k]) continue;
+      if (!(hlcPrefs[k]?.enabled ?? state.showInd[k]) || !ind[k]) continue;
       for (let i = startIdx; i < total; i++) {
         const val = ind[k][i];
         if (Number.isFinite(val)) {
@@ -1703,10 +1706,13 @@
       { key: 'vwap',   name: 'VWAP', color: LINE_COLORS.vwap }
     ];
 
+    for(const [key,p] of Object.entries(hlcPrefs))if(p.enabled&&ind[key]&&!lineMeta.some(m=>m.key===key))lineMeta.push({key,name:key.toUpperCase(),color:LINE_COLORS[key.slice(0,-1)]||'#00FF00'});
     ctx.lineWidth = 1.7;
     ctx.font = 'bold 10px Inter, sans-serif';
     for (const m of lineMeta) {
-      if (!state.showInd[m.key] || !ind[m.key]) continue;
+      if (!(hlcPrefs[m.key]?.enabled ?? state.showInd[m.key]) || !ind[m.key]) continue;
+      ctx.lineWidth=hlcPrefs[m.key]?.width||1.7;
+      ctx.setLineDash(hlcPrefs[m.key]?.style==="dashed"?[7,4]:hlcPrefs[m.key]?.style==="dotted"?[2,4]:[]);
       ctx.strokeStyle = m.color;
       ctx.beginPath();
       let started = false;
@@ -1742,6 +1748,7 @@
       }
     }
 
+    ctx.setLineDash([]);
     // Hover Crosshair
     if (state.hoverIndex !== null && state.hoverIndex >= 0 && state.hoverIndex < count) {
       const idx = state.hoverIndex;
@@ -2075,7 +2082,8 @@
   document.querySelectorAll('.ind-pill').forEach(pill => {
     pill.addEventListener('click', () => {
       const key = pill.dataset.ind;
-      state.showInd[key] = !state.showInd[key];
+      state.showInd[key] = !(hlcPrefs[key]?.enabled ?? state.showInd[key]);
+      if(hlcPrefs[key]){hlcPrefs[key].enabled=state.showInd[key];const control=document.getElementById('hlc-'+key);if(control)control.checked=state.showInd[key];try{localStorage.setItem('ASSTRADES_PRO_HLC',JSON.stringify(hlcPrefs))}catch{}}
       pill.classList.toggle('active', state.showInd[key]);
       renderAll();
     });
@@ -2246,6 +2254,8 @@
     document.getElementById('installPwaBtn').style.display = 'none';
   });
 
+;(()=>{const root=document.getElementById('hlcOptions');if(!root)return;for(const [base] of [['wma12',12,calcWMA],['wma144',144,calcWMA],['ema20',20,calcEMA],['ema21',21,calcEMA],['ema50',50,calcEMA],['ema200',200,calcEMA],['vwap',0,null]])for(const src of ['h','c','l']){const key=src==='c'&&base!=='vwap'&&base!=='ema21'?base:base+src,p=hlcPrefs[key]??={enabled:src==='c'&&base!=='ema21'&&base!=='vwap',width:3,style:src==='h'?'dashed':src==='l'?'dotted':'solid'};const row=document.createElement('div'),check=document.createElement('input'),w=document.createElement('select'),s=document.createElement('select');check.type='checkbox';check.id='hlc-'+key;check.checked=p.enabled;const pill=document.querySelector('.ind-pill[data-ind="'+key+'"]');if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}for(let i=1;i<=6;i++)w.add(new Option(i+'px',i));for(const v of ['solid','dashed','dotted'])s.add(new Option(v,v));w.value=p.width;s.value=p.style;row.append(check,key.toUpperCase()+' ',w,s);root.append(row);check.onchange=w.onchange=s.onchange=()=>{Object.assign(p,{enabled:check.checked,width:Number(w.value),style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}try{localStorage.setItem('ASSTRADES_PRO_HLC',JSON.stringify(hlcPrefs))}catch{}window.dispatchEvent(new Event('resize'));};}})();
+
   // Bootstrap all series & start live polling
   SYMBOLS.forEach(s => {
     ensureSeries(s, state.tf);
@@ -2257,6 +2267,7 @@
   setInterval(refreshAllLiveData, 30000);
 })();
 </script>
-<script src="./delta-cloud-settings.js"></script>
+<script src="./delta-cloud-settings.js">
+</script>
 </body>
 </html>
