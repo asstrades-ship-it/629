@@ -1,0 +1,55 @@
+name: V10 Shared Snapshot Mobile Test
+on:
+  push:
+    branches: [bulk03-research-test]
+    paths: ['.github/workflows/v10-shared-snapshot-test.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test bulk03/v10/tests/*.test.mjs
+      - run: |
+          mkdir -p snapshots
+          node --input-type=module <<'JS'
+          import {exportSharedSnapshot} from './bulk03/v10/src/github/exportSharedSnapshot.mjs';
+          import {validateSharedSnapshot} from './bulk03/v10/src/github/sharedAlertSnapshot.mjs';
+          const s=await exportSharedSnapshot({destination:'snapshots/BTCUSD-15m.json'});
+          if(!validateSharedSnapshot(s,{market:'BTCUSD',tf:'15m'}))throw Error('INVALID_SNAPSHOT');
+          if(!s.mtfSummary.includes('WAIT RANGE DETAILS'))throw Error('MISSING_RANGE_SECTION');
+          console.log('SHARED_SNAPSHOT_PASS');
+          JS
+      - run: npm install --no-save playwright
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8765 > /tmp/snapshot-server.log 2>&1 &
+          node --input-type=module <<'JS'
+          import {chromium} from 'playwright';
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const s=JSON.parse(readFileSync('snapshots/BTCUSD-15m.json'));
+          const b=await chromium.launch({headless:true});
+          try{
+            const p=await b.newPage({viewport:{width:384,height:832},serviceWorkers:'block'});
+            await p.route('**/*',r=>r.request().url().startsWith('http://127.0.0.1:8765/')?r.continue():r.abort());
+            await p.goto('http://127.0.0.1:8765/pro-hlc-review.html');
+            await p.waitForFunction(()=>document.querySelector('#sharedStatus')?.textContent.startsWith('Research snapshot'));
+            assert.equal(await p.locator('#sharedText').textContent(),[s.summary,s.mtfSummary].join('\n\n'));
+            await p.selectOption('#sharedTf','5m');
+            await p.waitForFunction(()=>document.querySelector('#sharedStatus')?.textContent.startsWith('WAIT DATA'));
+            assert.equal(await p.locator('#sharedText').textContent(),'');
+            console.log('MOBILE_SNAPSHOT_PARITY_PASS');
+          }finally{await b.close();}
+          JS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-alert-snapshot
+          path: snapshots/BTCUSD-15m.json
+          retention-days: 1
