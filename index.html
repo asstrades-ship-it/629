@@ -432,7 +432,7 @@
           <option value="1.2">Vol ≥ 1.2x</option>
           <option value="1.5">Vol ≥ 1.5x</option>
         </select>
-        <button type="button" id="monitorAllBtn" class="active">Monitor all 7 symbols</button>
+        <button type="button" id="monitorAllBtn" class="active">Select monitor symbols</button>
         <button type="button" id="pauseAlertsBtn">Stop alerts</button>
         <button type="button" id="testSoundBtn">Test sound</button>
         <button type="button" id="testAlertBtn">Test EMA alert</button>
@@ -2013,7 +2013,7 @@
   }
 
   async function fetchLiveSpotPrices() {
-    const targetSyms = state.monitorAll ? SYMBOLS : [state.symbol];
+    const targetSyms = selectedMonitorSymbols();
     for (const sym of targetSyms) {
       for (const host of ['https://api.india.delta.exchange', 'https://api.delta.exchange']) {
         try {
@@ -2035,7 +2035,7 @@
     if (state.refreshInProgress) return;
     state.refreshInProgress = true;
     try {
-      const targets = state.monitorAll ? SYMBOLS : [state.symbol];
+      const targets = selectedMonitorSymbols();
       for (const sym of targets) {
         await fetchLiveCandles(sym, state.tf);
         if (state.tf !== '1h') await fetchLiveCandles(sym, '1h');
@@ -2137,12 +2137,33 @@
     renderAll();
   });
 
-  document.getElementById('monitorAllBtn').addEventListener('click', (e) => {
-    state.monitorAll = !state.monitorAll;
-    storageSet('delta_mon_all', state.monitorAll);
-    e.target.classList.toggle('active', state.monitorAll);
+  function selectedMonitorSymbols(){
+    try{const saved=JSON.parse(storageGet('delta_mon_selected_v10')||'null');if(Array.isArray(saved))return SYMBOLS.filter(s=>saved.includes(s));}catch{}
+    return state.monitorAll?SYMBOLS.slice():[state.symbol];
+  }
+  const monitorButton=document.getElementById('monitorAllBtn');
+  const monitorPanel=document.createElement('div');
+  monitorPanel.hidden=true;
+  monitorPanel.style.cssText='grid-column:1/-1;padding:12px;border:1px solid #64748b;border-radius:12px';
+  monitorPanel.innerHTML='<strong>Alert markets (foreground)</strong><div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0">'+SYMBOLS.map(s=>'<label><input type="checkbox" value="'+s+'"> '+s+'</label>').join('')+'</div><button type="button" data-action="all">Select all</button> <button type="button" data-action="none">Deselect all</button><p>Chart selection is independent. Background scanner settings are separate.</p>';
+  monitorButton.parentElement.appendChild(monitorPanel);
+  function syncMonitor(){
+    const selected=selectedMonitorSymbols();
+    monitorPanel.querySelectorAll('input').forEach(el=>el.checked=selected.includes(el.value));
+    monitorButton.textContent='Monitor '+selected.length+'/'+SYMBOLS.length+' symbols';
+    monitorButton.classList.toggle('active',selected.length>0);
+  }
+  function saveMonitor(selected){
+    storageSet('delta_mon_selected_v10',JSON.stringify(selected));
+    state.monitorAll=selected.length===SYMBOLS.length;
+    storageSet('delta_mon_all',state.monitorAll);
+    syncMonitor();
     refreshAllLiveData();
-  });
+  }
+  monitorButton.addEventListener('click',()=>{monitorPanel.hidden=!monitorPanel.hidden;});
+  monitorPanel.addEventListener('change',()=>saveMonitor(Array.from(monitorPanel.querySelectorAll('input:checked'),el=>el.value)));
+  monitorPanel.addEventListener('click',e=>{if(e.target.dataset.action==='all')saveMonitor(SYMBOLS.slice());if(e.target.dataset.action==='none')saveMonitor([]);});
+  syncMonitor();
 
   document.getElementById('pauseAlertsBtn').addEventListener('click', (e) => {
     state.alertsPaused = !state.alertsPaused;
