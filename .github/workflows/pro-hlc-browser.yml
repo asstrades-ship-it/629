@@ -37,6 +37,12 @@ jobs:
             await page.locator('#hlcPanel summary').click();
             assert.equal(await page.locator('#hlcOptions input').first().isChecked(),true);
             assert.equal(await page.locator('#hlcOptions select').first().inputValue(),'5');
+            const pill=page.locator('.ind-pill[data-ind="wma12"]');
+            const close=page.locator('#hlc-wma12');
+            await pill.click();
+            assert.equal(await close.isChecked(),false);
+            await close.check();
+            assert.equal(await pill.evaluate(e=>e.classList.contains('active')),true);
             assert.equal(await page.locator('#priceCanvas').count(),1);
             assert.deepEqual(errors,[]);
             console.log('PRO_HLC_BROWSER_PASS');
