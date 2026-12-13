@@ -82,10 +82,16 @@ jobs:
                 console.log(p.reason);
                 if(p.subscription){
                   const {default:webpush}=await import('web-push');
-                  webpush.setVapidDetails('https://asstrades-ship-it.github.io/delta-btc-monitor/',process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY);
+                  const pub=(process.env.VAPID_PUBLIC_KEY||'').trim(),priv=(process.env.VAPID_PRIVATE_KEY||'').trim();
+                  if(!/^[A-Za-z0-9_-]{87}$/.test(pub)||!/^[A-Za-z0-9_-]{43}$/.test(priv)){console.log('VAPID_KEY_FORMAT_INVALID');throw Error('VAPID_FORMAT');}
+                  webpush.setVapidDetails('https://asstrades-ship-it.github.io/delta-btc-monitor/',pub,priv);
                   Object.assign(transport,{subscription:p.subscription,sendNotification:webpush.sendNotification.bind(webpush)});
                 }
-              }catch{console.log('PUSH_SETUP_FAILED');}
+              }catch(e){
+                const msg=String(e?.message||'');
+                const safe=/^(PUSH_CONFIG_HTTP_\d{3}|PUSH_ACCOUNT_MISMATCH|PUSH_CONFIG_INVALID|PUSH_ENDPOINT_INVALID|INVALID_CONTROL_CONFIG)$/.test(msg)?msg:'PUSH_TRANSPORT_CONFIG_ERROR';
+                console.log('PUSH_SETUP_FAILED: '+safe);
+              }
             }
             const result=await coordinateDelivery({snapshot:r.snapshot,settings,approved:true,ledger:remoteDeliveryLedger({baseUrl:process.env.CONTROL_URL,token:process.env.CONTROL_TOKEN}),transport});
             console.log(JSON.stringify({deliveryTest:result}));
