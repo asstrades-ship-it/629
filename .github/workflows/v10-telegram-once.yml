@@ -1,0 +1,32 @@
+name: V10 Telegram One-Time Test
+on:
+  push:
+    branches: [bulk03-research-test]
+    paths: ['.github/workflows/v10-telegram-once.yml']
+permissions:
+  contents: read
+jobs:
+  telegram-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify bot and send test
+        working-directory: bulk03/v10
+        env:
+          ACCOUNT_ISOLATION_ID: ASSTRADES
+          TELEGRAM_TEST_APPROVED: 'true'
+          TELEGRAM_LIVE: 'false'
+          AUTO_ORDERS: 'false'
+          ASSTRADES_TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          ASSTRADES_TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import {telegramTest} from './src/github/telegramTest.mjs';
+          const result=await telegramTest({env:process.env});
+          console.log(JSON.stringify(result));
+          if(!result.ok)process.exitCode=1;
+          JS
