@@ -2,7 +2,7 @@ name: BULK04 research dashboard smoke
 on:
   push:
     branches: [bulk03-research-test]
-    paths: ['.github/workflows/bulk04-research-smoke.yml']
+    paths: ['.github/workflows/bulk04-research-smoke.yml', 'bulk03/v10/**']
 permissions:
   contents: read
 jobs:
