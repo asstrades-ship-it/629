@@ -17,6 +17,8 @@ export async function runBackground({baseUrl,token,fetchFn=fetch,exportFn=export
  const latest=(await call('settings')).settings;
  if(latest.mode!==s.mode||latest.tf!==s.tf||latest.account!=='ASSTRADES'||latest.autoOrders!==false||latest.liveDelivery!==false||latest.researchOnly!==true)return {scanned:false,reason:'SETTINGS_CHANGED'};
  const snapshot=await exportFn({market:'BTCUSD',tf:s.tf,destination:'snapshots/BTCUSD-'+s.tf+'.json'});
+ const finalSettings=(await call('settings')).settings;
+ if(finalSettings?.mode!==s.mode||finalSettings.tf!==s.tf||finalSettings.account!=='ASSTRADES'||finalSettings.autoOrders!==false||finalSettings.liveDelivery!==false||finalSettings.researchOnly!==true)return {scanned:false,reason:'SETTINGS_CHANGED_AFTER_SCAN'};
  if(exportFn===exportSharedSnapshot)await publishSnapshot({baseUrl,token,snapshot,fetchFn});
  return {scanned:true,snapshot,published:exportFn===exportSharedSnapshot,liveDelivery:false,autoOrders:false};
 }
