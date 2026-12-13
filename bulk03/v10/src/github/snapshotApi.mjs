@@ -1,0 +1,26 @@
+export async function snapshotApi(request,env){
+ const url=new URL(request.url),origin=request.headers.get('Origin'),allowed='https://asstrades-ship-it.github.io';
+ const headers={'Cache-Control':'no-store','Vary':'Origin'};
+ if(origin===allowed)headers['Access-Control-Allow-Origin']=allowed;
+ const json=(body,status=200)=>Response.json(body,{status,headers});
+ if(origin&&origin!==allowed)return json({ok:false},403);
+ if(!env.CONTROL_DB)return json({ok:false},503);
+ const db=env.CONTROL_DB;
+ try{
+ if(request.method==='GET'){
+ const tf=url.searchParams.get('tf');
+ if(!['5m','15m'].includes(tf))return json({ok:false},400);
+ const row=await db.prepare("SELECT payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market='BTCUSD' AND tf=? AND generated_at>=?").bind(tf,Date.now()-900000).first();
+ return row?json(JSON.parse(row.payload)):json({ok:false,error:'WAIT_DATA'},404);
+ }
+ if(request.method!=='POST')return json({ok:false},405);
+ if(typeof env.CONTROL_TOKEN!=='string'||env.CONTROL_TOKEN.length<32||request.headers.get('Authorization')!=='Bearer '+env.CONTROL_TOKEN)return json({ok:false},401);
+ const raw=await request.text();if(raw.length>200000)return json({ok:false},413);
+ const s=JSON.parse(raw),now=Date.now(),span={'5m':300000,'15m':900000}[s.tf];
+ if(s.version!==1||s.account!=='ASSTRADES'||s.market!=='BTCUSD'||!span||s.researchOnly!==true||s.autoOrders!==false||s.liveDelivery!==false||!Number.isFinite(s.price)||!Number.isInteger(s.candleTs)||s.candleTs%span!==0||s.candleTs+span>now||now-s.candleTs>span*3||!Number.isInteger(s.generatedAt)||s.generatedAt>now||now-s.generatedAt>900000)return json({ok:false,error:'INVALID_SNAPSHOT'},400);
+ const fields=['version','account','market','tf','candleTs','generatedAt','price','marketZone','signal','plans','ranges','changes','summary','mtfSummary','chart','researchOnly','autoOrders','liveDelivery'];
+ const payload=JSON.stringify(Object.fromEntries(fields.filter(k=>Object.hasOwn(s,k)).map(k=>[k,s[k]])));
+ const r=await db.prepare("INSERT INTO v10_latest_snapshot(account,market,tf,candle_ts,generated_at,payload) SELECT 'ASSTRADES','BTCUSD',?,?,?,? FROM v10_background_settings WHERE account='ASSTRADES' AND mode='GITHUB_ACTIVE' AND tf=? ON CONFLICT(account,market,tf) DO UPDATE SET candle_ts=excluded.candle_ts,generated_at=excluded.generated_at,payload=excluded.payload WHERE excluded.candle_ts>v10_latest_snapshot.candle_ts OR (excluded.candle_ts=v10_latest_snapshot.candle_ts AND excluded.generated_at>v10_latest_snapshot.generated_at)").bind(s.tf,s.candleTs,s.generatedAt,payload,s.tf).run();
+ return r.meta?.changes===1?json({ok:true}):json({ok:false,error:'STOPPED_OR_STALE'},409);
+ }catch{return json({ok:false,error:'SNAPSHOT_FAILED'},400);}
+}
