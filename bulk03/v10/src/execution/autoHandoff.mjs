@@ -1,4 +1,5 @@
 // Research-only slot arbitration. A claim is never reassigned within a slot.
+import {quotaGuard} from './quotaGuard.mjs';
 import {claimResearchEvent} from '../github/persistentLedger.mjs';
 export async function autoHandoff(runner,env,fetchFn=fetch,now=Date.now(),claim=claimResearchEvent){
  if(env.AUTO_HANDOFF!=='true')return {allowed:false,reason:'AUTO_DISABLED'};
@@ -14,6 +15,11 @@ export async function autoHandoff(runner,env,fetchFn=fetch,now=Date.now(),claim=
  if(!r.ok)throw Error('CONTROL_UNAVAILABLE');
  const b=await r.json(),c=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b.content),x=>x.charCodeAt(0))));
  if(c.account!=='ASSTRADES'||c.mode!=='AUTO_RESEARCH')return {allowed:false,reason:'STOP_ALL'};
+ if(env.QUOTA_GUARD==='true'){
+ const q=quotaGuard({account:c.account,mode:'AUTO',usagePercent:c.usagePercent,measuredAt:c.measuredAt,now});
+ if(runner==='CLOUD'&&!q.cloud)return {allowed:false,reason:q.reason};
+ if(runner==='GITHUB'&&!q.github)return {allowed:false,reason:q.reason};
+ }
  // Cloud gets priority until the final two minutes; backup may claim only the remaining window.
  if((runner==='CLOUD'&&phase>=cloudWindow)||(runner==='GITHUB'&&phase<cloudWindow))return {allowed:false,reason:'PREFERENCE_WINDOW'};
  const won=await claim({eventId:interval===300000?`auto-research-slot:${slot}`:`auto-research-slot:15m:${slot}`},{token:env.RESEARCH_LEDGER_TOKEN,repository,branch:env.RESEARCH_LEDGER_BRANCH,fetchFn});
