@@ -14,9 +14,11 @@ for i,c in enumerate(rows):
     ax.vlines(i,l,h,color=color,linewidth=1)
     ax.add_patch(Rectangle((i-.32,min(o,k)),.64,max(abs(k-o),1e-8),color=color))
     vol.bar(i,c['volume'],color=color,width=.65)
-for key,label,color,style in [('wma12High','WMA12 H','#000000','--'),('wma12','WMA12 C','#000000','-'),('wma12Low','WMA12 L','#000000',':'),('wma144','WMA144','#00FFFF','-'),('ema21','EMA21','#00FF00','-'),('ema50','EMA50','#008000','-'),('ema200','EMA200','#FF00FF','-'),('dailyVwap','VWAP','#6A6AFF','-')]:
-    values=chart['series'][key]
-    ax.plot(values,color=color,linestyle=style,linewidth=3*72/130,label=f'{label} {values[-1]:.2f}' if values[-1] is not None else label)
+for label,overlay in chart['overlays'].items():
+    if not overlay['enabled']: continue
+    values=overlay['values']
+    style={'solid':'-','dashed':'--','dotted':':'}[overlay['style']]
+    ax.plot(values,color=overlay['color'],linestyle=style,linewidth=overlay['width']*72/130,label=f'{label} {values[-1]:.2f}' if values[-1] is not None else label)
 if s['orb']:
     for k,color in [('high','#f97316'),('mid','#eab308'),('low','#ec4899')]:
         ax.axhline(s['orb'][k],color=color,linestyle='--',label=f"ORB {k} {s['orb'][k]:.2f}")
