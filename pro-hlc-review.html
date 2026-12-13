@@ -2269,6 +2269,20 @@
 </script>
 <script src="./delta-cloud-settings.js">
 </script>
+<section id="backgroundControl" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px">
+<h3>ASSTRADES | Background control</h3>
+<label>Provider <select id="bgProvider"><option>GITHUB</option><option>CLOUD</option></select></label>
+<label>Interval <select id="bgInterval"><option>5m</option><option selected>15m</option></select></label>
+<p id="bgStatus" role="status">STOP — control service not connected</p>
+<button id="bgStart" disabled>START</button> <button id="bgStop" disabled>STOP</button>
+<p>Research mode · Auto orders OFF · Live delivery OFF</p>
+</section>
+<script>
+(()=>{const key='ASSTRADES_BG_DRAFT',p=document.getElementById('bgProvider'),t=document.getElementById('bgInterval');
+try{const s=JSON.parse(localStorage.getItem(key)||'{}');if(['GITHUB','CLOUD'].includes(s.provider))p.value=s.provider;if(['5m','15m'].includes(s.tf))t.value=s.tf;}catch{}
+p.onchange=t.onchange=()=>{try{localStorage.setItem(key,JSON.stringify({provider:p.value,tf:t.value}));}catch{}};
+})();
+</script>
 <section id="sharedAlertPanel" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px">
 <h3>ASSTRADES | Telegram alert snapshot</h3>
 <select id="sharedMarket"><option>BTCUSD</option><option>ETHUSD</option><option>SOLUSD</option><option>XRPUSD</option><option>XAUTUSD</option><option>SLVONUSD</option><option>OILUSD</option></select>
