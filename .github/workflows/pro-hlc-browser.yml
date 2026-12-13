@@ -27,7 +27,9 @@ jobs:
             await page.route('**/*',route=>route.request().url().startsWith('http://127.0.0.1:8765/')?route.continue():route.abort());
             await page.goto('http://127.0.0.1:8765/pro-hlc-review.html');
             await page.locator('#hlcPanel summary').click();
-            assert.equal(await page.locator('#hlcOptions input').count(),21);
+            assert.equal(await page.locator('#hlcOptions input').count(),18);
+            assert.equal(await page.locator('#hlc-ema21').count(),1);
+            assert.equal(await page.locator('#hlc-ema20').count(),0);
             await page.locator('#hlcOptions input').first().check();
             await page.locator('#hlcOptions select').first().selectOption('5');
             const p=await page.evaluate(()=>JSON.parse(localStorage.getItem('ASSTRADES_PRO_HLC')));
