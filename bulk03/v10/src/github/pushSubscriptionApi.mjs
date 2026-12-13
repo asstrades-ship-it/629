@@ -10,6 +10,13 @@ export async function pushSubscriptionApi(request,env){
  if(!env.CONTROL_DB)return json({ok:false,error:'DB_UNAVAILABLE'},503);
  try{
  const db=env.CONTROL_DB;
+ if(new URL(request.url).pathname==='/background/push-subscription/transport'){
+ if(origin)return json({ok:false,error:'SERVER_ONLY'},403);
+ if(request.method!=='GET')return json({ok:false},405);
+ const row=await db.prepare("SELECT subscription_json,enabled FROM v10_push_subscription WHERE account='ASSTRADES'").first();
+ return json({ok:true,account:'ASSTRADES',enabled:row?.enabled===1,...(row?.enabled===1?{subscription:JSON.parse(row.subscription_json)}:{})});
+ }
+ if(new URL(request.url).pathname!=='/background/push-subscription')return json({ok:false},404);
  if(request.method==='GET'){
  const row=await db.prepare("SELECT enabled,updated_at FROM v10_push_subscription WHERE account='ASSTRADES'").first();
  return json({ok:true,account:'ASSTRADES',registered:!!row,enabled:row?.enabled===1});
@@ -17,6 +24,10 @@ export async function pushSubscriptionApi(request,env){
  if(request.method!=='POST')return json({ok:false},405);
  const raw=await request.text();if(raw.length>8192)return json({ok:false,error:'TOO_LARGE'},413);
  const b=JSON.parse(raw);if(b.account!=='ASSTRADES')return json({ok:false,error:'ACCOUNT_MISMATCH'},400);
+ if(b.enabled===true&&!b.subscription){
+ const result=await db.prepare("UPDATE v10_push_subscription SET enabled=1,updated_at=? WHERE account='ASSTRADES'").bind(Date.now()).run();
+ return result.meta.changes===1?json({ok:true,enabled:true}):json({ok:false,error:'REGISTER_FIRST'},409);
+ }
  if(b.enabled===false&&!b.subscription){
  await db.prepare("UPDATE v10_push_subscription SET enabled=0,updated_at=? WHERE account='ASSTRADES'").bind(Date.now()).run();
  return json({ok:true,enabled:false});
