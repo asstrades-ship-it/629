@@ -1,0 +1,18 @@
+import {normalizeBackgroundSettings,backgroundSlot} from './backgroundSettings.mjs';
+export function backgroundStore(db){
+ if(!db||typeof db.prepare!=='function')throw Error('DB_REQUIRED');
+ return {
+ async read(){const r=await db.prepare("SELECT mode,tf FROM v10_background_settings WHERE account='ASSTRADES'").first();return normalizeBackgroundSettings(r??{});},
+ async save(input,now=Date.now()){const s=normalizeBackgroundSettings(input);await db.prepare("UPDATE v10_background_settings SET mode=?,tf=?,updated_at=? WHERE account='ASSTRADES'").bind(s.mode,s.tf,now).run();return s;},
+ async claim(provider,now=Date.now()){
+ const s=await this.read(),slot=backgroundSlot(s,provider,now);if(!slot)return false;
+ const r=await db.prepare("INSERT OR IGNORE INTO v10_background_claims(account,tf,slot,provider) SELECT account,tf,?,? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?").bind(slot.slot,provider,s.mode,s.tf).run();
+ return r.success===true&&r.meta?.changes===1;
+ },
+ async claimEvent(id,now=Date.now()){
+ if(typeof id!=='string'||!id.length||id.length>512)throw Error('INVALID_EVENT');
+ const r=await db.prepare("INSERT OR IGNORE INTO v10_background_events(account,event_id,created_at) VALUES ('ASSTRADES',?,?)").bind(id,now).run();
+ return r.success===true&&r.meta?.changes===1;
+ }
+ };
+}
