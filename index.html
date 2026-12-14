@@ -468,12 +468,12 @@
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">
         <div style="background:var(--panel-2);padding:12px;border-radius:10px;">
           <strong>Phone notification</strong>
-          <p style="font-size:.78rem;color:var(--muted);margin:5px 0 9px;">Browser notification permission. App/browser must remain active; closed-app delivery is not guaranteed.</p>
-          <button type="button" id="enablePhoneNotifyBtn">Enable phone notifications</button>
-          <button type="button" id="testPhoneNotifyBtn" style="margin-top:7px;">Test phone notification</button>
+          <p style="font-size:.78rem;color:var(--muted);margin:5px 0 9px;">Enable Android notifications and check background push registration.</p>
+          <button type="button" id="enablePhoneNotifyBtn">Enable Notifications</button>
+          <button type="button" id="testPhoneNotifyBtn" hidden style="margin-top:7px;">Test phone notification</button>
           <div id="phoneNotifyStatus" style="font-size:.75rem;color:var(--muted);margin-top:7px;">Permission not checked</div>
-          <a id="enableBackgroundPushBtn" href="./push-setup-v10.html" style="display:block;margin-top:7px;color:#60a5fa">Enable Mobile Push / STOP</a>
-          <div id="backgroundPushStatus" style="font-size:.75rem;color:var(--muted);margin-top:7px;">Background Push: open setup to register device; automatic delivery not yet enabled.</div>
+          <a id="enableBackgroundPushBtn" href="./push-setup-v10.html" style="display:none;margin-top:7px;color:#60a5fa">Enable Mobile Push / STOP</a>
+          <div id="backgroundPushStatus" style="font-size:.75rem;color:var(--muted);margin-top:7px;">Background delivery is managed in V12 Mobile Alert Controls.</div>
         </div>
         <div style="background:var(--panel-2);padding:12px;border-radius:10px;">
           <strong>Telegram</strong>
@@ -2216,8 +2216,11 @@
       const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
       updatePhoneNotifyStatus();
       if (permission !== 'granted') { status.textContent = 'Notification permission: '+permission; return; }
-      await sendPhoneNotification('Phone notifications enabled. This is a test, not a trade signal.', 'test');
-      status.textContent = 'Test notification sent to Android successfully';
+      const reg = await navigator.serviceWorker.register('./sw.js', {scope:'./'});
+      const sub = await reg.pushManager.getSubscription();
+      status.textContent = sub ? 'Permission granted · Device subscription found. Background delivery not yet verified.' : 'Permission granted · Complete secure device registration.';
+      if (!sub) window.location.href='./push-setup-v10.html';
+      else document.getElementById('enableBackgroundPushBtn').style.display='block';
     } catch (e) { status.textContent = 'Notification error: '+e.message; }
   });
   document.getElementById('testPhoneNotifyBtn').addEventListener('click', async () => {
