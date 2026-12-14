@@ -103,7 +103,7 @@ jobs:
                 console.log('PUSH_SETUP_FAILED: '+safe);
               }
             }
-            const result=await coordinateDelivery({snapshot:r.snapshot,settings,approved:true,ledger:remoteDeliveryLedger({baseUrl:process.env.CONTROL_URL,token:process.env.CONTROL_TOKEN}),transport});
+            const result=await coordinateDelivery({snapshot:r.snapshot,settings,approved:true,channels:{telegram,mobile},automatic:process.env.APPROVED_TEST!=='true'&&process.env.APPROVED_PUSH!=='true',ledger:remoteDeliveryLedger({baseUrl:process.env.CONTROL_URL,token:process.env.CONTROL_TOKEN}),transport});
             console.log(JSON.stringify({deliveryTest:result}));
           }
           console.log(JSON.stringify({scanned:r.scanned,reason:r.reason??null,liveDelivery:false,autoOrders:false}));

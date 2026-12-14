@@ -11,14 +11,14 @@ export function createDeliverySenders({botToken,chatId,subscription,sendNotifica
  const bot=await call('getMe',{});
  if(bot?.username?.toLowerCase()!=='asstradesbot')throw Error('BOT_ISOLATION');
  for(const message of event.messages){
- if(typeof message!=='string'||!message.startsWith('RESEARCH TEST — NOT A LIVE SIGNAL')||message.length>4096)throw Error('INVALID_MESSAGE');
+ if(typeof message!=='string'||!['RESEARCH TEST — NOT A LIVE SIGNAL','AUTOMATIC RESEARCH — NOT A LIVE SIGNAL'].some(prefix=>message.startsWith(prefix))||message.length>4096)throw Error('INVALID_MESSAGE');
  await call('sendMessage',{chat_id:chatId,text:message});
  }
  };
  }
  if(subscription&&typeof sendNotification==='function'){
  senders.push=async event=>{
- if(event.channel!=='push'||!event.id.startsWith('ASSTRADES-V10:BTCUSD:')||!/^ASSTRADES V(?:10|11) TEST \|/.test(event.payload?.title??'')||!subscription.endpoint||!subscription.keys?.p256dh||!subscription.keys?.auth)throw Error('INVALID_PUSH_EVENT');
+ if(event.channel!=='push'||!event.id.startsWith('ASSTRADES-V10:BTCUSD:')||!/^ASSTRADES (?:V(?:10|11) TEST|V12 AUTO RESEARCH) \|/.test(event.payload?.title??'')||!subscription.endpoint||!subscription.keys?.p256dh||!subscription.keys?.auth)throw Error('INVALID_PUSH_EVENT');
  await sendNotification(subscription,JSON.stringify(event.payload),{TTL:120});
  };
  }
