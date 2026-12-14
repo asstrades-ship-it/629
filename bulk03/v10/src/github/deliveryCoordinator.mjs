@@ -1,9 +1,10 @@
 import {planSharedDelivery} from './sharedDelivery.mjs';
 import {deliverResearchEvents} from './deliveryLedger.mjs';
 import {createDeliverySenders} from './deliverySenders.mjs';
-export async function coordinateDelivery({snapshot,previous,ledger,settings,transport,approved=false,channels,automatic=false,nowMs=Date.now()}={}){
+export async function coordinateDelivery({snapshot,previous,ledger,settings,transport,approved=false,channels,automatic=false,provider='GITHUB',nowMs=Date.now()}={}){
  if(approved!==true)return {sent:false,reason:'NOT_APPROVED'};
- if(settings?.account!=='ASSTRADES'||settings.mode!=='GITHUB_ACTIVE'||settings.tf!==snapshot?.tf||settings.researchOnly!==true||settings.autoOrders!==false||settings.liveDelivery!==false)return {sent:false,reason:'INACTIVE_OR_UNSAFE'};
+ if(!['GITHUB','CLOUD'].includes(provider))return {sent:false,reason:'INVALID_PROVIDER'};
+ if(settings?.account!=='ASSTRADES'||settings.mode!==provider+'_ACTIVE'||settings.tf!==snapshot?.tf||settings.researchOnly!==true||settings.autoOrders!==false||settings.liveDelivery!==false)return {sent:false,reason:'INACTIVE_OR_UNSAFE'};
  const events=planSharedDelivery(snapshot,previous,{nowMs}).filter(e=>!channels||(e.channel==='push'?channels.mobile===true:channels.telegram===true)).map(e=>automatic?(e.channel==='push'?{...e,payload:{...e.payload,title:e.payload.title.replace(/ASSTRADES V\d+ TEST/,'ASSTRADES V12 AUTO RESEARCH')}}:{...e,messages:e.messages.map(m=>m.replace('RESEARCH TEST — NOT A LIVE SIGNAL','AUTOMATIC RESEARCH — NOT A LIVE SIGNAL').replace(/ASSTRADES V\d+ TEST/g,'ASSTRADES V12 AUTO RESEARCH'))}):e);
  if(!events.length)return {sent:false,reason:'NO_CHANGE'};
  const senders=createDeliverySenders(transport);
