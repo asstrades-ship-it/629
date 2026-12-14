@@ -1,12 +1,13 @@
+import {deviceAuthorization} from './deviceAuthorization.mjs';
 import {backgroundStore} from './backgroundStore.mjs';
 export async function backgroundControlApi(request,env){
  const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
  const path=new URL(request.url).pathname;
- if(path!=='/background/settings'&&path!=='/background/claim'&&path!=='/background/notifications')return json({ok:false},404);
- if(typeof env.CONTROL_TOKEN!=='string'||env.CONTROL_TOKEN.length<32||request.headers.get('Authorization')!=='Bearer '+env.CONTROL_TOKEN)return json({ok:false,error:'UNAUTHORIZED'},401);
+ if(path!=='/background/settings'&&path!=='/background/claim'&&path!=='/background/notifications'&&path!=='/background/device-session')return json({ok:false},404);
  if(!env.CONTROL_DB)return json({ok:false,error:'DB_UNAVAILABLE'},503);
  const store=backgroundStore(env.CONTROL_DB);
  try{
+ const auth=await deviceAuthorization(request,env,path);if(auth.response)return auth.response;if(!auth.allowed)return json({ok:false,error:'UNAUTHORIZED'},401);
  if(path==='/background/settings'&&request.method==='GET')return json({ok:true,settings:await store.read()});
  if(path==='/background/notifications'&&request.method==='GET')return json({ok:true,preferences:await store.readNotifications()});
  if(request.method!=='POST')return json({ok:false},405);
