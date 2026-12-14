@@ -965,7 +965,7 @@
 
   function getAnchorATRs(sym, activeTf, activeCandles) {
     const byTf = {};
-    for (const tf of ['5m','15m','30m','1h','4h','1d',activeTf]) {
+    for (const tf of ['1m','3m','5m','15m','30m','1h','4h','1d',activeTf]) {
       const series = tf === activeTf ? activeCandles :
         (state.deltaCandleKeys[getSeriesKey(sym, tf)] === true ? ensureSeries(sym, tf) : []);
       byTf[tf] = series.length >= 15 ? calcATR(series, 14) : 0;
