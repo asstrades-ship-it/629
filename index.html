@@ -406,7 +406,12 @@
     .history-item { font-size:.74rem; }
   }
  .chart-readout{font-size:10px!important;line-height:1.3!important;padding:5px 8px!important} #expandedChart.chart-expanded{position:fixed;inset:0;z-index:9999;border-radius:0;overflow:auto;background:white} body.chart-expanded-body{overflow:hidden} #chartFullToggle{color:#172033;background:#e2e8f0;border:1px solid #94a3b8;border-radius:6px;padding:5px 10px} </style>
-<style>#v12Panel input[type=password]{display:block;width:100%;box-sizing:border-box;background:#0b1020;color:#e2e8f0;border:1px solid #475569;border-radius:10px;padding:12px;margin:8px 0}#v12Panel a{color:#93c5fd}#v12Fields{border:1px solid #475569;border-radius:10px;padding:12px;margin:10px 0}#v12Fields label{display:block;margin:8px 0}#v12Fields input[type=checkbox]{accent-color:#38bdf8}#v12Panel button{margin:6px 0}</style><style>#v12Panel table button{min-width:48px;padding:9px 12px;border:1px solid transparent}#v12PhoneOn,#v12TelegramOn,#v12BothOn{background:#14532d;color:#dcfce7;border-color:#22c55e!important}#v12PhoneOff,#v12TelegramOff,#v12BothOff{background:#7f1d1d;color:#fee2e2;border-color:#ef4444!important}#v12Panel table button:disabled{opacity:.45}#v12Panel table td[data-state="ON"]{color:#4ade80;font-weight:bold}#v12Panel table td[data-state="OFF"]{color:#f87171;font-weight:bold}</style></head>
+<style>#v12Panel input[type=password]{display:block;width:100%;box-sizing:border-box;background:#0b1020;color:#e2e8f0;border:1px solid #475569;border-radius:10px;padding:12px;margin:8px 0}#v12Panel a{color:#93c5fd}#v12Fields{border:1px solid #475569;border-radius:10px;padding:12px;margin:10px 0}#v12Fields label{display:block;margin:8px 0}#v12Fields input[type=checkbox]{accent-color:#38bdf8}#v12Panel button{margin:6px 0}</style><style>#v12Panel table button{min-width:48px;padding:9px 12px;border:1px solid transparent}#v12PhoneOn,#v12TelegramOn,#v12BothOn{background:#14532d;color:#dcfce7;border-color:#22c55e!important}#v12PhoneOff,#v12TelegramOff,#v12BothOff{background:#7f1d1d;color:#fee2e2;border-color:#ef4444!important}#v12Panel table button:disabled{opacity:.45}#v12Panel table td[data-state="ON"]{color:#4ade80;font-weight:bold}#v12Panel table td[data-state="OFF"]{color:#f87171;font-weight:bold}</style><style>
+.group-title{display:block;background:#20354a;color:#e2e8f0;border-radius:5px;padding:5px 8px;font-size:.85rem;margin:10px 0 6px;width:100%}
+.group-range{width:100%;border-collapse:separate;border-spacing:0 4px;font-size:clamp(10px,2.8vw,14px);font-variant-numeric:tabular-nums}
+.group-range th,.group-range td{text-align:right;padding:5px 4px;white-space:nowrap}.group-range th:first-child{text-align:left}.group-range tbody tr{background:#131f30}.group-range thead{color:#94a3b8}.group-range td.bear-text{color:#f87171}.group-range td.bull-text{color:#4ade80}
+@media(max-width:600px){.grid-metrics,.range-card-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.metric{min-width:0;padding:8px;overflow-wrap:anywhere}.metric .value{font-size:.95rem}.metric .sub{font-size:.72rem}}
+</style></head>
 <body>
 <div class="app">
   <!-- Top Controls -->
@@ -548,7 +553,8 @@
   </div>
 
   <!-- Status & Live Metrics -->
-  <div class="card">
+  <div class="card grouped-dashboard">
+    <h3 class="group-title">Live dashboard · may include open candle</h3>
     <div class="status-line" style="margin-bottom:10px;">
       <span><i id="feedDot" class="status-dot demo" aria-hidden="true"></i><span id="statusText">Connecting to Delta Exchange India…</span></span>
       <span id="biasText">Bias: —</span>
@@ -592,6 +598,7 @@
       </div>
     </div>
 
+    <h3 class="group-title">Candle details &amp; EMA distances</h3>
     <!-- High, Low & EMA Points Summary -->
     <div class="range-card-grid" id="hlEmaPointsBar" style="margin-top:12px;">
       <div class="metric">
@@ -616,6 +623,7 @@
       </div>
     </div>
 
+    <h3 class="group-title">ORB support &amp; resistance</h3>
     <!-- 1h Opening Range Breakout (ORB High, Mid, Low) -->
     <div class="range-card-grid" id="orb1hBar" style="margin-top:10px;">
       <div class="metric">
@@ -675,7 +683,7 @@
   <!-- Approximate Price Range + ATR 1h & 4h by Timeframe -->
   <div class="card">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-      <strong>Approximate Price Range (<span id="rangeTfLabel">5m</span>)</strong>
+      <strong class="group-title">ATR &amp; approximate price range (<span id="rangeTfLabel">5m</span>)</strong>
       <div class="atr-badges">
         <span class="atr-chip" id="rangeAtrTf">TF ATR(14): —</span>
         <span class="atr-chip" id="rangeAtr1h">1h ATR(14): —</span>
@@ -705,7 +713,7 @@
   <!-- EMA, WMA & VWAP Prices (Bottom Section) -->
   <div class="card">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-      <strong>EMA, WMA &amp; VWAP Prices</strong>
+      <strong class="group-title">Moving averages &amp; VWAP</strong>
       <span style="color:var(--muted);font-size:0.8rem;">Live levels &amp; distance from current price</span>
     </div>
     <div class="grid-metrics">
@@ -1942,7 +1950,8 @@
       const d = price - item.val;
       const p = item.val > 0 ? (d / item.val) * 100 : 0;
       el.textContent = formatPrice(item.val, state.symbol);
-      subEl.textContent = `${d >= 0 ? 'Price +' : 'Price '}${formatPrice(d, state.symbol)} (${p >= 0 ? '+' : ''}${p.toFixed(2)}%)`;
+      subEl.textContent = `${d >= 0 ? 'ABOVE +' : 'BELOW '}${formatPrice(d, state.symbol)} (${p >= 0 ? '+' : ''}${p.toFixed(2)}%)`;
+      subEl.style.color = d >= 0 ? '#4ade80' : '#f87171';
     }
 
     // Approximate Price Range Card
@@ -1962,11 +1971,11 @@
     document.getElementById('estBiasNote').textContent = `1h ATR: ${formatPrice(atrInfo.atr1h, state.symbol)} · 4h ATR: ${formatPrice(atrInfo.atr4h, state.symbol)}`;
 
     const mtfPills = document.getElementById('mtfRangePills');
-    mtfPills.innerHTML = ['5m', '15m', '1h', '4h', '1d'].map(tfKey => {
+    mtfPills.innerHTML = '<table class="group-range"><thead><tr><th>TF</th><th>ATR</th><th>EST. LOW</th><th>EST. HIGH</th></tr></thead><tbody>' + ['5m', '15m', '30m', '1h', '4h', '1d'].map(tfKey => {
       const s = ensureSeries(state.symbol, tfKey);
       const a = calcATR(s, 14);
-      return `<div class="mtf-pill"><strong>${TF_CONFIG[tfKey].label}:</strong> ${formatPrice(price - a, state.symbol)} – ${formatPrice(price + a, state.symbol)} <span style="color:var(--muted);">(ATR ${formatPrice(a, state.symbol)})</span></div>`;
-    }).join('');
+      return `<tr><th scope="row">${TF_CONFIG[tfKey].label}</th><td>${formatPrice(a, state.symbol)}</td><td class="bear-text">${formatPrice(price - a, state.symbol)}</td><td class="bull-text">${formatPrice(price + a, state.symbol)}</td></tr>`;
+    }).join('') + '</tbody></table>';
 
     renderOrbMetrics(candles, orb);
     updateTradePlan(candles, ind, atrInfo, mtfTrend);
