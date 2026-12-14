@@ -185,7 +185,7 @@ jobs:
                   if(name==='ATR & approximate price range'){
                     const ranges=items.filter(v=>v.includes('Approximate Range'));
                     const other=items.filter(v=>!v.includes('Approximate Range'));
-                    for(const v of other){cells+=renderCard(v,20,cursor);cursor+=122;}
+                    for(const v of other){if(/^ATR \(14\):/.test(v)&&ranges.some(t=>t.startsWith(snap.tf+' Approximate Range:')))continue;cells+=renderCard(v,20,cursor);cursor+=122;}
                     if(ranges.length){
                       cells+='<text x="38" y="'+(cursor+24)+'" font-size="19" fill="#94a3b8">TF</text><text x="240" y="'+(cursor+24)+'" font-size="19" fill="#94a3b8">ATR</text><text x="480" y="'+(cursor+24)+'" font-size="19" fill="#94a3b8">EST. LOW</text><text x="780" y="'+(cursor+24)+'" font-size="19" fill="#94a3b8">EST. HIGH</text>';cursor+=36;
                       for(const v of ranges){const m=v.match(/^(\S+) Approximate Range: ([\d.]+) - ([\d.]+) \| ATR ([\d.]+)$/);if(!m){cells+=renderCard(v,20,cursor);cursor+=122;continue;}cells+='<rect x="20" y="'+cursor+'" width="1050" height="44" rx="6" fill="#132033"/>'+[[38,m[1],'#e2e8f0'],[240,m[4],'#e2e8f0'],[480,m[2],'#f87171'],[780,m[3],'#4ade80']].map(([x,t,c])=>'<text x="'+x+'" y="'+(cursor+29)+'" font-size="23" font-weight="bold" fill="'+c+'">'+esc(t)+'</text>').join('');cursor+=50;}
