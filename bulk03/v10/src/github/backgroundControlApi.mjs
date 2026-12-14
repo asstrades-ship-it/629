@@ -1,0 +1,20 @@
+import {deviceAuthorization} from './deviceAuthorization.mjs';
+import {backgroundStore} from './backgroundStore.mjs';
+export async function backgroundControlApi(request,env){
+ const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
+ const path=new URL(request.url).pathname;
+ if(path!=='/background/settings'&&path!=='/background/claim'&&path!=='/background/notifications'&&path!=='/background/device-session')return json({ok:false},404);
+ if(!env.CONTROL_DB)return json({ok:false,error:'DB_UNAVAILABLE'},503);
+ const store=backgroundStore(env.CONTROL_DB);
+ try{
+ const auth=await deviceAuthorization(request,env,path);if(auth.response)return auth.response;if(!auth.allowed)return json({ok:false,error:'UNAUTHORIZED'},401);
+ if(path==='/background/settings'&&request.method==='GET')return json({ok:true,settings:await store.read()});
+ if(path==='/background/notifications'&&request.method==='GET')return json({ok:true,preferences:await store.readNotifications()});
+ if(request.method!=='POST')return json({ok:false},405);
+ const body=await request.json();
+ if(path==='/background/notifications')return json({ok:true,preferences:await store.saveNotifications(body)});
+ if(path==='/background/settings')return json({ok:true,settings:await store.save(body)});
+ if(!['GITHUB','CLOUD'].includes(body.provider))return json({ok:false,error:'INVALID_PROVIDER'},400);
+ return json({ok:true,claimed:await store.claim(body.provider),researchOnly:true,liveDelivery:false,autoOrders:false});
+ }catch{return json({ok:false,error:'CONTROL_REQUEST_FAILED'},400);}
+}
