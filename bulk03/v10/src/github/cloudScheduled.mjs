@@ -1,3 +1,4 @@
+import {cloudTransport} from './cloudTransport.mjs';
 import {snapshotApi} from './snapshotApi.mjs';
 import {scanCloud} from './cloudScanner.mjs';
 import {backgroundStore} from './backgroundStore.mjs';
@@ -6,7 +7,7 @@ import {deliveryLedger} from './deliveryLedger.mjs';
 import {coordinateDelivery} from './deliveryCoordinator.mjs';
 
 // Explicit readiness lock: no transport is enabled merely by deploying this module.
-export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=console,transportFactory}={}){
+export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=console,transportFactory=cloudTransport}={}){
  const task=(async()=>{
   try{
    if(env.CLOUD_SCAN_READY!=='true')return {scanned:false,reason:'NOT_READY'};
