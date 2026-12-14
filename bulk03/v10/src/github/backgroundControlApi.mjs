@@ -1,9 +1,15 @@
+import {cloudReadiness} from './cloudReadiness.mjs';
 import {cloudCronApi} from './cloudCronApi.mjs';
 import {deviceAuthorization} from './deviceAuthorization.mjs';
 import {backgroundStore} from './backgroundStore.mjs';
 export async function backgroundControlApi(request,env){
  const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
  const path=new URL(request.url).pathname;
+ if(path==='/background/readiness'){
+ if(request.method!=='GET')return json({ok:false},405);
+ if(typeof env.CONTROL_TOKEN!=='string'||env.CONTROL_TOKEN.length<32||request.headers.get('Authorization')!=='Bearer '+env.CONTROL_TOKEN)return json({ok:false},401);
+ return json({ok:true,...cloudReadiness(env)});
+ }
  if(path==='/background/cron')return cloudCronApi(request,env);
  if(path!=='/background/settings'&&path!=='/background/claim'&&path!=='/background/notifications'&&path!=='/background/device-session')return json({ok:false},404);
  if(!env.CONTROL_DB)return json({ok:false,error:'DB_UNAVAILABLE'},503);
