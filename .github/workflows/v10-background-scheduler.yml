@@ -163,9 +163,9 @@ jobs:
                   if(m)return [m[1]+' Approximate Range: '+m[3]+' - '+m[4]+' | ATR '+m[2]];
                   return [v];
                 });
-                const height=125+Math.ceil(expanded.length/2)*122;
-                const cells=expanded.map((v,i)=>{
-                  const x=20+(i%2)*530,y=104+Math.floor(i/2)*122;
+                const groups=[['Signal & candle timing',v=>/^(Candle open:|Candle close:|WMA12C FINAL:|Market:|Reason:|WMA12 candidate:)/.test(v)],['ATR & approximate price range',v=>/Approximate Range|^ATR \(14\):/.test(v)],['Moving averages & VWAP',v=>/^(WMA12|WMA144|EMA21|EMA50|EMA200|VWAP)\s+[\d,.]+\s*\|/.test(v)],['Momentum & trend strength',v=>/^(RSI|ADX) \(14\):/.test(v)],['Volume & MA20',v=>/^Volume/.test(v)],['ORB support & resistance',v=>/^ORB /.test(v)],['Candle details',v=>/PRICE \(completed candle close\)|^OHLC:|^Previous H\/L:/.test(v)],['Entry, SL & targets',v=>/^(Entry|[1235]R:|No confirmed entry|Opposite completed)/.test(v)]];
+                const remaining=[...expanded];let cursor=104;let cells='';
+                const renderCard=(v,x,y)=>{
                   const ma=v.match(/^(WMA12|WMA144|EMA21|EMA50|EMA200|VWAP)\s+([\d,.]+)\s*\|\s*(ABOVE|BELOW|EQUAL)/);
                   const color=/WAIT|CHOP|ADX|Not confirmed/.test(v)?'#fbbf24':/BELOW|SELL|BEAR|SL:/.test(v)?'#f87171':/ABOVE|BUY|BULL|Target/.test(v)?'#4ade80':'#e2e8f0';
                   let label='',value='',detail='',marker='';
@@ -175,7 +175,25 @@ jobs:
                   const wrap=(t,n)=>{const a=[];let row='';for(const w of t.split(/\s+/)){if(row&&row.length+w.length+1>n){a.push(row);row='';}row+=(row?' ':'')+w;}if(row)a.push(row);return a;};
                   const rows=wrap(value,34);const size=rows.length>2?17:23;
                   return '<rect x="'+x+'" y="'+y+'" width="520" height="114" rx="14" fill="#132033" stroke="#28384e"/>'+(marker?'<rect x="'+(x+17)+'" y="'+(y+17)+'" width="22" height="7" rx="3" fill="'+marker+'" stroke="#64748b"/>':'')+'<text x="'+(x+(marker?49:17))+'" y="'+(y+27)+'" font-size="17" fill="#94a3b8">'+esc(label)+'</text>'+rows.slice(0,3).map((w,j)=>'<text x="'+(x+17)+'" y="'+(y+55+j*23)+'" font-size="'+size+'" font-weight="bold" fill="'+(ma?'#e2e8f0':color)+'">'+esc(w)+'</text>').join('')+(detail?'<text x="'+(x+17)+'" y="'+(y+94)+'" font-size="19" fill="'+color+'">'+esc(detail)+'</text>':'');
-                }).join('');
+
+                };
+                for(const [name,match] of [...groups,['Additional indicators & notes',()=>true]]){
+                  const items=remaining.filter(match);if(!items.length)continue;
+                  for(const v of items)remaining.splice(remaining.indexOf(v),1);
+                  cells+='<rect x="20" y="'+cursor+'" width="1050" height="38" rx="8" fill="#23354b"/><text x="36" y="'+(cursor+26)+'" font-size="22" font-weight="bold" fill="#e2e8f0">'+esc(name)+'</text>';
+                  cursor+=46;
+                  if(name==='ATR & approximate price range'){
+                    const ranges=items.filter(v=>v.includes('Approximate Range'));
+                    const other=items.filter(v=>!v.includes('Approximate Range'));
+                    for(const v of other){cells+=renderCard(v,20,cursor);cursor+=122;}
+                    if(ranges.length){
+                      cells+='<text x="38" y="'+(cursor+24)+'" font-size="19" fill="#94a3b8">TF</text><text x="240" y="'+(cursor+24)+'" font-size="19" fill="#94a3b8">ATR</text><text x="480" y="'+(cursor+24)+'" font-size="19" fill="#94a3b8">EST. LOW</text><text x="780" y="'+(cursor+24)+'" font-size="19" fill="#94a3b8">EST. HIGH</text>';cursor+=36;
+                      for(const v of ranges){const m=v.match(/^(\S+) Approximate Range: ([\d.]+) - ([\d.]+) \| ATR ([\d.]+)$/);if(!m){cells+=renderCard(v,20,cursor);cursor+=122;continue;}cells+='<rect x="20" y="'+cursor+'" width="1050" height="44" rx="6" fill="#132033"/>'+[[38,m[1],'#e2e8f0'],[240,m[4],'#e2e8f0'],[480,m[2],'#f87171'],[780,m[3],'#4ade80']].map(([x,t,c])=>'<text x="'+x+'" y="'+(cursor+29)+'" font-size="23" font-weight="bold" fill="'+c+'">'+esc(t)+'</text>').join('');cursor+=50;}
+                    }
+                  }else{items.forEach((v,i)=>{cells+=renderCard(v,20+(i%2)*530,cursor+Math.floor(i/2)*122);});cursor+=Math.ceil(items.length/2)*122;}
+                  cursor+=12;
+                }
+                const height=cursor+20;
                 const svg='<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="'+height+'"><rect width="100%" height="100%" fill="#0b1220"/><g font-family="DejaVu Sans, sans-serif"><text x="20" y="38" font-size="30" fill="#ffffff">ASSTRADES PRO | BTCUSD | '+esc(snap.tf)+'</text><text x="20" y="72" font-size="20" fill="#94a3b8">Completed candle • Research only • No orders</text>'+cells+'</g></svg>';
                 png=await sharp(Buffer.from(svg),{density:144}).png().toBuffer();
               }catch(e){console.log('DASHBOARD_RENDER_FAILED_'+(e?.name??'Error'));}
