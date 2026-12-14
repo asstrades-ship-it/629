@@ -122,12 +122,12 @@ jobs:
                     const p=await combinedPreview({market:'BTCUSD',tf,nowMs:cutoff,fetchFn:cachedFetch});
                     const c=p.chart.candles.slice(-40), overlays=Object.entries(p.chart.overlays).filter(([k])=>colors[k]).map(([k,v])=>[k,v.values.slice(-c.length)]);
                     const vals=c.flatMap(v=>[v.high,v.low]).concat(overlays.flatMap(([,v])=>v.filter(Number.isFinite)));
-                    const lo=Math.min(...vals),hi=Math.max(...vals),py=v=>55+330*(hi-v)/(hi-lo||1),px=j=>20+j*14;
-                    for(let j=0;j<=4;j++){const yy=55+j*82.5;g+='<path d="M15 '+yy+' H590" stroke="#e2e8f0"/><text x="600" y="'+(yy+5)+'" font-size="14">'+(hi-(hi-lo)*j/4).toFixed(2)+'</text>';}
+                    const lo=Math.min(...vals),hi=Math.max(...vals),py=v=>55+330*(hi-v)/(hi-lo||1),px=j=>20+j*12;
+                    for(let j=0;j<=4;j++){const yy=55+j*82.5;g+='<path d="M15 '+yy+' H495" stroke="#e2e8f0"/><text x="500" y="'+(yy+5)+'" font-size="14">'+(hi-(hi-lo)*j/4).toFixed(2)+'</text>';}
                     const maxVol=Math.max(1,...c.map(v=>Number(v.volume)||0));
                     c.forEach((v,j)=>{const xx=px(j),color=v.close>=v.open?'#1455dc':'#dc2626';g+='<path d="M'+xx+' '+py(v.high)+' V'+py(v.low)+'" stroke="'+color+'"/><rect x="'+(xx-4)+'" y="'+Math.min(py(v.open),py(v.close))+'" width="8" height="'+Math.max(1,Math.abs(py(v.open)-py(v.close)))+'" fill="'+color+'"/><rect x="'+(xx-4)+'" y="'+(445-45*(Number(v.volume)||0)/maxVol)+'" width="8" height="'+(45*(Number(v.volume)||0)/maxVol)+'" fill="'+color+'" opacity=".55"/>';});
-                    overlays.forEach(([k,v],n)=>{const pts=v.map((a,j)=>Number.isFinite(a)?px(j)+','+py(a):null).filter(Boolean).join(' ');g+='<polyline points="'+pts+'" fill="none" stroke="'+colors[k]+'" stroke-width="2"/>';if(Number.isFinite(v.at(-1)))g+='<text x="600" y="'+(110+n*24)+'" font-size="14" fill="'+colors[k]+'">'+k+' '+v.at(-1).toFixed(2)+'</text>';});
-                    [0,Math.floor(c.length/2),c.length-1].forEach(j=>{const t=new Date(c[j].ts).toLocaleTimeString('en-GB',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit'});g+='<text x="'+Math.min(px(j),550)+'" y="470" font-size="15">'+t+'</text>';});
+                    overlays.forEach(([k,v],n)=>{const pts=v.map((a,j)=>Number.isFinite(a)?px(j)+','+py(a):null).filter(Boolean).join(' ');g+='<polyline points="'+pts+'" fill="none" stroke="'+colors[k]+'" stroke-width="2"/>';if(Number.isFinite(v.at(-1)))g+='<text x="590" y="'+(85+n*38)+'" font-size="16" fill="'+colors[k]+'">'+(k==='VWAP_STANDARD'?'VWAP':k)+'</text><text x="590" y="'+(103+n*38)+'" font-size="15" fill="'+colors[k]+'">'+v.at(-1).toFixed(2)+'</text>';});
+                    [0,Math.floor(c.length/2),c.length-1].forEach(j=>{const t=new Date(c[j].ts).toLocaleTimeString('en-GB',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit'});g+='<text x="'+Math.min(px(j),460)+'" y="470" font-size="15">'+t+'</text>';});
                   }catch{g+='<text x="20" y="100" font-size="22">WAIT DATA - unavailable</text>';}
                   return g+'</g>';
                 }));
@@ -142,10 +142,10 @@ jobs:
                 const plan=snap.plans?.find(p=>p.strategy==='WMA12C');
                 const confirmed=['BUY','SELL'].includes(d.decision)&&plan?.status==='RESEARCH_CANDIDATE'&&plan.side===d.decision;
                 const f=v=>Number.isFinite(v)?v.toFixed(2):'N/A';
-                const head=['WMA12C FINAL: '+(confirmed?d.decision:'WAIT'),'Market: '+(d.market??'WAIT DATA'),'Reason: '+(d.reason??'WAIT DATA'),...(confirmed?['Entry: '+f(plan.entry)+' | SL: '+f(plan.sl),...(plan.fixed??[]).map(t=>t.rr+'R: '+f(t.price))]:['Entry / SL / Targets: Not confirmed'])];
+                const closeIst=new Date(snap.candleTs+({'5m':300000,'15m':900000}[snap.tf]||0)).toLocaleString('en-GB',{timeZone:'Asia/Kolkata'});const head=['Candle close: '+closeIst+' IST','WMA12C FINAL: '+(confirmed?d.decision:'WAIT'),'Market: '+(d.market??'WAIT DATA'),'Reason: '+(d.reason??'WAIT DATA'),...(confirmed?['Entry: '+f(plan.entry)+' | SL: '+f(plan.sl),...(plan.fixed??[]).map(t=>t.rr+'R: '+f(t.price))]:['Entry / SL / Targets: Not confirmed'])];
                 const body=[...head,...lines.filter(x=>!/^FINAL STATUS:|^ENTRY DECISION:|^TRADE PLAN:|^Entry |^Target |^Entry \/ SL/.test(x))].slice(0,48);
-                const height=150+Math.ceil(body.length/2)*84;
-                const cells=body.map((v,i)=>{const x=20+(i%2)*530,y=104+Math.floor(i/2)*84;const color=/WAIT|CHOP|ADX/.test(v)?'#fbbf24':/SELL|BEAR|SL:/.test(v)?'#f87171':/BUY|BULL|Target/.test(v)?'#4ade80':'#e2e8f0';const words=v.match(/.{1,42}(?:\s|$)|.{1,42}/gu)||[''];return '<rect x="'+x+'" y="'+y+'" width="520" height="76" rx="8" fill="#172337"/>'+words.slice(0,3).map((w,j)=>'<text x="'+(x+12)+'" y="'+(y+23+j*21)+'" font-size="18" fill="'+color+'">'+esc(w)+'</text>').join('');}).join('');
+                const height=125+Math.ceil(body.length/2)*66;
+                const cells=body.map((v,i)=>{const x=20+(i%2)*530,y=104+Math.floor(i/2)*66;const color=/WAIT|CHOP|ADX|Not confirmed/.test(v)?'#fbbf24':/BELOW|SELL|BEAR|SL:/.test(v)?'#f87171':/ABOVE|BUY|BULL|Target/.test(v)?'#4ade80':'#e2e8f0';const words=v.match(/.{1,42}(?:\s|$)|.{1,42}/gu)||[''];return '<rect x="'+x+'" y="'+y+'" width="520" height="60" rx="8" fill="#172337"/>'+words.slice(0,3).map((w,j)=>'<text x="'+(x+12)+'" y="'+(y+19+j*18)+'" font-size="18" fill="'+color+'">'+esc(w)+'</text>').join('');}).join('');
                 const svg='<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="'+height+'"><rect width="100%" height="100%" fill="#0b1220"/><g font-family="DejaVu Sans, sans-serif"><text x="20" y="38" font-size="30" fill="#ffffff">ASSTRADES PRO | BTCUSD | '+esc(snap.tf)+'</text><text x="20" y="72" font-size="20" fill="#94a3b8">Completed candle • Research only • No orders</text>'+cells+'</g></svg>';
                 png=await sharp(Buffer.from(svg)).png().toBuffer();
               }catch(e){console.log('DASHBOARD_RENDER_FAILED_'+(e?.name??'Error'));}
