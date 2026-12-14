@@ -482,7 +482,7 @@
           <button type="button" id="testTelegramBtn" style="margin-top:8px;">Save &amp; test Telegram</button>
           <div id="telegramStatus" style="font-size:.75rem;color:var(--muted);margin-top:7px;">Not configured</div>
         </div>
-        <div style="background:var(--panel-2);padding:12px;border-radius:10px;">
+        <div hidden style="display:none!important" aria-hidden="true">
           <strong>Email (EmailJS)</strong>
           <input id="emailTo" type="email" autocomplete="email" placeholder="Your email address" style="width:100%;margin-top:8px;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);">
           <input id="emailServiceId" type="text" placeholder="EmailJS service ID" style="width:100%;margin-top:7px;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);">
@@ -492,7 +492,7 @@
           <div id="emailStatus" style="font-size:.75rem;color:var(--muted);margin-top:7px;">Not configured</div>
         </div>
       </div>
-      <p style="font-size:.75rem;color:var(--muted);margin:10px 0 0;">EmailJS template should include: <code>{{to_email}}</code>, <code>{{subject}}</code>, <code>{{alert_message}}</code>, and <code>{{alert_time}}</code>. Telegram requires you to start a chat with your bot first. Browser notifications require HTTPS or localhost.</p>
+      <p style="font-size:.75rem;color:var(--muted);margin:10px 0 0;">Telegram requires you to start a chat with your bot first. Browser notifications require HTTPS or localhost.</p>
     </div>
 
     <!-- Phone Installation & All-Browser Quick Help -->
@@ -666,7 +666,7 @@
       <button type="button" class="ind-pill active" data-ind="orb1h"><span class="swatch" style="background:#f97316;"></span>ORB 1h (H/M/L)</button>
     </div>
 
-    <details id="hlcPanel" open><summary>HLC ON/OFF · Line width · Style</summary><div id="hlcOptions"></div></details><div class="chart-box" id="expandedChart"><div style="display:flex;align-items:center;gap:6px;padding:4px 8px;color:#172033"><button type="button" id="zoomInBtn" aria-label="Zoom chart in" style="color:#172033;background:#e2e8f0">+</button><button type="button" id="zoomOutBtn" aria-label="Zoom chart out" style="color:#172033;background:#e2e8f0">−</button><span id="chartZoomCount" style="font-size:11px"></span><button type="button" id="chartFullToggle" style="margin:4px 8px;font-size:12px">⛶ Full Screen Chart</button></div>
+    <details id="hlcPanel"><summary>HLC ON/OFF · Line width · Style</summary><div id="hlcOptions"></div></details><div class="chart-box" id="expandedChart"><div style="display:flex;align-items:center;gap:6px;padding:4px 8px;color:#172033"><button type="button" id="zoomInBtn" aria-label="Zoom chart in" style="color:#172033;background:#e2e8f0">+</button><button type="button" id="zoomOutBtn" aria-label="Zoom chart out" style="color:#172033;background:#e2e8f0">−</button><span id="chartZoomCount" style="font-size:11px"></span><button type="button" id="chartFullToggle" style="margin:4px 8px;font-size:12px">⛶ Full Screen Chart</button></div>
       <div class="chart-readout" id="chartReadout">Hover or touch chart to inspect OHLC, Volume &amp; Indicators</div>
       <canvas id="priceCanvas"></canvas>
     </div>
