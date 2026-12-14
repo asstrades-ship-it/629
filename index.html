@@ -450,6 +450,7 @@
     <div style="margin-top:12px">
       <div class="tf-group" role="group" aria-label="Timeframe">
         <button type="button" class="tf-btn" data-tf="1m">1m</button>
+        <button type="button" class="tf-btn" data-tf="3m">3m</button>
         <button type="button" class="tf-btn active" data-tf="5m">5m</button>
         <button type="button" class="tf-btn" data-tf="15m">15m</button>
         <button type="button" class="tf-btn" data-tf="30m">30m</button>
@@ -771,6 +772,7 @@
   const SYMBOLS = ['BTCUSD', 'ETHUSD', 'SOLUSD', 'XRPUSD', 'XAUTUSD', 'SLVONUSD', 'OILUSD'];
   const TF_CONFIG = {
     '1m':  { label: '1m',    ms: 60 * 1000,               scale: 0.25 },
+    '3m':  { label: '3m', ms: 180000, scale: 0.4 },
     '5m':  { label: '5m',    ms: 5 * 60 * 1000,          scale: 0.55 },
     '15m': { label: '15m',   ms: 15 * 60 * 1000,         scale: 0.85 },
     '30m': { label: '30m',   ms: 30 * 60 * 1000,         scale: 0.95 },
@@ -1300,6 +1302,7 @@
   }
 
   function evaluateCrossoversAndSignals(sym, tf, candles, ind, atrInfo, orb) {
+    if (tf === '1m' || tf === '3m') return; // Master MA warning display only.
     const key = getSeriesKey(sym, tf);
     // Never generate trading alerts from seed data, Binance fallback, or a spot price
     // grafted onto another venue's candles. Delta candles are required.
@@ -1806,7 +1809,28 @@
     const t=candles?.at(-1)?.t,ms=TF_CONFIG[tf]?.ms;
     return Number.isFinite(t)&&Number.isFinite(ms)&&t<=now&&now-t<=2*ms+60000;
   }
+  function renderMasterMA() {
+    const root = document.getElementById('masterMA');
+    if (!root) return;
+    const keys = ['wma12','wma144','ema21','ema50','ema200','vwap'];
+    const now = Date.now();
+    const rows = ['1m','3m','5m','15m','30m','1h'].map(tf => {
+      const key = getSeriesKey(state.symbol,tf);
+      const all = state.candlesByKey[key] || [];
+      const closed = all.filter(c=>c.t+TF_CONFIG[tf].ms<=now);
+      let values = keys.map(()=>null);
+      if(state.deltaCandleKeys[key]===true && candleFeedFresh(all,tf,now) && closed.length>=200 && now-(closed.at(-1).t+TF_CONFIG[tf].ms)<=TF_CONFIG[tf].ms+60000){
+        const ind=computeIndicators(closed), i=closed.length-1;
+        values=keys.map(k=>Number.isFinite(ind[k]?.[i]) && ind[k][i]>0 ? Math.sign(closed[i].c-ind[k][i]):null);
+      }
+      const status=values.some(v=>v===null)?'WAIT DATA':values.every(v=>v===1)?'BULLISH':values.every(v=>v===-1)?'BEARISH':'MIXED';
+      return {tf,values,status};
+    });
+    const cell=v=>v===1?'🟢':v===-1?'🔴':v===0?'＝':'⚪';
+    root.innerHTML='<strong>Master MA direction · '+state.symbol+'</strong><p>Completed candles · warning only</p><div style="overflow-x:auto"><table style="width:100%;text-align:center;font-size:12px"><thead><tr><th>TF</th><th>W12</th><th>W144</th><th>E21</th><th>E50</th><th>E200</th><th>VWAP</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>'<tr><th>'+r.tf+'</th>'+r.values.map(v=>'<td>'+cell(v)+'</td>').join('')+'<td>'+r.status+'</td></tr>').join('')+'</tbody></table></div><p>Master: '+(rows.some(r=>r.status==='WAIT DATA')?'WAIT DATA':rows.every(r=>r.status==='BULLISH')?'BULLISH':rows.every(r=>r.status==='BEARISH')?'BEARISH':'MIXED — WAIT')+'</p>';
+  }
   function renderAll() {
+    renderMasterMA();
     const candles = ensureSeries(state.symbol, state.tf);
     const ind = computeIndicators(candles);
     const atrInfo = getAnchorATRs(state.symbol, state.tf, candles);
@@ -1958,7 +1982,7 @@
 
   async function fetchLiveCandles(sym, tf) {
     const tfSecMap = {
-      '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600,
+      '1m': 60, '3m': 180, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600,
       '2h': 7200, '3h': 10800, '4h': 14400, '1d': 86400,
       '1w': 604800, '1M': 2592000
     };
@@ -2077,7 +2101,7 @@
         if (state.tf !== '15m') await fetchLiveCandles(sym, '15m');
         // Refresh additional ATR anchors for the visible market only.
         if (sym === state.symbol) {
-          for (const tf of ['5m','30m','1d']) {
+          for (const tf of ['1m','3m','5m','30m','1d']) {
             if (tf === state.tf) continue;
             const key = getSeriesKey(sym, tf);
             if (state.deltaCandleKeys[key] !== true || Date.now() - (state.lastDataSuccess[key] || 0) >= 60000) {
@@ -2347,7 +2371,7 @@
 })();
 </script>
 <details style="margin:12px"><summary>Legacy Cloud settings (separate account configuration)</summary><p>Use V10 controls below for new research alerts. Legacy settings are unchanged.</p><button type="button" id="loadLegacyCloud">Open legacy settings</button></details><script>document.getElementById("loadLegacyCloud").onclick=function(){this.disabled=true;const s=document.createElement("script");s.src="./delta-cloud-settings.js";document.body.appendChild(s);};</script>
-<section id="v12Panel" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px"><h3>V12 Mobile Alert Controls</h3><div id="v12Remote"><p>Unlock once and optionally authorize this device for seven days.</p><label>Control token <input id="v12Token" name="asstrades-control-token" type="password" autocomplete="current-password"></label><button id="v12Load" type="button">Unlock controls</button><table style="width:100%;margin:12px 0;text-align:center"><thead><tr><th>Alerts</th><th>Status</th><th>ON</th><th>OFF</th></tr></thead><tbody><tr><th>Mobile Push</th><td id="v12State0">Unknown</td><td><button type="button" id="v12PhoneOn" disabled>ON</button></td><td><button type="button" id="v12PhoneOff" disabled>OFF</button></td></tr><tr><th>Telegram</th><td id="v12State1">Unknown</td><td><button type="button" id="v12TelegramOn" disabled>ON</button></td><td><button type="button" id="v12TelegramOff" disabled>OFF</button></td></tr><tr><th>Both</th><td id="v12State2">Unknown</td><td><button type="button" id="v12BothOn" disabled>ON</button></td><td><button type="button" id="v12BothOff" disabled>OFF</button></td></tr></tbody></table><p id="v12QuickStatus" role="status"></p><fieldset id="v12Fields" disabled><label><input id="v12Auto" type="checkbox"> Automatic delivery</label><br><label><input id="v12Mobile" type="checkbox"> Mobile notification</label><br><label><input id="v12Telegram" type="checkbox"> Telegram notification</label><br><label>Entry timeframe <select id="v12Tf"><option value="5m">5 MIN</option><option value="15m">15 MIN</option></select></label><br><label>Scanner <select id="v12Mode"><option value="STOP">STOP</option><option value="GITHUB_ACTIVE">START GitHub</option><option value="CLOUD_ACTIVE">Cloud</option></select></label><button type="button" id="v12Save">Save settings</button></fieldset><p id="v12RemoteStatus" role="status">Not connected</p></div><script src="./v12-remote-controls.js?v=26-device"></script><label><input type="checkbox" id="v12OpenChart" checked> Touch notification opens chart</label><details><summary>Advanced settings</summary><p><a href="./push-setup-v10.html">Repair Mobile Push</a></p><p><a href="https://delta-monitor-pro-v10.asstrades.workers.dev/background/control">Secure scanner control</a></p></details><h4>Notification history <span id="v12Unread"></span></h4><button id="v12Read">Mark all read</button><div id="v12History"></div><p id="v12Status"></p></section><script src="./v12-alert-store.js"></script><script src="./v12-alert-ui.js"></script><section id="backgroundControl" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px">
+<section id="masterMA" style="margin:12px;padding:12px;border:1px solid #475569;border-radius:10px"></section><section id="v12Panel" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px"><h3>V12 Mobile Alert Controls</h3><div id="v12Remote"><p>Unlock once and optionally authorize this device for seven days.</p><label>Control token <input id="v12Token" name="asstrades-control-token" type="password" autocomplete="current-password"></label><button id="v12Load" type="button">Unlock controls</button><table style="width:100%;margin:12px 0;text-align:center"><thead><tr><th>Alerts</th><th>Status</th><th>ON</th><th>OFF</th></tr></thead><tbody><tr><th>Mobile Push</th><td id="v12State0">Unknown</td><td><button type="button" id="v12PhoneOn" disabled>ON</button></td><td><button type="button" id="v12PhoneOff" disabled>OFF</button></td></tr><tr><th>Telegram</th><td id="v12State1">Unknown</td><td><button type="button" id="v12TelegramOn" disabled>ON</button></td><td><button type="button" id="v12TelegramOff" disabled>OFF</button></td></tr><tr><th>Both</th><td id="v12State2">Unknown</td><td><button type="button" id="v12BothOn" disabled>ON</button></td><td><button type="button" id="v12BothOff" disabled>OFF</button></td></tr></tbody></table><p id="v12QuickStatus" role="status"></p><fieldset id="v12Fields" disabled><label><input id="v12Auto" type="checkbox"> Automatic delivery</label><br><label><input id="v12Mobile" type="checkbox"> Mobile notification</label><br><label><input id="v12Telegram" type="checkbox"> Telegram notification</label><br><label>Entry timeframe <select id="v12Tf"><option value="5m">5 MIN</option><option value="15m">15 MIN</option></select></label><br><label>Scanner <select id="v12Mode"><option value="STOP">STOP</option><option value="GITHUB_ACTIVE">START GitHub</option><option value="CLOUD_ACTIVE">Cloud</option></select></label><button type="button" id="v12Save">Save settings</button></fieldset><p id="v12RemoteStatus" role="status">Not connected</p></div><script src="./v12-remote-controls.js?v=26-device"></script><label><input type="checkbox" id="v12OpenChart" checked> Touch notification opens chart</label><details><summary>Advanced settings</summary><p><a href="./push-setup-v10.html">Repair Mobile Push</a></p><p><a href="https://delta-monitor-pro-v10.asstrades.workers.dev/background/control">Secure scanner control</a></p></details><h4>Notification history <span id="v12Unread"></span></h4><button id="v12Read">Mark all read</button><div id="v12History"></div><p id="v12Status"></p></section><script src="./v12-alert-store.js"></script><script src="./v12-alert-ui.js"></script><section id="backgroundControl" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px">
 <h3>ASSTRADES | Background control</h3>
 <p>GitHub: BTCUSD 5m / 15m research scanner. Cloud scanner not verified.</p>
 <p>Manage actual provider, interval and START / STOP in secure control. No draft settings are applied here.</p>
