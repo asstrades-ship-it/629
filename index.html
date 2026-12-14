@@ -1762,7 +1762,7 @@
     tags.forEach((t,i)=>{t.pos=Math.max(top,t.y,i?tags[i-1].pos+tagH:top);});
     for(let i=tags.length-1;i>=0;i--)tags[i].pos=Math.min(tags[i].pos,i===tags.length-1?bottom:tags[i+1].pos-tagH);
     ctx.save();ctx.font='10px Inter, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
-    for(const t of tags){const x=width-padRight+2;ctx.strokeStyle=t.color;ctx.beginPath();ctx.moveTo(width-padRight-4,t.y);ctx.lineTo(x,t.pos);ctx.stroke();ctx.fillStyle=t.color;ctx.fillRect(x,t.pos-tagH/2,padRight-3,tagH-1);ctx.fillStyle=['#00FFFF','#00FF00'].includes(t.color)?'#111827':'#ffffff';ctx.fillText(formatPrice(t.v,state.symbol),x+(padRight-3)/2,t.pos);}
+    for(const t of tags){const x=width-padRight+2;ctx.fillStyle=t.color;ctx.fillRect(x,t.pos-tagH/2,padRight-3,tagH-1);ctx.fillStyle=['#00FFFF','#00FF00'].includes(t.color)?'#111827':'#ffffff';ctx.fillText(formatPrice(t.v,state.symbol),x+(padRight-3)/2,t.pos);}
     ctx.restore();
     // Bottom candle time axis (IST), using the visible candle window.
     ctx.save();ctx.font='10px Inter, sans-serif';ctx.fillStyle='#475569';ctx.textAlign='center';
