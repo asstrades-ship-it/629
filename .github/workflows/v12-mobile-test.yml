@@ -1,0 +1,16 @@
+name: V12 Mobile Control Test
+on:
+  push:
+    branches: [v12-mobile-control-test]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts fake-indexeddb@6.2.4
+      - run: node --check sw.js && node --check v12-alert-ui.js && node --test v12-mobile.test.cjs
