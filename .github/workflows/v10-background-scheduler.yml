@@ -174,7 +174,12 @@ jobs:
                   else{label='DETAIL';value=v;}
                   const wrap=(t,n)=>{const a=[];let row='';for(const w of t.split(/\s+/)){if(row&&row.length+w.length+1>n){a.push(row);row='';}row+=(row?' ':'')+w;}if(row)a.push(row);return a;};
                   const rows=wrap(value,34);const size=rows.length>2?17:23;
-                  return '<rect x="'+x+'" y="'+y+'" width="520" height="114" rx="14" fill="#132033" stroke="#28384e"/>'+(marker?'<rect x="'+(x+17)+'" y="'+(y+17)+'" width="22" height="7" rx="3" fill="'+marker+'" stroke="#64748b"/>':'')+'<text x="'+(x+(marker?49:17))+'" y="'+(y+27)+'" font-size="17" fill="#94a3b8">'+esc(label)+'</text>'+rows.slice(0,3).map((w,j)=>'<text x="'+(x+17)+'" y="'+(y+55+j*23)+'" font-size="'+size+'" font-weight="bold" fill="'+(ma?'#e2e8f0':color)+'">'+esc(w)+'</text>').join('')+(detail?'<text x="'+(x+17)+'" y="'+(y+94)+'" font-size="19" fill="'+color+'">'+esc(detail)+'</text>':'');
+                  const meterMax=label==='RSI (14)'||label==='ADX (14)'?100:label==='Volume Ratio'?3:0;
+                  const meterValue=parseFloat(value);
+                  const meterColor=label==='RSI (14)'?(meterValue>=70?'#fbbf24':meterValue<=30?'#f87171':meterValue>=50?'#4ade80':'#f87171'):label==='ADX (14)'?(meterValue>=25?'#4ade80':'#fbbf24'):(meterValue>=1?'#4ade80':'#fbbf24');
+                  const meter=meterMax&&Number.isFinite(meterValue)?'<rect x="'+(x+17)+'" y="'+(y+80)+'" width="486" height="12" rx="6" fill="#334155"/><rect x="'+(x+17)+'" y="'+(y+80)+'" width="'+(486*Math.max(0,Math.min(1,meterValue/meterMax)))+'" height="12" rx="6" fill="'+meterColor+'"/>':'';
+
+                  return '<rect x="'+x+'" y="'+y+'" width="520" height="114" rx="14" fill="#132033" stroke="#28384e"/>'+(marker?'<rect x="'+(x+17)+'" y="'+(y+17)+'" width="22" height="7" rx="3" fill="'+marker+'" stroke="#64748b"/>':'')+'<text x="'+(x+(marker?49:17))+'" y="'+(y+27)+'" font-size="17" fill="#94a3b8">'+esc(label)+'</text>'+rows.slice(0,3).map((w,j)=>'<text x="'+(x+17)+'" y="'+(y+55+j*23)+'" font-size="'+size+'" font-weight="bold" fill="'+(ma?'#e2e8f0':color)+'">'+esc(w)+'</text>').join('')+meter+(detail?'<text x="'+(x+17)+'" y="'+(y+94)+'" font-size="19" fill="'+color+'">'+esc(detail)+'</text>':'');
 
                 };
                 for(const [name,match] of [...groups,['Additional indicators & notes',()=>true]]){
