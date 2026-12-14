@@ -1,7 +1,9 @@
-import {normalizeBackgroundSettings,backgroundSlot} from './backgroundSettings.mjs';
+import {normalizeBackgroundSettings,backgroundSlot,normalizeNotificationSettings} from './backgroundSettings.mjs';
 export function backgroundStore(db){
  if(!db||typeof db.prepare!=='function')throw Error('DB_REQUIRED');
  return {
+ async readNotifications(){const r=await db.prepare("SELECT automatic,mobile,telegram FROM v12_notification_settings WHERE account='ASSTRADES'").first();return normalizeNotificationSettings({automatic:r?.automatic===1,mobile:r?.mobile===1,telegram:r?.telegram===1});},
+ async saveNotifications(input){const s=normalizeNotificationSettings(input);await db.prepare("INSERT INTO v12_notification_settings(account,automatic,mobile,telegram) VALUES('ASSTRADES',?,?,?) ON CONFLICT(account) DO UPDATE SET automatic=excluded.automatic,mobile=excluded.mobile,telegram=excluded.telegram").bind(+s.automatic,+s.mobile,+s.telegram).run();return s;},
  async read(){const r=await db.prepare("SELECT mode,tf FROM v10_background_settings WHERE account='ASSTRADES'").first();return normalizeBackgroundSettings(r??{});},
  async save(input,now=Date.now()){const s=normalizeBackgroundSettings(input);await db.prepare("UPDATE v10_background_settings SET mode=?,tf=?,updated_at=? WHERE account='ASSTRADES'").bind(s.mode,s.tf,now).run();return s;},
  async claim(provider,now=Date.now()){
