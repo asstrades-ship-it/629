@@ -2075,6 +2075,16 @@
         if (state.tf !== '1h') await fetchLiveCandles(sym, '1h');
         if (state.tf !== '4h') await fetchLiveCandles(sym, '4h');
         if (state.tf !== '15m') await fetchLiveCandles(sym, '15m');
+        // Refresh additional ATR anchors for the visible market only.
+        if (sym === state.symbol) {
+          for (const tf of ['5m','30m','1d']) {
+            if (tf === state.tf) continue;
+            const key = getSeriesKey(sym, tf);
+            if (state.deltaCandleKeys[key] !== true || Date.now() - (state.lastDataSuccess[key] || 0) >= 60000) {
+              await fetchLiveCandles(sym, tf);
+            }
+          }
+        }
       }
       for (const sym of targets) {
         const key = getSeriesKey(sym, state.tf);
