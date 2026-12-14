@@ -52,7 +52,7 @@ jobs:
           node-version: '22'
       - name: Install push transport
         if: steps.gate.outputs.enabled == 'true'
-        run: npm install --no-save --ignore-scripts --no-audit --no-fund web-push@3.6.7
+        run: npm install --no-save --ignore-scripts --no-audit --no-fund web-push@3.6.7 sharp@0.34.5
       - name: Scan claimed slot
         env:
           APPROVED_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm_telegram_test }}
@@ -102,6 +102,36 @@ jobs:
                 const safe=/^(PUSH_CONFIG_HTTP_\d{3}|PUSH_ACCOUNT_MISMATCH|PUSH_CONFIG_INVALID|PUSH_ENDPOINT_INVALID|INVALID_CONTROL_CONFIG)$/.test(msg)?msg:'PUSH_TRANSPORT_CONFIG_ERROR';
                 console.log('PUSH_SETUP_FAILED: '+safe);
               }
+            }
+            // Dashboard image from the same completed-candle snapshot; no browser or credentials in image.
+            if(telegram){
+              let png=null;
+              try{
+                const {default:sharp}=await import('sharp');
+                const snap=r.snapshot,d=snap.finalDecision??{};
+                const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
+                const lines=String(snap.summary??'').split('\n').filter(x=>!x.startsWith('ASSTRADES')&&!x.startsWith('ENABLED HLC')&&!/^((WMA|EMA)\d+[HCL]|VWAP_)/.test(x));
+                const plan=snap.plans?.find(p=>p.strategy==='WMA12C');
+                const confirmed=['BUY','SELL'].includes(d.decision)&&plan?.status==='RESEARCH_CANDIDATE'&&plan.side===d.decision;
+                const f=v=>Number.isFinite(v)?v.toFixed(2):'N/A';
+                const head=['WMA12C FINAL: '+(confirmed?d.decision:'WAIT'),'Market: '+(d.market??'WAIT DATA'),'Reason: '+(d.reason??'WAIT DATA'),...(confirmed?['Entry: '+f(plan.entry)+' | SL: '+f(plan.sl),...(plan.fixed??[]).map(t=>t.rr+'R: '+f(t.price))]:['Entry / SL / Targets: Not confirmed'])];
+                const body=[...head,...lines.filter(x=>!/^FINAL STATUS:|^ENTRY DECISION:|^TRADE PLAN:|^Entry |^Target |^Entry \/ SL/.test(x))].slice(0,48);
+                const height=150+Math.ceil(body.length/2)*84;
+                const cells=body.map((v,i)=>{const x=20+(i%2)*530,y=104+Math.floor(i/2)*84;const color=/WAIT|CHOP|ADX/.test(v)?'#fbbf24':/SELL|BEAR|SL:/.test(v)?'#f87171':/BUY|BULL|Target/.test(v)?'#4ade80':'#e2e8f0';const words=v.match(/.{1,42}(?:\s|$)|.{1,42}/gu)||[''];return '<rect x="'+x+'" y="'+y+'" width="520" height="76" rx="8" fill="#172337"/>'+words.slice(0,3).map((w,j)=>'<text x="'+(x+12)+'" y="'+(y+23+j*21)+'" font-size="18" fill="'+color+'">'+esc(w)+'</text>').join('');}).join('');
+                const svg='<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="'+height+'"><rect width="100%" height="100%" fill="#0b1220"/><g font-family="DejaVu Sans, sans-serif"><text x="20" y="38" font-size="30" fill="#ffffff">ASSTRADES PRO | BTCUSD | '+esc(snap.tf)+'</text><text x="20" y="72" font-size="20" fill="#94a3b8">Completed candle • Research only • No orders</text>'+cells+'</g></svg>';
+                png=await sharp(Buffer.from(svg)).png().toBuffer();
+              }catch{console.log('DASHBOARD_RENDER_FAILED_TEXT_ONLY');}
+              let attempted=false;
+              transport.fetchFn=async(url,options)=>{
+                if(png&&!attempted&&String(url).endsWith('/sendMessage')){
+                  attempted=true;
+                  const msg=JSON.parse(options.body);
+                  const form=new FormData();form.append('chat_id',msg.chat_id);form.append('photo',new Blob([png],{type:'image/png'}),'asstrades-dashboard.png');
+                  form.append('caption','ASSTRADES PRO | Completed candle dashboard | Research only');
+                  try{const p=await fetch(String(url).replace(/sendMessage$/,'sendPhoto'),{method:'POST',body:form,redirect:'error',signal:AbortSignal.timeout(15000)});const j=await p.json();console.log(p.ok&&j.ok===true?'DASHBOARD_PHOTO_SENT':'DASHBOARD_PHOTO_REJECTED_TEXT_FOLLOWS');}catch{console.log('DASHBOARD_PHOTO_UNVERIFIED_TEXT_FOLLOWS');}
+                }
+                return fetch(url,options);
+              };
             }
             const result=await coordinateDelivery({snapshot:r.snapshot,settings,approved:true,channels:{telegram,mobile},automatic:process.env.APPROVED_TEST!=='true'&&process.env.APPROVED_PUSH!=='true',ledger:remoteDeliveryLedger({baseUrl:process.env.CONTROL_URL,token:process.env.CONTROL_TOKEN}),transport});
             console.log(JSON.stringify({deliveryTest:result}));
