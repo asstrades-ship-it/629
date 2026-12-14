@@ -1,3 +1,4 @@
+import {chartUrl} from './chartUrl.mjs';
 import {decisionText} from './strategyDecision.mjs';
 import {mobilePushPayload} from './mobilePush.mjs';
 import {validateSharedSnapshot} from './sharedAlertSnapshot.mjs';
@@ -11,7 +12,7 @@ export function planSharedDelivery(snapshot,previous,{nowMs=Date.now()}={}){
  const events=Array.isArray(snapshot.changes)?snapshot.changes:[];
  if(!changed&&!events.length)return [];
  const id=push.tag;
- const summary=[decisionText(snapshot).text,snapshot.summary,snapshot.mtfSummary].filter(x=>typeof x==='string').join('\n\n');
+ const summary=[decisionText(snapshot).text,snapshot.summary,snapshot.mtfSummary,'Open Chart: '+chartUrl(snapshot)].filter(x=>typeof x==='string').join('\n\n');
  const chunks=[];let chunk='';
  for(const line of summary.split('\n')){for(const part of Array.from(line.matchAll(/.{1,3000}/gu),m=>m[0])){if(chunk.length+part.length+1>3500){chunks.push(chunk);chunk='';}chunk+=(chunk?'\n':'')+part;}}
  if(chunk)chunks.push(chunk);
