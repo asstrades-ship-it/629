@@ -1259,20 +1259,26 @@
     });
   }
   async function dashboardAlertPicture(msg){
-    const sections=[['TRADE PLAN',document.getElementById('tradePlanCard')],['MARKET STATUS / ORB',document.getElementById('mRsi14')?.closest('.card')],['PRICE RANGE',document.getElementById('rangeTfLabel')?.closest('.card')],['MA VALUES',document.getElementById('mWma12')?.closest('.card')]];
-    const canvas=document.createElement('canvas');canvas.width=900;
-    const rows=sections.map(([name,el])=>({name,items:Array.from(el?.querySelectorAll('.metric')||[]).map(m=>({label:m.querySelector('.label')?.textContent.trim()||'',value:m.querySelector('.value')?.textContent.trim()||'—',sub:m.querySelector('.sub')?.textContent.trim()||''})),extra:name==='PRICE RANGE'?Array.from(el?.querySelectorAll('#mtfRangePills > *')||[]).map(x=>x.textContent.trim()):[]}));
-    const chartH=0;
-    canvas.height=170+rows.reduce((n,r)=>n+58+Math.ceil(r.items.length/2)*100+r.extra.length*30,0)+chartH+65;
-    const c=canvas.getContext('2d');c.fillStyle='#0b1220';c.fillRect(0,0,900,canvas.height);
-    function line(t,x,y,size=22,color='#e2e8f0',max=850){c.font=size+'px sans-serif';c.fillStyle=color;c.fillText(String(t),x,y,max);}
-    line('ASSTRADES PRO | '+state.symbol+' | '+state.tf,24,40,30);
-    line(new Date().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST • Dashboard snapshot',24,72,20);
-    line(document.getElementById('planSignalBadge')?.textContent||'WAIT',24,108,24,'#fbbf24');
-    line(String(msg).replace(/\s+/g,' ').slice(0,180),24,140,20);
-    let y=170;
-    for(const r of rows){line(r.name,24,y+24,24);y+=44;for(let i=0;i<r.items.length;i++){const m=r.items[i],x=24+(i%2)*430,yy=y+Math.floor(i/2)*100;c.fillStyle='#172337';c.fillRect(x,yy,416,92);line(m.label,x+12,yy+24,18,'#94a3b8',392);line(m.value,x+12,yy+52,26,m.label.includes('Stop-Loss')?'#f87171':m.label.includes('Target')?'#4ade80':'#f1f5f9',392);line(m.sub,x+12,yy+76,16,'#94a3b8',392);}y+=Math.ceil(r.items.length/2)*100;for(const t of r.extra){line(t,24,y+22,19);y+=30;}y+=14;}
-    line('Alerts only • No auto-trading • Snapshot may include open candle',24,y+chartH+32,18);
+    const match=String(msg).match(/^([A-Z0-9]+) \(([^)]+)\)/);
+    if(!match || match[1]!==state.symbol || match[2]!==state.tf) throw Error('Alert context differs from dashboard');
+    const sections=[['TRADE PLAN',document.getElementById('planSignalBadge')?.closest('.card')],['MASTER MA — COMPLETED CANDLES',document.getElementById('masterMA')],['ATR & PRICE RANGE',document.getElementById('rangeTfLabel')?.closest('.card')],['LIVE MARKET / ORB',document.getElementById('mRsi14')?.closest('.card')],['MA VALUES',document.getElementById('mWma12')?.closest('.card')]];
+    const rows=sections.map(([name,el])=>({name,items:Array.from(el?.querySelectorAll('.metric')||[]).map(m=>({label:m.querySelector('.label')?.textContent.trim()||'',value:m.querySelector('.value')?.textContent.trim()||'—',sub:m.querySelector('.sub')?.textContent.trim()||''})),table:Array.from(el?.querySelectorAll('table tr')||[]).map(tr=>Array.from(tr.cells).map(td=>td.textContent.trim()))}));
+    const canvas=document.createElement('canvas');canvas.width=1080;
+    canvas.height=200+rows.reduce((n,r)=>n+60+Math.ceil(r.items.length/2)*112+r.table.length*44,0)+60;
+    const c=canvas.getContext('2d');c.fillStyle='#0b1220';c.fillRect(0,0,canvas.width,canvas.height);
+    function line(t,x,y,size=22,color='#e2e8f0',max=1030){c.font=size+'px sans-serif';c.fillStyle=color;c.fillText(String(t),x,y,max);}
+    line('ASSTRADES PRO | '+match[1]+' | '+match[2],24,42,32);
+    line(new Date().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST | Foreground live snapshot',24,80,23);
+    line('Dashboard may include open candle | Alerts only | No orders',24,115,22,'#fbbf24');
+    line(String(msg),24,152,24);
+    let y=185;
+    for(const r of rows){
+      c.fillStyle='#20354a';c.fillRect(20,y,1040,38);line(r.name,32,y+27,23);y+=48;
+      for(let i=0;i<r.items.length;i++){const m=r.items[i],x=20+(i%2)*525,yy=y+Math.floor(i/2)*112;c.fillStyle='#172337';c.fillRect(x,yy,515,104);line(m.label,x+12,yy+24,20,'#94a3b8',490);line(m.value,x+12,yy+57,28,'#f1f5f9',490);line(m.sub,x+12,yy+87,19,/^ABOVE/i.test(m.sub)?'#4ade80':/^BELOW/i.test(m.sub)?'#f87171':'#94a3b8',490);}
+      y+=Math.ceil(r.items.length/2)*112;
+      for(let i=0;i<r.table.length;i++){const cells=r.table[i];const widths=cells.length===8?[90,115,115,115,115,115,115,240]:[160,250,315,315];let x=30;c.fillStyle=i===0?'#20354a':'#132033';c.fillRect(20,y,1040,40);cells.forEach((t,j)=>{const color=i>0&&cells.length===4&&j===2?'#f87171':i>0&&cells.length===4&&j===3?'#4ade80':'#e2e8f0';if(t==='🟢'||t==='🔴'||t==='⚪'){c.fillStyle=t==='🟢'?'#4ade80':t==='🔴'?'#f87171':'#94a3b8';c.beginPath();c.arc(x+20,y+20,9,0,Math.PI*2);c.fill();}else line(t,x,y+28,22,color,(widths[j]||100)-12);x+=widths[j]||100;});y+=44;}
+      y+=12;
+    }
     return await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Image unavailable')),'image/png'));
   }
   async function sendTelegramAlert(msg) {
