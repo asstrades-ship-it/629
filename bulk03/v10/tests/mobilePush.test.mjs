@@ -5,11 +5,12 @@ const snapshot={account:'ASSTRADES',researchOnly:true,autoOrders:false,liveDeliv
 const subscription={endpoint:'https://push.example/test',keys:{p256dh:'test',auth:'test'}};
 test('push payload matches shared snapshot and stable tag',()=>{
  const p=mobilePushPayload(snapshot);
- assert.match(p.title,/BTCUSD.*15m.*BUY/);
+ assert.match(p.title,/BTCUSD.*15m.*WAIT/);
  assert.match(p.body,/48000/);
  assert.equal(p.tag,mobilePushPayload(snapshot).tag);
  assert.notEqual(p.tag,mobilePushPayload({...snapshot,tf:'5m'}).tag);
- for(const action of ['SELL','WAIT','MIXED','CHOPPY'])assert.ok(mobilePushPayload({...snapshot,signal:{action}}).title.endsWith(action));
+ for(const action of ['BUY','SELL','WAIT','MIXED','CHOPPY'])assert.ok(mobilePushPayload({...snapshot,signal:{action}}).title.endsWith('WAIT'));
+ for(const decision of ['BUY','SELL','WAIT'])assert.ok(mobilePushPayload({...snapshot,finalDecision:{decision}}).title.endsWith(decision));
  assert.throws(()=>mobilePushPayload({...snapshot,account:'SMT'}),/INVALID_SNAPSHOT/);
  assert.throws(()=>mobilePushPayload({...snapshot,liveDelivery:true}),/INVALID_SNAPSHOT/);
 });
