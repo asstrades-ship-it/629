@@ -1,3 +1,4 @@
+importScripts('./v12-alert-store.js');
 
 self.addEventListener('push', event => {
   let data = {};
@@ -24,7 +25,7 @@ self.addEventListener('push', event => {
   };
 
   event.waitUntil(
-    self.registration.showNotification(title, options)
+    (async()=>{try{await V12Alerts.record({title,body:options.body,url:options.data.url,tag:options.tag,time:Date.now(),read:false});}catch{} await self.registration.showNotification(title,options);})()
   );
 });
 
@@ -34,6 +35,7 @@ self.addEventListener('notificationclick', event => {
  let target=scope;
  try {const u=new URL(event.notification.data?.url||'./',scope);if(u.origin===scope.origin&&u.pathname===scope.pathname)target=u;}catch{}
  event.waitUntil((async()=>{
+ try{if((await V12Alerts.settings()).openChart===false)return;}catch{}
  for(const client of await clients.matchAll({type:'window',includeUncontrolled:true})){
  const u=new URL(client.url);
  if(u.origin===scope.origin&&(u.pathname===scope.pathname||u.pathname===scope.pathname+'index.html')){
