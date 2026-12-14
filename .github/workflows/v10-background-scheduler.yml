@@ -148,19 +148,20 @@ jobs:
                 const cells=body.map((v,i)=>{const x=20+(i%2)*530,y=104+Math.floor(i/2)*84;const color=/WAIT|CHOP|ADX/.test(v)?'#fbbf24':/SELL|BEAR|SL:/.test(v)?'#f87171':/BUY|BULL|Target/.test(v)?'#4ade80':'#e2e8f0';const words=v.match(/.{1,42}(?:\s|$)|.{1,42}/gu)||[''];return '<rect x="'+x+'" y="'+y+'" width="520" height="76" rx="8" fill="#172337"/>'+words.slice(0,3).map((w,j)=>'<text x="'+(x+12)+'" y="'+(y+23+j*21)+'" font-size="18" fill="'+color+'">'+esc(w)+'</text>').join('');}).join('');
                 const svg='<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="'+height+'"><rect width="100%" height="100%" fill="#0b1220"/><g font-family="DejaVu Sans, sans-serif"><text x="20" y="38" font-size="30" fill="#ffffff">ASSTRADES PRO | BTCUSD | '+esc(snap.tf)+'</text><text x="20" y="72" font-size="20" fill="#94a3b8">Completed candle • Research only • No orders</text>'+cells+'</g></svg>';
                 png=await sharp(Buffer.from(svg)).png().toBuffer();
-              }catch{console.log('DASHBOARD_RENDER_FAILED_TEXT_ONLY');}
+              }catch(e){console.log('DASHBOARD_RENDER_FAILED_'+(e?.name??'Error'));}
               const snap=r.snapshot,d=snap.finalDecision??{},plan=snap.plans?.find(p=>p.strategy==='WMA12C');
               const valid=['BUY','SELL'].includes(d.decision)&&plan?.status==='RESEARCH_CANDIDATE'&&plan.side===d.decision&&Number.isFinite(plan.entry)&&Number.isFinite(plan.sl);
               const fmt=v=>Number.isFinite(v)?v.toFixed(2):'N/A';
               const stamp=new Date(snap.candleTs+({'5m':300000,'15m':900000}[snap.tf]||0)).toLocaleString('en-GB',{timeZone:'Asia/Kolkata'});
               const tradeText=['ASSTRADES PRO | BTCUSD | '+snap.tf,stamp+' IST (candle close)',valid?d.decision+' / '+(d.decision==='BUY'?'LONG':'SHORT')+' — RESEARCH CANDIDATE':'WAIT — NO CONFIRMED ENTRY',...(valid?['Entry: '+fmt(plan.entry),'Stop-Loss: '+fmt(plan.sl),...(plan.fixed??[]).filter(t=>[1,2,3].includes(Number(t.rr))).map(t=>'Target '+t.rr+' ('+t.rr+'R): '+fmt(t.price)),'Risk: '+fmt(Math.abs(plan.entry-plan.sl))+' points']:['Reason: '+(d.reason??'WAIT DATA')]),'Open Chart: https://asstrades-ship-it.github.io/delta-btc-monitor/','Research only — No auto orders'].join('\n');
+              console.log('IMAGE_READY',Boolean(chartPng),Boolean(png));
               let attempted=false;
               let textSent=false;
               let photoSent=false;
               transport.fetchFn=async(url,options)=>{
                 if(png&&!attempted&&String(url).endsWith('/sendMessage')){
                   attempted=true;
-                  const msg=JSON.parse(options.body);
+                  const msg=typeof options.body==='string'?JSON.parse(options.body):{};
                   if(chartPng){
                     const album=new FormData();album.append('chat_id',String(msg.chat_id??process.env.TELEGRAM_CHAT_ID));
                     album.append('media',JSON.stringify([{type:'photo',media:'attach://chart'},{type:'photo',media:'attach://details'}]));
@@ -175,7 +176,7 @@ jobs:
                 if(String(url).endsWith('/sendMessage')){
                   if(!valid){if(!photoSent)throw Error('DASHBOARD_NOT_CONFIRMED');return new Response(JSON.stringify({ok:true,result:{}}),{status:200});}
                   if(textSent)return new Response(JSON.stringify({ok:true,result:{}}),{status:200});
-                  const original=JSON.parse(options.body);
+                  const original=typeof options.body==='string'?JSON.parse(options.body):{chat_id:process.env.TELEGRAM_CHAT_ID};
                   const response=await fetch(url,{...options,body:JSON.stringify({...original,text:tradeText})});
                   if(response.ok){const check=await response.clone().json();textSent=check.ok===true;}
                   return response;
