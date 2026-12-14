@@ -1520,8 +1520,8 @@
     const rect = canvas.getBoundingClientRect();
     const width = Math.max(280, Math.floor(rect.width || canvas.parentElement.clientWidth || 640));
     const legendCount=[...new Set(['wma12','wma144','ema21','ema50','ema200','vwap',...Object.keys(hlcPrefs)])].filter(k=>(hlcPrefs[k]?.enabled??state.showInd[k])&&ind[k]).length;
-    const legendSpace=Math.ceil(legendCount/2)*11+5;
-    const height = canvas.parentElement.classList.contains('chart-expanded')?Math.max(360+legendSpace,window.innerHeight-75):360+legendSpace;
+    const legendSpace=0;
+    const height = canvas.parentElement.classList.contains('chart-expanded')?Math.max(480,window.innerHeight-75):480;
     canvas.style.height=height+'px';
     if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
       canvas.width = width * dpr;
@@ -1753,18 +1753,6 @@
       legendValues.push({name:m.name,value:Number.isFinite(inspectVal)?formatPrice(inspectVal,state.symbol):'—',color:m.color});
     }
     ctx.setLineDash([]);
-    ctx.font='9px Inter, sans-serif';
-    const colWidth=(width-16)/2;
-    ctx.fillStyle='#ffffff';
-    ctx.fillRect(0,0,width,padTop-3);
-    legendValues.forEach((m,i)=>{
-      const x=8+(i%2)*colWidth,y=10+Math.floor(i/2)*11;
-      ctx.fillStyle=m.color;
-      ctx.fillRect(x,y-7,10,3);
-      ctx.fillStyle='#172033';
-      ctx.fillText(m.name+' '+m.value,x+14,y,colWidth-18);
-    });
-
     ctx.setLineDash([]);
     // Hover Crosshair
     if (state.hoverIndex !== null && state.hoverIndex >= 0 && state.hoverIndex < count) {
