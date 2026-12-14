@@ -962,40 +962,13 @@
   }
 
   function getAnchorATRs(sym, activeTf, activeCandles) {
-    let atr1h = 0;
-    let atr4h = 0;
-
-    if (activeTf === '1h') atr1h = calcATR(activeCandles, 14);
-    if (activeTf === '4h') atr4h = calcATR(activeCandles, 14);
-
-    const h1Series = state.deltaCandleKeys[getSeriesKey(sym, '1h')] === true ? ensureSeries(sym, '1h') : [];
-    const h4Series = state.deltaCandleKeys[getSeriesKey(sym, '4h')] === true ? ensureSeries(sym, '4h') : [];
-
-    if (!atr1h) {
-      const cfg = TF_CONFIG[activeTf] || TF_CONFIG['5m'];
-      if (cfg.ms < TF_CONFIG['1h'].ms && activeCandles.length >= 28) {
-        const agg1h = aggregateCandles(activeCandles, TF_CONFIG['1h'].ms);
-        atr1h = agg1h.length >= 6 ? calcATR(agg1h, Math.min(14, agg1h.length - 1)) : (h1Series.length ? calcATR(h1Series, 14) : 0);
-      } else {
-        atr1h = h1Series.length ? calcATR(h1Series, 14) : 0;
-      }
+    const byTf = {};
+    for (const tf of ['5m','15m','30m','1h','4h','1d',activeTf]) {
+      const series = tf === activeTf ? activeCandles :
+        (state.deltaCandleKeys[getSeriesKey(sym, tf)] === true ? ensureSeries(sym, tf) : []);
+      byTf[tf] = series.length >= 15 ? calcATR(series, 14) : 0;
     }
-
-    if (!atr4h) {
-      const cfg = TF_CONFIG[activeTf] || TF_CONFIG['5m'];
-      if (cfg.ms < TF_CONFIG['4h'].ms && activeCandles.length >= 56) {
-        const agg4h = aggregateCandles(activeCandles, TF_CONFIG['4h'].ms);
-        atr4h = agg4h.length >= 6 ? calcATR(agg4h, Math.min(14, agg4h.length - 1)) : (h4Series.length ? calcATR(h4Series, 14) : 0);
-      } else {
-        atr4h = h4Series.length ? calcATR(h4Series, 14) : 0;
-      }
-    }
-
-    return {
-      tfAtr: calcATR(activeCandles, 14),
-      atr1h,
-      atr4h
-    };
+    return {tfAtr: byTf[activeTf], atr1h: byTf['1h'], atr4h: byTf['4h'], byTf};
   }
 
   function toHeikinAshi(candles) {
@@ -1881,9 +1854,9 @@
     mChgEl.textContent = `${chg >= 0 ? '+' : ''}${formatPrice(chg, state.symbol)} (${chgPct >= 0 ? '+' : ''}${chgPct.toFixed(2)}%)`;
     mChgEl.className = `sub ${chg >= 0 ? 'bull-text' : 'bear-text'}`;
 
-    document.getElementById('mAtr1h').textContent = formatPrice(atrInfo.atr1h, state.symbol);
+    document.getElementById('mAtr1h').textContent = (atrInfo.atr1h > 0 ? formatPrice(atrInfo.atr1h, state.symbol) : '—');
     document.getElementById('mAtr1hPct').textContent = `${price > 0 ? ((atrInfo.atr1h / price) * 100).toFixed(2) : '0.00'}% of price`;
-    document.getElementById('mAtr4h').textContent = formatPrice(atrInfo.atr4h, state.symbol);
+    document.getElementById('mAtr4h').textContent = (atrInfo.atr4h > 0 ? formatPrice(atrInfo.atr4h, state.symbol) : '—');
     document.getElementById('mAtr4hPct').textContent = `${price > 0 ? ((atrInfo.atr4h / price) * 100).toFixed(2) : '0.00'}% of price`;
 
     const recentVols = candles.slice(-21, -1).map(x => x.v || 0);
@@ -1957,8 +1930,8 @@
     // Approximate Price Range Card
     document.getElementById('rangeTfLabel').textContent = TF_CONFIG[state.tf].label;
     document.getElementById('rangeAtrTf').textContent = `TF ATR(14): ${formatPrice(atrInfo.tfAtr, state.symbol)}`;
-    document.getElementById('rangeAtr1h').textContent = `1h ATR(14): ${formatPrice(atrInfo.atr1h, state.symbol)}`;
-    document.getElementById('rangeAtr4h').textContent = `4h ATR(14): ${formatPrice(atrInfo.atr4h, state.symbol)}`;
+    document.getElementById('rangeAtr1h').textContent = `1h ATR(14): ${(atrInfo.atr1h > 0 ? formatPrice(atrInfo.atr1h, state.symbol) : '—')}`;
+    document.getElementById('rangeAtr4h').textContent = `4h ATR(14): ${(atrInfo.atr4h > 0 ? formatPrice(atrInfo.atr4h, state.symbol) : '—')}`;
 
     const halfRange = (atrInfo.tfAtr || atrInfo.atr1h || price * 0.005);
     const estLow = price - halfRange;
@@ -1968,12 +1941,12 @@
     document.getElementById('estHigh').textContent = formatPrice(estHigh, state.symbol);
     document.getElementById('estHighDist').textContent = `+${formatPrice(halfRange, state.symbol)} (+${((halfRange / price) * 100).toFixed(2)}%)`;
     document.getElementById('estWidth').textContent = formatPrice(halfRange * 2, state.symbol);
-    document.getElementById('estBiasNote').textContent = `1h ATR: ${formatPrice(atrInfo.atr1h, state.symbol)} · 4h ATR: ${formatPrice(atrInfo.atr4h, state.symbol)}`;
+    document.getElementById('estBiasNote').textContent = `1h ATR: ${(atrInfo.atr1h > 0 ? formatPrice(atrInfo.atr1h, state.symbol) : '—')} · 4h ATR: ${(atrInfo.atr4h > 0 ? formatPrice(atrInfo.atr4h, state.symbol) : '—')}`;
 
     const mtfPills = document.getElementById('mtfRangePills');
     mtfPills.innerHTML = '<table class="group-range"><thead><tr><th>TF</th><th>ATR</th><th>EST. LOW</th><th>EST. HIGH</th></tr></thead><tbody>' + ['5m', '15m', '30m', '1h', '4h', '1d'].map(tfKey => {
-      const s = ensureSeries(state.symbol, tfKey);
-      const a = calcATR(s, 14);
+      const a = atrInfo.byTf[tfKey];
+      if (!(a > 0)) return `<tr><th scope="row">${TF_CONFIG[tfKey].label}</th><td>—</td><td>—</td><td>—</td></tr>`;
       return `<tr><th scope="row">${TF_CONFIG[tfKey].label}</th><td>${formatPrice(a, state.symbol)}</td><td class="bear-text">${formatPrice(price - a, state.symbol)}</td><td class="bull-text">${formatPrice(price + a, state.symbol)}</td></tr>`;
     }).join('') + '</tbody></table>';
 
