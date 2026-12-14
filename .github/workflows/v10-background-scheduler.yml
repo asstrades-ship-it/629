@@ -106,6 +106,34 @@ jobs:
             // Dashboard image from the same completed-candle snapshot; no browser or credentials in image.
             if(telegram){
               let png=null;
+              let chartPng=null;
+              try{
+                const {combinedPreview}=await import('./bulk03/v10/src/github/combinedPreview.mjs');
+                const {default:sharp}=await import('sharp');
+                const cutoff=r.snapshot.candleTs+({'5m':300000,'15m':900000}[r.snapshot.tf]);
+                if(!Number.isFinite(cutoff))throw Error('INVALID_CUTOFF');
+                const cache=new Map();
+                const cachedFetch=(url,opts)=>{const key=String(url);if(!cache.has(key))cache.set(key,fetch(url,opts));return cache.get(key).then(res=>res.clone());};
+                const colors={WMA12C:'#000000',WMA144C:'#00aaaa',EMA21C:'#00aa00',EMA50C:'#008000',EMA200C:'#ff00ff',VWAP_STANDARD:'#6a6aff'};
+                const panels=await Promise.all(['5m','15m','30m','1h'].map(async(tf,i)=>{
+                  const x=20+(i%2)*790,y=75+Math.floor(i/2)*510;
+                  let g='<g transform="translate('+x+' '+y+')"><rect width="770" height="490" rx="8" fill="white" stroke="#cbd5e1"/><text x="18" y="30" font-size="24" font-weight="bold">'+tf.toUpperCase()+'</text>';
+                  try{
+                    const p=await combinedPreview({market:'BTCUSD',tf,nowMs:cutoff,fetchFn:cachedFetch});
+                    const c=p.chart.candles.slice(-40), overlays=Object.entries(p.chart.overlays).filter(([k])=>colors[k]).map(([k,v])=>[k,v.values.slice(-c.length)]);
+                    const vals=c.flatMap(v=>[v.high,v.low]).concat(overlays.flatMap(([,v])=>v.filter(Number.isFinite)));
+                    const lo=Math.min(...vals),hi=Math.max(...vals),py=v=>55+330*(hi-v)/(hi-lo||1),px=j=>20+j*14;
+                    for(let j=0;j<=4;j++){const yy=55+j*82.5;g+='<path d="M15 '+yy+' H590" stroke="#e2e8f0"/><text x="600" y="'+(yy+5)+'" font-size="14">'+(hi-(hi-lo)*j/4).toFixed(2)+'</text>';}
+                    const maxVol=Math.max(1,...c.map(v=>Number(v.volume)||0));
+                    c.forEach((v,j)=>{const xx=px(j),color=v.close>=v.open?'#1455dc':'#dc2626';g+='<path d="M'+xx+' '+py(v.high)+' V'+py(v.low)+'" stroke="'+color+'"/><rect x="'+(xx-4)+'" y="'+Math.min(py(v.open),py(v.close))+'" width="8" height="'+Math.max(1,Math.abs(py(v.open)-py(v.close)))+'" fill="'+color+'"/><rect x="'+(xx-4)+'" y="'+(445-45*(Number(v.volume)||0)/maxVol)+'" width="8" height="'+(45*(Number(v.volume)||0)/maxVol)+'" fill="'+color+'" opacity=".55"/>';});
+                    overlays.forEach(([k,v],n)=>{const pts=v.map((a,j)=>Number.isFinite(a)?px(j)+','+py(a):null).filter(Boolean).join(' ');g+='<polyline points="'+pts+'" fill="none" stroke="'+colors[k]+'" stroke-width="2"/>';if(Number.isFinite(v.at(-1)))g+='<text x="600" y="'+(110+n*24)+'" font-size="14" fill="'+colors[k]+'">'+k+' '+v.at(-1).toFixed(2)+'</text>';});
+                    [0,Math.floor(c.length/2),c.length-1].forEach(j=>{const t=new Date(c[j].ts).toLocaleTimeString('en-GB',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit'});g+='<text x="'+Math.min(px(j),550)+'" y="470" font-size="15">'+t+'</text>';});
+                  }catch{g+='<text x="20" y="100" font-size="22">WAIT DATA - unavailable</text>';}
+                  return g+'</g>';
+                }));
+                chartPng=await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1100"><rect width="100%" height="100%" fill="#f1f5f9"/><g font-family="DejaVu Sans,sans-serif" fill="#172033"><text x="20" y="42" font-size="30">ASSTRADES PRO | BTCUSD | Completed candles | IST</text>'+panels.join('')+'</g></svg>')).png().toBuffer();
+                console.log('MTF_CHART_RENDERED');
+              }catch{console.log('MTF_CHART_RENDER_FAILED');}
               try{
                 const {default:sharp}=await import('sharp');
                 const snap=r.snapshot,d=snap.finalDecision??{};
@@ -133,9 +161,16 @@ jobs:
                 if(png&&!attempted&&String(url).endsWith('/sendMessage')){
                   attempted=true;
                   const msg=JSON.parse(options.body);
+                  if(chartPng){
+                    const album=new FormData();album.append('chat_id',String(msg.chat_id??process.env.TELEGRAM_CHAT_ID));
+                    album.append('media',JSON.stringify([{type:'photo',media:'attach://chart'},{type:'photo',media:'attach://details'}]));
+                    album.append('chart',new Blob([chartPng],{type:'image/png'}),'mtf.png');album.append('details',new Blob([png],{type:'image/png'}),'details.png');
+                    try{const a=await fetch('https://api.telegram.org/bot'+process.env.TELEGRAM_BOT_TOKEN.trim()+'/sendMediaGroup',{method:'POST',body:album,redirect:'error',signal:AbortSignal.timeout(30000)});const j=await a.json();photoSent=a.ok&&j.ok===true&&j.result?.length===2;console.log(photoSent?'MTF_ALBUM_SENT':'MTF_ALBUM_REJECTED');}catch{console.log('MTF_ALBUM_UNVERIFIED');}
+                  }else{
                   const form=new FormData();form.append('chat_id',String(msg.chat_id??process.env.TELEGRAM_CHAT_ID));form.append('photo',new Blob([png],{type:'image/png'}),'asstrades-dashboard.png');
                   form.append('caption','ASSTRADES PRO | Completed candle dashboard | Research only');
                   try{const p=await fetch('https://api.telegram.org/bot'+process.env.TELEGRAM_BOT_TOKEN.trim()+'/sendPhoto',{method:'POST',body:form,redirect:'error',signal:AbortSignal.timeout(30000)});const j=await p.json();photoSent=p.ok&&j.ok===true;console.log(photoSent?'DASHBOARD_PHOTO_SENT':'DASHBOARD_PHOTO_REJECTED_HTTP_'+p.status+'_API_'+(Number(j.error_code)||0));}catch(e){console.log('DASHBOARD_PHOTO_UNVERIFIED_'+(e?.name==='TimeoutError'?'TIMEOUT':e?.name==='SyntaxError'?'INVALID_JSON':'TRANSPORT'));}
+                  }
                 }
                 if(String(url).endsWith('/sendMessage')){
                   if(!valid){if(!photoSent)throw Error('DASHBOARD_NOT_CONFIRMED');return new Response(JSON.stringify({ok:true,result:{}}),{status:200});}
