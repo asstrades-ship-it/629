@@ -24,3 +24,10 @@ test('provider isolation and STOP',()=>{
  assert.deepEqual(notificationChannels(s,p,'CLOUD'),{mobile:true,telegram:true});
  assert.deepEqual(notificationChannels({...s,mode:'STOP'},p,'CLOUD'),{mobile:false,telegram:false});
 });
+
+test('switch 5m to 15m without retaining old trigger',async()=>{
+ let schedules=[{cron:'2-59/5 * * * *'}];
+ const fetchFn=async(url,o)=>{if(o.method==='PUT')schedules=JSON.parse(o.body);return Response.json({success:true,result:{schedules}});};
+ await cloudCronControl({CF_CRON_TOKEN:'mock',CLOUD_SCAN_READY:'true'},true,{fetchFn,tf:'15m'});
+ assert.deepEqual(schedules,[{cron:'2,17,32,47 * * * *'}]);
+});
