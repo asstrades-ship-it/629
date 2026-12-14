@@ -1542,9 +1542,11 @@
 
     const total = candles.length;
     const count = Math.min(total, Math.max(20, state.visibleCandles));
-    const startIdx = total - count;
+    const offset=Math.max(0,Math.min(total-count,state.chartOffset||0));state.chartOffset=offset;
+    const startIdx = total - count - offset;
+    const endIdx=startIdx+count;
     document.getElementById('chartZoomCount').textContent=count+' candles';
-    const slice = candles.slice(startIdx);
+    const slice = candles.slice(startIdx,endIdx);
     const displayBars = state.chartMode === 'ha' ? toHeikinAshi(slice) : slice;
 
     let minP = Infinity;
@@ -1560,7 +1562,7 @@
     const lineKeys = [...new Set(['wma12', 'wma144', 'ema21', 'ema50', 'ema200', 'vwap',...Object.keys(hlcPrefs).filter(k=>hlcPrefs[k].enabled)])];
     for (const k of lineKeys) {
       if (!(hlcPrefs[k]?.enabled ?? state.showInd[k]) || !ind[k]) continue;
-      for (let i = startIdx; i < total; i++) {
+      for (let i = startIdx; i < endIdx; i++) {
         const val = ind[k][i];
         if (Number.isFinite(val)) {
           minP = Math.min(minP, val);
@@ -2261,6 +2263,8 @@
   try{const saved=JSON.parse(storageGet('ASSTRADES_V10_ALERT_HISTORY')||'[]');if(Array.isArray(saved)){state.history=saved.filter(h=>h&&typeof h.msg==='string'&&typeof h.time==='string').slice(0,40);if(state.history.length)renderAlertHistory();}}catch{}
   // Canvas Hover / Touch Inspection
   const canvasEl = document.getElementById('priceCanvas');
+  canvasEl.style.touchAction='none';
+  const liveButton=document.createElement('button');liveButton.type='button';liveButton.textContent='Latest';liveButton.onclick=()=>{state.chartOffset=0;state.hoverIndex=null;redrawTouch();};document.getElementById('chartZoomCount').after(liveButton);
   const fullBox=document.getElementById('expandedChart'),fullToggle=document.getElementById('chartFullToggle');function toggleFull(force){const on=typeof force==='boolean'?force:!fullBox.classList.contains('chart-expanded');fullBox.classList.toggle('chart-expanded',on);document.body.classList.toggle('chart-expanded-body',on);fullToggle.textContent=on?'✕ Exit Full Screen':'⛶ Full Screen Chart';requestAnimationFrame(()=>window.dispatchEvent(new Event('resize')));}fullToggle.onclick=()=>toggleFull();document.addEventListener('keydown',e=>{if(e.key==='Escape')toggleFull(false);});
   function handlePointerChart(clientX) {
     const rect = canvasEl.getBoundingClientRect();
@@ -2276,10 +2280,13 @@
   }
 
   canvasEl.addEventListener('mousemove', (e) => handlePointerChart(e.clientX));
-  canvasEl.addEventListener('touchmove', (e) => {
-    if (e.touches && e.touches[0]) handlePointerChart(e.touches[0].clientX);
-  }, { passive: true });
-  for(const event of ['touchend','touchcancel'])canvasEl.addEventListener(event,()=>{state.hoverIndex=null;renderAll();},{passive:true});
+  let gesture=null;
+  function redrawTouch(){const candles=ensureSeries(state.symbol,state.tf);renderChart(candles,computeIndicators(candles),calc1hORB(state.symbol,state.tf,candles));}
+  const distance=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
+  canvasEl.addEventListener('touchstart',e=>{if(!e.touches.length)return;gesture={x:e.touches[0].clientX,offset:state.chartOffset||0,count:state.visibleCandles,dist:e.touches.length===2?distance(e.touches):0,moved:false};},{passive:true});
+  canvasEl.addEventListener('touchmove',e=>{if(!gesture)return;e.preventDefault();const t=e.touches;if(t.length===2){if(!gesture.dist){gesture.dist=distance(t);gesture.count=state.visibleCandles;}state.visibleCandles=Math.max(20,Math.min(ensureSeries(state.symbol,state.tf).length,Math.round(gesture.count*gesture.dist/Math.max(1,distance(t)))));gesture.moved=true;}else if(t.length===1&&!gesture.dist){const dx=t[0].clientX-gesture.x;if(Math.abs(dx)<5&&!gesture.moved)return;gesture.moved=true;const n=ensureSeries(state.symbol,state.tf).length;const step=Math.max(1,(canvasEl.clientWidth-86)/Math.min(n,state.visibleCandles));state.chartOffset=Math.max(0,Math.min(Math.max(0,n-state.visibleCandles),gesture.offset+Math.round(dx/step)));}state.hoverIndex=null;redrawTouch();},{passive:false});
+  canvasEl.addEventListener('touchend',e=>{if(e.touches.length)return;if(gesture&&!gesture.moved&&e.changedTouches.length)handlePointerChart(e.changedTouches[0].clientX);else storageSet('delta_mon_vcandles',state.visibleCandles);gesture=null;},{passive:true});
+  canvasEl.addEventListener('touchcancel',()=>{gesture=null;},{passive:true});
   canvasEl.addEventListener('mouseleave', () => {
     state.hoverIndex = null;
     renderAll();
