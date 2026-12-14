@@ -16,7 +16,7 @@ export async function cloudCronApi(request,env,{control=cloudCronControl}={}){
   }else if(current.mode==='CLOUD_ACTIVE'){
    await store.save({mode:'STOP',tf:current.tf});
   }
-  const result=await control(env,body.enabled);
+  const result=await control(env,body.enabled,{tf:current.tf});
   return json({ok:true,...result});
  }catch{return json({ok:false,error:'CRON_CONTROL_FAILED'},503);}
 }
