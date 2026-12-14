@@ -128,15 +128,17 @@ jobs:
               const tradeText=['ASSTRADES PRO | BTCUSD | '+snap.tf,stamp+' IST (candle close)',valid?d.decision+' / '+(d.decision==='BUY'?'LONG':'SHORT')+' — RESEARCH CANDIDATE':'WAIT — NO CONFIRMED ENTRY',...(valid?['Entry: '+fmt(plan.entry),'Stop-Loss: '+fmt(plan.sl),...(plan.fixed??[]).filter(t=>[1,2,3].includes(Number(t.rr))).map(t=>'Target '+t.rr+' ('+t.rr+'R): '+fmt(t.price)),'Risk: '+fmt(Math.abs(plan.entry-plan.sl))+' points']:['Reason: '+(d.reason??'WAIT DATA')]),'Open Chart: https://asstrades-ship-it.github.io/delta-btc-monitor/','Research only — No auto orders'].join('\n');
               let attempted=false;
               let textSent=false;
+              let photoSent=false;
               transport.fetchFn=async(url,options)=>{
                 if(png&&!attempted&&String(url).endsWith('/sendMessage')){
                   attempted=true;
                   const msg=JSON.parse(options.body);
                   const form=new FormData();form.append('chat_id',String(msg.chat_id??process.env.TELEGRAM_CHAT_ID));form.append('photo',new Blob([png],{type:'image/png'}),'asstrades-dashboard.png');
                   form.append('caption','ASSTRADES PRO | Completed candle dashboard | Research only');
-                  try{const p=await fetch('https://api.telegram.org/bot'+process.env.TELEGRAM_BOT_TOKEN.trim()+'/sendPhoto',{method:'POST',body:form,redirect:'error',signal:AbortSignal.timeout(30000)});const j=await p.json();console.log(p.ok&&j.ok===true?'DASHBOARD_PHOTO_SENT':'DASHBOARD_PHOTO_REJECTED_HTTP_'+p.status+'_API_'+(Number(j.error_code)||0));}catch(e){console.log('DASHBOARD_PHOTO_UNVERIFIED_'+(e?.name==='TimeoutError'?'TIMEOUT':e?.name==='SyntaxError'?'INVALID_JSON':'TRANSPORT'));}
+                  try{const p=await fetch('https://api.telegram.org/bot'+process.env.TELEGRAM_BOT_TOKEN.trim()+'/sendPhoto',{method:'POST',body:form,redirect:'error',signal:AbortSignal.timeout(30000)});const j=await p.json();photoSent=p.ok&&j.ok===true;console.log(photoSent?'DASHBOARD_PHOTO_SENT':'DASHBOARD_PHOTO_REJECTED_HTTP_'+p.status+'_API_'+(Number(j.error_code)||0));}catch(e){console.log('DASHBOARD_PHOTO_UNVERIFIED_'+(e?.name==='TimeoutError'?'TIMEOUT':e?.name==='SyntaxError'?'INVALID_JSON':'TRANSPORT'));}
                 }
                 if(String(url).endsWith('/sendMessage')){
+                  if(!valid){if(!photoSent)throw Error('DASHBOARD_NOT_CONFIRMED');return new Response(JSON.stringify({ok:true,result:{}}),{status:200});}
                   if(textSent)return new Response(JSON.stringify({ok:true,result:{}}),{status:200});
                   const original=JSON.parse(options.body);
                   const response=await fetch(url,{...options,body:JSON.stringify({...original,text:tradeText})});
