@@ -1,6 +1,6 @@
 import {backgroundControlApi} from '../github/backgroundControlApi.mjs';
 import {cloudScheduled} from '../github/cloudScheduled.mjs';
-const paths=new Set(['/background/settings','/background/claim','/background/notifications','/background/device-session','/background/cron']);
+const paths=new Set(['/background/settings','/background/claim','/background/notifications','/background/device-session','/background/cron','/background/readiness']);
 const origin='https://asstrades-ship-it.github.io';
 export function withV13Controls(existing){
  return {...existing,async fetch(request,env,ctx){
