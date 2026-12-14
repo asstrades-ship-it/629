@@ -1,6 +1,8 @@
+import {workerWebPush} from './workerWebPush.mjs';
 import {loadResearchPushSubscription} from './remotePushSubscription.mjs';
 export async function cloudTransport(env,channels,{sendNotification,fetchFn=fetch,loadSubscription=loadResearchPushSubscription}={}){
  const transport={fetchFn,unavailable:{}};
+ if(!sendNotification&&env.VAPID_PUBLIC_KEY&&env.VAPID_PRIVATE_KEY)sendNotification=workerWebPush(env,{fetchFn});
  if(channels.telegram){
   if(env.TELEGRAM_BOT_TOKEN&&env.TELEGRAM_CHAT_ID){
    transport.botToken=env.TELEGRAM_BOT_TOKEN;
