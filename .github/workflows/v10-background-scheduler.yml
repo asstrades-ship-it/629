@@ -103,6 +103,41 @@ jobs:
                 console.log('PUSH_SETUP_FAILED: '+safe);
               }
             }
+            // Master MA transitions are warning-only; preserve original entry decision.
+            const masterChanges=[];
+            try{
+              const {validateCandles,RESOLUTION_MS}=await import('./bulk03/v10/src/core/dataValidator.mjs');
+              const {hlcOverlays}=await import('./bulk03/v10/src/engine/hlc.mjs');
+              const cutoff=r.snapshot.candleTs+RESOLUTION_MS[r.snapshot.tf];
+              const startWindow=cutoff-RESOLUTION_MS[r.snapshot.tf];
+              const keys=['WMA12C','WMA144C','EMA21C','EMA50C','EMA200C','VWAP_STANDARD'];
+              const changes=await Promise.all(['1m','3m','5m','15m','30m','1h'].map(async tf=>{
+                try{
+                  const span=RESOLUTION_MS[tf],end=Math.floor(cutoff/span)*span;
+                  const u=new URL('https://api.india.delta.exchange/v2/history/candles');
+                  for(const [k,v] of Object.entries({symbol:'BTCUSD',resolution:tf,start:(end-260*span)/1000,end:end/1000-1}))u.searchParams.set(k,v);
+                  const res=await fetch(u,{signal:AbortSignal.timeout(15000)});
+                  if(!res.ok)return [];
+                  const body=await res.json();
+                  const d=validateCandles(body.result.map(c=>({...c,ts:Number(c.time)*1000})).filter(c=>c.ts<end).sort((a,b)=>a.ts-b.ts),{timeframe:tf,nowMs:cutoff});
+                  if(!d.ok||d.candles.length<201||d.candles.at(-1).ts!==end-span)return [];
+                  const o=hlcOverlays(d.candles),c=d.candles;
+                  const status=i=>{const v=keys.map(k=>o[k]?.values[i]);return v.some(x=>!Number.isFinite(x)||x<=0)?null:v.every(x=>c[i].close>x)?'BULLISH':v.every(x=>c[i].close<x)?'BEARISH':'MIXED';};
+                  const out=[];
+                  for(let i=200;i<c.length;i++){
+                    const close=c[i].ts+span;if(close<=startWindow||close>cutoff)continue;
+                    const before=status(i-1),after=status(i);
+                    if(before&&after&&before!==after)out.push({id:['BTCUSD',tf,c[i].ts,'MASTER_MA',after].join(':'),market:'BTCUSD',tf,ts:c[i].ts,previousStatus:before,status:after,entryAuthorized:false});
+                  }return out;
+                }catch{return [];}
+              }));
+              masterChanges.push(...changes.flat());
+              if(masterChanges.length){
+                r.snapshot.changes=[...(r.snapshot.changes??[]),...masterChanges];
+                r.snapshot.mtfSummary=(r.snapshot.mtfSummary??'')+'\nMASTER MA CHANGES — WARNING ONLY\n'+masterChanges.map(e=>e.tf+' '+e.previousStatus+' → '+e.status+' | '+new Date(e.ts+RESOLUTION_MS[e.tf]).toLocaleTimeString('en-GB',{timeZone:'Asia/Kolkata'})+' IST').join('\n');
+              }
+              console.log('MASTER_MA_CHANGE_COUNT '+masterChanges.length);
+            }catch{console.log('MASTER_MA_SCAN_FAILED');}
             // Dashboard image from the same completed-candle snapshot; no browser or credentials in image.
             if(telegram){
               let png=null;
