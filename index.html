@@ -1535,7 +1535,7 @@
     const padLeft = 10;
     const padRight = 76;
     const padTop = 14+legendSpace;
-    const padBottom = 24;
+    const padBottom = 28;
     const volHeight = 52;
     const plotW = width - padLeft - padRight;
     const plotH = height - padTop - padBottom - volHeight;
@@ -1754,6 +1754,11 @@
     }
     ctx.setLineDash([]);
     ctx.setLineDash([]);
+    // Bottom candle time axis (IST), using the visible candle window.
+    ctx.save();ctx.font='10px Inter, sans-serif';ctx.fillStyle='#475569';ctx.textAlign='center';
+    const timeTicks=Math.min(count,Math.max(2,Math.floor(plotW/65)));
+    for(let j=0;j<timeTicks;j++){const i=Math.round(j*(count-1)/Math.max(1,timeTicks-1));const x=padLeft+(i+.5)*stepX;const label=new Date(slice[i].t).toLocaleTimeString('en-GB',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hour12:false});ctx.fillText(label,Math.max(padLeft+17,Math.min(width-padRight-17,x)),height-7);}
+    ctx.restore();
     // Hover Crosshair
     if (state.hoverIndex !== null && state.hoverIndex >= 0 && state.hoverIndex < count) {
       const idx = state.hoverIndex;
