@@ -2077,6 +2077,16 @@
     } finally { state.refreshInProgress = false; }
   }
 
+  const v11Params = new URLSearchParams(location.search);
+  if(v11Params.get('account')==='ASSTRADES'&&v11Params.get('view')==='chart'){
+    const sym=v11Params.get('symbol'),tf=v11Params.get('tf');
+    const buttons=Array.from(document.querySelectorAll('.tf-btn'));
+    if(SYMBOLS.includes(sym)&&buttons.some(b=>b.dataset.tf===tf)){
+      state.symbol=sym;state.tf=tf;
+      buttons.forEach(b=>b.classList.toggle('active',b.dataset.tf===tf));
+      ensureSeries(sym,tf);
+    }
+  }
   // Event Listeners
   const symSelect = document.getElementById('symbolSelect');
   symSelect.value = state.symbol;
