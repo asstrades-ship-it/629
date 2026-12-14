@@ -1685,6 +1685,7 @@
     ctx.fillText('VOL · SMA 20', padLeft + 4, volTop + 10);
     ctx.restore();
 
+    ctx.restore();ctx.save();ctx.beginPath();ctx.rect(padLeft,padTop,plotW,plotH);ctx.clip();
     // Candlesticks
     for (let i = 0; i < count; i++) {
       const bar = displayBars[i];
@@ -2289,7 +2290,7 @@
 
   canvasEl.addEventListener('mousemove', (e) => handlePointerChart(e.clientX));
   let gesture=null;
-  function redrawTouch(){const candles=ensureSeries(state.symbol,state.tf);renderChart(candles,computeIndicators(candles),calc1hORB(state.symbol,state.tf,candles));}
+  function redrawTouch(){updateYStatus();const candles=ensureSeries(state.symbol,state.tf);renderChart(candles,computeIndicators(candles),calc1hORB(state.symbol,state.tf,candles));}
   const distance=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
   canvasEl.addEventListener('touchstart',e=>{if(!e.touches.length)return;gesture={y:e.touches[0].clientY,scale:state.priceScale||1,shift:state.priceShift||0,axis:e.touches[0].clientX>canvasEl.getBoundingClientRect().right-76,x:e.touches[0].clientX,offset:state.chartOffset||0,count:state.visibleCandles,dist:e.touches.length===2?distance(e.touches):0,moved:false};},{passive:true});
   canvasEl.addEventListener('touchmove',e=>{if(!gesture)return;e.preventDefault();const t=e.touches;if(t.length===2){if(!gesture.dist){gesture.dist=distance(t);gesture.count=state.visibleCandles;}state.visibleCandles=Math.max(20,Math.min(ensureSeries(state.symbol,state.tf).length,Math.round(gesture.count*gesture.dist/Math.max(1,distance(t)))));gesture.moved=true;}else if(t.length===1&&!gesture.dist){const dx=t[0].clientX-gesture.x,dy=t[0].clientY-gesture.y;if(gesture.axis||Math.abs(dy)>Math.abs(dx)&&!gesture.moved||gesture.vertical){gesture.vertical=true;gesture.moved=true;if(gesture.axis)state.priceScale=Math.max(.35,Math.min(12,gesture.scale*Math.exp(-dy/150)));else state.priceShift=gesture.shift+dy/Math.max(100,canvasEl.clientHeight-80)/(state.priceScale||1);state.hoverIndex=null;redrawTouch();return;}if(Math.abs(dx)<5&&!gesture.moved)return;gesture.moved=true;const n=ensureSeries(state.symbol,state.tf).length;const step=Math.max(1,(canvasEl.clientWidth-86)/Math.min(n,state.visibleCandles));state.chartOffset=Math.max(0,Math.min(Math.max(0,n-state.visibleCandles),gesture.offset+Math.round(dx/step)));}state.hoverIndex=null;redrawTouch();},{passive:false});
