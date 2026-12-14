@@ -165,6 +165,8 @@ jobs:
                   if(!d.ok||d.candles.length<200||d.candles.at(-1).ts!==end-span)throw Error('WAIT_DATA');
                   return {chart:{candles:d.candles,overlays:hlcOverlays(d.candles)},snapshot:{}};
                 }
+                // Reuse the verified session ORB from the same cutoff, not the short chart history.
+                const anchorPreview=combinedPreview({market:'BTCUSD',tf:'5m',nowMs:cutoff,fetchFn:cachedFetch}).catch(()=>null);
                 const panels=await Promise.all(['1m','3m','5m','15m','30m','1h'].map(async(tf,i)=>{
                   const x=20+(i%2)*790,y=75+Math.floor(i/2)*510;
                   let g='<g transform="translate('+x+' '+y+')"><rect width="770" height="490" rx="8" fill="white" stroke="#cbd5e1"/><text x="18" y="30" font-size="24" font-weight="bold">'+tf.toUpperCase()+'</text>';
@@ -173,7 +175,7 @@ jobs:
                     const last=p.chart.candles.at(-1);
                     masterRows[tf]=['WMA12C','WMA144C','EMA21C','EMA50C','EMA200C','VWAP_STANDARD'].map(k=>{const v=p.chart.overlays[k]?.values.at(-1);return Number.isFinite(v)&&v>0?Math.sign(last.close-v):null;});
                     for(const k of ['WMA12','WMA144','EMA21','EMA50','EMA200'])for(const suffix of ['H','L'])colors[k+suffix]=colors[k+'C'];const c=p.chart.candles.slice(-40), overlays=Object.entries(p.chart.overlays).filter(([k])=>colors[k]).map(([k,v])=>[k,v.values.slice(-c.length)]);
-                    const orb=p.snapshot.orb;const orbLevels=[['ORB H',orb?.high,'#f97316'],['ORB M',orb?.mid,'#ca8a04'],['ORB L',orb?.low,'#ec4899']].filter(([,v])=>Number.isFinite(v));
+                    const orb=['1m','3m'].includes(tf)?(await anchorPreview)?.snapshot?.orb:p.snapshot.orb;const orbLevels=[['ORB H',orb?.high,'#f97316'],['ORB M',orb?.mid,'#ca8a04'],['ORB L',orb?.low,'#ec4899']].filter(([,v])=>Number.isFinite(v));
                     const vals=c.flatMap(v=>[v.high,v.low]).concat(overlays.flatMap(([,v])=>v.filter(Number.isFinite)));
                     const lo=Math.min(...vals),hi=Math.max(...vals),py=v=>55+330*(hi-v)/(hi-lo||1),px=j=>20+j*12;
                     for(let j=0;j<=4;j++){const yy=55+j*82.5;g+='<path d="M15 '+yy+' H495" stroke="#e2e8f0"/><text x="500" y="'+(yy+5)+'" font-size="15" font-weight="bold">'+(hi-(hi-lo)*j/4).toFixed(2)+'</text>';}
