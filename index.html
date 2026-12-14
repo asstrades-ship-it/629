@@ -1988,7 +1988,7 @@
     document.getElementById('estBiasNote').textContent = `1h ATR: ${(atrInfo.atr1h > 0 ? formatPrice(atrInfo.atr1h, state.symbol) : '—')} · 4h ATR: ${(atrInfo.atr4h > 0 ? formatPrice(atrInfo.atr4h, state.symbol) : '—')}`;
 
     const mtfPills = document.getElementById('mtfRangePills');
-    mtfPills.innerHTML = '<table class="group-range"><thead><tr><th>TF</th><th>ATR</th><th>EST. LOW</th><th>EST. HIGH</th></tr></thead><tbody>' + ['5m', '15m', '30m', '1h', '4h', '1d'].map(tfKey => {
+    mtfPills.innerHTML = '<table class="group-range"><thead><tr><th>TF</th><th>ATR</th><th>EST. LOW</th><th>EST. HIGH</th></tr></thead><tbody>' + ['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d'].map(tfKey => {
       const a = atrInfo.byTf[tfKey];
       if (!(a > 0)) return `<tr><th scope="row">${TF_CONFIG[tfKey].label}</th><td>—</td><td>—</td><td>—</td></tr>`;
       return `<tr><th scope="row">${TF_CONFIG[tfKey].label}</th><td>${formatPrice(a, state.symbol)}</td><td class="bear-text">${formatPrice(price - a, state.symbol)}</td><td class="bull-text">${formatPrice(price + a, state.symbol)}</td></tr>`;
