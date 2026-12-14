@@ -1,8 +1,10 @@
+import {cloudCronApi} from './cloudCronApi.mjs';
 import {deviceAuthorization} from './deviceAuthorization.mjs';
 import {backgroundStore} from './backgroundStore.mjs';
 export async function backgroundControlApi(request,env){
  const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
  const path=new URL(request.url).pathname;
+ if(path==='/background/cron')return cloudCronApi(request,env);
  if(path!=='/background/settings'&&path!=='/background/claim'&&path!=='/background/notifications'&&path!=='/background/device-session')return json({ok:false},404);
  if(!env.CONTROL_DB)return json({ok:false,error:'DB_UNAVAILABLE'},503);
  const store=backgroundStore(env.CONTROL_DB);
