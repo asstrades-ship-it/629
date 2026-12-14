@@ -555,6 +555,37 @@
 
   <!-- Status & Live Metrics -->
   <section id="masterMA" class="card grouped-dashboard" style="margin:12px;padding:12px;border:1px solid #475569;border-radius:10px"></section>
+  <!-- Approximate Price Range + ATR 1h & 4h by Timeframe -->
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+      <strong class="group-title">ATR &amp; approximate price range (<span id="rangeTfLabel">5m</span>)</strong>
+      <div class="atr-badges">
+        <span class="atr-chip" id="rangeAtrTf">TF ATR(14): —</span>
+        <span class="atr-chip" id="rangeAtr1h">1h ATR(14): —</span>
+        <span class="atr-chip" id="rangeAtr4h">4h ATR(14): —</span>
+      </div>
+    </div>
+    <div class="range-card-grid">
+      <div class="metric">
+        <div class="label">Est. Low</div>
+        <div class="value bear-text" id="estLow">—</div>
+        <div class="sub" id="estLowDist">—</div>
+      </div>
+      <div class="metric">
+        <div class="label">Est. High</div>
+        <div class="value bull-text" id="estHigh">—</div>
+        <div class="sub" id="estHighDist">—</div>
+      </div>
+      <div class="metric">
+        <div class="label">Projected Width</div>
+        <div class="value" id="estWidth">—</div>
+        <div class="sub" id="estBiasNote">—</div>
+      </div>
+    </div>
+    <div class="mtf-pills" id="mtfRangePills"></div>
+  </div>
+
+
 <div class="card grouped-dashboard">
     <h3 class="group-title">Live dashboard · may include open candle</h3>
     <div class="status-line" style="margin-bottom:10px;">
@@ -678,36 +709,6 @@
       <div class="chart-readout" id="chartReadout">Hover or touch chart to inspect OHLC, Volume &amp; Indicators</div>
       <canvas id="priceCanvas"></canvas>
     </div>
-  </div>
-
-  <!-- Approximate Price Range + ATR 1h & 4h by Timeframe -->
-  <div class="card">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-      <strong class="group-title">ATR &amp; approximate price range (<span id="rangeTfLabel">5m</span>)</strong>
-      <div class="atr-badges">
-        <span class="atr-chip" id="rangeAtrTf">TF ATR(14): —</span>
-        <span class="atr-chip" id="rangeAtr1h">1h ATR(14): —</span>
-        <span class="atr-chip" id="rangeAtr4h">4h ATR(14): —</span>
-      </div>
-    </div>
-    <div class="range-card-grid">
-      <div class="metric">
-        <div class="label">Est. Low</div>
-        <div class="value bear-text" id="estLow">—</div>
-        <div class="sub" id="estLowDist">—</div>
-      </div>
-      <div class="metric">
-        <div class="label">Est. High</div>
-        <div class="value bull-text" id="estHigh">—</div>
-        <div class="sub" id="estHighDist">—</div>
-      </div>
-      <div class="metric">
-        <div class="label">Projected Width</div>
-        <div class="value" id="estWidth">—</div>
-        <div class="sub" id="estBiasNote">—</div>
-      </div>
-    </div>
-    <div class="mtf-pills" id="mtfRangePills"></div>
   </div>
 
   <!-- EMA, WMA & VWAP Prices (Bottom Section) -->
