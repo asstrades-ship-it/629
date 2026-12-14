@@ -6,6 +6,7 @@ export function strategyDecision(plans,market){
 }
 export function decisionText(s){
  const d=s.finalDecision??{}, decision=['BUY','SELL','WAIT'].includes(d.decision)?d.decision:'WAIT';
+ const candleTime=new Date(s.candleTs).toLocaleString('en-GB',{timeZone:'Asia/Kolkata',hour12:false})+' IST (candle open)';
  const o=d.obstacle;const distance=Number.isFinite(o?.price)&&Number.isFinite(s.price)?Math.abs(s.price-o.price).toFixed(2):'N/A';
- return {decision,text:['WMA12C FINAL: '+decision,'Candidate: '+(d.candidate??'WAIT'),'Market: '+(d.market??'WAIT DATA'),'Reason: '+(d.reason??'WAIT_DATA'),'Price: '+s.price,'Obstacle: '+(o?o.tf+' '+o.indicator+' '+o.price:'N/A'),'Distance: '+distance,'Research only — Auto orders OFF'].join('\n')};
+ return {decision,text:['WMA12C FINAL: '+decision,'Candidate: '+(d.candidate??'WAIT'),'Market: '+(d.market??'WAIT DATA'),'Reason: '+(d.reason??'WAIT_DATA'),'Candle: '+candleTime,'Price: '+Number(s.price).toFixed(2),'Obstacle: '+(o?o.tf+' '+o.indicator+' '+o.price:'N/A'),'Distance: '+distance,'Research only — Auto orders OFF'].join('\n')};
 }

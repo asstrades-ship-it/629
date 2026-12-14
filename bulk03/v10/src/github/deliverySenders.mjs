@@ -18,7 +18,7 @@ export function createDeliverySenders({botToken,chatId,subscription,sendNotifica
  }
  if(subscription&&typeof sendNotification==='function'){
  senders.push=async event=>{
- if(event.channel!=='push'||!event.id.startsWith('ASSTRADES-V10:BTCUSD:')||!event.payload?.title?.startsWith('ASSTRADES V10 TEST')||!subscription.endpoint||!subscription.keys?.p256dh||!subscription.keys?.auth)throw Error('INVALID_PUSH_EVENT');
+ if(event.channel!=='push'||!event.id.startsWith('ASSTRADES-V10:BTCUSD:')||!/^ASSTRADES V(?:10|11) TEST \|/.test(event.payload?.title??'')||!subscription.endpoint||!subscription.keys?.p256dh||!subscription.keys?.auth)throw Error('INVALID_PUSH_EVENT');
  await sendNotification(subscription,JSON.stringify(event.payload),{TTL:120});
  };
  }

@@ -4,7 +4,7 @@ export function mobilePushPayload(s){
  if(s?.account!=='ASSTRADES'||s.researchOnly!==true||s.autoOrders!==false||s.liveDelivery!==false||!['5m','15m'].includes(s.tf)||s.market!=='BTCUSD'||!Number.isFinite(s.candleTs)||!Number.isFinite(s.price))throw Error('INVALID_SNAPSHOT');
  const raw=typeof s.signal==='string'?s.signal:s.signal?.action;
  const action=['BUY','SELL','WAIT','MIXED','CHOPPY'].includes(raw)?raw:'WAIT';
- return {title:'ASSTRADES V10 TEST | '+s.market+' | '+s.tf+' | '+decisionText(s).decision,body:decisionText(s).text,data:{url:chartUrl(s)},tag:'ASSTRADES-V10:'+s.market+':'+s.tf+':'+s.candleTs+':'+action};
+ return {title:'ASSTRADES V11 TEST | '+s.market+' | '+s.tf+' | '+decisionText(s).decision,body:decisionText(s).text,data:{url:chartUrl(s)},tag:'ASSTRADES-V10:'+s.market+':'+s.tf+':'+s.candleTs+':'+action};
 }
 export async function sendMobilePushTest({snapshot,subscription,sendNotification,approved=false}){
  if(approved!==true)throw Error('TEST_NOT_APPROVED');
