@@ -405,7 +405,7 @@
     .chart-controls button { padding:7px 9px; }
     .history-item { font-size:.74rem; }
   }
- .chart-readout{font-size:10px!important;line-height:1.3!important;padding:5px 8px!important} #expandedChart.chart-expanded{position:fixed;inset:0;z-index:9999;border-radius:0;overflow:auto;background:white} body.chart-expanded-body{overflow:hidden} #chartFullToggle{color:#172033;background:#e2e8f0;border:1px solid #94a3b8;border-radius:6px;padding:5px 10px} </style>
+ .chart-readout{font-size:10px!important;line-height:1.3!important;padding:5px 8px!important} #expandedChart.chart-expanded{position:fixed;inset:0;z-index:9999;border-radius:0;overflow:auto;background:white} body.chart-expanded-body{overflow:hidden} #chartFullToggle{color:#172033;background:#e2e8f0;border:1px solid #94a3b8;border-radius:6px;padding:5px 10px} progress{width:100%;height:8px;margin-top:9px;display:block}progress[hidden]{display:none}#masterMA td,#masterMA th{padding:5px 2px}#masterMA p{margin:8px 0}</style>
 <style>#v12Panel input[type=password]{display:block;width:100%;box-sizing:border-box;background:#0b1020;color:#e2e8f0;border:1px solid #475569;border-radius:10px;padding:12px;margin:8px 0}#v12Panel a{color:#93c5fd}#v12Fields{border:1px solid #475569;border-radius:10px;padding:12px;margin:10px 0}#v12Fields label{display:block;margin:8px 0}#v12Fields input[type=checkbox]{accent-color:#38bdf8}#v12Panel button{margin:6px 0}</style><style>#v12Panel table button{min-width:48px;padding:9px 12px;border:1px solid transparent}#v12PhoneOn,#v12TelegramOn,#v12BothOn{background:#14532d;color:#dcfce7;border-color:#22c55e!important}#v12PhoneOff,#v12TelegramOff,#v12BothOff{background:#7f1d1d;color:#fee2e2;border-color:#ef4444!important}#v12Panel table button:disabled{opacity:.45}#v12Panel table td[data-state="ON"]{color:#4ade80;font-weight:bold}#v12Panel table td[data-state="OFF"]{color:#f87171;font-weight:bold}</style><style>
 .group-title{display:block;background:#20354a;color:#e2e8f0;border-radius:5px;padding:5px 8px;font-size:.85rem;margin:10px 0 6px;width:100%}
 .group-range{width:100%;border-collapse:separate;border-spacing:0 4px;font-size:clamp(10px,2.8vw,14px);font-variant-numeric:tabular-nums}
@@ -577,20 +577,18 @@
         <div class="value" id="mAtr4h">—</div>
         <div class="sub" id="mAtr4hPct">—</div>
       </div>
-      <div class="metric">
+      </div><h3 class="group-title">Volume &amp; MA20</h3><div class="grid-metrics"><div class="metric">
         <div class="label">Volume / SMA 20</div>
         <div class="value" id="mVolume">—</div>
-        <div class="sub" id="mVolumeAvg">—</div>
-      </div>
-      <div class="metric">
+        <div class="sub" id="mVolumeAvg">—</div><progress id="volumeMeter" max="3" value="0" aria-label="Volume ratio"></progress></div></div><h3 class="group-title">Momentum &amp; trend strength</h3><div class="grid-metrics"><div class="metric">
         <div class="label">RSI (14)</div>
         <div class="value" id="mRsi14">—</div>
-        <div class="sub" id="mRsiStatus">Momentum —</div>
+        <div class="sub" id="mRsiStatus">Momentum —</div><progress id="rsiMeter" max="100" value="0" aria-label="RSI"></progress>
       </div>
       <div class="metric">
         <div class="label">ADX (14)</div>
         <div class="value" id="mAdx14">—</div>
-        <div class="sub" id="mAdxStatus">Trend strength —</div>
+        <div class="sub" id="mAdxStatus">Trend strength —</div><progress id="adxMeter" max="100" value="0" aria-label="ADX"></progress>
       </div>
       <div class="metric">
         <div class="label">15-minute Trend</div>
@@ -1826,8 +1824,9 @@
       const status=values.some(v=>v===null)?'WAIT DATA':values.every(v=>v===1)?'BULLISH':values.every(v=>v===-1)?'BEARISH':'MIXED';
       return {tf,values,status};
     });
+    const count=k=>rows.filter(r=>r.status===k).length;
     const cell=v=>v===1?'🟢':v===-1?'🔴':v===0?'＝':'⚪';
-    root.innerHTML='<strong>Master MA direction · '+state.symbol+'</strong><p>Completed candles · warning only</p><div style="overflow-x:auto"><table style="width:100%;text-align:center;font-size:12px"><thead><tr><th>TF</th><th>W12</th><th>W144</th><th>E21</th><th>E50</th><th>E200</th><th>VWAP</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>'<tr><th>'+r.tf+'</th>'+r.values.map(v=>'<td>'+cell(v)+'</td>').join('')+'<td>'+r.status+'</td></tr>').join('')+'</tbody></table></div><p>Master: '+(rows.some(r=>r.status==='WAIT DATA')?'WAIT DATA':rows.every(r=>r.status==='BULLISH')?'BULLISH':rows.every(r=>r.status==='BEARISH')?'BEARISH':'MIXED — WAIT')+'</p>';
+    root.innerHTML='<strong>Master MA direction · '+state.symbol+'</strong><p>Completed candles · warning only</p><div style="overflow-x:auto"><table style="width:100%;text-align:center;font-size:12px"><thead><tr><th>TF</th><th>W12</th><th>W144</th><th>E21</th><th>E50</th><th>E200</th><th>VWAP</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>'<tr><th>'+r.tf+'</th>'+r.values.map(v=>'<td>'+cell(v)+'</td>').join('')+'<td>'+r.status+'</td></tr>').join('')+'</tbody></table></div><p>Master: '+(rows.some(r=>r.status==='WAIT DATA')?'WAIT DATA':rows.every(r=>r.status==='BULLISH')?'BULLISH':rows.every(r=>r.status==='BEARISH')?'BEARISH':'MIXED — WAIT')+'</p><p>Bullish '+count('BULLISH')+' | Mixed '+count('MIXED')+' | Bearish '+count('BEARISH')+' | Missing '+count('WAIT DATA')+'</p>';
   }
   function renderAll() {
     renderMasterMA();
@@ -1898,6 +1897,9 @@
     adxEl.textContent = Number.isFinite(adxNow) ? adxNow.toFixed(1) : '—';
     document.getElementById('mAdxStatus').textContent = Number.isFinite(adxNow) ? (adxNow >= 25 ? 'Strong trend' : adxNow >= 20 ? 'Trend developing' : 'Weak / sideways') : 'Warming up…';
     adxEl.className = `value ${Number.isFinite(adxNow) && adxNow >= 20 ? 'bull-text' : 'warn-text'}`;
+    for(const [id,v,color] of [['rsiMeter',rsiNow,rsiNow>=50?'#4ade80':'#f87171'],['adxMeter',adxNow,adxNow>=20?'#4ade80':'#fbbf24'],['volumeMeter',avgVol>0?volRatio:NaN,volRatio>=1?'#4ade80':'#fbbf24']]){
+      const meter=document.getElementById(id);meter.hidden=!Number.isFinite(v);meter.value=Number.isFinite(v)?Math.max(0,Math.min(meter.max,v)):0;meter.style.accentColor=color;
+    }
     const mtfEl = document.getElementById('m15mTrend');
     mtfEl.textContent = mtfTrend.direction;
     mtfEl.className = `value ${mtfTrend.direction === 'BULLISH' ? 'bull-text' : mtfTrend.direction === 'BEARISH' ? 'bear-text' : 'warn-text'}`;
@@ -2371,7 +2373,7 @@
 })();
 </script>
 <details style="margin:12px"><summary>Legacy Cloud settings (separate account configuration)</summary><p>Use V10 controls below for new research alerts. Legacy settings are unchanged.</p><button type="button" id="loadLegacyCloud">Open legacy settings</button></details><script>document.getElementById("loadLegacyCloud").onclick=function(){this.disabled=true;const s=document.createElement("script");s.src="./delta-cloud-settings.js";document.body.appendChild(s);};</script>
-<section id="masterMA" style="margin:12px;padding:12px;border:1px solid #475569;border-radius:10px"></section><section id="v12Panel" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px"><h3>V12 Mobile Alert Controls</h3><div id="v12Remote"><p>Unlock once and optionally authorize this device for seven days.</p><label>Control token <input id="v12Token" name="asstrades-control-token" type="password" autocomplete="current-password"></label><button id="v12Load" type="button">Unlock controls</button><table style="width:100%;margin:12px 0;text-align:center"><thead><tr><th>Alerts</th><th>Status</th><th>ON</th><th>OFF</th></tr></thead><tbody><tr><th>Mobile Push</th><td id="v12State0">Unknown</td><td><button type="button" id="v12PhoneOn" disabled>ON</button></td><td><button type="button" id="v12PhoneOff" disabled>OFF</button></td></tr><tr><th>Telegram</th><td id="v12State1">Unknown</td><td><button type="button" id="v12TelegramOn" disabled>ON</button></td><td><button type="button" id="v12TelegramOff" disabled>OFF</button></td></tr><tr><th>Both</th><td id="v12State2">Unknown</td><td><button type="button" id="v12BothOn" disabled>ON</button></td><td><button type="button" id="v12BothOff" disabled>OFF</button></td></tr></tbody></table><p id="v12QuickStatus" role="status"></p><fieldset id="v12Fields" disabled><label><input id="v12Auto" type="checkbox"> Automatic delivery</label><br><label><input id="v12Mobile" type="checkbox"> Mobile notification</label><br><label><input id="v12Telegram" type="checkbox"> Telegram notification</label><br><label>Entry timeframe <select id="v12Tf"><option value="5m">5 MIN</option><option value="15m">15 MIN</option></select></label><br><label>Scanner <select id="v12Mode"><option value="STOP">STOP</option><option value="GITHUB_ACTIVE">START GitHub</option><option value="CLOUD_ACTIVE">Cloud</option></select></label><button type="button" id="v12Save">Save settings</button></fieldset><p id="v12RemoteStatus" role="status">Not connected</p></div><script src="./v12-remote-controls.js?v=26-device"></script><label><input type="checkbox" id="v12OpenChart" checked> Touch notification opens chart</label><details><summary>Advanced settings</summary><p><a href="./push-setup-v10.html">Repair Mobile Push</a></p><p><a href="https://delta-monitor-pro-v10.asstrades.workers.dev/background/control">Secure scanner control</a></p></details><h4>Notification history <span id="v12Unread"></span></h4><button id="v12Read">Mark all read</button><div id="v12History"></div><p id="v12Status"></p></section><script src="./v12-alert-store.js"></script><script src="./v12-alert-ui.js"></script><section id="backgroundControl" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px">
+<section id="masterMA" class="card grouped-dashboard" style="margin:12px;padding:12px;border:1px solid #475569;border-radius:10px"></section><section id="v12Panel" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px"><h3>V12 Mobile Alert Controls</h3><div id="v12Remote"><p>Unlock once and optionally authorize this device for seven days.</p><label>Control token <input id="v12Token" name="asstrades-control-token" type="password" autocomplete="current-password"></label><button id="v12Load" type="button">Unlock controls</button><table style="width:100%;margin:12px 0;text-align:center"><thead><tr><th>Alerts</th><th>Status</th><th>ON</th><th>OFF</th></tr></thead><tbody><tr><th>Mobile Push</th><td id="v12State0">Unknown</td><td><button type="button" id="v12PhoneOn" disabled>ON</button></td><td><button type="button" id="v12PhoneOff" disabled>OFF</button></td></tr><tr><th>Telegram</th><td id="v12State1">Unknown</td><td><button type="button" id="v12TelegramOn" disabled>ON</button></td><td><button type="button" id="v12TelegramOff" disabled>OFF</button></td></tr><tr><th>Both</th><td id="v12State2">Unknown</td><td><button type="button" id="v12BothOn" disabled>ON</button></td><td><button type="button" id="v12BothOff" disabled>OFF</button></td></tr></tbody></table><p id="v12QuickStatus" role="status"></p><fieldset id="v12Fields" disabled><label><input id="v12Auto" type="checkbox"> Automatic delivery</label><br><label><input id="v12Mobile" type="checkbox"> Mobile notification</label><br><label><input id="v12Telegram" type="checkbox"> Telegram notification</label><br><label>Entry timeframe <select id="v12Tf"><option value="5m">5 MIN</option><option value="15m">15 MIN</option></select></label><br><label>Scanner <select id="v12Mode"><option value="STOP">STOP</option><option value="GITHUB_ACTIVE">START GitHub</option><option value="CLOUD_ACTIVE">Cloud</option></select></label><button type="button" id="v12Save">Save settings</button></fieldset><p id="v12RemoteStatus" role="status">Not connected</p></div><script src="./v12-remote-controls.js?v=26-device"></script><label><input type="checkbox" id="v12OpenChart" checked> Touch notification opens chart</label><details><summary>Advanced settings</summary><p><a href="./push-setup-v10.html">Repair Mobile Push</a></p><p><a href="https://delta-monitor-pro-v10.asstrades.workers.dev/background/control">Secure scanner control</a></p></details><h4>Notification history <span id="v12Unread"></span></h4><button id="v12Read">Mark all read</button><div id="v12History"></div><p id="v12Status"></p></section><script src="./v12-alert-store.js"></script><script src="./v12-alert-ui.js"></script><section id="backgroundControl" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px">
 <h3>ASSTRADES | Background control</h3>
 <p>GitHub: BTCUSD 5m / 15m research scanner. Cloud scanner not verified.</p>
 <p>Manage actual provider, interval and START / STOP in secure control. No draft settings are applied here.</p>
