@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {deviceAuthorization} from '../src/github/deviceAuthorization.mjs';
+test('device session issue, scope, expiry and revoke',async()=>{
+ const rows=new Map(),master='test-only-master-token-01234567890123456789';
+ const db={prepare(sql){return {bind(...a){return {async run(){if(sql.startsWith('INSERT'))rows.set(a[0],a[1]);else if(sql.includes('expires_at<=')){for(const [k,v] of rows)if(v<=a[0])rows.delete(k);}else if(sql.startsWith('DELETE'))rows.delete(a[0]);return {success:true};},async first(){const v=rows.get(a[0]);return v>a[1]?{expires_at:v}:null;}};}};}};
+ const env={CONTROL_TOKEN:master,CONTROL_DB:db};
+ const call=(token,path,method='GET')=>deviceAuthorization(new Request('https://example.invalid'+path,{method,headers:{Authorization:'Bearer '+token}}),env,path);
+ assert.equal((await call('bad','/background/settings')).allowed,false);
+ assert.equal((await call(master,'/background/claim')).allowed,true);
+ const issue=async()=>await (await call(master,'/background/device-session','POST')).response.json();
+ const d=await issue();assert.match(d.token,/^device_[a-f0-9]{64}$/);assert.equal(rows.has(d.token),false);
+ assert.equal((await call(d.token,'/background/settings')).allowed,true);
+ assert.equal((await call(d.token,'/background/notifications','POST')).allowed,true);
+ assert.equal((await call(d.token,'/background/claim','POST')).allowed,false);
+ assert.equal((await call(d.token,'/background/device-session','POST')).allowed,false);
+ await call(d.token,'/background/device-session','DELETE');
+ assert.equal((await call(d.token,'/background/settings')).allowed,false);
+ const e=await issue();for(const k of rows.keys())rows.set(k,Date.now()-1);
+ assert.equal((await call(e.token,'/background/settings')).allowed,false);
+});
