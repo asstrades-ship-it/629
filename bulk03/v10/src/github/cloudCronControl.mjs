@@ -1,5 +1,6 @@
-const cron='2-59/5 * * * *';
-export async function cloudCronControl(env,enabled,{fetchFn=fetch}={}){
+const schedulesByTf={'5m':'2-59/5 * * * *','15m':'2,17,32,47 * * * *'};
+export async function cloudCronControl(env,enabled,{fetchFn=fetch,tf='5m'}={}){
+ const cron=schedulesByTf[tf];if(!cron)throw Error('INVALID_TF');
  if(typeof enabled!=='boolean')throw Error('INVALID_CRON_SETTING');
  if(enabled&&env.CLOUD_SCAN_READY!=='true')throw Error('SCANNER_NOT_READY');
  if(!env.CF_CRON_TOKEN)throw Error('CRON_TOKEN_REQUIRED');
@@ -11,7 +12,7 @@ export async function cloudCronControl(env,enabled,{fetchFn=fetch}={}){
   return data.result;
  }
  const before=await call('GET');
- if(!Array.isArray(before?.schedules)||before.schedules.some(s=>s.cron!==cron))throw Error('UNMANAGED_CRON_PRESENT');
+ if(!Array.isArray(before?.schedules)||before.schedules.some(s=>!Object.values(schedulesByTf).includes(s.cron)))throw Error('UNMANAGED_CRON_PRESENT');
  await call('PUT',enabled?[{cron}]:[]);
  const after=await call('GET');
  if(!Array.isArray(after?.schedules)||after.schedules.length!==(enabled?1:0)||after.schedules.some(s=>s.cron!==cron))throw Error('CRON_READBACK_MISMATCH');
