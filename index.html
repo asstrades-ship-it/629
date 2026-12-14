@@ -1588,6 +1588,8 @@
     minP -= padRange;
     maxP += padRange;
 
+    const scale=state.priceScale||1,shift=state.priceShift||0,baseSpan=maxP-minP,center=(maxP+minP)/2+shift*baseSpan;
+    minP=center-baseSpan/(2*scale);maxP=center+baseSpan/(2*scale);
     const priceToY = (p) => padTop + ((maxP - p) / (maxP - minP)) * plotH;
 
     // Grid & Price Axis
@@ -1609,6 +1611,7 @@
       ctx.fillText(formatPrice(pVal, state.symbol), width - padRight + 6, y + 4);
     }
 
+    ctx.save();ctx.beginPath();ctx.rect(padLeft,padTop,plotW,plotH+volHeight);ctx.clip();
     // 1h ORB High / Mid / Low lines
     if (state.showInd.orb1h && orb) {
       const orbLevels = [
@@ -1621,7 +1624,7 @@
       ctx.lineWidth = 1.5;
       ctx.font = 'bold 10px Inter, sans-serif';
       for (const lv of orbLevels) {
-        const y = Math.max(padTop + 6, Math.min(padTop + plotH - 6, priceToY(lv.val)));
+        const y=priceToY(lv.val);if(y<padTop||y>padTop+plotH)continue;
         ctx.strokeStyle = lv.color;
         ctx.beginPath();
         ctx.moveTo(padLeft, y);
@@ -1754,9 +1757,11 @@
     }
     ctx.setLineDash([]);
     ctx.setLineDash([]);
+    ctx.restore();
     // Right-side MA labels: visible-window endpoint, collision avoidance.
     const tags=lineKeys.filter(k=>(hlcPrefs[k]?.enabled??state.showInd[k])&&Number.isFinite(ind[k]?.[endIdx-1])).map(k=>{const v=ind[k][endIdx-1];const color=k.startsWith('wma12')&&!k.startsWith('wma144')?'#000000':k.startsWith('wma144')?'#00FFFF':k.startsWith('ema21')?'#00FF00':k.startsWith('ema50')?'#008000':k.startsWith('ema200')?'#FF00FF':'#6A6AFF';return {v,color,y:priceToY(v)};});
     tags.push({v:slice[count-1].c,color:'#dc2626',y:priceToY(slice[count-1].c)});
+    for(let i=tags.length-1;i>=0;i--)if(tags[i].y<padTop||tags[i].y>padTop+plotH)tags.splice(i,1);
     tags.sort((a,b)=>a.y-b.y);
     const tagH=Math.min(14,Math.floor(plotH/Math.max(1,tags.length))),top=padTop+tagH/2,bottom=padTop+plotH-tagH/2;
     tags.forEach((t,i)=>{t.pos=Math.max(top,t.y,i?tags[i-1].pos+tagH:top);});
@@ -2267,7 +2272,7 @@
   // Canvas Hover / Touch Inspection
   const canvasEl = document.getElementById('priceCanvas');
   canvasEl.style.touchAction='none';
-  const liveButton=document.createElement('button');liveButton.type='button';liveButton.textContent='Latest';liveButton.onclick=()=>{state.chartOffset=0;state.hoverIndex=null;redrawTouch();};document.getElementById('chartZoomCount').after(liveButton);
+  const liveButton=document.createElement('button');liveButton.type='button';liveButton.textContent='Latest';liveButton.onclick=()=>{state.chartOffset=0;state.priceScale=1;state.priceShift=0;state.hoverIndex=null;redrawTouch();};document.getElementById('chartZoomCount').after(liveButton);
   const fullBox=document.getElementById('expandedChart'),fullToggle=document.getElementById('chartFullToggle');function toggleFull(force){const on=typeof force==='boolean'?force:!fullBox.classList.contains('chart-expanded');fullBox.classList.toggle('chart-expanded',on);document.body.classList.toggle('chart-expanded-body',on);fullToggle.textContent=on?'✕ Exit Full Screen':'⛶ Full Screen Chart';requestAnimationFrame(()=>window.dispatchEvent(new Event('resize')));}fullToggle.onclick=()=>toggleFull();document.addEventListener('keydown',e=>{if(e.key==='Escape')toggleFull(false);});
   function handlePointerChart(clientX) {
     const rect = canvasEl.getBoundingClientRect();
@@ -2286,8 +2291,8 @@
   let gesture=null;
   function redrawTouch(){const candles=ensureSeries(state.symbol,state.tf);renderChart(candles,computeIndicators(candles),calc1hORB(state.symbol,state.tf,candles));}
   const distance=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
-  canvasEl.addEventListener('touchstart',e=>{if(!e.touches.length)return;gesture={x:e.touches[0].clientX,offset:state.chartOffset||0,count:state.visibleCandles,dist:e.touches.length===2?distance(e.touches):0,moved:false};},{passive:true});
-  canvasEl.addEventListener('touchmove',e=>{if(!gesture)return;e.preventDefault();const t=e.touches;if(t.length===2){if(!gesture.dist){gesture.dist=distance(t);gesture.count=state.visibleCandles;}state.visibleCandles=Math.max(20,Math.min(ensureSeries(state.symbol,state.tf).length,Math.round(gesture.count*gesture.dist/Math.max(1,distance(t)))));gesture.moved=true;}else if(t.length===1&&!gesture.dist){const dx=t[0].clientX-gesture.x;if(Math.abs(dx)<5&&!gesture.moved)return;gesture.moved=true;const n=ensureSeries(state.symbol,state.tf).length;const step=Math.max(1,(canvasEl.clientWidth-86)/Math.min(n,state.visibleCandles));state.chartOffset=Math.max(0,Math.min(Math.max(0,n-state.visibleCandles),gesture.offset+Math.round(dx/step)));}state.hoverIndex=null;redrawTouch();},{passive:false});
+  canvasEl.addEventListener('touchstart',e=>{if(!e.touches.length)return;gesture={y:e.touches[0].clientY,scale:state.priceScale||1,shift:state.priceShift||0,axis:e.touches[0].clientX>canvasEl.getBoundingClientRect().right-76,x:e.touches[0].clientX,offset:state.chartOffset||0,count:state.visibleCandles,dist:e.touches.length===2?distance(e.touches):0,moved:false};},{passive:true});
+  canvasEl.addEventListener('touchmove',e=>{if(!gesture)return;e.preventDefault();const t=e.touches;if(t.length===2){if(!gesture.dist){gesture.dist=distance(t);gesture.count=state.visibleCandles;}state.visibleCandles=Math.max(20,Math.min(ensureSeries(state.symbol,state.tf).length,Math.round(gesture.count*gesture.dist/Math.max(1,distance(t)))));gesture.moved=true;}else if(t.length===1&&!gesture.dist){const dx=t[0].clientX-gesture.x,dy=t[0].clientY-gesture.y;if(gesture.axis||Math.abs(dy)>Math.abs(dx)&&!gesture.moved||gesture.vertical){gesture.vertical=true;gesture.moved=true;if(gesture.axis)state.priceScale=Math.max(.35,Math.min(12,gesture.scale*Math.exp(-dy/150)));else state.priceShift=gesture.shift+dy/Math.max(100,canvasEl.clientHeight-80)/(state.priceScale||1);state.hoverIndex=null;redrawTouch();return;}if(Math.abs(dx)<5&&!gesture.moved)return;gesture.moved=true;const n=ensureSeries(state.symbol,state.tf).length;const step=Math.max(1,(canvasEl.clientWidth-86)/Math.min(n,state.visibleCandles));state.chartOffset=Math.max(0,Math.min(Math.max(0,n-state.visibleCandles),gesture.offset+Math.round(dx/step)));}state.hoverIndex=null;redrawTouch();},{passive:false});
   canvasEl.addEventListener('touchend',e=>{if(e.touches.length)return;if(gesture&&!gesture.moved&&e.changedTouches.length)handlePointerChart(e.changedTouches[0].clientX);else storageSet('delta_mon_vcandles',state.visibleCandles);gesture=null;},{passive:true});
   canvasEl.addEventListener('touchcancel',()=>{gesture=null;},{passive:true});
   canvasEl.addEventListener('mouseleave', () => {
