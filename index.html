@@ -1588,7 +1588,7 @@
     minP -= padRange;
     maxP += padRange;
 
-    const scale=state.priceScale||1,shift=state.priceShift||0,baseSpan=maxP-minP,center=(maxP+minP)/2+shift*baseSpan;
+    const scale=state.priceScale||1,shift=state.priceShift||0,baseSpan=maxP-minP,center=(Number.isFinite(state.priceFocus)?state.priceFocus:(maxP+minP)/2)+shift*baseSpan;
     minP=center-baseSpan/(2*scale);maxP=center+baseSpan/(2*scale);
     const priceToY = (p) => padTop + ((maxP - p) / (maxP - minP)) * plotH;
 
@@ -2272,7 +2272,7 @@
   // Canvas Hover / Touch Inspection
   const canvasEl = document.getElementById('priceCanvas');
   canvasEl.style.touchAction='none';
-  const liveButton=document.createElement('button');liveButton.type='button';liveButton.textContent='Latest';liveButton.onclick=()=>{state.chartOffset=0;state.priceScale=1;state.priceShift=0;state.hoverIndex=null;redrawTouch();};document.getElementById('chartZoomCount').after(liveButton);
+  const liveButton=document.createElement('button');liveButton.type='button';liveButton.textContent='Latest';liveButton.onclick=()=>{state.chartOffset=0;state.priceScale=1;state.priceShift=0;state.priceFocus=null;updateYStatus();state.hoverIndex=null;redrawTouch();};document.getElementById('chartZoomCount').after(liveButton);const yControls=document.createElement('div');yControls.style.cssText='display:flex;gap:6px;padding:4px 8px;align-items:center;color:#172033';const yStatus=document.createElement('span');yStatus.style.fontSize='11px';function updateYStatus(){yStatus.textContent='Y scale '+Math.round((state.priceScale||1)*100)+'%';}for(const [label,factor] of [['Y+',1.4],['Y−',1/1.4],['AUTO',0]]){const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='background:#e2e8f0;color:#172033;padding:5px 10px';b.onclick=()=>{state.priceScale=factor?Math.max(.35,Math.min(12,(state.priceScale||1)*factor)):1;if(!factor)state.priceShift=0;else {const candles=ensureSeries(state.symbol,state.tf);if(candles.length){state.priceFocus=candles[Math.max(0,candles.length-1-(state.chartOffset||0))].c;}}if(!factor)state.priceFocus=null;updateYStatus();redrawTouch();};yControls.append(b);}yControls.append(yStatus);document.getElementById('chartZoomCount').parentElement.after(yControls);updateYStatus();
   const fullBox=document.getElementById('expandedChart'),fullToggle=document.getElementById('chartFullToggle');function toggleFull(force){const on=typeof force==='boolean'?force:!fullBox.classList.contains('chart-expanded');fullBox.classList.toggle('chart-expanded',on);document.body.classList.toggle('chart-expanded-body',on);fullToggle.textContent=on?'✕ Exit Full Screen':'⛶ Full Screen Chart';requestAnimationFrame(()=>window.dispatchEvent(new Event('resize')));}fullToggle.onclick=()=>toggleFull();document.addEventListener('keydown',e=>{if(e.key==='Escape')toggleFull(false);});
   function handlePointerChart(clientX) {
     const rect = canvasEl.getBoundingClientRect();
