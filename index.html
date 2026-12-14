@@ -651,8 +651,8 @@
       <div class="chart-controls">
         <button type="button" id="modeCandleBtn" class="active">Candle</button>
         <button type="button" id="modeHaBtn">Heikin Ashi</button>
-        <button type="button" id="zoomOutBtn">−</button>
-        <button type="button" id="zoomInBtn">+</button>
+        
+        
       </div>
     </div>
 
@@ -666,7 +666,7 @@
       <button type="button" class="ind-pill active" data-ind="orb1h"><span class="swatch" style="background:#f97316;"></span>ORB 1h (H/M/L)</button>
     </div>
 
-    <details id="hlcPanel" open><summary>HLC ON/OFF · Line width · Style</summary><div id="hlcOptions"></div></details><div class="chart-box" id="expandedChart"><button type="button" id="chartFullToggle" style="margin:4px 8px;font-size:12px">⛶ Full Screen Chart</button>
+    <details id="hlcPanel" open><summary>HLC ON/OFF · Line width · Style</summary><div id="hlcOptions"></div></details><div class="chart-box" id="expandedChart"><div style="display:flex;align-items:center;gap:6px;padding:4px 8px;color:#172033"><button type="button" id="zoomInBtn" aria-label="Zoom chart in" style="color:#172033;background:#e2e8f0">+</button><button type="button" id="zoomOutBtn" aria-label="Zoom chart out" style="color:#172033;background:#e2e8f0">−</button><span id="chartZoomCount" style="font-size:11px"></span><button type="button" id="chartFullToggle" style="margin:4px 8px;font-size:12px">⛶ Full Screen Chart</button></div>
       <div class="chart-readout" id="chartReadout">Hover or touch chart to inspect OHLC, Volume &amp; Indicators</div>
       <canvas id="priceCanvas"></canvas>
     </div>
@@ -1543,6 +1543,7 @@
     const total = candles.length;
     const count = Math.min(total, Math.max(20, state.visibleCandles));
     const startIdx = total - count;
+    document.getElementById('chartZoomCount').textContent=count+' candles';
     const slice = candles.slice(startIdx);
     const displayBars = state.chartMode === 'ha' ? toHeikinAshi(slice) : slice;
 
@@ -2135,17 +2136,9 @@
     renderAll();
   });
 
-  document.getElementById('zoomInBtn').addEventListener('click', () => {
-    state.visibleCandles = Math.max(20, state.visibleCandles - 15);
-    storageSet('delta_mon_vcandles', state.visibleCandles);
-    renderAll();
-  });
-
-  document.getElementById('zoomOutBtn').addEventListener('click', () => {
-    state.visibleCandles = Math.min(240, state.visibleCandles + 15);
-    storageSet('delta_mon_vcandles', state.visibleCandles);
-    renderAll();
-  });
+  function zoomChart(delta){const candles=ensureSeries(state.symbol,state.tf);if(!candles.length)return;state.visibleCandles=Math.max(20,Math.min(candles.length,state.visibleCandles+delta));state.hoverIndex=null;storageSet('delta_mon_vcandles',state.visibleCandles);renderChart(candles,computeIndicators(candles),calc1hORB(state.symbol,state.tf,candles));}
+  document.getElementById('zoomInBtn').onclick=()=>zoomChart(-15);
+  document.getElementById('zoomOutBtn').onclick=()=>zoomChart(15);
 
   document.getElementById('soundToggleBtn').addEventListener('click', (e) => {
     state.soundOn = !state.soundOn;
