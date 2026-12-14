@@ -16,5 +16,8 @@ export function planSharedDelivery(snapshot,previous,{nowMs=Date.now()}={}){
  const chunks=[];let chunk='';
  for(const line of summary.split('\n')){for(const part of Array.from(line.matchAll(/.{1,3000}/gu),m=>m[0])){if(chunk.length+part.length+1>3500){chunks.push(chunk);chunk='';}chunk+=(chunk?'\n':'')+part;}}
  if(chunk)chunks.push(chunk);
- return [{channel:'telegram',id:id+':telegram',messages:chunks.map(x=>'RESEARCH TEST — NOT A LIVE SIGNAL\n'+x).concat('RESEARCH TEST — NOT A LIVE SIGNAL\n'+push.title+'\n'+push.body+'\nOpen Chart: '+chartUrl(snapshot))},{channel:'push',id:id+':push',payload:push}];
+ const final=push.title+'\n'+push.body+'\nOpen Chart: '+chartUrl(snapshot);
+ if(chunks.length&&chunks.at(-1).length+final.length+2<=3500)chunks[chunks.length-1]+='\n\n'+final;
+ else chunks.push(final);
+ return [{channel:'telegram',id:id+':telegram',messages:chunks.map(x=>'RESEARCH TEST — NOT A LIVE SIGNAL\n'+x)},{channel:'push',id:id+':push',payload:push}];
 }
