@@ -405,7 +405,7 @@
     .chart-controls button { padding:7px 9px; }
     .history-item { font-size:.74rem; }
   }
-</style>
+ .chart-readout{font-size:10px!important;line-height:1.3!important;padding:5px 8px!important} #expandedChart.chart-expanded{position:fixed;inset:0;z-index:9999;border-radius:0;overflow:auto;background:white} body.chart-expanded-body{overflow:hidden} #chartFullToggle{color:#172033;background:#e2e8f0;border:1px solid #94a3b8;border-radius:6px;padding:5px 10px} </style>
 <style>#v12Panel input[type=password]{display:block;width:100%;box-sizing:border-box;background:#0b1020;color:#e2e8f0;border:1px solid #475569;border-radius:10px;padding:12px;margin:8px 0}#v12Panel a{color:#93c5fd}#v12Fields{border:1px solid #475569;border-radius:10px;padding:12px;margin:10px 0}#v12Fields label{display:block;margin:8px 0}#v12Fields input[type=checkbox]{accent-color:#38bdf8}#v12Panel button{margin:6px 0}</style><style>#v12Panel table button{min-width:48px;padding:9px 12px;border:1px solid transparent}#v12PhoneOn,#v12TelegramOn,#v12BothOn{background:#14532d;color:#dcfce7;border-color:#22c55e!important}#v12PhoneOff,#v12TelegramOff,#v12BothOff{background:#7f1d1d;color:#fee2e2;border-color:#ef4444!important}#v12Panel table button:disabled{opacity:.45}#v12Panel table td[data-state="ON"]{color:#4ade80;font-weight:bold}#v12Panel table td[data-state="OFF"]{color:#f87171;font-weight:bold}</style></head>
 <body>
 <div class="app">
@@ -666,7 +666,7 @@
       <button type="button" class="ind-pill active" data-ind="orb1h"><span class="swatch" style="background:#f97316;"></span>ORB 1h (H/M/L)</button>
     </div>
 
-    <details id="hlcPanel" open><summary>HLC ON/OFF · Line width · Style</summary><div id="hlcOptions"></div></details><div class="chart-box">
+    <details id="hlcPanel" open><summary>HLC ON/OFF · Line width · Style</summary><div id="hlcOptions"></div></details><div class="chart-box" id="expandedChart"><button type="button" id="chartFullToggle" style="margin:4px 8px;font-size:12px">⛶ Full Screen Chart</button>
       <div class="chart-readout" id="chartReadout">Hover or touch chart to inspect OHLC, Volume &amp; Indicators</div>
       <canvas id="priceCanvas"></canvas>
     </div>
@@ -1520,8 +1520,8 @@
     const rect = canvas.getBoundingClientRect();
     const width = Math.max(280, Math.floor(rect.width || canvas.parentElement.clientWidth || 640));
     const legendCount=[...new Set(['wma12','wma144','ema21','ema50','ema200','vwap',...Object.keys(hlcPrefs)])].filter(k=>(hlcPrefs[k]?.enabled??state.showInd[k])&&ind[k]).length;
-    const legendSpace=Math.ceil(legendCount/2)*14+8;
-    const height = 360+legendSpace;
+    const legendSpace=Math.ceil(legendCount/2)*11+5;
+    const height = canvas.parentElement.classList.contains('chart-expanded')?Math.max(360+legendSpace,window.innerHeight-75):360+legendSpace;
     canvas.style.height=height+'px';
     if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
       canvas.width = width * dpr;
@@ -1750,12 +1750,12 @@
       legendValues.push({name:m.name,value:Number.isFinite(inspectVal)?formatPrice(inspectVal,state.symbol):'—',color:m.color});
     }
     ctx.setLineDash([]);
-    ctx.font='bold 10px Inter, sans-serif';
+    ctx.font='9px Inter, sans-serif';
     const colWidth=(width-16)/2;
     ctx.fillStyle='#ffffff';
     ctx.fillRect(0,0,width,padTop-3);
     legendValues.forEach((m,i)=>{
-      const x=8+(i%2)*colWidth,y=13+Math.floor(i/2)*14;
+      const x=8+(i%2)*colWidth,y=10+Math.floor(i/2)*11;
       ctx.fillStyle=m.color;
       ctx.fillRect(x,y-7,10,3);
       ctx.fillStyle='#172033';
@@ -2268,6 +2268,7 @@
   try{const saved=JSON.parse(storageGet('ASSTRADES_V10_ALERT_HISTORY')||'[]');if(Array.isArray(saved)){state.history=saved.filter(h=>h&&typeof h.msg==='string'&&typeof h.time==='string').slice(0,40);if(state.history.length)renderAlertHistory();}}catch{}
   // Canvas Hover / Touch Inspection
   const canvasEl = document.getElementById('priceCanvas');
+  const fullBox=document.getElementById('expandedChart'),fullToggle=document.getElementById('chartFullToggle');function toggleFull(force){const on=typeof force==='boolean'?force:!fullBox.classList.contains('chart-expanded');fullBox.classList.toggle('chart-expanded',on);document.body.classList.toggle('chart-expanded-body',on);fullToggle.textContent=on?'✕ Exit Full Screen':'⛶ Full Screen Chart';requestAnimationFrame(()=>window.dispatchEvent(new Event('resize')));}fullToggle.onclick=()=>toggleFull();document.addEventListener('keydown',e=>{if(e.key==='Escape')toggleFull(false);});
   function handlePointerChart(clientX) {
     const rect = canvasEl.getBoundingClientRect();
     const padLeft = 10;
@@ -2313,7 +2314,7 @@
     document.getElementById('installPwaBtn').style.display = 'none';
   });
 
-;(()=>{const root=document.getElementById('hlcOptions');if(!root)return;const actions=document.createElement('div'),status=document.createElement('p'),save=document.createElement('button'),reset=document.createElement('button');status.setAttribute('role','status');status.textContent='Indicator settings: Auto Save enabled';save.type=reset.type='button';save.textContent='SAVE & APPLY';reset.textContent='Reset Default';function persist(){try{const value=JSON.stringify(hlcPrefs);localStorage.setItem('ASSTRADES_PRO_HLC',value);if(localStorage.getItem('ASSTRADES_PRO_HLC')!==value)throw Error('Verification failed');status.textContent='✓ All indicator settings saved · '+new Date().toLocaleTimeString();}catch{status.textContent='Save failed — settings not confirmed';}window.dispatchEvent(new Event('resize'));}save.onclick=persist;reset.onclick=()=>{if(!confirm('Reset all indicator visibility, width and style to defaults?'))return;for(const fn of resets)fn();persist();};const resets=[];actions.append(save,reset,status);root.after(actions);for(const [base] of [['wma12',12,calcWMA],['wma144',144,calcWMA],['ema21',21,calcEMA],['ema50',50,calcEMA],['ema200',200,calcEMA],['vwap',0,null]])for(const src of ['h','c','l']){const key=src==='c'&&base!=='vwap'?base:base+src,p=hlcPrefs[key]??={enabled:(src==='c'&&base!=='vwap')||base==='wma12',width:3,style:src==='h'?'dashed':src==='l'?'dotted':'solid'};const row=document.createElement('div'),check=document.createElement('input'),w=document.createElement('select'),s=document.createElement('select');check.type='checkbox';check.id='hlc-'+key;check.checked=p.enabled;const pill=document.querySelector('.ind-pill[data-ind="'+key+'"]');if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}for(let i=1;i<=6;i++)w.add(new Option(i+'px',i));for(const v of ['solid','dashed','dotted'])s.add(new Option(v,v));w.value=p.width;s.value=p.style;row.append(check,key.toUpperCase()+' ',w,s);root.append(row);check.onchange=w.onchange=s.onchange=()=>{Object.assign(p,{enabled:check.checked,width:Number(w.value),style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}persist();};resets.push(()=>{check.checked=(src==='c'&&base!=='vwap')||base==='wma12';w.value=3;s.value=src==='h'?'dashed':src==='l'?'dotted':'solid';Object.assign(p,{enabled:check.checked,width:3,style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}});}})();
+;(()=>{const root=document.getElementById('hlcOptions');if(!root)return;const actions=document.createElement('div'),status=document.createElement('p'),save=document.createElement('button'),reset=document.createElement('button');status.setAttribute('role','status');status.textContent='Indicator settings: Auto Save enabled';save.type=reset.type='button';save.textContent='SAVE & APPLY';reset.textContent='Reset Default';function persist(){try{const value=JSON.stringify(hlcPrefs);localStorage.setItem('ASSTRADES_PRO_HLC',value);if(localStorage.getItem('ASSTRADES_PRO_HLC')!==value)throw Error('Verification failed');status.textContent='✓ All indicator settings saved · '+new Date().toLocaleTimeString();}catch{status.textContent='Save failed — settings not confirmed';}window.dispatchEvent(new Event('resize'));}save.onclick=persist;reset.onclick=()=>{if(!confirm('Reset all indicator visibility, width and style to defaults?'))return;for(const fn of resets)fn();persist();};const resets=[];actions.append(save,reset,status);root.closest('details').after(actions);actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0';status.style.cssText='flex-basis:100%;font-size:12px;margin:0';for(const [base] of [['wma12',12,calcWMA],['wma144',144,calcWMA],['ema21',21,calcEMA],['ema50',50,calcEMA],['ema200',200,calcEMA],['vwap',0,null]])for(const src of ['h','c','l']){const key=src==='c'&&base!=='vwap'?base:base+src,p=hlcPrefs[key]??={enabled:(src==='c'&&base!=='vwap')||base==='wma12',width:3,style:src==='h'?'dashed':src==='l'?'dotted':'solid'};const row=document.createElement('div'),check=document.createElement('input'),w=document.createElement('select'),s=document.createElement('select');check.type='checkbox';check.id='hlc-'+key;check.checked=p.enabled;const pill=document.querySelector('.ind-pill[data-ind="'+key+'"]');if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}for(let i=1;i<=6;i++)w.add(new Option(i+'px',i));for(const v of ['solid','dashed','dotted'])s.add(new Option(v,v));w.value=p.width;s.value=p.style;row.append(check,key.toUpperCase()+' ',w,s);root.append(row);check.onchange=w.onchange=s.onchange=()=>{Object.assign(p,{enabled:check.checked,width:Number(w.value),style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}persist();};resets.push(()=>{check.checked=(src==='c'&&base!=='vwap')||base==='wma12';w.value=3;s.value=src==='h'?'dashed':src==='l'?'dotted':'solid';Object.assign(p,{enabled:check.checked,width:3,style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}});}})();
 
   // Bootstrap all series & start live polling
   SYMBOLS.forEach(s => {
