@@ -7,7 +7,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#070b14">
-<title>DELTA MONITOR PRO V11 — ASSTRADES</title>
+<title>DELTA MONITOR PRO V12 — ASSTRADES</title>
 <style>
   :root {
     --bg: #070b14;
@@ -406,14 +406,14 @@
     .history-item { font-size:.74rem; }
   }
 </style>
-</head>
+<style>#v12Panel input[type=password]{display:block;width:100%;box-sizing:border-box;background:#0b1020;color:#e2e8f0;border:1px solid #475569;border-radius:10px;padding:12px;margin:8px 0}#v12Panel a{color:#93c5fd}#v12Fields{border:1px solid #475569;border-radius:10px;padding:12px;margin:10px 0}#v12Fields label{display:block;margin:8px 0}#v12Fields input[type=checkbox]{accent-color:#38bdf8}#v12Panel button{margin:6px 0}</style></head>
 <body>
 <div class="app">
   <!-- Top Controls -->
   <div class="card">
     <div class="top-bar">
       <div class="title-wrap">
-        <h1>DELTA MONITOR PRO V11</h1><small>Build V11 · ASSTRADES · 2026-12-14</small>
+        <h1>DELTA MONITOR PRO V12</h1><small>Build V12 · ASSTRADES · 2026-12-14</small>
         <p>12/144 WMA · 21/50/200 EMA · VWAP · RSI 14 · ADX 14 · 15m Trend · Wilder ATR · Volume SMA 20</p>
       </div>
       <div class="actions-row">
@@ -2324,7 +2324,7 @@
 })();
 </script>
 <details style="margin:12px"><summary>Legacy Cloud settings (separate account configuration)</summary><p>Use V10 controls below for new research alerts. Legacy settings are unchanged.</p><button type="button" id="loadLegacyCloud">Open legacy settings</button></details><script>document.getElementById("loadLegacyCloud").onclick=function(){this.disabled=true;const s=document.createElement("script");s.src="./delta-cloud-settings.js";document.body.appendChild(s);};</script>
-<section style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px"><h3>V12 Mobile Alert Controls</h3><div id="v12Remote"><p>Secure background settings</p><label>Control token <input id="v12Token" type="password" autocomplete="off"></label><button id="v12Load" type="button">Read settings</button><fieldset id="v12Fields" disabled><label><input id="v12Auto" type="checkbox"> Automatic delivery</label><br><label><input id="v12Mobile" type="checkbox"> Mobile notification</label><br><label><input id="v12Telegram" type="checkbox"> Telegram notification</label><br><label>Entry timeframe <select id="v12Tf"><option value="5m">5 MIN</option><option value="15m">15 MIN</option></select></label><br><label>Scanner <select id="v12Mode"><option value="STOP">STOP</option><option value="GITHUB_ACTIVE">START GitHub</option><option value="CLOUD_ACTIVE">Cloud</option></select></label><button type="button" id="v12Save">Save settings</button></fieldset><p id="v12RemoteStatus" role="status">Not connected</p></div><script src="./v12-remote-controls.js"></script><label><input type="checkbox" id="v12OpenChart" checked> Touch notification opens chart</label><p><a href="./push-setup-v10.html">Mobile Push ON / OFF (secure control)</a></p><p><a href="https://delta-monitor-pro-v10.asstrades.workers.dev/background/control">Entry timeframe / START / STOP</a></p><h4>Notification history <span id="v12Unread"></span></h4><button id="v12Read">Mark all read</button><div id="v12History"></div><p id="v12Status"></p></section><script src="./v12-alert-store.js"></script><script src="./v12-alert-ui.js"></script><section id="backgroundControl" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px">
+<section id="v12Panel" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px"><h3>V12 Mobile Alert Controls</h3><div id="v12Remote"><p>Secure background settings · Read once, then Save. Token cleared after save.</p><label>Control token <input id="v12Token" type="password" autocomplete="off"></label><button id="v12Load" type="button">Read settings</button><fieldset id="v12Fields" disabled><label><input id="v12Auto" type="checkbox"> Automatic delivery</label><br><label><input id="v12Mobile" type="checkbox"> Mobile notification</label><br><label><input id="v12Telegram" type="checkbox"> Telegram notification</label><br><label>Entry timeframe <select id="v12Tf"><option value="5m">5 MIN</option><option value="15m">15 MIN</option></select></label><br><label>Scanner <select id="v12Mode"><option value="STOP">STOP</option><option value="GITHUB_ACTIVE">START GitHub</option><option value="CLOUD_ACTIVE">Cloud</option></select></label><button type="button" id="v12Save">Save settings</button></fieldset><p id="v12RemoteStatus" role="status">Not connected</p></div><script src="./v12-remote-controls.js"></script><label><input type="checkbox" id="v12OpenChart" checked> Touch notification opens chart</label><p><a href="./push-setup-v10.html">Mobile Push ON / OFF (secure control)</a></p><p><a href="https://delta-monitor-pro-v10.asstrades.workers.dev/background/control">Entry timeframe / START / STOP</a></p><h4>Notification history <span id="v12Unread"></span></h4><button id="v12Read">Mark all read</button><div id="v12History"></div><p id="v12Status"></p></section><script src="./v12-alert-store.js"></script><script src="./v12-alert-ui.js"></script><section id="backgroundControl" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px">
 <h3>ASSTRADES | Background control</h3>
 <p>GitHub: BTCUSD 5m / 15m research scanner. Cloud scanner not verified.</p>
 <p>Manage actual provider, interval and START / STOP in secure control. No draft settings are applied here.</p>
