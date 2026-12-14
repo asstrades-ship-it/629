@@ -17,8 +17,9 @@ export function normalizeNotificationSettings(input={}){
  for(const k of ['automatic','mobile','telegram'])if(input[k]!==undefined&&typeof input[k]!=='boolean')throw Error('INVALID_NOTIFICATION_SETTING');
  return {account:'ASSTRADES',automatic:input.automatic===true,mobile:input.mobile===true,telegram:input.telegram===true};
 }
-export function notificationChannels(settings,preferences){
+export function notificationChannels(settings,preferences,provider='GITHUB'){
+ if(!['GITHUB','CLOUD'].includes(provider))return {mobile:false,telegram:false};
  const p=normalizeNotificationSettings(preferences);
- const active=settings?.account==='ASSTRADES'&&settings.mode==='GITHUB_ACTIVE'&&settings.autoOrders===false&&settings.researchOnly===true&&settings.liveDelivery===false&&p.automatic;
+ const active=settings?.account==='ASSTRADES'&&settings.mode===provider+'_ACTIVE'&&settings.autoOrders===false&&settings.researchOnly===true&&settings.liveDelivery===false&&p.automatic;
  return {mobile:!!(active&&p.mobile),telegram:!!(active&&p.telegram)};
 }
