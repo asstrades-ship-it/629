@@ -224,7 +224,17 @@ jobs:
                   const v=masterRows[tf]??Array(6).fill(null);
                   const status=v.some(x=>x===null)?'WAIT DATA':v.every(x=>x===1)?'BULLISH':v.every(x=>x===-1)?'BEARISH':'MIXED';
                   cells+='<rect x="20" y="'+cursor+'" width="1050" height="38" rx="6" fill="#132033"/><text x="38" y="'+(cursor+26)+'" font-size="20" fill="#e2e8f0">'+tf+'</text>'+v.map((x,i)=>'<circle cx="'+(184+i*128)+'" cy="'+(cursor+19)+'" r="9" fill="'+(x===1?'#4ade80':x===-1?'#f87171':x===0?'#fbbf24':'#64748b')+'"/>').join('')+'<text x="934" y="'+(cursor+26)+'" font-size="17" fill="#e2e8f0">'+status+'</text>';cursor+=44;
-                }cursor+=12;
+                }
+                const directions=['1m','3m','5m','15m','30m','1h'].map(tf=>{const v=masterRows[tf];return !v||v.some(x=>x===null)?'WAIT DATA':v.every(x=>x===1)?'BULLISH':v.every(x=>x===-1)?'BEARISH':'MIXED';});
+                const count=k=>directions.filter(x=>x===k).length;
+                const overall=count('WAIT DATA')?'WAIT DATA':count('BULLISH')===6?'BULLISH':count('BEARISH')===6?'BEARISH':'MIXED';
+                cells+='<rect x="20" y="'+cursor+'" width="1050" height="70" rx="8" fill="#132033"/><text x="38" y="'+(cursor+27)+'" font-size="23" font-weight="bold" fill="'+(overall==='BULLISH'?'#4ade80':overall==='BEARISH'?'#f87171':'#fbbf24')+'">MASTER: '+overall+'</text><text x="38" y="'+(cursor+54)+'" font-size="20" fill="#e2e8f0">Bullish '+count('BULLISH')+' | Mixed '+count('MIXED')+' | Bearish '+count('BEARISH')+' | Missing '+count('WAIT DATA')+'</text>';cursor+=82;
+                cells+='<text x="38" y="'+(cursor+25)+'" font-size="22" fill="#e2e8f0">Direction changes | Current scan window</text>';cursor+=36;
+                for(const e of masterChanges.slice(-20)){
+                  cells+='<text x="38" y="'+(cursor+24)+'" font-size="21" fill="#fbbf24">'+esc(e.tf+' '+e.previousStatus+' → '+e.status)+'</text>';cursor+=34;
+                }
+                if(!masterChanges.length){cells+='<text x="38" y="'+(cursor+24)+'" font-size="20" fill="#94a3b8">No verified transition detected</text>';cursor+=34;}
+                cursor+=12;
                 const renderCard=(v,x,y)=>{
                   const ma=v.match(/^(WMA12|WMA144|EMA21|EMA50|EMA200|VWAP)\s+([\d,.]+)\s*\|\s*(ABOVE|BELOW|EQUAL)/);
                   const color=/WAIT|CHOP|ADX|Not confirmed/.test(v)?'#fbbf24':/BELOW|SELL|BEAR|SL:/.test(v)?'#f87171':/ABOVE|BUY|BULL|Target/.test(v)?'#4ade80':'#e2e8f0';
