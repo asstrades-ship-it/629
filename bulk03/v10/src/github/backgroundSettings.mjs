@@ -12,3 +12,13 @@ export function backgroundSlot(settings,provider,nowMs=Date.now()){
  const interval=s.tf==='5m'?300000:900000;
  return {account:s.account,tf:s.tf,slot:Math.floor(nowMs/interval)*interval};
 }
+
+export function normalizeNotificationSettings(input={}){
+ for(const k of ['automatic','mobile','telegram'])if(input[k]!==undefined&&typeof input[k]!=='boolean')throw Error('INVALID_NOTIFICATION_SETTING');
+ return {account:'ASSTRADES',automatic:input.automatic===true,mobile:input.mobile===true,telegram:input.telegram===true};
+}
+export function notificationChannels(settings,preferences){
+ const p=normalizeNotificationSettings(preferences);
+ const active=settings?.account==='ASSTRADES'&&settings.mode==='GITHUB_ACTIVE'&&settings.autoOrders===false&&settings.researchOnly===true&&settings.liveDelivery===false&&p.automatic;
+ return {mobile:!!(active&&p.mobile),telegram:!!(active&&p.telegram)};
+}
