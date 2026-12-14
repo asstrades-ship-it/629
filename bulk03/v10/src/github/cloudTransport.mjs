@@ -1,3 +1,4 @@
+import {workerChartPng} from './workerChartPng.mjs';
 import {workerWebPush} from './workerWebPush.mjs';
 import {loadResearchPushSubscription} from './remotePushSubscription.mjs';
 export async function cloudTransport(env,channels,{sendNotification,fetchFn=fetch,loadSubscription=loadResearchPushSubscription}={}){
@@ -7,6 +8,7 @@ export async function cloudTransport(env,channels,{sendNotification,fetchFn=fetc
   if(env.TELEGRAM_BOT_TOKEN&&env.TELEGRAM_CHAT_ID){
    transport.botToken=env.TELEGRAM_BOT_TOKEN;
    transport.chatId=env.TELEGRAM_CHAT_ID;
+   transport.renderChart=workerChartPng;
   }else transport.unavailable.telegram='TELEGRAM_NOT_CONFIGURED';
  }
  if(channels.mobile){
