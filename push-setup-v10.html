@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ASSTRADES Push Setup</title><style>body{font:16px system-ui;max-width:480px;margin:24px auto;padding:16px;background:#111827;color:#fff}input,button{box-sizing:border-box;width:100%;padding:14px;margin:8px 0;border-radius:8px}button{font-weight:bold}pre{white-space:pre-wrap}</style><h2>ASSTRADES Mobile Push</h2><p>Register this device, then enable approved research push tests. Automatic live delivery remains OFF.</p><p id="keyStatus">Checking existing browser subscription…</p><label>VAPID public key<input id="key" autocomplete="off"></label><label>Control token<input id="token" type="password" autocomplete="off"></label><button id="enable">Enable notification permission &amp; register</button><button id="start">START research push</button><button id="read">Read push status</button><button id="stop">Stop push delivery</button><pre id="status" role="status"></pre><a href="./" style="color:#93c5fd">Return to Delta Monitor</a><script type="module">
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ASSTRADES Push Setup</title><style>body{font:16px system-ui;max-width:480px;margin:24px auto;padding:16px;background:#111827;color:#fff}input,button{box-sizing:border-box;width:100%;padding:14px;margin:8px 0;border-radius:8px}button{font-weight:bold}pre{white-space:pre-wrap}</style><h2>ASSTRADES Mobile Push</h2><p>Register this device for research notifications. Automatic research delivery is controlled in the main app. No orders are placed.</p><p id="keyStatus">Checking existing browser subscription…</p><label>VAPID public key<input id="key" autocomplete="off"></label><label>Control token<input id="token" type="password" autocomplete="off"></label><button id="enable">Enable notification permission &amp; register</button><button id="repair">Repair &amp; Enable Mobile Push</button><button id="start">START research push</button><button id="read">Read push status</button><button id="stop">Stop push delivery</button><pre id="status" role="status"></pre><a href="./" style="color:#93c5fd">Return to Delta Monitor</a><script type="module">
 import {registerMobilePush} from './bulk03/v10/src/github/pushSubscription.mjs';
 const $=id=>document.getElementById(id);
 const api='https://delta-monitor-pro-v10.asstrades.workers.dev/background/push-subscription';
@@ -25,8 +25,26 @@ async function autoKey(){
 }
 autoKey();
 async function save(body){const token=$('token').value;if(token.length<32)throw Error('CONTROL_TOKEN_REQUIRED');const r=await fetch(api,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw Error('REGISTRATION_HTTP_'+r.status);if(!(await r.json()).ok)throw Error('REGISTRATION_FAILED');}
-async function run(fn){$('enable').disabled=$('start').disabled=$('read').disabled=$('stop').disabled=true;try{await fn();}catch(e){$('status').textContent='Setup failed: '+e.message;}finally{$('enable').disabled=$('start').disabled=$('read').disabled=$('stop').disabled=false;$('token').value='';}}
-$('enable').onclick=()=>run(async()=>{if($('token').value.length<32)throw Error('CONTROL_TOKEN_REQUIRED');await navigator.serviceWorker.register('./sw.js');await registerMobilePush({publicKey:$('key').value.trim(),save});$('status').textContent='Registered. Automatic delivery OFF; test pending.';});
+async function run(fn){$('repair').disabled=$('enable').disabled=$('start').disabled=$('read').disabled=$('stop').disabled=true;try{await fn();}catch(e){$('status').textContent='Setup failed: '+e.message;}finally{$('repair').disabled=$('enable').disabled=$('start').disabled=$('read').disabled=$('stop').disabled=false;$('token').value='';}}
+$('enable').onclick=()=>run(async()=>{if($('token').value.length<32)throw Error('CONTROL_TOKEN_REQUIRED');await navigator.serviceWorker.register('./sw.js');await registerMobilePush({publicKey:$('key').value.trim(),save});$('status').textContent='Registered. Use main app settings for automatic research delivery.';});
+$('repair').onclick=()=>run(async()=>{
+ if($('token').value.length<32)throw Error('CONTROL_TOKEN_REQUIRED');
+ const r=await fetch('./v10-public-push-key.json',{cache:'no-store'});
+ if(!r.ok)throw Error('KEY_NOT_PUBLISHED');
+ const b=await r.json();
+ if(b.account!=='ASSTRADES'||!/^[A-Za-z0-9_-]{87}$/.test(b.publicKey))throw Error('INVALID_KEY');
+ const raw=atob(b.publicKey.replace(/-/g,'+').replace(/_/g,'/')+'=');
+ if(raw.length!==65||raw.charCodeAt(0)!==4)throw Error('INVALID_KEY');
+ if(Notification.permission!=='granted'&&await Notification.requestPermission()!=='granted')throw Error('PERMISSION_DENIED');
+ await navigator.serviceWorker.register('./sw.js');
+ const reg=await navigator.serviceWorker.ready;
+ const old=await reg.pushManager.getSubscription();
+ if(old&&!await old.unsubscribe())throw Error('RESET_FAILED');
+ $('key').value=b.publicKey;
+ await registerMobilePush({publicKey:b.publicKey,save});
+ await save({account:'ASSTRADES',enabled:true});
+ $('status').textContent='Fresh subscription registered. Research push ON. Background delivery test pending.';
+});
 $('start').onclick=()=>run(async()=>{await save({account:'ASSTRADES',enabled:true});$('status').textContent='Research push ON. Run the approved GitHub push test. Live delivery OFF.';});
 $('read').onclick=()=>run(async()=>{const token=$('token').value;if(token.length<32)throw Error('CONTROL_TOKEN_REQUIRED');const r=await fetch(api,{headers:{Authorization:'Bearer '+token},redirect:'error',cache:'no-store'});if(!r.ok)throw Error('STATUS_HTTP_'+r.status);const b=await r.json();if(!b.ok||b.account!=='ASSTRADES')throw Error('STATUS_INVALID');$('status').textContent='Device registered: '+(b.registered?'YES':'NO')+'\nResearch push: '+(b.enabled?'ON':'OFF');});
 $('stop').onclick=()=>run(async()=>{await save({account:'ASSTRADES',enabled:false});$('status').textContent='Push delivery OFF.';});
