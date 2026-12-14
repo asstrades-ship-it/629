@@ -1,0 +1,23 @@
+import {combinedPreview} from './combinedPreview.mjs';
+import {sharedAlertSnapshot,validateSharedSnapshot} from './sharedAlertSnapshot.mjs';
+import {backgroundStore} from './backgroundStore.mjs';
+import {notificationChannels} from './backgroundSettings.mjs';
+
+// Worker-compatible research scanner. No filesystem, orders or direct delivery.
+export async function scanCloud({env,nowMs=Date.now(),fetchFn=fetch,previewFn=combinedPreview}={}){
+ if(!env?.CONTROL_DB)throw Error('DB_UNAVAILABLE');
+ const store=backgroundStore(env.CONTROL_DB);
+ const safe=s=>s?.account==='ASSTRADES'&&s.mode==='CLOUD_ACTIVE'&&s.researchOnly===true&&s.autoOrders===false&&s.liveDelivery===false&&['5m','15m'].includes(s.tf);
+ const s=await store.read();
+ if(!safe(s))return {scanned:false,reason:'INACTIVE'};
+ if(!await store.claim('CLOUD'))return {scanned:false,reason:'ALREADY_CLAIMED_OR_STOPPED'};
+ const current=await store.read();
+ if(!safe(current)||current.tf!==s.tf)return {scanned:false,reason:'SETTINGS_CHANGED'};
+ const preview=await previewFn({market:'BTCUSD',tf:s.tf,nowMs,fetchFn});
+ const snapshot=sharedAlertSnapshot(preview,nowMs);
+ if(!validateSharedSnapshot(snapshot,{market:'BTCUSD',tf:s.tf,nowMs:Date.now()}))throw Error('INVALID_SNAPSHOT');
+ const final=await store.read();
+ if(!safe(final)||final.tf!==s.tf)return {scanned:false,reason:'SETTINGS_CHANGED_AFTER_SCAN'};
+ const channels=notificationChannels(final,await store.readNotifications(),'CLOUD');
+ return {scanned:true,snapshot,channels,published:false,liveDelivery:false,autoOrders:false};
+}
