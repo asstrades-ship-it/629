@@ -16,3 +16,11 @@ test('unauthorized cron rejected',async()=>{
  assert.equal(r.status,401);
 });
 test('unready scanner does not run',async()=>assert.equal(await worker.scheduled({},{}),undefined));
+
+test('partial readiness cannot start scanner',async()=>{
+ for(const missing of ['CLOUD_SCAN_READY','CLOUD_DELIVERY_READY','CLOUD_CRON_READY']){
+  const env={CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true'};
+  env[missing]='false';
+  assert.equal(await worker.scheduled({},env),undefined);
+ }
+});
