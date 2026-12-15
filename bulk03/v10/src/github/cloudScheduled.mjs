@@ -9,15 +9,18 @@ import {coordinateDelivery} from './deliveryCoordinator.mjs';
 // Explicit readiness lock: no transport is enabled merely by deploying this module.
 export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=console,transportFactory=cloudTransport}={}){
  const task=(async()=>{
+  let stage='SCAN';
   try{
    if(env.CLOUD_SCAN_READY!=='true')return {scanned:false,reason:'NOT_READY'};
    const result=await scan({env});
-   if(!result.scanned)return result;
+   if(!result.scanned){log.log(JSON.stringify({component:'ASSTRADES_CLOUD_CRON',stage,reason:result.reason}));return result;}
+   stage='PUBLISH';
    const store=backgroundStore(env.CONTROL_DB);
    const settings=await store.read();
    if(settings.mode!=='CLOUD_ACTIVE'||settings.tf!==result.snapshot.tf)return {scanned:false,reason:'SETTINGS_CHANGED_BEFORE_PUBLISH'};
    const response=await snapshotApi(new Request('https://delta-monitor-pro-v10.asstrades.workers.dev/background/snapshot',{method:'POST',headers:{Authorization:'Bearer '+env.CONTROL_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(result.snapshot)}),env,'CLOUD');
-   if(!response.ok)return {scanned:true,published:false,reason:'PUBLISH_REJECTED'};
+   if(!response.ok){log.error(JSON.stringify({component:'ASSTRADES_CLOUD_CRON',stage,status:response.status}));return {scanned:true,published:false,reason:'PUBLISH_REJECTED'};}
+   stage='DELIVERY';
    const channels=notificationChannels(settings,await store.readNotifications(),'CLOUD');
    let delivery={sent:false,reason:'TRANSPORT_NOT_READY'};
    if(env.CLOUD_DELIVERY_READY==='true'&&typeof transportFactory==='function'&&(channels.mobile||channels.telegram)){
@@ -28,8 +31,10 @@ export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=cons
    }
    log.log(JSON.stringify({component:'ASSTRADES_CLOUD_CRON',scanned:true,published:true,sent:delivery.sent===true,reason:delivery.reason??null,autoOrders:false}));
    return {...result,published:true,delivery};
-  }catch{
-   log.error('ASSTRADES_CLOUD_CRON_FAILED');
+  }catch(e){
+   const msg=String(e?.message??'');
+   const reason=/^(UPSTREAM_HTTP_\d{3}|INVALID_OR_STALE_HISTORY|INVALID_SNAPSHOT|DB_UNAVAILABLE|INVALID_SETTINGS|UNSUPPORTED_TF)$/.test(msg)?msg:('ERROR_'+(e?.name==='TimeoutError'?'TIMEOUT':e?.name==='TypeError'?'TYPE':'OTHER'));
+   log.error(JSON.stringify({component:'ASSTRADES_CLOUD_CRON_FAILED',stage,reason}));
    throw Error('CLOUD_SCAN_FAILED');
   }
  })();
