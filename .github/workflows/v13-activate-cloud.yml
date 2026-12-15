@@ -50,7 +50,13 @@ jobs:
           if(process.env.ACTIVATE!=='true'){await fallback();console.log('GITHUB_BACKUP_ACTIVE');process.exit(0);}
           try{
             await flags(true);
-            const ready=await ctl('readiness');
+            let ready;
+            for(let i=0;i<12;i++){
+              ready=await ctl('readiness');
+              if(ready.configured===true)break;
+              console.log('READINESS_WAIT',i+1);
+              await new Promise(resolve=>setTimeout(resolve,5000));
+            }
             if(ready.configured!==true)throw Error('NOT_READY');
             await ctl('settings','POST',{mode:'CLOUD_ACTIVE',tf});
             await cloud('schedules','PUT',[{cron}]);
@@ -58,5 +64,5 @@ jobs:
             const state=(await ctl('settings')).settings;
             if(after.length!==1||after[0].cron!==cron||state.mode!=='CLOUD_ACTIVE'||state.tf!==tf)throw Error('READBACK_FAILED');
             console.log('CLOUD_ACTIVE_VERIFIED',tf,cron);
-          }catch(e){await fallback();throw Error('ACTIVATION_FAILED_GITHUB_RESTORED');}
+          }catch(e){const reason=String(e.message);console.error('ACTIVATION_REASON',/^(API_HTTP_\d{3}|FLAGS_UPDATE_FAILED|NOT_READY|READBACK_FAILED)$/.test(reason)?reason:'OTHER_ERROR');await fallback();throw Error('ACTIVATION_FAILED_GITHUB_RESTORED');}
           JS
