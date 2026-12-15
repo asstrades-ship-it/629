@@ -18,13 +18,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 9778323ffe95d53cbf462220696deb367db4dc9c
+          ref: 8d6a8dc831fb0ab59b7ba957643e87edd9a6c247
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Verify production compatibility
         run: node --test bulk03/v10/src/worker/production-entry.test.mjs bulk03/v10/src/worker/v13ControlAdapter.test.mjs bulk03/v10/src/github/cloudCronControl.test.mjs bulk03/v10/src/github/workerWebPush.test.mjs bulk03/v10/src/github/workerChartPng.test.mjs
+      - name: Verify candle response regression
+        run: node --test bulk03/v10/tests/combinedPreview.test.mjs
       - name: Prepare locked deployment
         working-directory: bulk03/v10
         run: |
