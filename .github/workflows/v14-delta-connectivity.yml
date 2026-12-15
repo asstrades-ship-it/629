@@ -1,0 +1,26 @@
+name: V14 Delta Connectivity
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Public candle API compatibility
+        run: |
+          node --input-type=module <<'JS'
+          const end=Math.floor(Date.now()/300000)*300;
+          const u=new URL('https://api.india.delta.exchange/v2/history/candles');
+          for(const [k,v] of Object.entries({symbol:'BTCUSD',resolution:'5m',start:end-260*300,end:end-1}))u.searchParams.set(k,v);
+          const r=await fetch(u,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(20000)});
+          console.log('DELTA_HTTP',r.status,'CONTENT_TYPE',r.headers.get('content-type'));
+          if(!r.ok)throw Error('DELTA_HTTP_'+r.status);
+          const d=await r.json();
+          const rows=Array.isArray(d.result)?d.result:[];
+          console.log('CANDLE_COUNT',rows.length,'LATEST',Math.max(...rows.map(c=>Number(c.time))));
+          if(rows.length<200||Math.max(...rows.map(c=>Number(c.time)))!==end-300)throw Error('STALE_OR_INCOMPLETE');
+          console.log('DELTA_PUBLIC_DATA_PASS');
+          JS
