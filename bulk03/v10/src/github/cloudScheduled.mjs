@@ -29,7 +29,7 @@ export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=cons
     const prefs=notificationChannels(latest,await store.readNotifications(),'CLOUD');
     delivery=await coordinateDelivery({snapshot:result.snapshot,settings:latest,channels:{mobile:channels.mobile&&prefs.mobile,telegram:channels.telegram&&prefs.telegram},transport,ledger:deliveryLedger(env.CONTROL_DB,'CLOUD'),approved:true,automatic:true,provider:'CLOUD'});
    }
-   log.log(JSON.stringify({component:'ASSTRADES_CLOUD_CRON',scanned:true,published:true,sent:delivery.sent===true,reason:delivery.reason??null,autoOrders:false}));
+   log.log(JSON.stringify({component:'ASSTRADES_CLOUD_CRON',scanned:true,published:true,sent:delivery.sent===true,reason:delivery.reason??null,results:(delivery.results??[]).map(r=>({channel:r.channel,status:r.status,errorCode:r.errorCode??null})),autoOrders:false}));
    return {...result,published:true,delivery};
   }catch(e){
    const msg=String(e?.message??'');
