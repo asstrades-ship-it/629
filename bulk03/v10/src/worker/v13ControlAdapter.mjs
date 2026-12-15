@@ -11,7 +11,7 @@ export function withV13Controls(existing){
   const h=new Headers(r.headers);for(const [k,v] of Object.entries(headers))h.set(k,v);
   return new Response(r.body,{status:r.status,headers:h});
  },async scheduled(event,env,ctx){
-  if(env.CLOUD_SCAN_READY!=='true')return;
+  if(env.CLOUD_SCAN_READY!=='true'||env.CLOUD_DELIVERY_READY!=='true'||env.CLOUD_CRON_READY!=='true')return;
   return cloudScheduled(event,env,ctx);
  }};
 }
