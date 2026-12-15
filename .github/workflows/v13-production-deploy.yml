@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 8d6a8dc831fb0ab59b7ba957643e87edd9a6c247
+          ref: d09f414347d392aed60e8b8f0a935887b7a51c5d
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -43,3 +43,18 @@ jobs:
         if: inputs.deploy == true
         run: |
           curl --fail --silent --show-error https://delta-monitor-pro-v10.asstrades.workers.dev/health | node -e 'let s="";process.stdin.on("data",x=>s+=x);process.stdin.on("end",()=>{const d=JSON.parse(s);if(d.account!=="ASSTRADES"||d.autoOrders!==false)process.exit(1);console.log("PRODUCTION_HEALTH_PASS")})'
+
+      - name: Verify direct Cloudflare candle connectivity
+        if: inputs.deploy == true
+        env:
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          if((process.env.CONTROL_TOKEN||'').length<32)throw Error('CONTROL_TOKEN_MISSING');
+          for(const tf of ['5m','15m']){
+            const r=await fetch('https://delta-monitor-pro-v10.asstrades.workers.dev/background/connectivity?tf='+tf,{method:'POST',headers:{Authorization:'Bearer '+process.env.CONTROL_TOKEN},redirect:'error',signal:AbortSignal.timeout(25000)});
+            const d=await r.json();
+            console.log(JSON.stringify({tf,http:r.status,ok:d.ok,count:d.count,reason:d.reason}));
+            if(!r.ok||d.ok!==true||d.account!=='ASSTRADES'||d.count<200)process.exitCode=1;
+          }
+          JS
