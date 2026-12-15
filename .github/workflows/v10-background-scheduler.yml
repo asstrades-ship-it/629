@@ -213,7 +213,7 @@ jobs:
                   m=v.match(/^Volume ([\d.]+) \| SMA20 ([\d.]+) \| Ratio ([\d.]+x)/);
                   if(m)return ['Volume: '+m[1],'Volume SMA20: '+m[2],'Volume Ratio: '+m[3]];
                   if(v==='MA DIRECTION'||v==='MTF ATR / approximate range'||v.includes('(candle open)'))return [];
-                  m=v.match(/^(5m|15m|30m|1h|4h|1d): ([\d.]+) \| ([\d.]+) - ([\d.]+)/);
+                  m=v.match(/^(1m|3m|5m|15m|30m|1h|4h|1d): ([\d.]+) \| ([\d.]+) - ([\d.]+)/);
                   if(m)return [m[1]+' Approximate Range: '+m[3]+' - '+m[4]+' | ATR '+m[2]];
                   return [v];
                 });
@@ -244,8 +244,8 @@ jobs:
                   if(ma){label=ma[1];const n=Number(ma[2].replace(/,/g,''));value=n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});marker=palette[label];const delta=cmp-n;detail=ma[3]+(Number.isFinite(delta)&&n>0?' '+(delta>=0?'+':'')+delta.toFixed(2)+' ('+(100*delta/n).toFixed(2)+'%)':'');}
                   else if(v.includes(': ')){const k=v.indexOf(': ');label=v.slice(0,k);value=v.slice(k+2);if(label.startsWith('ORB ')){marker=({'ORB High':'#f97316','ORB Mid':'#eab308','ORB Low':'#ec4899'})[label];const n=Number(value),delta=cmp-n;if(Number.isFinite(delta)&&n>0)detail=(delta>=0?'ABOVE +':'BELOW ')+delta.toFixed(2)+' ('+(100*delta/n).toFixed(2)+'%)';}if(label.includes('Approximate Range')){const parts=value.split(' | ');value=parts[0];detail=parts[1]??'';}}
                   else{label='DETAIL';value=v;}
-                  const wrap=(t,n)=>{const a=[];let row='';for(const w of t.split(/\s+/)){if(row&&row.length+w.length+1>n){a.push(row);row='';}row+=(row?' ':'')+w;}if(row)a.push(row);return a;};
-                  const rows=wrap(value,34);const size=rows.length>2?17:23;
+                  const wrap=(t,n)=>{const a=[];let row='';for(const w of t.split(/\s+/).flatMap(w=>w.match(new RegExp('.{1,'+n+'}','g'))??[])){if(row&&row.length+w.length+1>n){a.push(row);row='';}row+=(row?' ':'')+w;}if(row)a.push(row);return a;};
+                  const rows=wrap(value,30);const size=rows.length>2?17:21;
                   const meterMax=label==='RSI (14)'||label==='ADX (14)'?100:label==='Volume Ratio'?3:0;
                   const meterValue=parseFloat(value);
                   const meterColor=label==='RSI (14)'?(meterValue>=70?'#fbbf24':meterValue<=30?'#f87171':meterValue>=50?'#4ade80':'#f87171'):label==='ADX (14)'?(meterValue>=25?'#4ade80':'#fbbf24'):(meterValue>=1?'#4ade80':'#fbbf24');
