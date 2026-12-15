@@ -1,0 +1,62 @@
+name: V13 Activate Cloud
+on:
+  workflow_dispatch:
+    inputs:
+      activate:
+        description: 'Activate Cloudflare automatic alerts instead of GitHub'
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: asstrades-production-deploy
+  cancel-in-progress: false
+jobs:
+  activate:
+    runs-on: ubuntu-latest
+    env:
+      CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      ACTIVATE: ${{ inputs.activate }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Switch provider with readback and rollback
+        run: |
+          node --input-type=module <<'JS'
+          const base='https://delta-monitor-pro-v10.asstrades.workers.dev/background/';
+          const cf='https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/workers/scripts/delta-monitor-pro-v10/';
+          async function api(url,token,method='GET',body){
+            const r=await fetch(url,{method,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(30000)});
+            const d=await r.json();if(!r.ok||d.ok===false||d.success===false)throw Error('API_HTTP_'+r.status);return d;
+          }
+          const ctl=(p,m,b)=>api(base+p,process.env.CONTROL_TOKEN,m,b);
+          const cloud=(p,m,b)=>api(cf+p,process.env.CF_TOKEN,m,b);
+          const {settings:s}=await ctl('settings');
+          if(s.account!=='ASSTRADES'||!['5m','15m'].includes(s.tf)||s.autoOrders!==false)throw Error('ISOLATION');
+          const tf=s.tf,cron=tf==='5m'?'2-59/5 * * * *':'2,17,32,47 * * * *';
+          const current=(await cloud('schedules')).result.schedules;
+          if(current.some(x=>!['2-59/5 * * * *','2,17,32,47 * * * *'].includes(x.cron)))throw Error('UNMANAGED_CRON');
+          const flags=async enabled=>{
+            const names=['CLOUD_SCAN_READY','CLOUD_DELIVERY_READY','CLOUD_CRON_READY'];
+            const old=(await cloud('settings')).result.bindings;
+            const bindings=old.map(b=>names.includes(b.name)?{type:'plain_text',name:b.name,text:String(enabled)}:b.type==='secret_text'?{type:'inherit',name:b.name}:b);
+            const form=new FormData();form.append('settings',new Blob([JSON.stringify({bindings})],{type:'application/json'}));
+            const r=await fetch(cf+'settings',{method:'PATCH',headers:{Authorization:'Bearer '+process.env.CF_TOKEN},body:form,signal:AbortSignal.timeout(30000)});
+            if(!r.ok||!(await r.json()).success)throw Error('FLAGS_UPDATE_FAILED');
+          };
+          async function fallback(){await ctl('settings','POST',{mode:'STOP',tf});await cloud('schedules','PUT',[]);await ctl('settings','POST',{mode:'GITHUB_ACTIVE',tf});}
+          if(process.env.ACTIVATE!=='true'){await fallback();console.log('GITHUB_BACKUP_ACTIVE');process.exit(0);}
+          try{
+            await flags(true);
+            const ready=await ctl('readiness');
+            if(ready.configured!==true)throw Error('NOT_READY');
+            await ctl('settings','POST',{mode:'CLOUD_ACTIVE',tf});
+            await cloud('schedules','PUT',[{cron}]);
+            const after=(await cloud('schedules')).result.schedules;
+            const state=(await ctl('settings')).settings;
+            if(after.length!==1||after[0].cron!==cron||state.mode!=='CLOUD_ACTIVE'||state.tf!==tf)throw Error('READBACK_FAILED');
+            console.log('CLOUD_ACTIVE_VERIFIED',tf,cron);
+          }catch(e){await fallback();throw Error('ACTIVATION_FAILED_GITHUB_RESTORED');}
+          JS
