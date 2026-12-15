@@ -17,3 +17,20 @@ test('new readiness route rejects unauthorized requests',async()=>{
  const r=await worker.fetch(new Request('https://example.com/background/readiness'),{},{});
  assert.equal(r.status,401);
 });
+
+test('connectivity diagnostic rejects unauthorized and invalid requests',async()=>{
+ const url='https://example.com/background/connectivity';
+ const token='test-token-'.repeat(4),env={CONTROL_TOKEN:token};
+ assert.equal((await worker.fetch(new Request(url),env,{})).status,405);
+ assert.equal((await worker.fetch(new Request(url,{method:'POST'}),env,{})).status,401);
+ assert.equal((await worker.fetch(new Request(url+'?tf=1m',{method:'POST',headers:{Authorization:'Bearer '+token}}),env,{})).status,400);
+});
+test('connectivity diagnostic reports upstream denial without delivery',async()=>{
+ const original=globalThis.fetch;
+ const token='test-token-'.repeat(4);
+ try{
+ globalThis.fetch=async(url,opts)=>{assert.equal(new URL(url).searchParams.get('resolution'),'5m');assert.equal(opts.headers.Accept,'application/json');return new Response('',{status:403});};
+ const r=await worker.fetch(new Request('https://example.com/background/connectivity',{method:'POST',headers:{Authorization:'Bearer '+token}}),{CONTROL_TOKEN:token},{});
+ assert.equal(r.status,503);assert.equal((await r.json()).reason,'UPSTREAM_HTTP_403');
+ }finally{globalThis.fetch=original;}
+});
