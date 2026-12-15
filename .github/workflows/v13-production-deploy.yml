@@ -1,0 +1,43 @@
+name: V13 Production Deploy
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: 'Deploy tested Worker with scanner locked and cron disabled'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: asstrades-production-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2d232c3877f9cfdbbc7f08b1e67b8a2438beb9fa
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify production compatibility
+        run: node --test bulk03/v10/src/worker/production-entry.test.mjs bulk03/v10/src/worker/v13ControlAdapter.test.mjs bulk03/v10/src/github/cloudCronControl.test.mjs bulk03/v10/src/github/workerWebPush.test.mjs bulk03/v10/src/github/workerChartPng.test.mjs
+      - name: Prepare locked deployment
+        working-directory: bulk03/v10
+        run: |
+          cp wrangler.production-reference.toml.disabled wrangler.production.toml
+          npx --yes wrangler@4 deploy --config wrangler.production.toml --dry-run --outdir /tmp/asstrades-worker
+      - name: Deploy locked Worker
+        if: inputs.deploy == true
+        working-directory: bulk03/v10
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 0be91e3375cc677d3efbb96d8f97d4a5
+        run: npx --yes wrangler@4 deploy --config wrangler.production.toml --keep-vars
+      - name: Verify production health
+        if: inputs.deploy == true
+        run: |
+          curl --fail --silent --show-error https://delta-monitor-pro-v10.asstrades.workers.dev/health | node -e 'let s="";process.stdin.on("data",x=>s+=x);process.stdin.on("end",()=>{const d=JSON.parse(s);if(d.account!=="ASSTRADES"||d.autoOrders!==false)process.exit(1);console.log("PRODUCTION_HEALTH_PASS")})'
