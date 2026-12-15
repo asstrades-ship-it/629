@@ -485,7 +485,7 @@
           <strong>Telegram</strong>
           <input id="telegramBotToken" type="password" autocomplete="off" placeholder="Bot token from @BotFather" style="width:100%;margin-top:8px;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);">
           <input id="telegramChatId" type="text" inputmode="numeric" placeholder="Your Telegram chat ID" style="width:100%;margin-top:7px;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);">
-          <button type="button" id="testTelegramBtn" style="margin-top:8px;">Save &amp; test Telegram</button>
+          <button type="button" id="testTelegramBtn" style="margin-top:8px;">Test Cloudflare Telegram</button>
           <div id="telegramStatus" style="font-size:.75rem;color:var(--muted);margin-top:7px;">Not configured</div>
         </div>
         <div id="legacyEmailSettings" hidden inert style="display:none!important" aria-hidden="true">
@@ -2285,9 +2285,18 @@
     } catch (e) { status.textContent = 'Notification error: '+e.message; }
   });
   document.getElementById('testTelegramBtn').addEventListener('click', async () => {
-    saveDeliverySettings();
-    try { await sendTelegramAlert('TEST ALERT — Telegram connection successful. No trade was placed.'); document.getElementById('telegramStatus').textContent='Test message sent successfully'; }
-    catch(e) { document.getElementById('telegramStatus').textContent='Error: '+e.message+' (check token, chat ID and browser network)'; }
+    const status=document.getElementById('telegramStatus');
+    const token=document.getElementById('masterToken')?.value?.trim();
+    if(!token){status.textContent='Enter Master control password first';return;}
+    const btn=document.getElementById('testTelegramBtn');btn.disabled=true;
+    status.textContent='Testing Cloudflare common sender...';
+    try {
+      const r=await fetch('https://delta-monitor-pro-v10.asstrades.workers.dev/background/telegram-test',{method:'POST',headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(45000)});
+      const d=await r.json();
+      if(!r.ok||d.ok!==true||d.account!=='ASSTRADES')throw Error(d.reason||'HTTP '+r.status);
+      status.textContent='Cloudflare common sender test successful';
+    }catch(e){status.textContent='Cloudflare test failed: '+e.message;}
+    finally{btn.disabled=false;}
   });
   document.getElementById('testEmailBtn').addEventListener('click', async () => {
     saveDeliverySettings();
