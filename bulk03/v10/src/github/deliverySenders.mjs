@@ -1,4 +1,4 @@
-export function createDeliverySenders({botToken,chatId,subscription,sendNotification,renderChart,chart,fetchFn=fetch}={}){
+export function createDeliverySenders({botToken,chatId,subscription,sendNotification,renderChart,chart,charts,fetchFn=fetch}={}){
  const senders={};
  if(botToken&&chatId){
  const call=async(method,body)=>{
@@ -14,10 +14,10 @@ export function createDeliverySenders({botToken,chatId,subscription,sendNotifica
  if(typeof message!=='string'||!['RESEARCH TEST — NOT A LIVE SIGNAL','AUTOMATIC RESEARCH — NOT A LIVE SIGNAL'].some(prefix=>message.startsWith(prefix))||message.length>4096)throw Error('INVALID_MESSAGE');
  await call('sendMessage',{chat_id:chatId,text:message});
  }
- if(typeof renderChart==='function'&&chart){
+ if(typeof renderChart==='function')for(const frame of charts??(chart?[chart]:[])){
   try{
-   const png=await renderChart(chart);
-   const form=new FormData();form.set('chat_id',String(chatId));form.set('caption','ASSTRADES BTCUSD | Research candle chart');form.set('photo',new Blob([png],{type:'image/png'}),'btc-chart.png');
+   const png=await renderChart(frame);
+   const form=new FormData();form.set('chat_id',String(chatId));form.set('caption',frame.caption??'ASSTRADES BTCUSD | Research candle chart');form.set('photo',new Blob([png],{type:'image/png'}),'btc-chart.png');
    const r=await fetchFn('https://api.telegram.org/bot'+botToken+'/sendPhoto',{method:'POST',body:form,redirect:'error',signal:AbortSignal.timeout(15000)});
    if(!r.ok||(await r.json()).ok!==true)throw Error('PHOTO_FAILED');
   }catch{console.warn('ASSTRADES_TELEGRAM_PHOTO_FAILED_TEXT_SENT');}

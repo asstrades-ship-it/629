@@ -1,3 +1,4 @@
+import {monitorSettings} from './telegramMonitor.mjs';
 import {combinedPreview} from './combinedPreview.mjs';
 import {sharedAlertSnapshot,validateSharedSnapshot} from './sharedAlertSnapshot.mjs';
 import {backgroundStore} from './backgroundStore.mjs';
@@ -13,11 +14,17 @@ export async function scanCloud({env,nowMs=Date.now(),fetchFn=fetch,previewFn=co
  if(!await store.claim('CLOUD'))return {scanned:false,reason:'ALREADY_CLAIMED_OR_STOPPED'};
  const current=await store.read();
  if(!safe(current)||current.tf!==s.tf)return {scanned:false,reason:'SETTINGS_CHANGED'};
- const preview=await previewFn({market:'BTCUSD',tf:s.tf,nowMs,fetchFn});
+ let monitorOptions;
+ try{monitorOptions=monitorSettings(env.ASSTRADES_ALERT_SETTINGS);}
+ catch{
+  console.warn('ASSTRADES_INVALID_ALERT_SETTINGS_TELEGRAM_MUTED');
+  monitorOptions=monitorSettings('{"alerts":[]}');
+ }
+ const preview=await previewFn({market:'BTCUSD',tf:s.tf,nowMs,fetchFn,monitorOptions});
  const snapshot=sharedAlertSnapshot(preview,nowMs);
  if(!validateSharedSnapshot(snapshot,{market:'BTCUSD',tf:s.tf,nowMs:Date.now()}))throw Error('INVALID_SNAPSHOT');
  const final=await store.read();
  if(!safe(final)||final.tf!==s.tf)return {scanned:false,reason:'SETTINGS_CHANGED_AFTER_SCAN'};
  const channels=notificationChannels(final,await store.readNotifications(),'CLOUD');
- return {scanned:true,snapshot,channels,published:false,liveDelivery:false,autoOrders:false};
+ return {scanned:true,snapshot,monitor:preview.monitor,channels,published:false,liveDelivery:false,autoOrders:false};
 }
