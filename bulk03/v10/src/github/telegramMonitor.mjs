@@ -66,7 +66,7 @@ export function replayRange(candles,tf,b,overlays,onEvent){
 
 const fastFrames=['1m','3m'];
 export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastCloses={},previousPlan,baseDecision}){
- const panels=[],charts=[],lines=['ASSTRADES BTCUSD • completed candles'],events=[];
+ const panels=[],summaryPanels=[],charts=[],lines=['ASSTRADES BTCUSD • completed candles'],events=[];
  const session=sessionStudies({...histories,'1d':histories.annual??histories['1d']},nowMs);
  let decision={action:'WAIT',reason:'WAIT_DATA',plan:previousPlan??null};
  const fastCloses={...lastCloses};
@@ -78,10 +78,10 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
  }
  // Fast frames are evaluated below, including their newest candle exactly once.
  for(const e of changes)if(!fastFrames.includes(e.tf)&&fresh(e.tf,e.ts))change(e);
- for(const frame of new Set([...s.frames,...fastFrames,s.signalTf,...s.alertFrames])){
+ for(const frame of new Set([...s.frames,...fastFrames,s.signalTf,...s.alertFrames,...(s.summary?STATUS_TFS:[])])){
   const rows=histories[frame],visible=s.frames.includes(frame),span=RESOLUTION_MS[frame];
   if(!rows){
-   if(visible){lines.push(frame+' WAIT DATA');panels.push({tf:frame,missing:true});}
+   if(s.summary)summaryPanels.push({tf:frame,missing:true});if(visible){lines.push(frame+' WAIT DATA');panels.push({tf:frame,missing:true});}
    continue;
   }
   const c=rows.at(-1),b=computeIndicatorBundle(rows);
@@ -100,7 +100,7 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
    }
    fastCloses[frame]=Math.max(after,c.ts+span);
   }
-  if(!visible&&frame!==s.signalTf&&!s.alertFrames.includes(frame))continue;
+  if(!visible&&frame!==s.signalTf&&!s.alertFrames.includes(frame)&&!s.summary)continue;
   const o={...hlcOverlays(rows,b),...studyLines(b)};
   const emit=(i,message)=>events.push({frame,close:rows[i].ts+span,message});
   const enabled=s.alertFrames.includes(frame);
@@ -134,6 +134,7 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
      overlays:overlay?{[name]:{...overlay,values:overlay.values.slice(-60),width:s.widths[name]??3}}:{}});
    }
   }
+  if(s.summary)summaryPanels.push({tf:frame,closedAt:c.ts+span,close:c.close,above,below,total:values.length,atr:s.atr?b.atr14.at(-1):null,phase:s.levels?state?.phase:null});
   if(!visible)continue;
   const volume=volumeStrength(rows,{tf:frame,nowMs});
   const baseline=(s.volumeMA==='SMA20'?b.volSma20:b.volEma20).at(-2);
@@ -157,7 +158,7 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
   if(selected.some(p=>!p.missing))charts.push({panels:selected,caption:selected.map(p=>p.tf).join(' / ')+' • Closed candles IST\n'+selected.map(p=>p.missing?p.tf+' WAIT DATA':p.tf+' • '+formatIstTimestamp(p.closedAt)+' • '+fmt(p.close)+' • MA '+p.above+'/'+p.below+' • ATR '+fmt(p.atr)+' • '+(p.phase??'MA levels')).join('\n')});
  }
  const studies=studyText(session);
- if(s.summary)charts.push({summary:panels.map(({candles,overlays,detail,volumeLine,...p})=>p),caption:'Master Summary • Research\n'+studies});
+ if(s.summary)charts.push({summary:STATUS_TFS.map(tf=>summaryPanels.find(p=>p.tf===tf)??{tf,missing:true}),caption:'Master Summary • Research\n'+studies});
  const close=histories[s.signalTf]?.at(-1)?.ts+RESOLUTION_MS[s.signalTf];
  const report=reportParts({decision,charts,events,frame:s.signalTf,nowMs:Number.isFinite(close)?close:nowMs,details:lines.join('\n')});
  const triggers=events.sort((a,b)=>a.close-b.close).map(e=>e.frame+' '+formatIstTimestamp(e.close)+' • '+e.message);
