@@ -1568,7 +1568,7 @@
     ctx.fillRect(0, 0, width, height);
 
     const padLeft = 10;
-    const padRight = 76;
+    const padRight = Math.min(190,Math.max(120,Math.round(width*0.32)));
     const padTop = 14+legendSpace;
     const padBottom = 28;
     const volHeight = Math.round((height - padTop - padBottom) * 0.20);
@@ -1644,7 +1644,7 @@
       ctx.moveTo(padLeft, y);
       ctx.lineTo(width - padRight, y);
       ctx.stroke();
-      ctx.fillText(formatPrice(pVal, state.symbol), width - padRight + 6, y + 4);
+      // Axis labels replaced by the price ladder.
     }
 
     ctx.save();ctx.beginPath();ctx.rect(padLeft,padTop,plotW,plotH+volHeight);ctx.clip();
@@ -1798,16 +1798,14 @@
     ctx.setLineDash([]);
     ctx.setLineDash([]);
     ctx.restore();
-    // Right-side MA labels: visible-window endpoint, collision avoidance.
-    const tags=[];
-    tags.push({v:slice[count-1].c,color:'#dc2626',y:priceToY(slice[count-1].c)});
-    for(let i=tags.length-1;i>=0;i--)if(tags[i].y<padTop||tags[i].y>padTop+plotH)tags.splice(i,1);
-    tags.sort((a,b)=>a.y-b.y);
-    const tagH=Math.min(14,Math.floor(plotH/Math.max(1,tags.length))),top=padTop+tagH/2,bottom=padTop+plotH-tagH/2;
-    tags.forEach((t,i)=>{t.pos=Math.max(top,t.y,i?tags[i-1].pos+tagH:top);});
-    for(let i=tags.length-1;i>=0;i--)tags[i].pos=Math.min(tags[i].pos,i===tags.length-1?bottom:tags[i+1].pos-tagH);
-    ctx.save();ctx.font='10px Inter, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
-    for(const t of tags){const x=width-padRight+2;ctx.fillStyle=t.color;ctx.fillRect(x,t.pos-tagH/2,padRight-3,tagH-1);ctx.fillStyle=['#00FFFF','#00FF00'].includes(t.color)?'#111827':'#ffffff';ctx.fillText(formatPrice(t.v,state.symbol),x+(padRight-3)/2,t.pos);}
+    // Price ladder follows the selected timeframe and visible candle endpoint.
+    const close = slice[count-1].c;
+    const ladder = [{v:close,color:'#172554',close:true},...lineMeta.filter(m=>(hlcPrefs[m.key]?.enabled ?? state.showInd[m.key]) && ind[m.key] && !/^avwap/i.test(m.key)).map(m=>({v:ind[m.key][endIdx-1],color:m.color})).filter(m=>Number.isFinite(m.v))].sort((a,b)=>b.v-a.v);
+    const lx=width-padRight+2, lw=padRight-4;
+    ctx.save();ctx.fillStyle='#f8fafc';ctx.fillRect(lx,padTop,lw,plotH);
+    ctx.font='bold 11px sans-serif';ctx.fillStyle='#172554';ctx.textAlign='center';ctx.fillText('PRICE / DIFF',lx+lw/2,padTop+12);
+    const rh=Math.min(23,(plotH-20)/Math.max(1,ladder.length));
+    ladder.forEach((m,i)=>{const y=padTop+19+i*rh;const d=m.v-close;const p=formatPrice(m.v,state.symbol);const diff=m.close?'CLOSE':(d>0?'+':'')+d.toFixed(2);ctx.fillStyle=m.close?'#172554':'#ffffff';ctx.fillRect(lx,y,lw,rh-1);ctx.fillStyle=m.color;ctx.fillRect(lx+1,y+3,3,Math.max(2,rh-7));ctx.font='bold '+Math.max(8,Math.min(12,rh-3))+'px sans-serif';ctx.textBaseline='middle';ctx.textAlign='left';if(!m.close&&['#00FFFF','#00FF00','#EAB308'].includes(m.color.toUpperCase())){ctx.fillStyle='#334155';ctx.fillRect(lx+5,y+1,lw*.51-6,rh-3);}ctx.fillStyle=m.close?'#ffffff':m.color;ctx.fillText(p,lx+6,y+rh/2,lw*.51-7);ctx.textAlign='right';ctx.fillStyle=m.close?'#ffffff':d>0?'#b91c1c':d<0?'#15803d':'#475569';ctx.fillText(diff,lx+lw-3,y+rh/2,lw*.49-4);});
     ctx.restore();
     // Bottom candle time axis (IST), using the visible candle window.
     ctx.save();ctx.font='10px Inter, sans-serif';ctx.fillStyle='#475569';ctx.textAlign='center';
@@ -2358,7 +2356,7 @@
   function handlePointerChart(clientX) {
     const rect = canvasEl.getBoundingClientRect();
     const padLeft = 10;
-    const padRight = 76;
+    const padRight = Math.min(190,Math.max(120,Math.round(Math.max(280,Math.floor(rect.width))*0.32)));
     const plotW = Math.max(1, rect.width - padLeft - padRight);
     const relX = clientX - rect.left - padLeft;
     const candles = ensureSeries(state.symbol, state.tf);
@@ -2372,7 +2370,7 @@
   let gesture=null;
   function redrawTouch(){updateYStatus();const candles=ensureSeries(state.symbol,state.tf);renderChart(candles,computeIndicators(candles),calc1hORB(state.symbol,state.tf,candles));}
   const distance=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
-  canvasEl.addEventListener('touchstart',e=>{if(!e.touches.length)return;gesture={y:e.touches[0].clientY,scale:state.priceScale||1,shift:state.priceShift||0,axis:e.touches[0].clientX>canvasEl.getBoundingClientRect().right-76,x:e.touches[0].clientX,offset:state.chartOffset||0,count:state.visibleCandles,dist:e.touches.length===2?distance(e.touches):0,moved:false};},{passive:true});
+  canvasEl.addEventListener('touchstart',e=>{if(!e.touches.length)return;gesture={y:e.touches[0].clientY,scale:state.priceScale||1,shift:state.priceShift||0,axis:e.touches[0].clientX>canvasEl.getBoundingClientRect().right-Math.min(190,Math.max(120,Math.round(Math.max(280,Math.floor(canvasEl.getBoundingClientRect().width))*0.32))),x:e.touches[0].clientX,offset:state.chartOffset||0,count:state.visibleCandles,dist:e.touches.length===2?distance(e.touches):0,moved:false};},{passive:true});
   canvasEl.addEventListener('touchmove',e=>{if(!gesture)return;e.preventDefault();const t=e.touches;if(t.length===2){if(!gesture.dist){gesture.dist=distance(t);gesture.count=state.visibleCandles;}state.visibleCandles=Math.max(20,Math.min(ensureSeries(state.symbol,state.tf).length,Math.round(gesture.count*gesture.dist/Math.max(1,distance(t)))));gesture.moved=true;}else if(t.length===1&&!gesture.dist){const dx=t[0].clientX-gesture.x,dy=t[0].clientY-gesture.y;if(gesture.axis||Math.abs(dy)>Math.abs(dx)&&!gesture.moved||gesture.vertical){gesture.vertical=true;gesture.moved=true;if(gesture.axis)state.priceScale=Math.max(.35,Math.min(12,gesture.scale*Math.exp(-dy/150)));else state.priceShift=gesture.shift+dy/Math.max(100,canvasEl.clientHeight-80)/(state.priceScale||1);state.hoverIndex=null;redrawTouch();return;}if(Math.abs(dx)<5&&!gesture.moved)return;gesture.moved=true;const n=ensureSeries(state.symbol,state.tf).length;const step=Math.max(1,(canvasEl.clientWidth-86)/Math.min(n,state.visibleCandles));state.chartOffset=Math.max(0,Math.min(Math.max(0,n-state.visibleCandles),gesture.offset+Math.round(dx/step)));}state.hoverIndex=null;redrawTouch();},{passive:false});
   canvasEl.addEventListener('touchend',e=>{if(e.touches.length)return;if(gesture&&!gesture.moved&&e.changedTouches.length)handlePointerChart(e.changedTouches[0].clientX);else storageSet('delta_mon_vcandles',state.visibleCandles);gesture=null;},{passive:true});
   canvasEl.addEventListener('touchcancel',()=>{gesture=null;},{passive:true});
