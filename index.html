@@ -459,6 +459,7 @@
         <button type="button" class="tf-btn" data-tf="2h">2h</button>
         <button type="button" class="tf-btn" data-tf="3h">3h</button>
         <button type="button" class="tf-btn" data-tf="4h">4h</button>
+        <button type="button" class="tf-btn" data-tf="6h">6h</button>
         <button type="button" class="tf-btn" data-tf="1d">Day</button>
         <button type="button" class="tf-btn" data-tf="1w">Week</button>
         <button type="button" class="tf-btn" data-tf="1M">Month</button>
@@ -779,6 +780,7 @@
     '30m': { label: '30m',   ms: 30 * 60 * 1000,         scale: 0.95 },
     '1h':  { label: '1h',    ms: 60 * 60 * 1000,         scale: 1.00 },
     '2h':  { label: '2h',    ms: 2 * 60 * 60 * 1000,     scale: 1.38 },
+    '6h':  { label: '6h', ms: 21600000, scale: 2.4 },
     '3h':  { label: '3h',    ms: 3 * 60 * 60 * 1000,     scale: 1.68 },
     '4h':  { label: '4h',    ms: 4 * 60 * 60 * 1000,     scale: 1.95 },
     '1d':  { label: 'Day',   ms: 24 * 60 * 60 * 1000,    scale: 3.80 },
@@ -1849,7 +1851,7 @@
     if (!root) return;
     const keys = ['wma12','wma144','ema21','ema50','ema200','vwap'];
     const now = Date.now();
-    const rows = ['1m','3m','5m','15m','30m','1h'].map(tf => {
+    const rows = ['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d'].map(tf => {
       const key = getSeriesKey(state.symbol,tf);
       const all = state.candlesByKey[key] || [];
       const closed = all.filter(c=>c.t+TF_CONFIG[tf].ms<=now);
@@ -2022,7 +2024,7 @@
   async function fetchLiveCandles(sym, tf) {
     const tfSecMap = {
       '1m': 60, '3m': 180, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600,
-      '2h': 7200, '3h': 10800, '4h': 14400, '1d': 86400,
+      '2h': 7200, '3h': 10800, '4h': 14400, '6h': 21600, '1d': 86400,
       '1w': 604800, '1M': 2592000
     };
     const key = getSeriesKey(sym, tf);
@@ -2140,7 +2142,7 @@
         if (state.tf !== '15m') await fetchLiveCandles(sym, '15m');
         // Refresh additional ATR anchors for the visible market only.
         if (sym === state.symbol) {
-          for (const tf of ['1m','3m','5m','30m','1d']) {
+          for (const tf of ['1m','3m','5m','30m','2h','6h','1d']) {
             if (tf === state.tf) continue;
             const key = getSeriesKey(sym, tf);
             if (state.deltaCandleKeys[key] !== true || Date.now() - (state.lastDataSuccess[key] || 0) >= 60000) {
