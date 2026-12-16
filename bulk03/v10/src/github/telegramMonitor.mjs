@@ -154,7 +154,7 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
  }
  if(s.charts)for(const group of groups){
   const selected=group.map(t=>panels.find(p=>p.tf===t)).filter(Boolean);
-  if(selected.some(p=>!p.missing))charts.push({panels:selected,caption:(selected.map(p=>p.tf).join(' / ')+' • Closed candles IST\n'+selected.map(p=>p.detail).join('\n')).slice(0,930)});
+  if(selected.some(p=>!p.missing))charts.push({panels:selected,caption:selected.map(p=>p.tf).join(' / ')+' • Closed candles IST\n'+selected.map(p=>p.missing?p.tf+' WAIT DATA':p.tf+' • '+formatIstTimestamp(p.closedAt)+' • '+fmt(p.close)+' • MA '+p.above+'/'+p.below+' • ATR '+fmt(p.atr)+' • '+(p.phase??'MA levels')).join('\n')});
  }
  const studies=studyText(session);
  if(s.summary)charts.push({summary:panels.map(({candles,overlays,detail,volumeLine,...p})=>p),caption:'Master Summary • Research\n'+studies});
