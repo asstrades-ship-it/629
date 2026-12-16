@@ -6,13 +6,13 @@ import {backgroundStore} from './backgroundStore.mjs';
 import {notificationChannels} from './backgroundSettings.mjs';
 
 // Worker-compatible research scanner. No filesystem, orders or direct delivery.
-export async function scanCloud({env,nowMs=Date.now(),fetchFn=fetch,previewFn=combinedPreview}={}){
+export async function scanCloud({env,nowMs=Date.now(),fetchFn=fetch,previewFn=combinedPreview,market='BTCUSD',claimed=false}={}){
  if(!env?.CONTROL_DB)throw Error('DB_UNAVAILABLE');
  const store=backgroundStore(env.CONTROL_DB);
  const safe=s=>s?.account==='ASSTRADES'&&s.mode==='CLOUD_ACTIVE'&&s.researchOnly===true&&s.autoOrders===false&&s.liveDelivery===false&&['5m','15m'].includes(s.tf);
  const s=await store.read();
  if(!safe(s))return {scanned:false,reason:'INACTIVE'};
- if(!await store.claim('CLOUD',nowMs))return {scanned:false,reason:'ALREADY_CLAIMED_OR_STOPPED'};
+ if(!claimed&&!await store.claim('CLOUD',nowMs))return {scanned:false,reason:'ALREADY_CLAIMED_OR_STOPPED'};
  const current=await store.read();
  if(!safe(current)||current.tf!==s.tf)return {scanned:false,reason:'SETTINGS_CHANGED'};
  let monitorOptions,invalid=false;
@@ -24,11 +24,11 @@ export async function scanCloud({env,nowMs=Date.now(),fetchFn=fetch,previewFn=co
  }
  // Checkpoint and events are published together. Failed or partial scans
  // must not consume the missing frame's pending closes.
- const prior=await env.CONTROL_DB.prepare("SELECT generated_at,payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market='BTCUSD' AND tf=?").bind(s.tf).first();
+ const prior=await env.CONTROL_DB.prepare("SELECT generated_at,payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market=? AND tf=?").bind(market,s.tf).first();
  const previous=prior?JSON.parse(prior.payload):null;
  const saved=previous?.fastCloses;
  const lastCloses={...Object.fromEntries(['1m','3m'].map(frame=>[frame,saved?.[frame]??prior?.generated_at??nowMs-300000])),...saved};
- const preview=await previewFn({market:'BTCUSD',tf:s.tf,nowMs,fetchFn,monitorOptions,lastCloses,previousPlan:previous?.researchPlan,previousDirection:previous?.directionCheckpoint??null,previousMissed:previous?.missedEntry??null});
+ const preview=await previewFn({market,tf:s.tf,nowMs,fetchFn,monitorOptions,lastCloses,previousPlan:previous?.researchPlan,previousDirection:previous?.directionCheckpoint??null,previousMissed:previous?.missedEntry??null});
  const snapshot=sharedAlertSnapshot(preview,nowMs);
  if(preview.monitor){
   if(invalid)preview.monitor.muted=true;
@@ -42,7 +42,7 @@ export async function scanCloud({env,nowMs=Date.now(),fetchFn=fetch,previewFn=co
   snapshot.summary=preview.monitor.text;
   snapshot.mtfSummary="";
  }
- if(!validateSharedSnapshot(snapshot,{market:'BTCUSD',tf:s.tf,nowMs:Date.now()}))throw Error('INVALID_SNAPSHOT');
+ if(!validateSharedSnapshot(snapshot,{market,tf:s.tf,nowMs:Date.now()}))throw Error('INVALID_SNAPSHOT');
  const final=await store.read();
  if(!safe(final)||final.tf!==s.tf)return {scanned:false,reason:'SETTINGS_CHANGED_AFTER_SCAN'};
  const channels=notificationChannels(final,await store.readNotifications(),'CLOUD');
