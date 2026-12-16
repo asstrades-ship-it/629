@@ -111,7 +111,7 @@ export async function workerChartPng(chart){
    if(p.volume&&vol>0)rect(x-3,top+398-vol,7,vol,color);
   });
   if(p.volume){
-   label(604,top+374,p.volumeMA??'VOL',muted);
+   label(compact?494:604,top+374,p.volumeMA??'VOL',muted);
    for(let i=1;i<(p.volumeLine?.length??0);i++){
     const a=p.volumeLine[i-1],b=p.volumeLine[i];
     if(!Number.isFinite(a)||!Number.isFinite(b))continue;
@@ -122,6 +122,18 @@ export async function workerChartPng(chart){
   if(Number.isFinite(p.closedAt)){label(10,top+407,ist(p.closedAt),muted,1);label(250,top+407,'O '+fmt(end.open)+' H '+fmt(end.high)+' L '+fmt(end.low)+' C '+fmt(end.close),muted,1);}
   Object.entries(p.overlays??{}).filter(([,o])=>o.enabled!==false&&Array.isArray(o.values)).slice(0,12).forEach(([k,o],i)=>{const v=o.values.at(-1),color=/^#[0-9a-f]{6}$/i.test(o.color)?o.color.slice(1).match(/../g).map(x=>parseInt(x,16)):ink;const x=10+(i%3)*236,y=top+425+Math.floor(i/3)*19;rect(x,y+3,10,3,color);label(x+14,y,k+' '+fmt(v)+' '+(end.close>v?'ABOVE':end.close<v?'BELOW':'EQUAL'),ink,1);});
   if(compact){const ladder=[{name:'CLOSE',value:end.close,color:blue},...Object.entries(p.overlays??{}).filter(([,o])=>o.enabled!==false&&Array.isArray(o.values)).map(([name,o])=>({name,value:o.values.at(-1),color:/^#[0-9a-f]{6}$/i.test(o.color)?o.color.slice(1).match(/../g).map(v=>parseInt(v,16)):ink}))].filter(o=>Number.isFinite(o.value)).sort((a,b)=>b.value-a.value);rect(494,top+48,226,300,[245,248,252]);label(500,top+54,'PRICE LADDER',ink,2);ladder.slice(0,18).forEach((o,i)=>{const y=top+78+i*14;if(o.name==='CLOSE')rect(498,y-2,218,13,[220,235,255]);rect(500,y,8,7,o.color);label(512,y,o.name,ink,1);label(630,y,fmt(o.value),ink,1);});}
+  if(compact){
+   rect(0,top+420,720,120,[250,252,254]);
+   label(10,top+424,'LATEST MA CROSSES - COMPLETED CANDLES',ink,1);
+   const crosses=p.crosses??[];
+   if(!crosses.length)label(10,top+440,'NO CROSS IN AVAILABLE HISTORY',muted,1);
+   crosses.slice(0,8).forEach((e,i)=>{
+    const x=10+(i%2)*355,y=top+440+Math.floor(i/2)*17;
+    const color=e.direction==='ABOVE'?[20,120,65]:[180,35,45];
+    label(x,y,e.pair.replace('dailyVwap','VWAP')+' '+e.direction,color,1);
+    label(x,y+8,(e.fresh?'NEW ':'OLD ')+ist(e.closedAt),muted,1);
+   });
+  }
   if(levels.length)label(10,top+510,'LEVELS '+levels.slice(0,4).map(fmt).join(' / '),muted,1);
   for(const o of lines){
    const a=o.values.slice(-rows.length),offset=rows.length-a.length;
