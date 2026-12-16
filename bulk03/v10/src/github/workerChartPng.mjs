@@ -15,7 +15,7 @@ const fmt=v=>Number.isFinite(v)?v.toFixed(2):'-';
 export async function workerChartPng(chart){
  const panels=chart?.panels??[chart],summary=chart?.summary;
  if(!panels.length||panels.length>3||summary?.length>10)throw Error('INVALID_CHART');
- const w=720,h=summary?120+summary.length*74:420*panels.length,stride=w*3+1;
+ const w=720,h=summary?120+summary.length*74:540*panels.length,stride=w*3+1;
  const raw=new Uint8Array(stride*h).fill(255);
  for(let i=0;i<h;i++)raw[i*stride]=0;
  function rect(x,y,width,height,color){
@@ -48,7 +48,7 @@ export async function workerChartPng(chart){
    label(576,y+26,(p.phase??'-').replace('FAILED_','FAIL ').replaceAll('_',' '),ink,p.phase?.length>11?1:2);
   });
  }else panels.forEach((p,index)=>{
-  const top=index*420;
+  const top=index*540;
   rect(0,top,w,42,[237,243,252]);
   if(p?.missing)return label(18,top+12,p.tf+' / WAIT DATA');
   const rows=p?.candles?.slice(-60);
@@ -79,15 +79,15 @@ export async function workerChartPng(chart){
   }
   const lines=Object.values(p.overlays??{}).filter(o=>o.enabled!==false&&Array.isArray(o.values));
   const levels=(p.levels??[]).filter(Number.isFinite);
-  const values=[...levels,...rows.flatMap(c=>[c.high,c.low]),...lines.flatMap(o=>o.values.slice(-rows.length).filter(Number.isFinite))];
-  const lo=Math.min(...values),hi=Math.max(...values),span=hi-lo||1;
+  const values=[...rows.flatMap(c=>[c.high,c.low]),...lines.flatMap(o=>o.values.slice(-rows.length).filter(Number.isFinite)),...(p.study?levels:[])];
+  const min=Math.min(...values),max=Math.max(...values),pad=(max-min||1)*0.04; const lo=min-pad,hi=max+pad,span=hi-lo;
   const height=p.volume?260:324;
   const X=i=>Math.round(10+(i+.5)*582/rows.length),Y=v=>top+58+Math.round((hi-v)*height/span);
   for(let i=0;i<=4;i++){
    const y=top+58+i*height/4;
    rect(8,y,586,1,grid);label(602,y-6,fmt(hi-i*span/4),muted);
   }
-  for(const level of levels)for(let x=10;x<590;x+=12)rect(x,Y(level),7,2,muted);
+  for(const level of levels.filter(v=>v>=lo&&v<=hi))for(let x=10;x<590;x+=12)rect(x,Y(level),7,2,muted);
   const peak=Math.max(1,...rows.map(c=>c.volume??0),...(p.volumeLine??[]).filter(Number.isFinite));
   rows.forEach((c,i)=>{
    const x=X(i),color=c.close>=c.open?blue:red;
@@ -105,6 +105,9 @@ export async function workerChartPng(chart){
     for(let j=0;j<=n;j++)rect(X(i-1)+(X(i)-X(i-1))*j/n,top+398-57*(a+(b-a)*j/n)/peak,2,2,[255,144,0]);
    }
   }
+  if(Number.isFinite(p.closedAt)){label(10,top+407,ist(p.closedAt),muted,1);label(250,top+407,'O '+fmt(end.open)+' H '+fmt(end.high)+' L '+fmt(end.low)+' C '+fmt(end.close),muted,1);}
+  Object.entries(p.overlays??{}).filter(([,o])=>o.enabled!==false&&Array.isArray(o.values)).slice(0,12).forEach(([k,o],i)=>{const v=o.values.at(-1),color=/^#[0-9a-f]{6}$/i.test(o.color)?o.color.slice(1).match(/../g).map(x=>parseInt(x,16)):ink;const x=10+(i%3)*236,y=top+425+Math.floor(i/3)*19;rect(x,y+3,10,3,color);label(x+14,y,k+' '+fmt(v)+' '+(end.close>v?'ABOVE':end.close<v?'BELOW':'EQUAL'),ink,1);});
+  if(levels.length)label(10,top+510,'LEVELS '+levels.slice(0,4).map(fmt).join(' / '),muted,1);
   for(const o of lines){
    const a=o.values.slice(-rows.length),offset=rows.length-a.length;
    const color=/^#[0-9a-f]{6}$/i.test(o.color)?o.color.slice(1).match(/../g).map(v=>parseInt(v,16)):ink;
