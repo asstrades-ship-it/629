@@ -58,6 +58,7 @@ jobs:
         run: node btc-monitor.js
 
       - name: Save Monitor State
+        if: ${{ always() && hashFiles('btc-monitor-state.json') != '' }}
         uses: actions/cache/save@v4
         with:
           path: btc-monitor-state.json
