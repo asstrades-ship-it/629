@@ -1534,7 +1534,7 @@
     }
   }
 
-  function chartVwap(candles){
+  function chartVwap(candles,tf=state.tf){
  const step=300000,now=Date.now(),end=Math.floor(now/step)*step;
  const source=state.deltaCandleKeys[getSeriesKey(state.symbol,'5m')]===true?ensureSeries(state.symbol,'5m'):[];
  const periods={vwaph:86400000,vwapl:86400000,vwap:86400000,avwap15m:900000,avwap30m:1800000,avwap1h:3600000,avwap4h:14400000};
@@ -1545,7 +1545,7 @@
  if(s.next!==c.t||![c.h,c.l,c.c,c.v].every(Number.isFinite)||c.v<0)s.ok=false;
  s.next=c.t+step;s.pv+=(k==='vwaph'?c.h:k==='vwapl'?c.l:(c.h+c.l+c.c)/3)*c.v;s.v+=c.v;values[k]=s.ok&&s.v>0?s.pv/s.v:null;
  }ref.set(c.t+step,values);}
- for(const k of Object.keys(periods))out[k]=candles.map(c=>ref.get(Math.floor(Math.min(c.t+TF_CONFIG[state.tf].ms,end)/step)*step)?.[k]??null);
+ for(const k of Object.keys(periods))out[k]=candles.map(c=>ref.get(Math.floor(Math.min(c.t+TF_CONFIG[tf].ms,end)/step)*step)?.[k]??null);
  return out;
  }
  function renderChart(candles, ind, orb) {
@@ -1849,7 +1849,7 @@
   function renderMasterMA() {
     const root = document.getElementById('masterMA');
     if (!root) return;
-    const keys = ['wma12','wma144','ema21','ema50','ema200','vwap'];
+    const keys = ['wma12','wma144','ema21','ema50','ema200','vwap','avwap1h','avwap4h'];
     const now = Date.now();
     const rows = ['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d'].map(tf => {
       const key = getSeriesKey(state.symbol,tf);
@@ -1857,7 +1857,7 @@
       const closed = all.filter(c=>c.t+TF_CONFIG[tf].ms<=now);
       let values = keys.map(()=>null);
       if(state.deltaCandleKeys[key]===true && candleFeedFresh(all,tf,now) && closed.length>=200 && now-(closed.at(-1).t+TF_CONFIG[tf].ms)<=TF_CONFIG[tf].ms+60000){
-        const ind=computeIndicators(closed), i=closed.length-1;
+        const ind={...computeIndicators(closed),...chartVwap(closed,tf)}, i=closed.length-1;
         values=keys.map(k=>Number.isFinite(ind[k]?.[i]) && ind[k][i]>0 ? Math.sign(closed[i].c-ind[k][i]):null);
       }
       const status=values.some(v=>v===null)?'WAIT DATA':values.every(v=>v===1)?'BULLISH':values.every(v=>v===-1)?'BEARISH':'MIXED';
@@ -1865,7 +1865,7 @@
     });
     const count=k=>rows.filter(r=>r.status===k).length;
     const cell=v=>v===1?'🟢':v===-1?'🔴':v===0?'＝':'⚪';
-    root.innerHTML='<strong>Master MA direction · '+state.symbol+'</strong><p>Completed candles · warning only</p><div style="overflow-x:auto"><table style="width:100%;text-align:center;font-size:12px"><thead><tr><th>TF</th><th>W12</th><th>W144</th><th>E21</th><th>E50</th><th>E200</th><th>VWAP</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>'<tr><th>'+r.tf+'</th>'+r.values.map(v=>'<td>'+cell(v)+'</td>').join('')+'<td>'+r.status+'</td></tr>').join('')+'</tbody></table></div><p>Master: '+(rows.some(r=>r.status==='WAIT DATA')?'WAIT DATA':rows.every(r=>r.status==='BULLISH')?'BULLISH':rows.every(r=>r.status==='BEARISH')?'BEARISH':'MIXED — WAIT')+'</p><p>Bullish '+count('BULLISH')+' | Mixed '+count('MIXED')+' | Bearish '+count('BEARISH')+' | Missing '+count('WAIT DATA')+'</p>';
+    root.innerHTML='<strong>Master MA direction · '+state.symbol+'</strong><p>Completed candles · 8 levels · warning only</p><div style="overflow-x:auto"><table style="width:100%;text-align:center;font-size:12px"><thead><tr><th>TF</th><th>W12</th><th>W144</th><th>E21</th><th>E50</th><th>E200</th><th>VWAP</th><th>AV1H</th><th>AV4H</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>'<tr><th>'+r.tf+'</th>'+r.values.map(v=>'<td>'+cell(v)+'</td>').join('')+'<td>'+r.status+'</td></tr>').join('')+'</tbody></table></div><p>Master: '+(rows.some(r=>r.status==='WAIT DATA')?'WAIT DATA':rows.every(r=>r.status==='BULLISH')?'BULLISH':rows.every(r=>r.status==='BEARISH')?'BEARISH':'MIXED — WAIT')+'</p><p>Bullish '+count('BULLISH')+' | Mixed '+count('MIXED')+' | Bearish '+count('BEARISH')+' | Missing '+count('WAIT DATA')+'</p>';
   }
   function renderAll() {
     renderMasterMA();
