@@ -2,6 +2,7 @@
 // BTCUSD configurable timeframes; verified Delta candles only; no simulated/Binance trading alerts.
 'use strict';
 const fs = require('node:fs');
+const {commonVWAP}=require('./common-vwap.cjs');
 const SYMBOLS = ['BTCUSD'];
 const TF_CONFIG = {'5m':{ms:300000},'15m':{ms:900000},'30m':{ms:1800000},'1h':{ms:3600000},'4h':{ms:14400000}};
 const state = {candlesByKey:{},deltaCandleKeys:{},lastEvaluatedCandle:{},alertBaselineReady:{},lastSignalState:{},entryExitAlertsOn:true,volThreshold:1.0,alertsPaused:false};
@@ -399,7 +400,7 @@ async function main(){
  console.log('Active timeframes:',active.join(', ')||'NONE');
  if(!active.length)return;
  const sym='BTCUSD';
- for(const interval of new Set([...active,'15m','1h','4h'])){
+ for(const interval of new Set([...active,'5m','15m','1h','4h'])){
   const key=getSeriesKey(sym,interval);
   state.candlesByKey[key]=await getDeltaCandles(sym,interval);
   state.deltaCandleKeys[key]=true;
@@ -419,7 +420,9 @@ async function main(){
   const ind=computeIndicators(candles),atrInfo=getAnchorATRs(sym,tf,candles),orb=calc1hORB(sym,tf,candles);
   evaluateCrossoversAndSignals(sym,tf,candles,ind,atrInfo,orb);
   const ist=new Date(close).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',hour12:true});
-  for(const alert of alerts)await sendTelegram(alert.msg+'\nCandle close: '+ist+' IST');
+  const ref=commonVWAP(ensureSeries(sym,'5m'),close);
+  const refText='\n5m reference (information only): '+Object.entries(ref).map(([k,v])=>k.toUpperCase()+': '+formatPrice(v,sym)).join(' | ');
+  for(const alert of alerts)await sendTelegram(alert.msg+'\nCandle close: '+ist+' IST'+refText);
   byTf[tf]={initialized:true,lastCandle:last,lastSignal:state.lastSignalState[evalKey+'_signal']||'NONE'};
   persist();console.log(tf,'Completed candle',new Date(last).toISOString(),'alerts',alerts.length);
  }
