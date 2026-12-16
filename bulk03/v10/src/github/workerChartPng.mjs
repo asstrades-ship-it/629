@@ -43,7 +43,8 @@ export async function workerChartPng(chart){
    label(114,y+21,fmt(p.close));
    label(114,y+46,ist(p.closedAt),muted,1);
    label(258,y+14,p.above+'/'+p.total,[20,120,65]);
-   label(258,y+44,p.direction??'-',p.direction==='LONG'?[20,120,65]:p.direction==='SHORT'?[180,35,45]:muted,2);
+   if(p.direction==='MIXED')rect(254,y+40,78,22,[250,210,75]);
+   label(258,y+44,p.direction??'-',p.direction==='LONG'?[20,120,65]:p.direction==='SHORT'?[180,35,45]:ink,2);
    label(354,y+14,p.below+'/'+p.total,red);
    label(390,y+44,p.signal??'-',muted,2);
    label(462,y+26,fmt(p.atr));
@@ -135,7 +136,8 @@ export async function workerChartPng(chart){
     const x=10+(i%2)*355,y=top+438+Math.floor(i/2)*23;
     const color=e.direction==='ABOVE'?[20,120,65]:[180,35,45];
     label(x,y,e.pair.replace('dailyVwap','VWAP')+' '+e.direction,color,2);
-    label(x,y+14,(e.fresh?'NEW ':'OLD ')+ist(e.closedAt),muted,1);
+    label(x+220,y+14,(e.fresh?'NEW ':'OLD '),e.fresh?[20,120,65]:muted,1);
+    label(x,y+14,ist(e.closedAt),muted,1);
    });
   }
   if(levels.length)label(10,top+(compact?532:510),'LEVELS '+levels.slice(0,4).map(fmt).join(' / '),muted,1);
