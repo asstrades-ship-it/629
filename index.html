@@ -458,6 +458,7 @@
         <button type="button" class="tf-btn" data-tf="2h">2h</button>
         <button type="button" class="tf-btn" data-tf="3h">3h</button>
         <button type="button" class="tf-btn" data-tf="4h">4h</button>
+        <button type="button" class="tf-btn" data-tf="6h">6h</button>
         <button type="button" class="tf-btn" data-tf="1d">Day</button>
         <button type="button" class="tf-btn" data-tf="1w">Week</button>
         <button type="button" class="tf-btn" data-tf="1M">Month</button>
@@ -706,6 +707,13 @@
     </div>
 
     <style>
+.researchPanel{margin:10px 0;border:1px solid #475569;border-radius:12px;padding:14px}
+.researchPanel summary,#monitorSettings summary{font-weight:650;cursor:pointer}
+.researchPanel pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font:13px/1.7 system-ui}
+.researchPanel label{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:center;margin:8px 0}
+.researchPanel :is(input,select){min-width:0;width:100%;height:40px}
+.researchPanel select[multiple]{height:144px}
+#monitorSettings input[type=time]{width:112px;margin-left:auto}
 #monitorSettings{padding:12px;border:1px solid #475569;border-radius:12px;margin:12px 0}
 #monitorSettings fieldset{border:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:6px}
 #monitorSettings label{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 8px;background:#1e293b;color:white;border-radius:8px}
@@ -714,6 +722,8 @@
 #monitorSettings h4{grid-column:1/-1;margin:12px 0 4px}
 #monitorSettings output{display:block;margin:8px 0}
 </style>
+<details class="researchPanel"><summary>Session levels · 05:30 IST</summary><pre id="sessionStudies"></pre></details>
+<details class="researchPanel" id="research"><summary>Backtest strategies</summary></details>
 <details id="monitorSettings"><summary>Telegram charts and alert settings</summary>
 <p>Unlock alerts with the control password, then load settings. Saving also applies indicator widths and visibility to this chart.</p>
 <button type="button">Load settings</button><output role="status"></output><fieldset disabled></fieldset>
@@ -779,6 +789,8 @@
 <audio id="alertAudioFallback" preload="none"></audio>
 
 <script type="module">
+import {annualHistory,quietTime,sessionStudies,studyText} from './v10-assets/engine/studies.mjs';
+import {mountBacktest,chartPlan} from './v10-assets/research.mjs';
 import {calcAtr} from './v10-assets/engine/indicators.mjs';
 import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
 (function () {
@@ -795,12 +807,14 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     '2h':  { label: '2h',    ms: 2 * 60 * 60 * 1000,     scale: 1.38 },
     '3h':  { label: '3h',    ms: 3 * 60 * 60 * 1000,     scale: 1.68 },
     '4h':  { label: '4h',    ms: 4 * 60 * 60 * 1000,     scale: 1.95 },
+    '6h': {label:'6h',ms:21600000,scale:2},
     '1d':  { label: 'Day',   ms: 24 * 60 * 60 * 1000,    scale: 3.80 },
     '1w':  { label: 'Week',  ms: 7 * 24 * 60 * 60 * 1000,scale: 7.50 },
     '1M':  { label: 'Month', ms: 30 * 24 * 60 * 60 * 1000,scale: 14.0 }
   };
 
   const LINE_COLORS = {
+    avwap15m:'#FFD700',avwap1h:'#FFA500',avwap4h:'#800080',
     wma12:  '#000000',
     wma144: '#00FFFF',
     ema21:  '#00FF00',
@@ -994,7 +1008,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   function getClosed15mTrend(sym) {
     const key = getSeriesKey(sym, '15m');
     const candles = ensureSeries(sym, '15m');
-    if (state.deltaCandleKeys[key] !== true || candles.length < 55) return { direction: 'UNAVAILABLE', label: '15m data unavailable' };
+    if (state.deltaCandleKeys[key] !== true || !candleFeedFresh(candles,'15m') || candles.length < 200) return { direction: 'UNAVAILABLE', label: '15m data unavailable' };
     const tfMs = TF_CONFIG['15m'].ms;
     let i = candles.length - 1;
     while (i >= 0 && candles[i].t + tfMs > Date.now()) i--;
@@ -1015,33 +1029,12 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const source = activeTf === '1h' ? activeCandles : ensureSeries(sym, '1h');
     if (!Array.isArray(source) || source.length === 0) return null;
 
-    const latest = source[source.length - 1];
-    const d = new Date(latest.t);
-    const dayStartUtc = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 0, 0, 0);
-
-    // The opening range is valid only after the first UTC hourly candle has closed.
-    const orbBar = source.find(c => c.t >= dayStartUtc && c.t < dayStartUtc + 3600 * 1000 && c.t + 3600 * 1000 <= Date.now());
-    if (!orbBar) return null;
-
-    let high = Number(orbBar.h);
-    let low = Number(orbBar.l);
-
-    if (Array.isArray(activeCandles) && activeCandles.length > 0 && Number.isFinite(orbBar.t)) {
-      const winStart = orbBar.t;
-      const winEnd = winStart + 3600 * 1000;
-      const subBars = activeCandles.filter(c => c.t >= winStart && c.t < winEnd);
-      for (const sb of subBars) {
-        if (Number.isFinite(sb.h) && sb.h > high) high = sb.h;
-        if (Number.isFinite(sb.l) && sb.l < low) low = sb.l;
-      }
-    }
-
-    if (!Number.isFinite(high) || !Number.isFinite(low)) return null;
-    if (high <= low) {
-      const pad = Math.max(high * 0.001, 1e-6);
-      high += pad;
-      low -= pad;
-    }
+    if(!candleFeedFresh(source,'1h'))return null;
+    const dayStartUtc=Math.floor(Date.now()/86400000)*86400000;
+    const orbBar=source.find(c=>c.t===dayStartUtc&&c.t+3600000<=Date.now());
+    if(!orbBar)return null;
+    const high=Number(orbBar.h),low=Number(orbBar.l);
+    if(!Number.isFinite(high)||!Number.isFinite(low)||high<=low)return null;
 
     const mid = (high + low) / 2;
     const width = high - low;
@@ -1171,11 +1164,11 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   }
   function sendExternalAlerts(msg, type) {
     if(localStorage.getItem("asstrades.mobile.enabled")!=="false") sendPhoneNotification(msg,type).catch(e => { document.getElementById('phoneNotifyStatus').textContent = 'Notification error: '+e.message; });
-    if (localStorage.getItem('asstrades.telegram.enabled')!=='false' && storageGet('delta_telegramBotToken') && storageGet('delta_telegramChatId')) sendTelegramAlert(msg).then(()=>{document.getElementById('telegramStatus').textContent='Last alert sent';}).catch(e=>{document.getElementById('telegramStatus').textContent='Send error: '+e.message;});
+    if (!(state.symbol==='BTCUSD'&&storageGet('asstrades.settings')) && localStorage.getItem('asstrades.telegram.enabled')!=='false' && storageGet('delta_telegramBotToken') && storageGet('delta_telegramChatId')) sendTelegramAlert(msg).then(()=>{document.getElementById('telegramStatus').textContent='Last alert sent';}).catch(e=>{document.getElementById('telegramStatus').textContent='Send error: '+e.message;});
     if (storageGet('delta_emailTo') && storageGet('delta_emailServiceId') && storageGet('delta_emailTemplateId') && storageGet('delta_emailPublicKey')) sendEmailAlert(msg,type).then(()=>{document.getElementById('emailStatus').textContent='Last alert sent';}).catch(e=>{document.getElementById('emailStatus').textContent='Send error: '+e.message;});
   }
   function triggerAlert(msg, type = 'info') {
-    if (state.alertsPaused) return;
+    if (state.alertsPaused||quietTime(savedMonitor(),Date.now())) return;
     showBanner(msg, type);
     addAlertHistory(msg, type);
     playAlertTone(type);
@@ -1187,7 +1180,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const key = getSeriesKey(sym, tf);
     // Never generate trading alerts from seed data, Binance fallback, or a spot price
     // grafted onto another venue's candles. Delta candles are required.
-    if (!state.deltaCandleKeys[key] || !Array.isArray(candles) || candles.length < 3) return;
+    if (!state.deltaCandleKeys[key] || !Array.isArray(candles) || candles.length < 200 || !candleFeedFresh(candles,tf)) return;
     const tfMs = (TF_CONFIG[tf] || TF_CONFIG['5m']).ms;
     const now = Date.now();
     let i = candles.length - 1;
@@ -1234,10 +1227,11 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const rsi = ind.rsi14[i], adx = ind.adx14[i];
     if (![e21, e50, vw].every(Number.isFinite)) return;
     const recentVols = candles.slice(Math.max(0, i - 20), i).map(x => x.v || 0);
-    const avgVol = recentVols.length ? recentVols.reduce((a, b) => a + b, 0) / recentVols.length : 0;
+    const avgVol=recentVols.length===20?recentVols.reduce((a,b)=>a+b,0)/20:0;
     const volRatio = avgVol > 0 ? (candles[i].v || 0) / avgVol : 0;
     const atr = atrInfo.tfAtr || atrInfo.atr1h || Math.abs(curr - e50);
     const mtfTrend = getClosed15mTrend(sym);
+    if(savedMonitor().strategies?.length)return;
     const bullTrend = curr > e21 && e21 > e50 && (!Number.isFinite(e200) || e50 >= e200) && curr > vw;
     const bearTrend = curr < e21 && e21 < e50 && (!Number.isFinite(e200) || e50 <= e200) && curr < vw;
     const trendStrengthOk = Number.isFinite(adx) && adx >= 20;
@@ -1278,7 +1272,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const atr = atrInfo.tfAtr || atrInfo.atr1h || 0;
 
     const recentVols = candles.slice(-21, -1).map(x => x.v || 0);
-    const avgVol = recentVols.length ? recentVols.reduce((a, b) => a + b, 0) / recentVols.length : 1;
+    const avgVol=recentVols.length===20?recentVols.reduce((a,b)=>a+b,0)/20:0;
     const volRatio = avgVol > 0 ? (candles[i].v || 0) / avgVol : 1;
 
     const badge = document.getElementById('planSignalBadge');
@@ -1542,7 +1536,8 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const barW = Math.max(2, stepX * 0.64);
     const volTop = padTop + plotH + 6;
     const volPlotH = volHeight - 8;
-    const volumeSma20 = slice.map((_, i) => {
+    const useEMA=savedMonitor().volumeMA==='EMA20';
+    const volumeSma20 = useEMA?ind.volEma20.slice(startIdx,endIdx):slice.map((_, i) => {
       const end = startIdx + i;
       if (end < 19) return null;
       let sum = 0;
@@ -1576,7 +1571,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     ctx.fillStyle = '#b45309';
     ctx.font = '10px Inter, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('VOL · SMA 20', padLeft + 4, volTop + 10);
+    ctx.fillText(useEMA?'VOL · EMA 20':'VOL · SMA 20', padLeft + 4, volTop + 10);
     ctx.restore();
 
     ctx.restore();ctx.save();ctx.beginPath();ctx.rect(padLeft,padTop,plotW,plotH);ctx.clip();
@@ -1617,7 +1612,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       { key: 'vwap',   name: 'VWAP', color: LINE_COLORS.vwap }
     ];
 
-    for(const [key,p] of Object.entries(hlcPrefs))if(p.enabled&&ind[key]&&!lineMeta.some(m=>m.key===key))lineMeta.push({key,name:key.toUpperCase(),color:LINE_COLORS[key.slice(0,-1)]||'#00FF00'});
+    for(const [key,p] of Object.entries(hlcPrefs))if(p.enabled&&ind[key]&&!lineMeta.some(m=>m.key===key))lineMeta.push({key,name:key.toUpperCase(),color:LINE_COLORS[key]||LINE_COLORS[key.slice(0,-1)]||'#00FF00'});
     ctx.lineWidth = 1.7;
     ctx.font = 'bold 10px Inter, sans-serif';
     for (const m of lineMeta) {
@@ -1655,7 +1650,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     ctx.restore();
     // Right-side MA labels: visible-window endpoint, collision avoidance.
     const tagIdx=Math.min(endIdx-1,candles.findLastIndex(c=>c.t+TF_CONFIG[state.tf].ms<=Date.now()));
-    const tags=lineKeys.filter(k=>(hlcPrefs[k]?.enabled??state.showInd[k])&&Number.isFinite(ind[k]?.[tagIdx])).map(k=>{const v=ind[k][tagIdx];const color=k.startsWith('wma12')&&!k.startsWith('wma144')?'#000000':k.startsWith('wma144')?'#00FFFF':k.startsWith('ema21')?'#00FF00':k.startsWith('ema50')?'#006400':k.startsWith('ema200')?'#FF00FF':'#6A6AFF';return {v,color,y:priceToY(v)};});
+    const tags=lineKeys.filter(k=>(hlcPrefs[k]?.enabled??state.showInd[k])&&Number.isFinite(ind[k]?.[tagIdx])).map(k=>{const v=ind[k][tagIdx];const color=LINE_COLORS[k]??(k.startsWith('wma12')&&!k.startsWith('wma144')?'#000000':k.startsWith('wma144')?'#00FFFF':k.startsWith('ema21')?'#00FF00':k.startsWith('ema50')?'#006400':k.startsWith('ema200')?'#FF00FF':'#6A6AFF');return {v,color,y:priceToY(v)};});
     tags.push({v:slice[count-1].c,color:'#dc2626',y:priceToY(slice[count-1].c)});
     for(let i=tags.length-1;i>=0;i--)if(tags[i].y<padTop||tags[i].y>padTop+plotH)tags.splice(i,1);
     tags.sort((a,b)=>a.y-b.y);
@@ -1688,7 +1683,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     }
     {
       const idx=inspectIndex,globalIdx=inspectGlobal,bar=displayBars[idx];
-      const dt = new Date(slice[idx].t).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hour12:false})+' IST';
+      const dt = new Date(slice[idx].t+TF_CONFIG[state.tf].ms).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hour12:false})+' IST';
       const readoutEl = document.getElementById('chartReadout');
       if (readoutEl) {
         readoutEl.textContent =
@@ -1700,14 +1695,14 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
 
   function candleFeedFresh(candles,tf,now=Date.now()){
     const t=candles?.at(-1)?.t,ms=TF_CONFIG[tf]?.ms;
-    return Number.isFinite(t)&&Number.isFinite(ms)&&t<=now&&now-t<=2*ms+60000;
+    return Number.isFinite(t)&&Number.isFinite(ms)&&t+ms<=now&&t===Math.floor(now/ms)*ms-ms;
   }
   function renderMasterMA() {
     const root = document.getElementById('masterMA');
     if (!root) return;
     const keys = ['wma12','wma144','ema21','ema50','ema200','vwap'];
     const now = Date.now();
-    const rows = ['1m','3m','5m','15m','30m','1h'].map(tf => {
+    const rows = ['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d'].map(tf => {
       const key = getSeriesKey(state.symbol,tf);
       const all = state.candlesByKey[key] || [];
       const closed = all.filter(c=>c.t+TF_CONFIG[tf].ms<=now);
@@ -1722,6 +1717,24 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const count=k=>rows.filter(r=>r.status===k).length;
     const cell=v=>v===1?'🟢':v===-1?'🔴':v===0?'＝':'⚪';
     root.innerHTML='<strong>Master MA direction · '+state.symbol+'</strong><p>Completed candles · warning only</p><div style="overflow-x:auto"><table style="width:100%;text-align:center;font-size:12px"><thead><tr><th>TF</th><th>W12</th><th>W144</th><th>E21</th><th>E50</th><th>E200</th><th>VWAP</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>'<tr><th>'+r.tf+'</th>'+r.values.map(v=>'<td>'+cell(v)+'</td>').join('')+'<td>'+r.status+'</td></tr>').join('')+'</tbody></table></div><p>Master: '+(rows.some(r=>r.status==='WAIT DATA')?'WAIT DATA':rows.every(r=>r.status==='BULLISH')?'BULLISH':rows.every(r=>r.status==='BEARISH')?'BEARISH':'MIXED — WAIT')+'</p><p>Bullish '+count('BULLISH')+' | Mixed '+count('MIXED')+' | Bearish '+count('BEARISH')+' | Missing '+count('WAIT DATA')+'</p>';
+  }
+  const savedMonitor=()=>{try{return JSON.parse(storageGet('asstrades.settings')||'{}');}catch{return {};}};
+  const yearly=new Map();
+  function showStudies(){
+    const histories={},now=Date.now(),sym=state.symbol;
+    for(const tf of ['1d','4h','1h']){
+      const key=getSeriesKey(sym,tf),series=state.candlesByKey[key];
+      if(state.deltaCandleKeys[key]&&candleFeedFresh(series,tf,now))histories[tf]=series.map(({t,o,h,l,c,v})=>({ts:t,open:o,high:h,low:l,close:c,volume:v}));
+    }
+    if(histories['1d']){
+      const id=sym+histories['1d'].at(-1).ts;
+      if(!yearly.has(id)){
+        yearly.set(id,histories['1d']);
+        annualHistory(histories['1d'],sym,now).then(rows=>{yearly.set(id,rows);showStudies();}).catch(()=>{});
+      }
+      histories['1d']=yearly.get(id);
+    }
+    document.getElementById('sessionStudies').textContent=studyText(sessionStudies(histories,now));
   }
   function renderAll() {
     renderMasterMA();
@@ -1780,10 +1793,10 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     document.getElementById('mAtr4hPct').textContent = `${price > 0 ? ((atrInfo.atr4h / price) * 100).toFixed(2) : '0.00'}% of price`;
 
     const recentVols = closed.slice(-21, -1).map(x => x.v || 0);
-    const avgVol = recentVols.length ? recentVols.reduce((a, b) => a + b, 0) / recentVols.length : 1;
+    const avgVol=recentVols.length===20?recentVols.reduce((a,b)=>a+b,0)/20:0;
     const volRatio = avgVol > 0 ? (last.v || 0) / avgVol : 1;
     document.getElementById('mVolume').textContent = formatVol(last.v);
-    document.getElementById('mVolumeAvg').textContent = `SMA 20: ${formatVol(avgVol)} · ${volRatio.toFixed(2)}x average`;
+    document.getElementById('mVolumeAvg').textContent = `SMA 20: ${formatVol(avgVol)} · ${volRatio.toFixed(2)}x · ${!avgVol?'WAIT DATA':volRatio<.8?'Weak':volRatio<1.2?'Normal':volRatio<1.5?'Strong':'Very Strong'} · EMA20 ${formatVol(ind.volEma20[i-1])}`;
 
     const rsiNow = ind.rsi14[i], adxNow = ind.adx14[i];
     const rsiEl = document.getElementById('mRsi14');
@@ -1874,7 +1887,35 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     }).join('') + '</tbody></table>';
 
     renderOrbMetrics(candles, orb);
-    updateTradePlan(closed, ind, atrInfo, mtfTrend);
+    const prefs=savedMonitor(),selected=prefs.strategies?.length;
+    const planField=(key,value)=>document.getElementById('plan'+key).textContent=value;
+    for(const n of [1,2])document.getElementById('planTp'+n+'Price').previousElementSibling.textContent=
+      selected?'Net target 1:'+(n===1?3:5):'Target '+n+' ('+n+'R)';
+    if(isDeltaLive&&selected){
+      const p=chartPlan(closed,state.symbol,prefs);
+      const priceText=n=>Number.isFinite(n)?formatPrice(n,state.symbol):'—';
+      planField('ContextText','New entries · '+state.tf+' · '+prefs.strategies.join(' + ')+' · research only');
+      planField('SignalBadge',p.action);
+      document.getElementById('planSignalBadge').className='plan-badge '+({BUY:'long',SELL:'short'}[p.action]??'wait');
+      planField('EntryPrice',priceText(p.entry));
+      planField('EntrySub',p.reason);
+      planField('StopPrice',priceText(p.stop));
+      planField('StopPts',p.stop?'1.5 × ATR14':'—');
+      planField('Tp1Price',priceText(p.targets?.[0]));
+      planField('Tp1Pts','Estimated costs included');
+      planField('Tp2Price',priceText(p.targets?.[1]));
+      planField('ExitRule','Exit on stop, net 1:'+(prefs.rr??3)+' or reversal');
+    }else if(isDeltaLive){
+      planField('ContextText','Local EMA + VWAP + RSI/ADX + 15m trend + volume confirmation');
+      updateTradePlan(closed, ind, atrInfo, mtfTrend);
+    }
+    else {
+      const badge=document.getElementById('planSignalBadge');
+      badge.textContent='WAIT DATA';
+      badge.className='plan-badge wait';
+      for(const id of ['planEntryPrice','planEntrySub','planStopPrice','planStopPts','planTp1Price','planTp1Pts','planTp2Price','planExitRule'])document.getElementById(id).textContent='—';
+    }
+    showStudies();
     renderChart(candles, ind, orb);
     evaluateCrossoversAndSignals(state.symbol, state.tf, candles, ind, atrInfo, orb);
   }
@@ -1882,7 +1923,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   async function fetchLiveCandles(sym, tf) {
     const tfSecMap = {
       '1m': 60, '3m': 180, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600,
-      '2h': 7200, '3h': 10800, '4h': 14400, '1d': 86400,
+      '2h': 7200, '3h': 10800, '4h': 14400, '6h':21600, '1d': 86400,
       '1w': 604800, '1M': 2592000
     };
     const key = getSeriesKey(sym, tf);
@@ -1916,10 +1957,11 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
           c.o > 0 && c.h > 0 && c.l > 0 && c.c > 0 && c.v >= 0 &&
           c.h >= Math.max(c.o, c.c, c.l) && c.l <= Math.min(c.o, c.c, c.h));
         parsed.sort((a, b) => a.t - b.t);
-        const unique = [...new Map(parsed.map(c=>[c.t,c])).values()];
+        const unique = [...new Map(parsed.map(c=>[c.t,c])).values()].filter(c=>c.t+resSec*1000<=nowSec*1000).slice(-500);
+        if(payload.success===false||unique.some((c,i)=>i&&tf!=='1M'&&c.t-unique[i-1].t!==resSec*1000))continue;
         if (unique.length >= 20) {
           state.candlesByKey[key] = unique;
-          state.deltaCandleKeys[key] = true;
+          state.deltaCandleKeys[key] = url.startsWith('https://api.india.delta.exchange/') && unique.length>=200;
           state.lastDataSuccess[key] = Date.now();
           state.lastDataSource = url.includes('api.india.delta.exchange') ? 'Delta Exchange India' : 'Delta Exchange';
           if (sym === state.symbol) renderAll();
@@ -2000,7 +2042,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
         if (state.tf !== '15m') await fetchLiveCandles(sym, '15m');
         // Refresh additional ATR anchors for the visible market only.
         if (sym === state.symbol) {
-          for (const tf of ['1m','3m','5m','30m','1d']) {
+          for (const tf of ['1m','3m','5m','30m','1d','2h','6h']) {
             if (tf === state.tf) continue;
             const key = getSeriesKey(sym, tf);
             if (state.deltaCandleKeys[key] !== true || Date.now() - (state.lastDataSuccess[key] || 0) >= 60000) {
@@ -2135,7 +2177,10 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   syncMonitor();
 
   (()=>{const btn=document.getElementById('pauseAlertsBtn'),input=document.getElementById('masterToken'),status=document.getElementById('masterStatus');let token='',current=null;const base='https://delta-monitor-pro-v10.asstrades.workers.dev/background/';async function call(path,body){const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('HTTP '+r.status);const j=await r.json();if(j.ok!==true)throw Error('Rejected');return j;}async function read(){const [a,b]=await Promise.all([call('settings'),call('notifications')]);if(a.settings?.account!=='ASSTRADES'||b.preferences?.account!=='ASSTRADES')throw Error('Account mismatch');current={settings:a.settings,prefs:b.preferences};state.alertsPaused=!(a.settings.mode!=='STOP'&&b.preferences.automatic);btn.textContent=state.alertsPaused?'Alerts OFF — Turn ON':'Alerts ON — Turn OFF';status.textContent='Verified · '+a.settings.mode+' · '+a.settings.tf;input.hidden=true;}mountMonitor(call,data=>{
-      if(current)current.prefs.telegram=data.telegram;
+      if(current){if(data.interval)current.settings.tf=data.interval;current.prefs.telegram=data.telegram;current.prefs.mobile=data.mobile;}
+      storageSet('asstrades.settings',JSON.stringify(data.settings));
+      storageSet('asstrades.mobile.enabled',String(data.mobile));
+      for(const key of ['avwap15m','avwap1h','avwap4h'])hlcPrefs[key]??={style:'solid',width:3};
       localStorage.setItem('asstrades.telegram.enabled',String(data.telegram));
       for(const [name,pref] of Object.entries(hlcPrefs)){
         const key=name==='vwap'?'VWAP_STANDARD':name.toUpperCase()+(/\d$/.test(name)?'C':'');
@@ -2149,7 +2194,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       storageSet('ASSTRADES_PRO_HLC',JSON.stringify(hlcPrefs));
       renderAll();
     });
-    btn.onclick=async()=>{btn.disabled=true;try{if(!current){token=input.value.trim();input.value='';if(token.length<32)throw Error('Enter control password');await read();return;}const enable=state.alertsPaused;const p=current.prefs;if(enable&&!(p.telegram||p.mobile))throw Error('No delivery channel enabled');if(enable&&current.settings.mode==='STOP')await call('settings',{mode:'CLOUD_ACTIVE',tf:'5m'});await call('notifications',{automatic:enable,telegram:p.telegram,mobile:p.mobile});await read();if(state.alertsPaused===enable)throw Error('Readback mismatch');}catch(e){current=null;token='';input.hidden=false;btn.textContent='Unlock alerts';status.textContent='Not verified: '+e.message;}finally{btn.disabled=false;}};})();
+    btn.onclick=async()=>{btn.disabled=true;try{if(!current){token=input.value.trim();input.value='';if(token.length<32)throw Error('Enter control password');await read();return;}const enable=state.alertsPaused;const p=current.prefs;if(enable&&!(p.telegram||p.mobile))throw Error('No delivery channel enabled');if(enable&&current.settings.mode==='STOP')await call('settings',{mode:'CLOUD_ACTIVE',tf:current.settings.tf??'5m'});await call('notifications',{automatic:enable,telegram:p.telegram,mobile:p.mobile});await read();if(state.alertsPaused===enable)throw Error('Readback mismatch');}catch(e){current=null;token='';input.hidden=false;btn.textContent='Unlock alerts';status.textContent='Not verified: '+e.message;}finally{btn.disabled=false;}};})();
 
   document.getElementById('testSoundBtn').addEventListener('click', () => playAlertTone('bull'));
   document.getElementById('testAlertBtn').addEventListener('click', () => {
@@ -2276,8 +2321,11 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     document.getElementById('installPwaBtn').style.display = 'none';
   });
 
-;(()=>{const root=document.getElementById('hlcOptions');if(!root)return;const actions=document.createElement('div'),status=document.createElement('p'),save=document.createElement('button'),reset=document.createElement('button');status.setAttribute('role','status');status.textContent='Indicator settings: Auto Save enabled';save.type=reset.type='button';save.textContent='SAVE & APPLY';reset.textContent='Reset Default';function persist(){try{const value=JSON.stringify(hlcPrefs);localStorage.setItem('ASSTRADES_PRO_HLC',value);if(localStorage.getItem('ASSTRADES_PRO_HLC')!==value)throw Error('Verification failed');status.textContent='✓ All indicator settings saved · '+new Date().toLocaleTimeString();}catch{status.textContent='Save failed — settings not confirmed';}renderAll();window.dispatchEvent(new Event('resize'));}save.onclick=persist;reset.onclick=()=>{if(!confirm('Reset all indicator visibility, width and style to defaults?'))return;for(const fn of resets)fn();persist();};const resets=[];actions.append(save,reset,status);root.closest('details').open=false;root.closest('details').after(actions);actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0';status.style.cssText='flex-basis:100%;font-size:12px;margin:0';for(const base of ['wma12','wma144','ema21','ema50','ema200','vwap'])for(const src of (base==='vwap'?['','h','c','l']:['h','c','l'])){const key=src==='c'&&base!=='vwap'?base:base+src,p=hlcPrefs[key]??={enabled:(src===''||src==='c'&&base!=='vwap'),width:3,style:src==='h'?'dashed':src==='l'?'dotted':'solid'};const row=document.createElement('div'),check=document.createElement('input'),w=document.createElement('select'),s=document.createElement('select');check.type='checkbox';check.id='hlc-'+key;check.checked=p.enabled;const pill=document.querySelector('.ind-pill[data-ind="'+key+'"]');if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}for(let i=1;i<=6;i++)w.add(new Option(i+'px',i));for(const v of ['solid','dashed','dotted'])s.add(new Option(v,v));w.value=p.width;s.value=p.style;row.append(check,key.toUpperCase()+' ',w,s);root.append(row);check.onchange=w.onchange=s.onchange=()=>{Object.assign(p,{enabled:check.checked,width:Number(w.value),style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}persist();};resets.push(()=>{check.checked=(src===''||src==='c'&&base!=='vwap');w.value=3;s.value=src==='h'?'dashed':src==='l'?'dotted':'solid';Object.assign(p,{enabled:check.checked,width:3,style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}});}})();
+;(()=>{const root=document.getElementById('hlcOptions');if(!root)return;const actions=document.createElement('div'),status=document.createElement('p'),save=document.createElement('button'),reset=document.createElement('button');status.setAttribute('role','status');status.textContent='Indicator settings: Auto Save enabled';save.type=reset.type='button';save.textContent='SAVE & APPLY';reset.textContent='Reset Default';function persist(){try{const value=JSON.stringify(hlcPrefs);localStorage.setItem('ASSTRADES_PRO_HLC',value);if(localStorage.getItem('ASSTRADES_PRO_HLC')!==value)throw Error('Verification failed');status.textContent='✓ All indicator settings saved · '+new Date().toLocaleTimeString();}catch{status.textContent='Save failed — settings not confirmed';}renderAll();window.dispatchEvent(new Event('resize'));}save.onclick=persist;reset.onclick=()=>{if(!confirm('Reset all indicator visibility, width and style to defaults?'))return;for(const fn of resets)fn();persist();};const resets=[];actions.append(save,reset,status);root.closest('details').open=false;root.closest('details').append(actions);actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0';status.style.cssText='flex-basis:100%;font-size:12px;margin:0';for(const base of ['wma12','wma144','ema21','ema50','ema200','vwap','avwap15m','avwap1h','avwap4h'])for(const src of (base.startsWith('avwap')?['']:base==='vwap'?['','h','c','l']:['h','c','l'])){const key=src==='c'&&base!=='vwap'?base:base+src,p=hlcPrefs[key]??={enabled:(src===''&&base==='vwap'||src==='c'&&base!=='vwap'),width:3,style:src==='h'?'dashed':src==='l'?'dotted':'solid'};const row=document.createElement('div'),check=document.createElement('input'),w=document.createElement('select'),s=document.createElement('select');check.type='checkbox';check.id='hlc-'+key;check.checked=p.enabled;const pill=document.querySelector('.ind-pill[data-ind="'+key+'"]');if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}for(let i=1;i<=6;i++)w.add(new Option(i+'px',i));for(const v of ['solid','dashed','dotted'])s.add(new Option(v,v));w.value=p.width;s.value=p.style;const display=key==='vwap'?'VWAP_STANDARD':key.toUpperCase()+(/\d$/.test(key)?'C':'');
+check.setAttribute('aria-label',display);w.setAttribute('aria-label',display+' width');s.setAttribute('aria-label',display+' chart style');
+row.append(check,display+' ',w,s);root.append(row);check.onchange=w.onchange=s.onchange=()=>{Object.assign(p,{enabled:check.checked,width:Number(w.value),style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}persist();};resets.push(()=>{check.checked=(src===''&&base==='vwap'||src==='c'&&base!=='vwap');w.value=3;s.value=src==='h'?'dashed':src==='l'?'dotted':'solid';Object.assign(p,{enabled:check.checked,width:3,style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}});}})();
 
+  mountBacktest(()=>state.symbol,savedMonitor);
   // Bootstrap all series & start live polling
   SYMBOLS.forEach(s => {
     ensureSeries(s, state.tf);

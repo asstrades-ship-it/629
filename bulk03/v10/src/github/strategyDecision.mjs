@@ -5,6 +5,10 @@ export function strategyDecision(plans,market){
  return {candidate,decision:allowed?candidate:'WAIT',market,reason:allowed?'RESEARCH_CANDIDATE':!p?'NO_FRESH_CROSSOVER':p.status!=='RESEARCH_CANDIDATE'?p.status:'WAIT_TREND_CONFIRMATION',obstacle:p?.nearestObstacle??null};
 }
 export function decisionText(s){
+ if(Object.hasOwn(s,'researchPlan')){
+  const decision=s.finalDecision?.decision??'WAIT',p=s.researchPlan;
+  return {decision,text:['Research • '+decision,s.finalDecision?.reason,p&&('Entry '+p.entry+' · SL '+p.stop+' · Target '+p.target+' · net 1:'+p.rr),'Auto orders OFF'].filter(Boolean).join('\n')};
+ }
  const d=s.finalDecision??{}, decision=['BUY','SELL','WAIT'].includes(d.decision)?d.decision:'WAIT';
  const candleTime=new Date(s.candleTs).toLocaleString('en-GB',{timeZone:'Asia/Kolkata',hour12:false})+' IST (candle open)';
  const span={'5m':300000,'15m':900000,'30m':1800000,'1h':3600000}[s.tf];

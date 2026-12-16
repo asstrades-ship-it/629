@@ -19,17 +19,23 @@ export async function monitorApi(request,env){
  if(request.method==='POST'){
   const raw=await request.text();
   if(raw.length>8192)return reply({ok:false},413);
-  let settings,telegram;
+  let settings,telegram,mobile,interval;
   try{
    const input=JSON.parse(raw);
-   telegram=input.telegram;
+   interval=input.interval;
+   if(interval!==undefined&&!['5m','15m'].includes(interval))throw Error();
+   telegram=input.telegram;mobile=input.mobile;
+   if(mobile!==undefined&&typeof mobile!=='boolean')throw Error();
    if(typeof telegram!=='boolean'||!input.settings)throw Error();
    settings=monitorSettings(JSON.stringify(input.settings));
   }catch{return reply({ok:false},400);}
   await db.batch([
    db.prepare("INSERT INTO v15_monitor_settings(account,payload) VALUES('ASSTRADES',?) ON CONFLICT(account) DO UPDATE SET payload=excluded.payload").bind(JSON.stringify(settings)),
-   db.prepare("INSERT INTO v12_notification_settings(account,telegram) VALUES('ASSTRADES',?) ON CONFLICT(account) DO UPDATE SET telegram=excluded.telegram").bind(+telegram)
+   db.prepare("INSERT INTO v12_notification_settings(account,telegram) VALUES('ASSTRADES',?) ON CONFLICT(account) DO UPDATE SET telegram=excluded.telegram").bind(+telegram),
+   ...(interval===undefined?[]:[db.prepare("UPDATE v10_background_settings SET tf=?,updated_at=? WHERE account='ASSTRADES' AND tf<>?").bind(interval,Date.now(),interval)]),
+   ...(mobile===undefined?[]:[db.prepare("UPDATE v12_notification_settings SET mobile=? WHERE account='ASSTRADES'").bind(+mobile)])
   ]);
  }else if(request.method!=='GET')return reply({ok:false},405);
- return reply({ok:true,settings:await readMonitor(env),telegram:(await backgroundStore(db).readNotifications()).telegram});
+ const {telegram,mobile}=await backgroundStore(db).readNotifications();
+ return reply({ok:true,interval:(await backgroundStore(db).read()).tf,settings:await readMonitor(env),telegram,mobile});
 }

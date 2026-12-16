@@ -1,35 +1,48 @@
+import {levelImages,levelStudy,studyLines,extraLines,quietTime,sessionStudies,studyText} from '../engine/studies.mjs';
+import {strategyEvents} from '../engine/selection.mjs';
+import {reportPlan,reportParts} from './reportPlan.mjs';
 import {STRATEGIES_26} from '../core/constants.mjs';
-import {evaluateStrategySignal} from '../engine/strategies26.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
 import {crossoversAt} from '../engine/mtfCrossovers.mjs';
 import {STATUS_TFS,statusAt,statusTransition} from '../engine/mtfStatus.mjs';
 import {hlcOverlays} from '../engine/hlc.mjs';
-import {computeIndicatorBundle,evaluateMaZone,stepRetestState} from '../engine/indicators.mjs';
+import {computeIndicatorBundle,evaluateMaZone} from '../engine/indicators.mjs';
 import {waitRange,stepWaitRange} from '../engine/waitRange.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {volumeStrength} from './volumeStrength.mjs';
 
 const keys=['WMA12C','WMA144C','EMA21C','EMA50C','EMA200C','VWAP_STANDARD'];
 const groups=[['1m','3m','5m'],['15m','30m','1h'],['2h','4h'],['6h','1d']];
-const allLines=[...keys,...['WMA12','WMA144','EMA21','EMA50','EMA200','VWAP'].flatMap(k=>[k+'H',k+'L']),'VWAPC'];
+const allLines=[...Object.keys(extraLines),...keys,...['WMA12','WMA144','EMA21','EMA50','EMA200','VWAP'].flatMap(k=>[k+'H',k+'L']),'VWAPC'];
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'—';
 export function monitorSettings(raw){
- const defaults={strategies:[],details:true,alertFrames:STATUS_TFS,frames:groups.slice(0,3).flat(),summary:true,widths:{},indicators:keys,alerts:['status','cross','break','retest'],charts:true,master:true,volume:true,atr:true,levels:true};
+ const defaults={signalTf:'5m',night:false,nightStart:'22:00',nightEnd:'06:00',rr:3,volumeFilter:false,volumeMA:'SMA20',multiplier:1,images:[],strategies:[],details:true,alertFrames:STATUS_TFS,frames:groups.slice(0,3).flat(),summary:true,widths:{},indicators:keys,alerts:['status','cross','break','retest'],charts:true,master:true,volume:true,atr:true,levels:true};
  const input=raw===undefined?{}:JSON.parse(raw);
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('INVALID_SETTINGS');
  for(const [key,value] of Object.entries(input)){
   if(!Object.hasOwn(defaults,key))throw Error('INVALID_SETTINGS');
+  const enums={signalTf:STATUS_TFS,rr:[3,5],volumeMA:['SMA20','EMA20'],multiplier:[1,1.5,2]};
+  if(Object.hasOwn(enums,key)){
+   if(!enums[key].includes(value))throw Error('INVALID_SETTINGS');
+   continue;
+  }
+  if(key==='nightStart'||key==='nightEnd'){
+   if(typeof value!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(value))throw Error('INVALID_SETTINGS');
+   continue;
+  }
   if(key==='widths'){
    if(!value||typeof value!=='object'||Array.isArray(value)||Object.entries(value).some(([name,n])=>!allLines.includes(name)||!Number.isInteger(n)||n<1||n>6))throw Error('INVALID_SETTINGS');
    continue;
   }
-  const choices=key==='indicators'?allLines:key==='strategies'?STRATEGIES_26.map(s=>s.id):key==='frames'?STATUS_TFS:defaults[key];
+  const choices=key==='images'?[...allLines,...levelImages,'RSI14','ADX14','ATR14','VOLUME']:key==='indicators'?allLines:key==='strategies'?STRATEGIES_26.map(s=>s.id):key==='frames'?STATUS_TFS:defaults[key];
   if(Array.isArray(choices)){
    if(!Array.isArray(value)||new Set(value).size!==value.length||value.some(v=>!choices.includes(v))||
       (key==='frames'&&(!value.length||value.length>10)))throw Error('INVALID_SETTINGS');
   }else if(typeof value!=='boolean')throw Error('INVALID_SETTINGS');
  }
- return {...defaults,...input};
+ const config={...defaults,...input};
+ if(config.night&&config.nightStart===config.nightEnd)throw Error('INVALID_SETTINGS');
+ return config;
 }
 
 // Reconstruct frozen ranges from completed history without a second durable ledger.
@@ -52,27 +65,10 @@ export function replayRange(candles,tf,b,overlays,onEvent){
 }
 
 const fastFrames=['1m','3m'];
-function strategyEvents(rows,b,strategies,first,emit){
- if(!strategies.length)return;
- const retests={};
- for(let i=0;i<rows.length;i++){
-  const bar=rows[i];
-  for(const line of ['wma12','ema21']){
-   const level=b[line][i];
-   if(Number.isFinite(level))retests[line]=stepRetestState(retests[line],bar,level,retests[line]?.direction||(bar.close>level?'LONG':'SHORT'));
-  }
-  if(i<first)continue;
-  for(const id of strategies){
-   const lines=id==='S05'?['wma12']:id==='S06'?['ema21']:id==='S24'?['wma12','ema21']:[];
-   const retestState=lines.map(k=>retests[k]).find(r=>r?.confirmed);
-   const signal=evaluateStrategySignal(id,{...b,candles:rows,i,orb:b.orbByIndex[i],retestState});
-   if(signal.action!=='WAIT')emit(i,id+' '+signal.reason);
-  }
- }
-}
-
-export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastCloses={}}){
+export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastCloses={},previousPlan,baseDecision}){
  const panels=[],charts=[],lines=['ASSTRADES BTCUSD • completed candles'],events=[];
+ const session=sessionStudies({...histories,'1d':histories.annual??histories['1d']},nowMs);
+ let decision={action:'WAIT',reason:'WAIT_DATA',plan:previousPlan??null};
  const fastCloses={...lastCloses};
  const fresh=(frame,ts)=>ts+RESOLUTION_MS[frame]>Math.floor(nowMs/RESOLUTION_MS[tf])*RESOLUTION_MS[tf]-RESOLUTION_MS[tf];
  function change(e){
@@ -82,7 +78,7 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
  }
  // Fast frames are evaluated below, including their newest candle exactly once.
  for(const e of changes)if(!fastFrames.includes(e.tf)&&fresh(e.tf,e.ts))change(e);
- for(const frame of new Set([...s.frames,...fastFrames])){
+ for(const frame of new Set([...s.frames,...fastFrames,s.signalTf,...s.alertFrames])){
   const rows=histories[frame],visible=s.frames.includes(frame),span=RESOLUTION_MS[frame];
   if(!rows){
    if(visible){lines.push(frame+' WAIT DATA');panels.push({tf:frame,missing:true});}
@@ -104,43 +100,69 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
    }
    fastCloses[frame]=Math.max(after,c.ts+span);
   }
-  if(!visible)continue;
-  const o=hlcOverlays(rows,b);
+  if(!visible&&frame!==s.signalTf&&!s.alertFrames.includes(frame))continue;
+  const o={...hlcOverlays(rows,b),...studyLines(b)};
   const emit=(i,message)=>events.push({frame,close:rows[i].ts+span,message});
   const enabled=s.alertFrames.includes(frame);
   const {state}=replayRange(rows,frame,b,o,(i,event)=>{
    if(enabled&&i>=first&&s.alerts.includes(event.phase.startsWith('RETEST')?'retest':'break'))
     emit(i,event.phase+' '+fmt(event.low)+' – '+fmt(event.high));
   });
-  if(enabled&&first<rows.length)strategyEvents(rows,b,s.strategies,first,emit);
+  const selected=enabled&&s.strategies.length?strategyEvents(rows,b,s,first,emit):null;
   const price=k=>o[k].values.at(-1);
   const values=keys.map(price).filter(Number.isFinite);
   const above=values.filter(v=>c.close>v).length,below=values.filter(v=>c.close<v).length;
   const support=state?.low??Math.max(...values.filter(v=>v<c.close));
   const resistance=state?.high??Math.min(...values.filter(v=>v>c.close));
+  if(frame===s.signalTf){
+   const signal=!s.strategies.length&&frame===tf&&enabled&&!s.volumeFilter?{action:baseDecision?.decision??'WAIT',reason:baseDecision?.reason}:selected;
+   decision=reportPlan({rows,frame,signal:first<rows.length?signal:null,previous:previousPlan,atr:b.atr14.at(-1),rr:s.rr});
+   for(const name of s.images){
+    if(levelImages.includes(name)){
+     const values=levelStudy(name,session,{support,resistance});
+     const entries=Object.entries(values??{}).filter(([,v])=>Number.isFinite(v));
+     const description=entries.map(([key,v])=>key+' '+fmt(v)).join(' · ')||'WAIT DATA';
+     charts.push({tf:frame,study:name,candles:rows.slice(-60),closedAt:c.ts+span,
+      levels:entries.map(([,v])=>v),missing:!entries.length,
+      caption:name+' • '+frame+' • '+formatIstTimestamp(c.ts+span)+'\n'+description});
+     continue;
+    }
+    const series={RSI14:b.rsi14,ADX14:b.adx14,ATR14:b.atr14,VOLUME:s.volumeMA==='SMA20'?b.volSma20:b.volEma20}[name];
+    const overlay=o[name];
+    charts.push({tf:frame,candles:rows.slice(-60),closedAt:c.ts+span,volume:name==='VOLUME',
+     study:name,plot:series?.slice(-60),caption:name+' • '+frame+' • '+formatIstTimestamp(c.ts+span),
+     overlays:overlay?{[name]:{...overlay,values:overlay.values.slice(-60),width:s.widths[name]??3}}:{}});
+   }
+  }
+  if(!visible)continue;
   const volume=volumeStrength(rows,{tf:frame,nowMs});
+  const baseline=(s.volumeMA==='SMA20'?b.volSma20:b.volEma20).at(-2);
   const details=[
    frame+' • '+formatIstTimestamp(c.ts+RESOLUTION_MS[frame])+' • '+fmt(c.close),
    s.master&&'Master MA • price above '+above+' / below '+below+' of '+values.length,
    s.indicators.map(k=>k+' '+fmt(price(k))+(Number.isFinite(price(k))?c.close>price(k)?' ↑':c.close<price(k)?' ↓':' =':'')).join(' · '),
    s.volume&&'Volume '+fmt(c.volume)+' '+(volume.status==='OK'?fmt(volume.ratio)+'× '+volume.strength:''),
+   'RSI14 '+fmt(b.rsi14.at(-1))+' · ADX14 '+fmt(b.adx14.at(-1))+' · '+s.volumeMA+' '+fmt(baseline)+' × '+s.multiplier,
    s.atr&&'ATR14 '+fmt(b.atr14.at(-1)),
    s.levels&&'Support '+fmt(support)+' / Resistance '+fmt(resistance)+' • '+(state?.phase??'MA levels')
   ].filter(Boolean).join('\n');
   lines.push(details);
-  panels.push({tf:frame,closedAt:c.ts+RESOLUTION_MS[frame],close:c.close,above,below,total:values.length,atr:s.atr?b.atr14.at(-1):null,phase:s.levels?state?.phase:null,
-   candles:rows.slice(-60),volume:s.volume,
+  panels.push({detail:details,tf:frame,closedAt:c.ts+RESOLUTION_MS[frame],close:c.close,above,below,total:values.length,atr:s.atr?b.atr14.at(-1):null,phase:s.levels?state?.phase:null,
+   candles:rows.slice(-60),volume:s.volume,volumeLine:s.volume?(s.volumeMA==='SMA20'?b.volSma20:b.volEma20).slice(-60):undefined,volumeMA:s.volumeMA,
    levels:s.levels?[support,resistance].filter(Number.isFinite):[],
    overlays:Object.fromEntries(s.indicators.map(k=>[k,{enabled:true,color:o[k].color,style:o[k].style,width:s.widths[k]??3,values:o[k].values.slice(-60)}]))});
  }
  if(s.charts)for(const group of groups){
   const selected=group.map(t=>panels.find(p=>p.tf===t)).filter(Boolean);
-  if(selected.some(p=>!p.missing))charts.push({panels:selected,caption:'ASSTRADES BTCUSD • Research • '+selected.map(p=>p.tf).join(' / ')+' • Closed candles IST'});
+  if(selected.some(p=>!p.missing))charts.push({panels:selected,caption:(selected.map(p=>p.tf).join(' / ')+' • Closed candles IST\n'+selected.map(p=>p.detail).join('\n')).slice(0,930)});
  }
- if(s.summary)charts.push({summary:panels,caption:'ASSTRADES BTCUSD • Master Summary • Research'});
+ const studies=studyText(session);
+ if(s.summary)charts.push({summary:panels.map(({candles,overlays,detail,volumeLine,...p})=>p),caption:'Master Summary • Research\n'+studies});
+ const close=histories[s.signalTf]?.at(-1)?.ts+RESOLUTION_MS[s.signalTf];
+ const report=reportParts({decision,charts,events,frame:s.signalTf,nowMs:Number.isFinite(close)?close:nowMs,details:lines.join('\n')});
  const triggers=events.sort((a,b)=>a.close-b.close).map(e=>e.frame+' '+formatIstTimestamp(e.close)+' • '+e.message);
  const fastEvents=events.filter(e=>fastFrames.includes(e.frame));
  const latest=fastEvents.at(-1);
  const fastSummary=latest?fastEvents.length+' fast candle event(s) • '+latest.frame+' '+formatIstTimestamp(latest.close)+' • '+latest.message:null;
- return {charts,fastCloses,fastSummary,details:s.details,triggered:triggers.length>0,text:[...triggers,...lines].join('\n\n')};
+ return {report,decision,muted:quietTime(s,nowMs),charts,fastCloses,fastSummary,details:s.details,triggered:triggers.length>0,text:[s.signalTf+' • '+decision.action+' • '+(decision.reason??decision.price??''),...triggers,...lines].join('\n\n')};
 }

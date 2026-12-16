@@ -1,6 +1,8 @@
 import { normalizeVolumeFilter, evaluateVolumeFilter } from "./volumeFilter.mjs";
 import { getCalendarPeriodRange } from "../core/istTime.mjs";
-import { computeIndicatorBundle, stepRetestState } from "./indicators.mjs";
+import {advanceRetests,confirmedRetest,consensus} from "./studies.mjs";
+import {STRATEGIES_26} from "../core/constants.mjs";
+import { computeIndicatorBundle } from "./indicators.mjs";
 import { evaluateStrategySignal } from "./strategies26.mjs";
 
 export function roundToTick(price, tickSize = 0.5) {
@@ -78,6 +80,10 @@ export function runBacktest({
     throw new Error(`INVALID_NET_RR:${netRr} — only 1:3 and 1:5 are allowed`);
   }
 
+  const ids=Array.isArray(strategyId)?[...new Set(strategyId)]:[strategyId];
+  if(!ids.length||ids.some(id=>!STRATEGIES_26.some(s=>s.id===id)))throw Error('INVALID_STRATEGY');
+  strategyId=ids.join('+');
+  if(![initialCapitalInr,usdInr,riskPercent].every(x=>Number.isFinite(Number(x))&&Number(x)>0)||riskPercent>100)throw Error('INVALID_CAPITAL_OR_RISK');
   const volCfg = normalizeVolumeFilter(volumeFilter);
   const range = getCalendarPeriodRange(period, referenceMs, periodOffset);
   const base = candles5m;
@@ -87,7 +93,8 @@ export function runBacktest({
   const span = ({"5m":1,"15m":3,"30m":6,"1h":12})[timeframe]*300000;
   const byTs = new Map(base.map((c,i)=>[c.ts,i]));
   for (const k of ["dailyVwap","avwap15m","avwap1h","avwap4h","orbByIndex"]) bundle[k]=entryCandles.map(c=>baseBundle[k][byTs.get(c.ts+span-300000)] ?? null);
-  let retestState = null;
+  const retests={};
+  let processed=-1;
 
   const windowIndices = [];
   for (let i = 0; i < entryCandles.length; i++) {
@@ -183,10 +190,11 @@ export function runBacktest({
       }
     }
 
-    const level = strategyId === "S05" ? bundle.wma12[i] : strategyId === "S06" ? bundle.ema21[i] : null;
-    if (Number.isFinite(level)) retestState = stepRetestState(retestState,c,level,retestState?.direction || (c.close>level?"LONG":"SHORT"));
+    if(ids.some(id=>['S05','S06','S24'].includes(id))){
+      while(processed<i){processed++;advanceRetests(retests,entryCandles[processed],bundle,processed);}
+    }
     if (!openPosition && (!exitedThisBar || allowReentry) && nextCandle && nextCandle.ts === c.ts+span && nextCandle.ts < range.endMs) {
-      const sig = evaluateStrategySignal(strategyId, { i, candles: entryCandles, ...bundle, orb: bundle.orbByIndex[i], retestState });
+      const sig=consensus(ids.map(id=>evaluateStrategySignal(id,{i,candles:entryCandles,...bundle,orb:bundle.orbByIndex[i],retestState:confirmedRetest(id,retests)})));
       if (sig.action === "BUY" || sig.action === "SELL") {
         if (!evaluateVolumeFilter({...volCfg,volume:c.volume,volSma20:bundle.volSma20[i-1],volEma20:bundle.volEma20[i-1]}).pass) continue;
         const side = sig.action === "BUY" ? "LONG" : "SHORT";

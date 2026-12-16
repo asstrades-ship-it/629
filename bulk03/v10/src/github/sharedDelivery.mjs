@@ -15,7 +15,7 @@ export function planSharedDelivery(snapshot,previous,{monitor,nowMs=Date.now()}=
  const telegramTriggered=monitor?monitor.triggered:pushTriggered;
  if(!telegramTriggered&&!pushTriggered)return [];
  const id=push.tag;
- const summary=[decisionText(snapshot).text,monitor?.text,...(monitor?.details===false?[]:[snapshot.summary,snapshot.mtfSummary]),'Open Chart: '+chartUrl(snapshot)].filter(x=>typeof x==='string').join('\n\n');
+ const summary=[decisionText(snapshot).text,monitor?.text,...(monitor?.details===false||monitor?.text===snapshot.summary?[]:[snapshot.summary,snapshot.mtfSummary]),'Open Chart: '+chartUrl(snapshot)].filter(x=>typeof x==='string').join('\n\n');
  const chunks=[];let chunk='';
  for(const line of summary.split('\n')){for(const part of Array.from(line.matchAll(/.{1,3000}/gu),m=>m[0])){if(chunk.length+part.length+1>3500){chunks.push(chunk);chunk='';}chunk+=(chunk?'\n':'')+part;}}
  if(chunk)chunks.push(chunk);

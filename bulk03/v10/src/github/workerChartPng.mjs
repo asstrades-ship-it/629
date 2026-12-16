@@ -56,8 +56,27 @@ export async function workerChartPng(chart){
   const end=rows.at(-1);
   label(12,top+11,p.tf??'BTC',ink,3);
   label(86,top+14,'BTCUSD  '+fmt(end.close));
-  if(Number.isFinite(p.atr))label(350,top+14,'ATR '+fmt(p.atr),muted);
+  if(p.study)label(350,top+14,p.study.replace('_',' '),muted);
+  else if(Number.isFinite(p.atr))label(350,top+14,'ATR '+fmt(p.atr),muted);
   if(Number.isFinite(p.closedAt))label(534,top+14,ist(p.closedAt),muted);
+  if(p.plot){
+   const values=p.plot.filter(Number.isFinite);
+   if(!values.length)return label(20,top+180,'WAIT DATA');
+   const low=Math.min(...values),high=Math.max(...values);
+   const y=v=>top+88+(high-v)*246/(high-low||1);
+   for(let j=0;j<=4;j++){
+    rect(14,top+88+j*61.5,574,1,grid);
+    label(596,top+82+j*61.5,fmt(high-j*(high-low)/4),muted,1);
+   }
+   for(let j=1;j<p.plot.length;j++){
+    const a=p.plot[j-1],b=p.plot[j];
+    if(!Number.isFinite(a)||!Number.isFinite(b))continue;
+    const n=Math.max(12,Math.ceil(Math.abs(y(a)-y(b))));
+    for(let i=0;i<=n;i++)rect(14+570*(j-1+i/n)/(p.plot.length-1),y(a)+(y(b)-y(a))*i/n,3,3,blue);
+   }
+   label(16,top+366,p.study+'  '+fmt(values.at(-1)));
+   return;
+  }
   const lines=Object.values(p.overlays??{}).filter(o=>o.enabled!==false&&Array.isArray(o.values));
   const levels=(p.levels??[]).filter(Number.isFinite);
   const values=[...levels,...rows.flatMap(c=>[c.high,c.low]),...lines.flatMap(o=>o.values.slice(-rows.length).filter(Number.isFinite))];
@@ -69,7 +88,7 @@ export async function workerChartPng(chart){
    rect(8,y,586,1,grid);label(602,y-6,fmt(hi-i*span/4),muted);
   }
   for(const level of levels)for(let x=10;x<590;x+=12)rect(x,Y(level),7,2,muted);
-  const peak=Math.max(1,...rows.map(c=>c.volume??0));
+  const peak=Math.max(1,...rows.map(c=>c.volume??0),...(p.volumeLine??[]).filter(Number.isFinite));
   rows.forEach((c,i)=>{
    const x=X(i),color=c.close>=c.open?blue:red;
    rect(x,Y(c.high),1,Y(c.low)-Y(c.high)+1,color);
@@ -77,7 +96,15 @@ export async function workerChartPng(chart){
    const vol=Math.round(57*c.volume/peak);
    if(p.volume&&vol>0)rect(x-3,top+398-vol,7,vol,color);
   });
-  if(p.volume)label(604,top+374,'VOL',muted);
+  if(p.volume){
+   label(604,top+374,p.volumeMA??'VOL',muted);
+   for(let i=1;i<(p.volumeLine?.length??0);i++){
+    const a=p.volumeLine[i-1],b=p.volumeLine[i];
+    if(!Number.isFinite(a)||!Number.isFinite(b))continue;
+    const n=Math.ceil(Math.max(X(i)-X(i-1),57*Math.abs(a-b)/peak));
+    for(let j=0;j<=n;j++)rect(X(i-1)+(X(i)-X(i-1))*j/n,top+398-57*(a+(b-a)*j/n)/peak,2,2,[255,144,0]);
+   }
+  }
   for(const o of lines){
    const a=o.values.slice(-rows.length),offset=rows.length-a.length;
    const color=/^#[0-9a-f]{6}$/i.test(o.color)?o.color.slice(1).match(/../g).map(v=>parseInt(v,16)):ink;
