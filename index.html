@@ -792,6 +792,7 @@
 import {annualHistory,quietTime,sessionStudies,studyText} from './v10-assets/engine/studies.mjs';
 import {mountBacktest,chartPlan} from './v10-assets/research.mjs';
 import {calcAtr} from './v10-assets/engine/indicators.mjs';
+import {commonVwap,projectCommonVwap} from './v10-assets/engine/commonVwap.mjs';
 import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
 (function () {
   'use strict';
@@ -814,7 +815,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   };
 
   const LINE_COLORS = {
-    avwap15m:'#FFD700',avwap1h:'#FFA500',avwap4h:'#800080',
+    avwap15m:'#FFD700',avwap30m:'#14B8A6',avwap1h:'#FFA500',avwap4h:'#800080',
     wma12:  '#000000',
     wma144: '#00FFFF',
     ema21:  '#00FF00',
@@ -1400,6 +1401,10 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   }
 
   function renderChart(candles, ind, orb) {
+    const source=state.deltaCandleKeys[getSeriesKey(state.symbol,'5m')]===true?ensureSeries(state.symbol,'5m'):[];
+    const reference=commonVwap(source.map(c=>({ts:c.t,high:c.h,low:c.l,close:c.c,volume:c.v})),Date.now());
+    const projected=projectCommonVwap(reference,candles.map(c=>({ts:c.t})),TF_CONFIG[state.tf].ms);
+    ind={...ind,vwap:projected.VWAP_STANDARD,avwap15m:projected.AVWAP15M,avwap30m:projected.AVWAP30M,avwap1h:projected.AVWAP1H,avwap4h:projected.AVWAP4H};
 
     const canvas = document.getElementById('priceCanvas');
     if (!canvas || !Array.isArray(candles) || candles.length === 0) return;
@@ -2180,7 +2185,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       if(current){if(data.interval)current.settings.tf=data.interval;current.prefs.telegram=data.telegram;current.prefs.mobile=data.mobile;}
       storageSet('asstrades.settings',JSON.stringify(data.settings));
       storageSet('asstrades.mobile.enabled',String(data.mobile));
-      for(const key of ['avwap15m','avwap1h','avwap4h'])hlcPrefs[key]??={style:'solid',width:3};
+      for(const key of ['avwap15m','avwap30m','avwap1h','avwap4h'])hlcPrefs[key]??={style:'solid',width:3};
       localStorage.setItem('asstrades.telegram.enabled',String(data.telegram));
       for(const [name,pref] of Object.entries(hlcPrefs)){
         const key=name==='vwap'?'VWAP_STANDARD':name.startsWith('avwap')?name.toUpperCase():name.toUpperCase()+(/\d$/.test(name)?'C':'');
@@ -2307,7 +2312,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     document.getElementById('installPwaBtn').style.display = 'none';
   });
 
-;(()=>{const root=document.getElementById('hlcOptions');if(!root)return;const actions=document.createElement('div'),status=document.createElement('p'),save=document.createElement('button'),reset=document.createElement('button');status.setAttribute('role','status');status.textContent='Indicator settings: Auto Save enabled';save.type=reset.type='button';save.textContent='SAVE & APPLY';reset.textContent='Reset Default';function persist(){try{const value=JSON.stringify(hlcPrefs);localStorage.setItem('ASSTRADES_PRO_HLC',value);if(localStorage.getItem('ASSTRADES_PRO_HLC')!==value)throw Error('Verification failed');status.textContent='✓ All indicator settings saved · '+new Date().toLocaleTimeString();}catch{status.textContent='Save failed — settings not confirmed';}renderAll();window.dispatchEvent(new Event('resize'));}save.onclick=persist;reset.onclick=()=>{if(!confirm('Reset all indicator visibility, width and style to defaults?'))return;for(const fn of resets)fn();persist();};const resets=[];actions.append(save,reset,status);root.closest('details').open=false;root.closest('details').append(actions);actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0';status.style.cssText='flex-basis:100%;font-size:12px;margin:0';for(const base of ['wma12','wma144','ema21','ema50','ema200','vwap','avwap15m','avwap1h','avwap4h'])for(const src of (base.startsWith('avwap')?['']:base==='vwap'?['','h','c','l']:['h','c','l'])){const key=src==='c'&&base!=='vwap'?base:base+src,p=hlcPrefs[key]??={enabled:(src===''&&(base==='vwap'||base.startsWith('avwap'))||src==='c'&&base!=='vwap'),width:3,style:src==='h'?'dashed':src==='l'?'dotted':'solid'};const row=document.createElement('div'),check=document.createElement('input'),w=document.createElement('select'),s=document.createElement('select');check.type='checkbox';check.id='hlc-'+key;check.checked=p.enabled;const pill=document.querySelector('.ind-pill[data-ind="'+key+'"]');if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}for(let i=1;i<=6;i++)w.add(new Option(i+'px',i));for(const v of ['solid','dashed','dotted'])s.add(new Option(v,v));w.value=p.width;s.value=p.style;const display=key==='vwap'?'Daily VWAP':key.startsWith('avwap')?key.toUpperCase():key.toUpperCase()+(/\d$/.test(key)?'C':'');
+;(()=>{const root=document.getElementById('hlcOptions');if(!root)return;const actions=document.createElement('div'),status=document.createElement('p'),save=document.createElement('button'),reset=document.createElement('button');status.setAttribute('role','status');status.textContent='Indicator settings: Auto Save enabled';save.type=reset.type='button';save.textContent='SAVE & APPLY';reset.textContent='Reset Default';function persist(){try{const value=JSON.stringify(hlcPrefs);localStorage.setItem('ASSTRADES_PRO_HLC',value);if(localStorage.getItem('ASSTRADES_PRO_HLC')!==value)throw Error('Verification failed');status.textContent='✓ All indicator settings saved · '+new Date().toLocaleTimeString();}catch{status.textContent='Save failed — settings not confirmed';}renderAll();window.dispatchEvent(new Event('resize'));}save.onclick=persist;reset.onclick=()=>{if(!confirm('Reset all indicator visibility, width and style to defaults?'))return;for(const fn of resets)fn();persist();};const resets=[];actions.append(save,reset,status);root.closest('details').open=false;root.closest('details').append(actions);actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0';status.style.cssText='flex-basis:100%;font-size:12px;margin:0';for(const base of ['wma12','wma144','ema21','ema50','ema200','vwap','avwap15m','avwap30m','avwap1h','avwap4h'])for(const src of (base.startsWith('avwap')?['']:base==='vwap'?['','h','c','l']:['h','c','l'])){const key=src==='c'&&base!=='vwap'?base:base+src,p=hlcPrefs[key]??={enabled:(src===''&&(base==='vwap'||base.startsWith('avwap'))||src==='c'&&base!=='vwap'),width:3,style:src==='h'?'dashed':src==='l'?'dotted':'solid'};const row=document.createElement('div'),check=document.createElement('input'),w=document.createElement('select'),s=document.createElement('select');check.type='checkbox';check.id='hlc-'+key;check.checked=p.enabled;const pill=document.querySelector('.ind-pill[data-ind="'+key+'"]');if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}for(let i=1;i<=6;i++)w.add(new Option(i+'px',i));for(const v of ['solid','dashed','dotted'])s.add(new Option(v,v));w.value=p.width;s.value=p.style;const display=key==='vwap'?'Daily VWAP':key.startsWith('avwap')?key.toUpperCase():key.toUpperCase()+(/\d$/.test(key)?'C':'');
 check.setAttribute('aria-label',display);w.setAttribute('aria-label',display+' width');s.setAttribute('aria-label',display+' chart style');
 row.append(check,display+' ',w,s);root.append(row);check.onchange=w.onchange=s.onchange=()=>{Object.assign(p,{enabled:check.checked,width:Number(w.value),style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}persist();};resets.push(()=>{check.checked=(src===''&&(base==='vwap'||base.startsWith('avwap'))||src==='c'&&base!=='vwap');w.value=3;s.value=src==='h'?'dashed':src==='l'?'dotted':'solid';Object.assign(p,{enabled:check.checked,width:3,style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}});}})();
 
