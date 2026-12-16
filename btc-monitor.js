@@ -201,7 +201,7 @@ function ensureSeries(sym,tf){return state.candlesByKey[getSeriesKey(sym,tf)] ||
     return {
       wma12:  calcWMA(closes, 12),
       wma144: calcWMA(closes, 144),
-      ema20:  calcEMA(closes, 20),
+      ema21:  calcEMA(closes, 21),
       ema50:  calcEMA(closes, 50),
       ema200: calcEMA(closes, 200),
       vwap:   calcVWAP(candles),
@@ -222,11 +222,11 @@ function ensureSeries(sym,tf){return state.candlesByKey[getSeriesKey(sym,tf)] ||
     if (i < 50) return { direction: 'UNAVAILABLE', label: 'Waiting for closed 15m candle' };
     const closed = candles.slice(0, i + 1);
     const mtf = computeIndicators(closed);
-    const price = closed[i].c, e20 = mtf.ema20[i], e50 = mtf.ema50[i];
-    if (![e20, e50].every(Number.isFinite)) return { direction: 'UNAVAILABLE', label: '15m EMA warming up' };
-    if (price > e20 && e20 > e50) return { direction: 'BULLISH', label: 'Bullish · 15m 20 EMA > 50 EMA', price, e20, e50 };
-    if (price < e20 && e20 < e50) return { direction: 'BEARISH', label: 'Bearish · 15m 20 EMA < 50 EMA', price, e20, e50 };
-    return { direction: 'NEUTRAL', label: 'Neutral · 15m EMAs mixed', price, e20, e50 };
+    const price = closed[i].c, e21 = mtf.ema21[i], e50 = mtf.ema50[i];
+    if (![e21, e50].every(Number.isFinite)) return { direction: 'UNAVAILABLE', label: '15m EMA warming up' };
+    if (price > e21 && e21 > e50) return { direction: 'BULLISH', label: 'Bullish · 15m 21 EMA > 50 EMA', price, e21, e50 };
+    if (price < e21 && e21 < e50) return { direction: 'BEARISH', label: 'Bearish · 15m 21 EMA < 50 EMA', price, e21, e50 };
+    return { direction: 'NEUTRAL', label: 'Neutral · 15m EMAs mixed', price, e21, e50 };
   }
 
   function calc1hORB(sym, activeTf, activeCandles) {
@@ -289,7 +289,7 @@ function ensureSeries(sym,tf){return state.candlesByKey[getSeriesKey(sym,tf)] ||
     const checks = [
       { key: 'wma12', label: '12 WMA', val: ind.wma12[i], prevVal: ind.wma12[i - 1] },
       { key: 'wma144', label: '144 WMA', val: ind.wma144[i], prevVal: ind.wma144[i - 1] },
-      { key: 'ema20', label: '20 EMA', val: ind.ema20[i], prevVal: ind.ema20[i - 1] },
+      { key: 'ema21', label: '21 EMA', val: ind.ema21[i], prevVal: ind.ema21[i - 1] },
       { key: 'ema50', label: '50 EMA', val: ind.ema50[i], prevVal: ind.ema50[i - 1] },
       { key: 'ema200', label: '200 EMA', val: ind.ema200[i], prevVal: ind.ema200[i - 1] },
       { key: 'vwap', label: 'VWAP', val: ind.vwap[i], prevVal: ind.vwap[i - 1] }
@@ -316,24 +316,24 @@ function ensureSeries(sym,tf){return state.candlesByKey[getSeriesKey(sym,tf)] ||
     state.alertBaselineReady[evalKey] = true;
 
     if (!state.entryExitAlertsOn) return;
-    const e20 = ind.ema20[i], e50 = ind.ema50[i], e200 = ind.ema200[i], vw = ind.vwap[i];
+    const e21 = ind.ema21[i], e50 = ind.ema50[i], e200 = ind.ema200[i], vw = ind.vwap[i];
     const rsi = ind.rsi14[i], adx = ind.adx14[i];
-    if (![e20, e50, vw].every(Number.isFinite)) return;
+    if (![e21, e50, vw].every(Number.isFinite)) return;
     const recentVols = candles.slice(Math.max(0, i - 20), i).map(x => x.v || 0);
     const avgVol = recentVols.length ? recentVols.reduce((a, b) => a + b, 0) / recentVols.length : 0;
     const volRatio = avgVol > 0 ? (candles[i].v || 0) / avgVol : 0;
     const atr = atrInfo.tfAtr || atrInfo.atr1h || Math.abs(curr - e50);
     const mtfTrend = getClosed15mTrend(sym);
-    const bullTrend = curr > e20 && e20 > e50 && (!Number.isFinite(e200) || e50 >= e200) && curr > vw;
-    const bearTrend = curr < e20 && e20 < e50 && (!Number.isFinite(e200) || e50 <= e200) && curr < vw;
+    const bullTrend = curr > e21 && e21 > e50 && (!Number.isFinite(e200) || e50 >= e200) && curr > vw;
+    const bearTrend = curr < e21 && e21 < e50 && (!Number.isFinite(e200) || e50 <= e200) && curr < vw;
     const trendStrengthOk = Number.isFinite(adx) && adx >= 20;
     const longFilters = Number.isFinite(rsi) && rsi > 50 && trendStrengthOk && mtfTrend.direction === 'BULLISH';
     const shortFilters = Number.isFinite(rsi) && rsi < 50 && trendStrengthOk && mtfTrend.direction === 'BEARISH';
     let sigType = 'NONE';
     if (bullTrend && longFilters && volRatio >= state.volThreshold && candles[i].c >= candles[i].o) sigType = 'LONG_ENTRY';
     else if (bearTrend && shortFilters && volRatio >= state.volThreshold && candles[i].c < candles[i].o) sigType = 'SHORT_ENTRY';
-    else if (prev >= ind.ema20[i - 1] && curr < e20 && curr < vw) sigType = 'LONG_EXIT';
-    else if (prev <= ind.ema20[i - 1] && curr > e20 && curr > vw) sigType = 'SHORT_EXIT';
+    else if (prev >= ind.ema21[i - 1] && curr < e21 && curr < vw) sigType = 'LONG_EXIT';
+    else if (prev <= ind.ema21[i - 1] && curr > e21 && curr > vw) sigType = 'SHORT_EXIT';
 
     const sigKey = `${sym}_${tf}_signal`;
     const lastSig = state.lastSignalState[sigKey] || 'NONE';
@@ -343,9 +343,9 @@ function ensureSeries(sym,tf){return state.candlesByKey[getSeriesKey(sym,tf)] ||
       } else if (sigType === 'SHORT_ENTRY') {
         triggerAlert(`SHORT ENTRY ${sym} (${tf}) @ ${formatPrice(curr, sym)} | RSI ${rsi.toFixed(1)} | ADX ${adx.toFixed(1)} | 15m BEAR | SL ${formatPrice(curr + atr * 1.5, sym)} | TP1 ${formatPrice(curr - atr * 1.5, sym)} | TP2 ${formatPrice(curr - atr * 3, sym)} | Vol ${volRatio.toFixed(2)}x`, 'bear');
       } else if (sigType === 'LONG_EXIT') {
-        triggerAlert(`EXIT LONG ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed below 20 EMA & VWAP`, 'bear');
+        triggerAlert(`EXIT LONG ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed below 21 EMA & VWAP`, 'bear');
       } else if (sigType === 'SHORT_EXIT') {
-        triggerAlert(`EXIT SHORT ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed above 20 EMA & VWAP`, 'bull');
+        triggerAlert(`EXIT SHORT ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed above 21 EMA & VWAP`, 'bull');
       }
     }
     state.lastSignalState[sigKey] = sigType;
