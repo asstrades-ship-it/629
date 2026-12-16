@@ -10,11 +10,11 @@ export async function hasOutbox(db){
 // Runs inside the same D1 batch as the guarded publication. A rejected
 // publication must never enqueue a report.
 export function enqueue(db,s,report){
- const id='ASSTRADES-V10:BTCUSD:'+s.tf+':'+s.candleTs+':report';
+ const id='ASSTRADES-V10:'+s.market+':'+s.tf+':'+s.candleTs+':report';
  return db.prepare(`INSERT INTO v16_telegram_outbox(account,id,tf,created,due,state,payload)
  SELECT 'ASSTRADES',?,?,?,?,'READY',? FROM v10_latest_snapshot
- WHERE account='ASSTRADES' AND market='BTCUSD' AND tf=? AND generated_at=?
- ON CONFLICT(id) DO NOTHING`).bind(id,s.tf,s.generatedAt,s.generatedAt,JSON.stringify(report),s.tf,s.generatedAt);
+ WHERE account='ASSTRADES' AND market=? AND tf=? AND generated_at=?
+ ON CONFLICT(id) DO NOTHING`).bind(id,s.tf,s.generatedAt,s.generatedAt,JSON.stringify(report),s.market,s.tf,s.generatedAt);
 }
 
 export async function drain(db,transport,now=Date.now(),env={}){
@@ -49,7 +49,8 @@ export async function drain(db,transport,now=Date.now(),env={}){
     next=i;
     due=now+Math.max(30000*2**attempts,e.delay||0);
    }else if(verified&&photo&&e.message!=='BOT_ISOLATION'&&e.message!=='NOT_CONFIGURED'){
-    fallback=job.messages.length===0;
+    fallback=job.messages.length===0&&typeof job.fallback==='string'&&job.fallback.trim().length>0;
+    if(!fallback)state='FAILED';
    }else state='FAILED';
   }
   if(state==='READY'&&next>=parts.length&&!fallback)state='DONE';
