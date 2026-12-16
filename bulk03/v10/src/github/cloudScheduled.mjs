@@ -30,12 +30,12 @@ export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=cons
    if(settings.mode!=='CLOUD_ACTIVE'||settings.tf!==result.snapshot.tf)return {scanned:false,reason:'SETTINGS_CHANGED_BEFORE_PUBLISH'};
    const channels=notificationChannels(settings,await store.readNotifications(),'CLOUD');
    const muted=result.monitor?.muted;
-   const report=queued&&channels.telegram&&!muted?result.monitor?.report:null;
+   const report=queued&&channels.telegram&&!muted&&!result.monitor?.report?.silent?result.monitor?.report:null;
    const response=await snapshotApi(new Request('https://delta-monitor-pro-v10.asstrades.workers.dev/background/snapshot',{method:'POST',headers:{Authorization:'Bearer '+env.CONTROL_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(result.snapshot)}),env,'CLOUD',result.expectedGeneration,report);
    if(!response.ok){log.error(JSON.stringify({component:'ASSTRADES_CLOUD_CRON',stage,status:response.status}));return {scanned:true,published:false,reason:'PUBLISH_REJECTED'};}
    stage='DELIVERY';
    let delivery={sent:false,reason:'TRANSPORT_NOT_READY'};
-   if(!muted&&env.CLOUD_DELIVERY_READY==='true'&&typeof transportFactory==='function'&&(channels.mobile||channels.telegram)){
+   if(!muted&&!result.monitor?.report?.silent&&env.CLOUD_DELIVERY_READY==='true'&&typeof transportFactory==='function'&&(channels.mobile||channels.telegram)){
     const transport=await transportFactory(env,channels);
     const latest=await store.read();
     const prefs=notificationChannels(latest,await store.readNotifications(),'CLOUD');
