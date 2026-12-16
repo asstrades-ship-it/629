@@ -68,6 +68,26 @@ export function replayRange(candles,tf,b,overlays,onEvent){
  return {state,event};
 }
 
+export function channelDirection(close,low,mid,high,ema,trend,position){
+ if(![close,low,mid,high,ema].every(Number.isFinite)||low>mid||mid>high)return 'WAIT DATA';
+ if(position==='BUY'&&close<mid)return 'EXIT WATCH';
+ if(position==='SELL'&&close>mid)return 'EXIT WATCH';
+ if(position==='BUY'&&close<high)return 'READY FOR EXIT';
+ if(position==='SELL'&&close>low)return 'READY FOR EXIT';
+ if(trend==='BUY'){
+  if(close<=low)return 'WAIT';
+  if(close<=mid)return 'WAIT FOR BUY';
+  if(close<=ema)return 'MIXED';
+  return close>high?'LONG BREAKOUT ZONE':'STRONG LONG';
+ }
+ if(trend==='SELL'){
+  if(close>=high)return 'WAIT';
+  if(close>=mid)return 'WAIT FOR SELL';
+  if(close>=ema)return 'MIXED';
+  return close<low?'SHORT BREAKDOWN ZONE':'STRONG SHORT';
+ }
+ return 'MIXED';
+}
 const fastFrames=['1m','3m'];
 // Advisory direction uses only completed MA/VWAP candles; missing data fails closed.
 export function entryDirection(rows){
@@ -150,17 +170,19 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
      overlays:overlay?{[name]:{...overlay,values:overlay.values.slice(-60),width:s.widths[name]??3}}:{}});
    }
   }
+  const channel=channelDirection(c.close,o.WMA12L?.values.at(-1),o.WMA12C?.values.at(-1),o.WMA12H?.values.at(-1),b.ema21.at(-1),entryDirection(histories['15m']),previousPlan?.side);
   const displayValues=[...keys,'AVWAP1H','AVWAP4H'].map(k=>o[k]?.values.at(-1)).filter(Number.isFinite);
   const displayAbove=displayValues.filter(v=>c.close>v).length,displayBelow=displayValues.filter(v=>c.close<v).length;
   const displayDirection=displayValues.length!==8?'WAIT DATA':displayAbove===8?'LONG':displayBelow===8?'SHORT':'MIXED';
   const maLevels=[...keys,'AVWAP1H','AVWAP4H'].map(name=>({name,value:o[name]?.values.at(-1)})).filter(x=>Number.isFinite(x.value));
   const maSupport=maLevels.filter(x=>x.value<c.close).sort((a,b)=>b.value-a.value)[0]??null;
   const maResistance=maLevels.filter(x=>x.value>c.close).sort((a,b)=>a.value-b.value)[0]??null;
-  if(s.summary)summaryPanels.push({tf:frame,maSupport,maResistance,closedAt:c.ts+span,close:c.close,above:displayAbove,below:displayBelow,total:displayValues.length,direction:displayDirection,maStates:[...keys,'AVWAP1H','AVWAP4H'].map(k=>{const v=o[k]?.values.at(-1);return !Number.isFinite(v)?'MISSING':c.close>v?'ABOVE':c.close<v?'BELOW':'EQUAL'}),rsi:b.rsi14.at(-1),adx:b.adx14.at(-1),volumeInfo:s.volume?volumeStrength(rows,{tf:frame,nowMs,volumeMA:s.volumeMA}):null,signal:frame===s.signalTf?decision.action:'WATCH',atr:s.atr?b.atr14.at(-1):null,phase:s.levels?state?.phase:null});
+  if(s.summary)summaryPanels.push({tf:frame,channel,maSupport,maResistance,closedAt:c.ts+span,close:c.close,above:displayAbove,below:displayBelow,total:displayValues.length,direction:displayDirection,maStates:[...keys,'AVWAP1H','AVWAP4H'].map(k=>{const v=o[k]?.values.at(-1);return !Number.isFinite(v)?'MISSING':c.close>v?'ABOVE':c.close<v?'BELOW':'EQUAL'}),rsi:b.rsi14.at(-1),adx:b.adx14.at(-1),volumeInfo:s.volume?volumeStrength(rows,{tf:frame,nowMs,volumeMA:s.volumeMA}):null,signal:frame===s.signalTf?decision.action:'WATCH',atr:s.atr?b.atr14.at(-1):null,phase:s.levels?state?.phase:null});
   if(!visible)continue;
   const volume=volumeStrength(rows,{tf:frame,nowMs,volumeMA:s.volumeMA});
   const baseline=(s.volumeMA==='SMA20'?b.volSma20:b.volEma20).at(-2);
   const details=[
+   'WMA12 CHANNEL: '+channel,
    frame+' • '+formatIstTimestamp(c.ts+RESOLUTION_MS[frame])+' • '+fmt(c.close),
    s.master&&'Master MA • price above '+above+' / below '+below+' of '+values.length,
    s.indicators.map(k=>k+' '+fmt(price(k))+(Number.isFinite(price(k))?c.close>price(k)?' ↑':c.close<price(k)?' ↓':' =':'')).join(' · '),
@@ -180,7 +202,7 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
     latestCross.push({pair,direction:e.direction,closedAt:e.ts+span,fresh:i===rows.length-1});
    }
   }
-  panels.push({crosses:latestCross,detail:details,direction:displayDirection,signal:frame===s.signalTf?decision.action:'WATCH',tf:frame,closedAt:c.ts+RESOLUTION_MS[frame],close:c.close,above:displayAbove,below:displayBelow,total:displayValues.length,atr:s.atr?b.atr14.at(-1):null,phase:s.levels?state?.phase:null,
+  panels.push({channel,crosses:latestCross,detail:details,direction:displayDirection,signal:frame===s.signalTf?decision.action:'WATCH',tf:frame,closedAt:c.ts+RESOLUTION_MS[frame],close:c.close,above:displayAbove,below:displayBelow,total:displayValues.length,atr:s.atr?b.atr14.at(-1):null,phase:s.levels?state?.phase:null,
    candles:rows.slice(-60),volume:s.volume,volumeLine:s.volume?(s.volumeMA==='SMA20'?b.volSma20:b.volEma20).slice(-60):undefined,volumeMA:s.volumeMA,volumeStrength:volume.status==='OK'?volume.strength:null,volumeRatio:volume.status==='OK'?volume.ratio:null,
    levels:s.levels?[support,resistance].filter(Number.isFinite):[],
    overlays:Object.fromEntries(s.indicators.map(k=>[k,{enabled:true,color:o[k].color,style:o[k].style,width:s.widths[k]??3,values:o[k].values.slice(-60)}]))});
