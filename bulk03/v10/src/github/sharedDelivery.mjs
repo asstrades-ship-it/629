@@ -5,6 +5,14 @@ import {validateSharedSnapshot} from './sharedAlertSnapshot.mjs';
 export function planSharedDelivery(snapshot,previous,{monitor,nowMs=Date.now()}={}){
  if(!validateSharedSnapshot(snapshot,{market:'BTCUSD',tf:snapshot?.tf,nowMs})||!['5m','15m'].includes(snapshot.tf))throw Error('INVALID_SNAPSHOT');
  const push=mobilePushPayload(snapshot);
+ if(monitor?.report?.silent===true)return [];
+ if(monitor?.report?.silent===false||monitor?.report?.messages?.length&&['BUY','SELL','EXIT','SL','TARGET'].includes(monitor?.decision?.action)){
+  const report=monitor.report,id=push.tag;
+  return [
+   ...(report.messages.length||report.charts.length?[{channel:'telegram',id:id+':telegram',messages:report.messages}]:[]),
+   {channel:'push',id:id+':push',payload:push}
+  ];
+ }
  const status=s=>JSON.stringify([s?.marketZone,s?.signal?.action??s?.signal]);
  const comparable=previous?.account==='ASSTRADES'&&previous.market===snapshot.market&&previous.tf===snapshot.tf;
  if(comparable&&previous.candleTs>=snapshot.candleTs)return [];
