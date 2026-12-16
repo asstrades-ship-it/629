@@ -14,12 +14,12 @@ const ink=[23,41,72],muted=[84,103,128],grid=[222,230,241],blue=[0,0,255],red=[2
 const fmt=v=>Number.isFinite(v)?v.toFixed(2):'-';
 export async function workerChartPng(chart){
  const panels=chart?.panels??[chart],summary=chart?.summary;
- if(!panels.length||panels.length>3||summary?.length>10)throw Error('INVALID_CHART');
- const w=720,h=summary?120+summary.length*74:540*panels.length,stride=w*3+1;
+ if(!panels.length||panels.length>4||summary?.length>10)throw Error('INVALID_CHART');
+ const compact=!!chart?.compact&&!summary; const w=compact?1440:720,h=summary?120+summary.length*74:540*(compact?Math.ceil(panels.length/2):panels.length),stride=w*3+1; let offsetX=0;
  const raw=new Uint8Array(stride*h).fill(255);
  for(let i=0;i<h;i++)raw[i*stride]=0;
  function rect(x,y,width,height,color){
-  x=Math.round(x);y=Math.round(y);
+  x=Math.round(x)+offsetX;y=Math.round(y);
   for(let j=Math.max(0,y);j<Math.min(h,y+height);j++)
    for(let i=Math.max(0,x);i<Math.min(w,x+width);i++)raw.set(color,j*stride+1+i*3);
  }
@@ -48,8 +48,8 @@ export async function workerChartPng(chart){
    label(576,y+26,(p.phase??'-').replace('FAILED_','FAIL ').replaceAll('_',' '),ink,p.phase?.length>11?1:2);
   });
  }else panels.forEach((p,index)=>{
-  const top=index*540;
-  rect(0,top,w,42,[237,243,252]);
+  offsetX=compact?(index%2)*720:0; const top=(compact?Math.floor(index/2):index)*540;
+  rect(0,top,720,42,[237,243,252]);
   if(p?.missing)return label(18,top+12,p.tf+' / WAIT DATA');
   const rows=p?.candles?.slice(-60);
   if(!rows?.length||rows.some(c=>!['open','high','low','close'].every(k=>Number.isFinite(c[k]))||c.high<Math.max(c.open,c.close)||c.low>Math.min(c.open,c.close)))throw Error('INVALID_CHART');
@@ -81,13 +81,13 @@ export async function workerChartPng(chart){
   const levels=(p.levels??[]).filter(Number.isFinite);
   const values=[...rows.flatMap(c=>[c.high,c.low]),...lines.flatMap(o=>o.values.slice(-rows.length).filter(Number.isFinite)),...(p.study?levels:[])];
   const min=Math.min(...values),max=Math.max(...values),pad=(max-min||1)*0.04; const lo=min-pad,hi=max+pad,span=hi-lo;
-  const height=p.volume?260:324;
-  const X=i=>Math.round(10+(i+.5)*582/rows.length),Y=v=>top+58+Math.round((hi-v)*height/span);
+  const height=p.volume?260:324; const plotWidth=compact?475:582;
+  const X=i=>Math.round(10+(i+.5)*plotWidth/rows.length),Y=v=>top+58+Math.round((hi-v)*height/span);
   for(let i=0;i<=4;i++){
    const y=top+58+i*height/4;
-   rect(8,y,586,1,grid);label(602,y-6,fmt(hi-i*span/4),muted);
+   rect(8,y,plotWidth+4,1,grid);if(!compact)label(602,y-6,fmt(hi-i*span/4),muted);
   }
-  for(const level of levels.filter(v=>v>=lo&&v<=hi))for(let x=10;x<590;x+=12)rect(x,Y(level),7,2,muted);
+  for(const level of levels.filter(v=>v>=lo&&v<=hi))for(let x=10;x<plotWidth+8;x+=12)rect(x,Y(level),7,2,muted);
   const peak=Math.max(1,...rows.map(c=>c.volume??0),...(p.volumeLine??[]).filter(Number.isFinite));
   rows.forEach((c,i)=>{
    const x=X(i),color=c.close>=c.open?blue:red;
@@ -107,6 +107,7 @@ export async function workerChartPng(chart){
   }
   if(Number.isFinite(p.closedAt)){label(10,top+407,ist(p.closedAt),muted,1);label(250,top+407,'O '+fmt(end.open)+' H '+fmt(end.high)+' L '+fmt(end.low)+' C '+fmt(end.close),muted,1);}
   Object.entries(p.overlays??{}).filter(([,o])=>o.enabled!==false&&Array.isArray(o.values)).slice(0,12).forEach(([k,o],i)=>{const v=o.values.at(-1),color=/^#[0-9a-f]{6}$/i.test(o.color)?o.color.slice(1).match(/../g).map(x=>parseInt(x,16)):ink;const x=10+(i%3)*236,y=top+425+Math.floor(i/3)*19;rect(x,y+3,10,3,color);label(x+14,y,k+' '+fmt(v)+' '+(end.close>v?'ABOVE':end.close<v?'BELOW':'EQUAL'),ink,1);});
+  if(compact){const ladder=[{name:'CLOSE',value:end.close,color:blue},...Object.entries(p.overlays??{}).filter(([,o])=>o.enabled!==false&&Array.isArray(o.values)).map(([name,o])=>({name,value:o.values.at(-1),color:/^#[0-9a-f]{6}$/i.test(o.color)?o.color.slice(1).match(/../g).map(v=>parseInt(v,16)):ink}))].filter(o=>Number.isFinite(o.value)).sort((a,b)=>b.value-a.value);rect(494,top+48,226,300,[245,248,252]);label(500,top+54,'PRICE LADDER',ink,2);ladder.slice(0,18).forEach((o,i)=>{const y=top+78+i*14;if(o.name==='CLOSE')rect(498,y-2,218,13,[220,235,255]);rect(500,y,8,7,o.color);label(512,y,o.name,ink,1);label(630,y,fmt(o.value),ink,1);});}
   if(levels.length)label(10,top+510,'LEVELS '+levels.slice(0,4).map(fmt).join(' / '),muted,1);
   for(const o of lines){
    const a=o.values.slice(-rows.length),offset=rows.length-a.length;
