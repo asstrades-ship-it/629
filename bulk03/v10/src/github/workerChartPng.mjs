@@ -42,8 +42,10 @@ export async function workerChartPng(chart){
    if(p.missing)return label(114,y+26,'WAIT DATA',muted);
    label(114,y+21,fmt(p.close));
    label(114,y+46,ist(p.closedAt),muted,1);
-   label(258,y+26,p.above+'/'+p.total,blue);
-   label(354,y+26,p.below+'/'+p.total,red);
+   label(258,y+14,p.above+'/'+p.total,[20,120,65]);
+   label(258,y+44,p.direction??'-',p.direction==='LONG'?[20,120,65]:p.direction==='SHORT'?[180,35,45]:muted,2);
+   label(354,y+14,p.below+'/'+p.total,red);
+   label(390,y+44,p.signal??'-',muted,2);
    label(462,y+26,fmt(p.atr));
    label(576,y+26,(p.phase??'-').replace('FAILED_','FAIL ').replaceAll('_',' '),ink,p.phase?.length>11?1:2);
   });
@@ -112,6 +114,7 @@ export async function workerChartPng(chart){
   });
   if(p.volume){
    label(compact?494:604,top+374,p.volumeMA??'VOL',muted);
+   if(compact&&p.volumeStrength)label(494,top+392,p.volumeStrength+' '+fmt(p.volumeRatio)+'X',ink,1);
    for(let i=1;i<(p.volumeLine?.length??0);i++){
     const a=p.volumeLine[i-1],b=p.volumeLine[i];
     if(!Number.isFinite(a)||!Number.isFinite(b))continue;
@@ -129,13 +132,13 @@ export async function workerChartPng(chart){
    const crosses=p.crosses??[];
    if(!crosses.length)label(10,top+440,'NO CROSS IN AVAILABLE HISTORY',muted,1);
    crosses.slice(0,8).forEach((e,i)=>{
-    const x=10+(i%2)*355,y=top+440+Math.floor(i/2)*17;
+    const x=10+(i%2)*355,y=top+438+Math.floor(i/2)*23;
     const color=e.direction==='ABOVE'?[20,120,65]:[180,35,45];
-    label(x,y,e.pair.replace('dailyVwap','VWAP')+' '+e.direction,color,1);
-    label(x,y+8,(e.fresh?'NEW ':'OLD ')+ist(e.closedAt),muted,1);
+    label(x,y,e.pair.replace('dailyVwap','VWAP')+' '+e.direction,color,2);
+    label(x,y+14,(e.fresh?'NEW ':'OLD ')+ist(e.closedAt),muted,1);
    });
   }
-  if(levels.length)label(10,top+510,'LEVELS '+levels.slice(0,4).map(fmt).join(' / '),muted,1);
+  if(levels.length)label(10,top+(compact?532:510),'LEVELS '+levels.slice(0,4).map(fmt).join(' / '),muted,1);
   for(const o of lines){
    const a=o.values.slice(-rows.length),offset=rows.length-a.length;
    const color=/^#[0-9a-f]{6}$/i.test(o.color)?o.color.slice(1).match(/../g).map(v=>parseInt(v,16)):ink;
