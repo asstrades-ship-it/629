@@ -59,6 +59,20 @@ export async function workerChartPng(chart){
   if(p.study)label(350,top+14,p.study.replace('_',' '),muted);
   else if(Number.isFinite(p.atr))label(350,top+14,'ATR '+fmt(p.atr),muted);
   if(Number.isFinite(p.closedAt))label(534,top+14,ist(p.closedAt),muted);
+  if(compact){
+   const direction=p.direction??'MIXED',signal=p.signal??'WAIT',phase=(p.phase??'NO RETEST').replaceAll('_',' ');
+   const green=[20,120,65],bear=[180,35,45],amber=[250,210,75],white=[255,255,255];
+   rect(0,top,720,42,[237,243,252]);
+   label(10,top+8,p.tf,ink,2);
+   rect(65,top+4,100,22,direction==='LONG'?green:direction==='SHORT'?bear:amber);
+   label(72,top+8,direction,direction==='MIXED'?ink:white,2);
+   rect(170,top+4,100,22,signal==='BUY'?green:signal==='SELL'?bear:amber);
+   label(176,top+8,signal,signal==='BUY'||signal==='SELL'?white:ink,2);
+   rect(275,top+4,205,22,[220,230,240]);label(280,top+9,phase,ink,1);
+   label(490,top+7,'C '+fmt(end.close),ink,2);
+   if(Number.isFinite(p.closedAt))label(490,top+29,ist(p.closedAt),muted,1);
+   if(Number.isFinite(p.atr))label(10,top+30,'ATR '+fmt(p.atr),muted,1);
+  }
   if(p.plot){
    const values=p.plot.filter(Number.isFinite);
    if(!values.length)return label(20,top+180,'WAIT DATA');
