@@ -134,7 +134,10 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
      overlays:overlay?{[name]:{...overlay,values:overlay.values.slice(-60),width:s.widths[name]??3}}:{}});
    }
   }
-  if(s.summary)summaryPanels.push({tf:frame,closedAt:c.ts+span,close:c.close,above,below,total:values.length,atr:s.atr?b.atr14.at(-1):null,phase:s.levels?state?.phase:null});
+  const displayValues=[...keys,'AVWAP1H','AVWAP4H'].map(k=>o[k]?.values.at(-1)).filter(Number.isFinite);
+  const displayAbove=displayValues.filter(v=>c.close>v).length,displayBelow=displayValues.filter(v=>c.close<v).length;
+  const displayDirection=displayValues.length!==8?'WAIT DATA':displayAbove===8?'LONG':displayBelow===8?'SHORT':'MIXED';
+  if(s.summary)summaryPanels.push({tf:frame,closedAt:c.ts+span,close:c.close,above:displayAbove,below:displayBelow,total:displayValues.length,direction:displayDirection,signal:frame===s.signalTf?decision.action:'WATCH',atr:s.atr?b.atr14.at(-1):null,phase:s.levels?state?.phase:null});
   if(!visible)continue;
   const volume=volumeStrength(rows,{tf:frame,nowMs});
   const baseline=(s.volumeMA==='SMA20'?b.volSma20:b.volEma20).at(-2);
@@ -158,8 +161,8 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
     latestCross.push({pair,direction:e.direction,closedAt:e.ts+span,fresh:i===rows.length-1});
    }
   }
-  panels.push({crosses:latestCross,detail:details,direction:values.length===keys.length&&above===values.length?'LONG':values.length===keys.length&&below===values.length?'SHORT':'MIXED',signal:frame===s.signalTf?decision.action:'WAIT',tf:frame,closedAt:c.ts+RESOLUTION_MS[frame],close:c.close,above,below,total:values.length,atr:s.atr?b.atr14.at(-1):null,phase:s.levels?state?.phase:null,
-   candles:rows.slice(-60),volume:s.volume,volumeLine:s.volume?(s.volumeMA==='SMA20'?b.volSma20:b.volEma20).slice(-60):undefined,volumeMA:s.volumeMA,
+  panels.push({crosses:latestCross,detail:details,direction:displayDirection,signal:frame===s.signalTf?decision.action:'WATCH',tf:frame,closedAt:c.ts+RESOLUTION_MS[frame],close:c.close,above:displayAbove,below:displayBelow,total:displayValues.length,atr:s.atr?b.atr14.at(-1):null,phase:s.levels?state?.phase:null,
+   candles:rows.slice(-60),volume:s.volume,volumeLine:s.volume?(s.volumeMA==='SMA20'?b.volSma20:b.volEma20).slice(-60):undefined,volumeMA:s.volumeMA,volumeStrength:volume.status==='OK'?volume.strength:null,volumeRatio:volume.status==='OK'?volume.ratio:null,
    levels:s.levels?[support,resistance].filter(Number.isFinite):[],
    overlays:Object.fromEntries(s.indicators.map(k=>[k,{enabled:true,color:o[k].color,style:o[k].style,width:s.widths[k]??3,values:o[k].values.slice(-60)}]))});
  }
