@@ -2,25 +2,94 @@ const u32=n=>new Uint8Array([n>>>24,n>>>16,n>>>8,n]);
 const join=(...a)=>{const b=new Uint8Array(a.reduce((n,x)=>n+x.length,0));let i=0;for(const x of a){b.set(x,i);i+=x.length;}return b;};
 const enc=new TextEncoder();
 function chunk(name,data){const b=join(enc.encode(name),data);let c=0xffffffff;for(const v of b){c^=v;for(let j=0;j<8;j++)c=(c>>>1)^((c&1)?0xedb88320:0);}return join(u32(data.length),b,u32(c^0xffffffff));}
+// Five columns per glyph, least significant bit at the top.
+const alphabet='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.-/: ';
+const glyphs=[
+ '3e5149453e','00427f4000','4261514946','2141454b31','1814127f10','2745454539','3c4a494930','0171090503','3649494936','064949291e',
+ '7e1111117e','7f49494936','3e41414122','7f4141221c','7f49494941','7f09090901','3e4149497a','7f0808087f','00417f4100','2040413f01','7f08142241','7f40404040','7f020c027f','7f0408107f','3e4141413e','7f09090906','3e4151215e','7f09192946','4649494931','01017f0101','3f4040403f','1f2040201f','3f4038403f','6314081463','0708700807','6151494543','0060600000','0808080808','2010080402','0036360000','0000000000'
+].map(hex=>hex.match(/../g).map(x=>parseInt(x,16)));
+const ink=[23,41,72],muted=[84,103,128],grid=[222,230,241],blue=[0,0,255],red=[255,0,0];
+const fmt=v=>Number.isFinite(v)?v.toFixed(2):'-';
 export async function workerChartPng(chart){
- const candles=chart?.candles?.slice(-60);
- if(!candles?.length||candles.some(c=>!['open','high','low','close'].every(k=>Number.isFinite(c[k]))||c.high<Math.max(c.open,c.close)||c.low>Math.min(c.open,c.close)))throw Error('INVALID_CHART');
- const w=720,h=420,raw=new Uint8Array((w*3+1)*h);
- const pixel=(x,y,c)=>{x=Math.round(x);y=Math.round(y);if(x<0||x>=w||y<0||y>=h)return;raw.set(c,y*(w*3+1)+1+x*3);};
- for(let y=0;y<h;y++)for(let x=0;x<w;x++)pixel(x,y,[16,23,35]);
- const lines=Object.values(chart.overlays??{}).filter(v=>v.enabled&&Array.isArray(v.values)).slice(0,12);
- const levels=(chart.levels??[]).filter(Number.isFinite);
- const vals=[...levels,...candles.flatMap(c=>[c.high,c.low]),...lines.flatMap(v=>v.values.slice(-candles.length).filter(Number.isFinite))];
- const lo=Math.min(...vals),hi=Math.max(...vals),span=hi-lo||1;
- const height=chart.volume?300:365;
- const Y=v=>Math.round(25+(hi-v)/span*height),X=i=>Math.round(20+(i+.5)*680/candles.length);
- const line=(x,y,x2,y2,c)=>{const n=Math.max(Math.abs(x2-x),Math.abs(y2-y),1);for(let i=0;i<=n;i++)pixel(x+(x2-x)*i/n,y+(y2-y)*i/n,c);};
- for(let i=0;i<=5;i++)line(15,25+i*height/5,705,25+i*height/5,[45,55,70]);
- for(const level of levels)for(let x=15;x<700;x+=10)line(x,Y(level),x+5,Y(level),[184,196,213]);
- const peak=Math.max(1,...candles.map(c=>c.volume??0));
- candles.forEach((c,i)=>{const x=X(i),col=c.close>=c.open?[38,190,130]:[240,80,90];if(chart.volume&&c.volume>0)for(let dx=-3;dx<=3;dx++)line(x+dx,400,x+dx,400-Math.round(60*c.volume/peak),col);line(x,Y(c.high),x,Y(c.low),col);const half=Math.max(1,Math.floor(220/candles.length));for(let dx=-half;dx<=half;dx++)line(x+dx,Y(Math.max(c.open,c.close)),x+dx,Y(Math.min(c.open,c.close)),col);});
- const colors=[[255,210,70],[60,220,255],[255,115,200],[80,220,100],[255,140,50],[165,130,255]];
- lines.forEach((v,j)=>{const a=v.values.slice(-candles.length),offset=candles.length-a.length;for(let i=1;i<a.length;i++)if(Number.isFinite(a[i-1])&&Number.isFinite(a[i]))line(X(i-1+offset),Y(a[i-1]),X(i+offset),Y(a[i]),colors[j%colors.length]);});
+ const panels=chart?.panels??[chart],summary=chart?.summary;
+ if(!panels.length||panels.length>3||summary?.length>10)throw Error('INVALID_CHART');
+ const w=720,h=summary?120+summary.length*74:420*panels.length,stride=w*3+1;
+ const raw=new Uint8Array(stride*h).fill(255);
+ for(let i=0;i<h;i++)raw[i*stride]=0;
+ function rect(x,y,width,height,color){
+  x=Math.round(x);y=Math.round(y);
+  for(let j=Math.max(0,y);j<Math.min(h,y+height);j++)
+   for(let i=Math.max(0,x);i<Math.min(w,x+width);i++)raw.set(color,j*stride+1+i*3);
+ }
+ function label(x,y,value,color=ink,size=2){
+  for(const ch of String(value).toUpperCase()){
+   glyphs[alphabet.indexOf(ch)]?.forEach((bits,i)=>{
+    for(let j=0;j<7;j++)if(bits&(1<<j))rect(x+i*size,y+j*size,size,size,color);
+   });
+   x+=size*6;
+  }
+ }
+ if(summary){
+  rect(0,0,w,54,ink);
+  label(18,16,'ASSTRADES / BTCUSD    MASTER SUMMARY',[255,255,255],3);
+  label(18,76,'TF      CLOSE       ABOVE   BELOW    ATR14     RANGE');
+  summary.forEach((p,i)=>{
+   const y=112+i*74;
+   rect(0,y,w,72,i%2? [250,252,254]:[239,245,252]);
+   label(18,y+24,p.tf,ink,3);
+   if(p.missing)return label(114,y+26,'WAIT DATA',muted);
+   label(114,y+26,fmt(p.close));
+   label(258,y+26,p.above+'/'+p.total,blue);
+   label(354,y+26,p.below+'/'+p.total,red);
+   label(462,y+26,fmt(p.atr));
+   label(576,y+26,(p.phase??'-').replace('FAILED_','FAIL ').replaceAll('_',' '),ink,p.phase?.length>11?1:2);
+  });
+ }else panels.forEach((p,index)=>{
+  const top=index*420;
+  rect(0,top,w,42,[237,243,252]);
+  if(p?.missing)return label(18,top+12,p.tf+' / WAIT DATA');
+  const rows=p?.candles?.slice(-60);
+  if(!rows?.length||rows.some(c=>!['open','high','low','close'].every(k=>Number.isFinite(c[k]))||c.high<Math.max(c.open,c.close)||c.low>Math.min(c.open,c.close)))throw Error('INVALID_CHART');
+  const end=rows.at(-1);
+  label(12,top+11,p.tf??'BTC',ink,3);
+  label(86,top+14,'BTCUSD  '+fmt(end.close));
+  if(Number.isFinite(p.atr))label(350,top+14,'ATR '+fmt(p.atr),muted);
+  if(Number.isFinite(p.closedAt))label(534,top+14,new Date(p.closedAt).toISOString().slice(5,16).replace('T',' ')+' UTC',muted);
+  const lines=Object.values(p.overlays??{}).filter(o=>o.enabled!==false&&Array.isArray(o.values));
+  const levels=(p.levels??[]).filter(Number.isFinite);
+  const values=[...levels,...rows.flatMap(c=>[c.high,c.low]),...lines.flatMap(o=>o.values.slice(-rows.length).filter(Number.isFinite))];
+  const lo=Math.min(...values),hi=Math.max(...values),span=hi-lo||1;
+  const height=p.volume?260:324;
+  const X=i=>Math.round(10+(i+.5)*582/rows.length),Y=v=>top+58+Math.round((hi-v)*height/span);
+  for(let i=0;i<=4;i++){
+   const y=top+58+i*height/4;
+   rect(8,y,586,1,grid);label(602,y-6,fmt(hi-i*span/4),muted);
+  }
+  for(const level of levels)for(let x=10;x<590;x+=12)rect(x,Y(level),7,2,muted);
+  const peak=Math.max(1,...rows.map(c=>c.volume??0));
+  rows.forEach((c,i)=>{
+   const x=X(i),color=c.close>=c.open?blue:red;
+   rect(x,Y(c.high),1,Y(c.low)-Y(c.high)+1,color);
+   rect(x-3,Y(Math.max(c.open,c.close)),7,Math.max(2,Math.abs(Y(c.close)-Y(c.open))),color);
+   const vol=Math.round(57*c.volume/peak);
+   if(p.volume&&vol>0)rect(x-3,top+398-vol,7,vol,color);
+  });
+  if(p.volume)label(604,top+374,'VOL',muted);
+  for(const o of lines){
+   const a=o.values.slice(-rows.length),offset=rows.length-a.length;
+   const color=/^#[0-9a-f]{6}$/i.test(o.color)?o.color.slice(1).match(/../g).map(v=>parseInt(v,16)):ink;
+   const width=Number.isInteger(o.width)&&o.width>=1&&o.width<=6?o.width:3;
+   for(let i=1;i<a.length;i++){
+    if(!Number.isFinite(a[i-1])||!Number.isFinite(a[i]))continue;
+    const x=X(i-1+offset),y=Y(a[i-1]),dx=X(i+offset)-x,dy=Y(a[i])-y,n=Math.max(dx,Math.abs(dy));
+    for(let j=0;j<n;j++){
+     const pos=x+j*dx/n;
+     if(o.style==='dashed'&&pos%12>=8||o.style==='dotted'&&pos%8>=2)continue;
+     rect(pos-Math.floor(width/2),y+j*dy/n-Math.floor(width/2),width,width,color);
+    }
+   }
+  }
+ });
  const compressed=new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
  return join(new Uint8Array([137,80,78,71,13,10,26,10]),chunk('IHDR',join(u32(w),u32(h),new Uint8Array([8,2,0,0,0]))),chunk('IDAT',compressed),chunk('IEND',new Uint8Array()));
 }

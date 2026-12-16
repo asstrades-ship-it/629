@@ -1,3 +1,4 @@
+import {readMonitor} from './monitorStore.mjs';
 import {monitorSettings} from './telegramMonitor.mjs';
 import {combinedPreview} from './combinedPreview.mjs';
 import {sharedAlertSnapshot,validateSharedSnapshot} from './sharedAlertSnapshot.mjs';
@@ -15,7 +16,7 @@ export async function scanCloud({env,nowMs=Date.now(),fetchFn=fetch,previewFn=co
  const current=await store.read();
  if(!safe(current)||current.tf!==s.tf)return {scanned:false,reason:'SETTINGS_CHANGED'};
  let monitorOptions;
- try{monitorOptions=monitorSettings(env.ASSTRADES_ALERT_SETTINGS);}
+ try{monitorOptions=await readMonitor(env);}
  catch{
   console.warn('ASSTRADES_INVALID_ALERT_SETTINGS_TELEGRAM_MUTED');
   monitorOptions=monitorSettings('{"alerts":[]}');
