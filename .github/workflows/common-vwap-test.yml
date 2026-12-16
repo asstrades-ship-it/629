@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - 'btc-monitor.js'
       - 'common-vwap.cjs'
       - 'common-vwap.test.cjs'
       - '.github/workflows/common-vwap-test.yml'
