@@ -450,7 +450,14 @@ async function main(){
   const ist=new Date(close).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',hour12:true});
   const ref=commonVWAP(ensureSeries(sym,'5m'),close);
   const refText='\n5m reference (information only): '+Object.entries(ref).map(([k,v])=>k.toUpperCase()+': '+formatPrice(v,sym)).join(' | ');
-  for(const alert of alerts)await sendTelegram((delayed?'DELAYED ALERT — NOT FRESH ENTRY\n':'')+alert.msg+'\nCandle close: '+ist+' IST'+refText);
+  const delivered=byTf[tf].delivered||{};
+  byTf[tf].delivered=delivered;
+  for(const alert of alerts){
+   const id=JSON.stringify([last,alert.type,alert.msg]);
+   if(delivered[id])continue;
+   await sendTelegram((delayed?'DELAYED ALERT — NOT FRESH ENTRY\n':'')+alert.msg+'\nCandle close: '+ist+' IST'+refText);
+   delivered[id]=true;persist();
+  }
   byTf[tf]={initialized:true,lastCandle:last,lastSignal:state.lastSignalState[evalKey+'_signal']||'NONE'};
   persist();console.log(tf,'Completed candle',new Date(last).toISOString(),'alerts',alerts.length);
    }finally{state.candlesByKey=fullSeries;}
