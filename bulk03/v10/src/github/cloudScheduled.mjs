@@ -23,7 +23,7 @@ export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=cons
      if(pending)recovery=await drain(db,await transportFactory(env,{telegram:true,mobile:false}),Date.now(),env);
     }
    }
-   const markets=scan===scanCloud?(await readMonitor(env)).markets:['BTCUSD'];
+   const markets=scan===scanCloud?(await readMonitor(env)).markets.filter(m=>m==='BTCUSD'):['BTCUSD'];
    const outcomes=[];
    if(scan===scanCloud){const store=backgroundStore(env.CONTROL_DB);if(!await store.claim('CLOUD',Date.now()))return {scanned:false,reason:'ALREADY_CLAIMED_OR_STOPPED'};}
    for(const market of markets){
@@ -38,7 +38,7 @@ export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=cons
    const muted=result.monitor?.muted;
    const report=queued&&channels.telegram&&!muted&&!result.monitor?.report?.silent?result.monitor?.report:null;
    const response=await snapshotApi(new Request('https://delta-monitor-pro-v10.asstrades.workers.dev/background/snapshot',{method:'POST',headers:{Authorization:'Bearer '+env.CONTROL_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(result.snapshot)}),env,'CLOUD',result.expectedGeneration,report);
-   if(!response.ok){log.error(JSON.stringify({component:'ASSTRADES_CLOUD_CRON',stage,status:response.status}));return {scanned:true,published:false,reason:'PUBLISH_REJECTED'};}
+   if(!response.ok){log.error(JSON.stringify({component:'ASSTRADES_CLOUD_CRON',stage,status:response.status}));outcomes.push({scanned:true,published:false,reason:'PUBLISH_REJECTED'});continue;}
    stage='DELIVERY';
    let delivery={sent:false,reason:'TRANSPORT_NOT_READY'};
    if(!muted&&!result.monitor?.report?.silent&&env.CLOUD_DELIVERY_READY==='true'&&typeof transportFactory==='function'&&(channels.mobile||channels.telegram)){
