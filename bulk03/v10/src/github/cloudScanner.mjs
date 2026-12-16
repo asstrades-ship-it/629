@@ -28,11 +28,12 @@ export async function scanCloud({env,nowMs=Date.now(),fetchFn=fetch,previewFn=co
  const previous=prior?JSON.parse(prior.payload):null;
  const saved=previous?.fastCloses;
  const lastCloses=Object.fromEntries(['1m','3m'].map(frame=>[frame,saved?.[frame]??prior?.generated_at??nowMs-300000]));
- const preview=await previewFn({market:'BTCUSD',tf:s.tf,nowMs,fetchFn,monitorOptions,lastCloses,previousPlan:previous?.researchPlan});
+ const preview=await previewFn({market:'BTCUSD',tf:s.tf,nowMs,fetchFn,monitorOptions,lastCloses,previousPlan:previous?.researchPlan,previousDirection:previous?.directionCheckpoint??null});
  const snapshot=sharedAlertSnapshot(preview,nowMs);
  if(preview.monitor){
   if(invalid)preview.monitor.muted=true;
   snapshot.fastCloses=preview.monitor.fastCloses;
+  snapshot.directionCheckpoint=preview.monitor.nextDirection??previous?.directionCheckpoint??null;
   snapshot.researchPlan=preview.monitor.decision.plan??null;
   const {action,reason}=preview.monitor.decision;
   snapshot.finalDecision={...snapshot.finalDecision,decision:action,candidate:action,reason:reason??action};
