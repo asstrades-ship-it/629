@@ -1,3 +1,4 @@
+import {projectCommonVwap} from '../engine/commonVwap.mjs';
 import {levelImages,levelStudy,studyLines,extraLines,quietTime,sessionStudies,studyText} from '../engine/studies.mjs';
 import {strategyEvents} from '../engine/selection.mjs';
 import {reportPlan,reportParts} from './reportPlan.mjs';
@@ -153,7 +154,7 @@ export function entryDirection(rows){
  if(!Number.isFinite(p)||!v.every(Number.isFinite))return 'WAIT';
  return v.every(x=>p>x)?'BUY':v.every(x=>p<x)?'SELL':'MIXED';
 }
-export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastCloses={},previousPlan,baseDecision,previousDirection,previousMissed}){
+export function telegramMonitor({vwapReference,histories,changes,nowMs,tf,settings:s,lastCloses={},previousPlan,baseDecision,previousDirection,previousMissed}){
  const panels=[],summaryPanels=[],charts=[],lines=['ASSTRADES BTCUSD • completed candles'],events=[];
  const session=sessionStudies({...histories,'1d':histories.annual??histories['1d']},nowMs);
  let decision={action:'WAIT',reason:'WAIT_DATA',plan:previousPlan??null};
@@ -191,6 +192,7 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
   }
   if(!visible&&frame!==s.signalTf&&!s.alertFrames.includes(frame)&&!s.summary)continue;
   const o={...hlcOverlays(rows,b),...studyLines(b)};
+  if(vwapReference)for(const [key,values] of Object.entries(projectCommonVwap(vwapReference,rows,span)))if(o[key])o[key]={...o[key],values};
   const emit=(i,message)=>events.push({frame,close:rows[i].ts+span,message});
   const enabled=s.alertFrames.includes(frame);
   const {state}=replayRange(rows,frame,b,o,(i,event)=>{
