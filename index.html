@@ -2297,7 +2297,7 @@
   document.getElementById('testPhoneNotifyBtn').addEventListener('click', async () => {
     const status = document.getElementById('phoneNotifyStatus');
     try {
-      await sendPhoneNotification('BTC Monitor test notification — no trade placed.', 'test');
+      await sendPhoneNotification('629 test notification — no trade placed.', 'test');
       status.textContent = 'Test notification sent to Android successfully';
     } catch (e) { status.textContent = 'Notification error: '+e.message; }
   });
