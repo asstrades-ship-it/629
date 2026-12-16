@@ -32,19 +32,19 @@ export async function combinedPreview({market='BTCUSD',tf='15m',chartType='candl
   try{histories.annual=await annualHistory(histories['1d'],market,nowMs,fetchFn);}catch{histories.annual=histories['1d'];}
  }
  const baseDecision=strategyDecision(plans,entryMarket);
- let vwapReference;if(monitorOptions){try{vwapReference=commonVwap(await loadVwapMinutes({market,fetchFn,nowMs}),nowMs);}catch{vwapReference=new Map();}}
+ let vwapReference;if(monitorOptions){try{vwapReference=commonVwap(await loadVwapFiveMinutes({market,fetchFn,nowMs}),nowMs);}catch{vwapReference=new Map();}}
  return {...(monitorOptions?{monitor:telegramMonitor({vwapReference,histories,changes,nowMs,tf,lastCloses,previousPlan,previousDirection,previousMissed,baseDecision,settings:monitorOptions})}:{}),snapshot,plans,changes,ranges,finalDecision:baseDecision,mtfText:['MTF STATUS',...statusLines,'WAIT RANGE DETAILS',...ranges.map(formatWaitRange),'INDEPENDENT ENTRY PLANS',...planLines,'LATEST CANDLE CHANGES',...changes.map(formatMtfEvent)].join('\n'),text:dashboardText(snapshot)+'\nENABLED HLC OVERLAYS\n'+hlcText,chart:{overlays:Object.fromEntries(Object.entries(overlays).map(([k,v])=>[k,{...v,values:v.values.slice(-60)}])),type:chartType,candles:(chartType==='ha'?heikinAshi(candles):candles).slice(-60),series:Object.fromEntries(Object.entries(snapshot.series).map(([k,v])=>[k,v.slice(-60)]))},liveDelivery:false};
 }
 
 export async function loadCompletedCandles(t,{market='BTCUSD',fetchFn=fetch,nowMs=Date.now()}={}){const span=RESOLUTION_MS[t];if(!span)throw Error('UNSUPPORTED_TF');const end=Math.floor(nowMs/span)*span;const u=new URL('https://api.india.delta.exchange/v2/history/candles');for(const [k,v] of Object.entries({symbol:market,resolution:t,start:(end-500*span)/1000,end:end/1000}))u.searchParams.set(k,v);const r=await fetchFn(u.toString(),{headers:{Accept:'application/json','User-Agent':'ASSTRADES-Delta-Monitor/14.0'},signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('UPSTREAM_HTTP_'+r.status);const body=await r.json();if(body.success!==true||!Array.isArray(body.result))throw Error('INVALID_OR_STALE_HISTORY');const rows=[...new Map(body.result.map(c=>({...c,ts:Number(c.time)*1000})).filter(c=>c.ts<end).map(c=>[c.ts,c])).values()].sort((a,b)=>a.ts-b.ts);const d=validateCandles(rows,{timeframe:t,nowMs});if(!d.ok||d.candles.length<200||d.candles.at(-1).ts!==end-span)throw Error('INVALID_OR_STALE_HISTORY');return d.candles;}
 
-export async function loadVwapMinutes({market='BTCUSD',fetchFn=fetch,nowMs=Date.now()}={}){
- const end=Math.floor(nowMs/60000)*60000,start=getDailySessionStartMs(end-1)-86400000;
+export async function loadVwapFiveMinutes({market='BTCUSD',fetchFn=fetch,nowMs=Date.now()}={}){
+ const end=Math.floor(nowMs/300000)*300000,start=getDailySessionStartMs(end-1)-86400000;
  const rows=new Map();
- for(let from=start;from<end;from+=500*60000){
-  const until=Math.min(end,from+500*60000);
+ for(let from=start;from<end;from+=500*300000){
+  const until=Math.min(end,from+500*300000);
   const u=new URL('https://api.india.delta.exchange/v2/history/candles');
-  for(const [k,v] of Object.entries({symbol:market,resolution:'1m',start:from/1000,end:until/1000}))u.searchParams.set(k,v);
+  for(const [k,v] of Object.entries({symbol:market,resolution:'5m',start:from/1000,end:until/1000}))u.searchParams.set(k,v);
   const r=await fetchFn(u.toString(),{signal:AbortSignal.timeout(12000)});
   if(!r.ok)throw Error('VWAP_HISTORY_FAILED');
   const j=await r.json();if(j.success!==true||!Array.isArray(j.result))throw Error('VWAP_HISTORY_FAILED');
