@@ -115,6 +115,15 @@ export function directionDelivery({rows,nowMs,settings,previous}){
  const changed=!!previous&&previous.direction!==direction;
  return {directionChanged:settings.imageMode!=='entry'&&changed,periodicDue:settings.imageMode==='periodic'&&(!previous||bucket>previous.bucket),nextState:{direction,stamp,bucket}};
 }
+export function pendingEntryCandles(rows,frame,checkpoint){
+ const span=RESOLUTION_MS[frame];
+ if(!span||!rows?.length)return {pending:[],gap:true};
+ const last=rows.at(-1).ts+span;
+ const after=Number.isFinite(checkpoint)?checkpoint:last-span;
+ const pending=rows.filter(c=>c.ts+span>after);
+ const gap=pending.some((c,i)=>c.ts!==(i?pending[i-1].ts+span:after));
+ return {pending,gap,last,missed:pending.length>1};
+}
 const fastFrames=['1m','3m'];
 // Advisory direction uses only completed MA/VWAP candles; missing data fails closed.
 export function entryDirection(rows){
@@ -176,10 +185,13 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
   if(frame===s.signalTf){
    const signal=!s.strategies.length&&frame===tf&&enabled&&!s.volumeFilter?{action:baseDecision?.decision??'WAIT',reason:baseDecision?.reason}:selected;
    const direction=entryDirection(histories['15m']);
-   const candidate=first<rows.length?signal:null;
+   const recovery=pendingEntryCandles(rows,frame,lastCloses[frame]);
+   const candidate=first<rows.length&&!recovery.gap&&recovery.pending.length?signal:null;
+   if(recovery.gap||recovery.missed)lines.push(frame+' RECOVERY: '+(recovery.gap?'HISTORY GAP':'MISSED CANDLES - HISTORICAL ENTRY NOT AUTHORIZED'));
+   if(!recovery.gap)fastCloses[frame]=recovery.last;
    // Existing active scenario retains its original exit and barrier monitoring.
    const gated=previousPlan?candidate:candidate?.action===direction?candidate:null;
-   const retest=!previousPlan&&first<rows.length?retestCandidate(rows,b,direction):null;
+   const retest=!previousPlan&&!recovery.gap&&recovery.pending.length&&first<rows.length?retestCandidate(rows,b,direction):null;
    if(retest)lines.push(frame+' RESEARCH RETEST '+retest.action+' '+fmt(retest.zoneLow)+' / '+fmt(retest.zoneHigh));
    decision=reportPlan({rows,frame,signal:gated,previous:previousPlan,atr:b.atr14.at(-1),rr:s.rr});
    for(const name of s.images){
