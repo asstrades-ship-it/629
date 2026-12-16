@@ -786,6 +786,7 @@
   };
 
   const LINE_COLORS = {
+ avwap15m:'#FFD700',avwap30m:'#14B8A6',avwap1h:'#FFA500',avwap4h:'#800080',
     wma12:  '#000000',
     wma144: '#00FFFF',
     ema21:  '#00FF00',
@@ -1097,7 +1098,7 @@
   }
 
   const hlcPrefs=(()=>{try{const p=JSON.parse(localStorage.getItem('ASSTRADES_PRO_HLC')||'{}')||{};for(const s of ['','h','l']){if(p['ema20'+s]&&!p['ema21'+s])p['ema21'+s]=p['ema20'+s];delete p['ema20'+s];}if(p.ema21c){p.ema21=p.ema21c;delete p.ema21c;}return p;}catch{return {}}})();
-  function hlcExtra(candles){const out={};for(const [key,n,fn] of [['wma12',12,calcWMA],['wma144',144,calcWMA],['ema21',21,calcEMA],['ema50',50,calcEMA],['ema200',200,calcEMA],['vwap',0,null]])for(const src of ['h','c','l']){if(src==='c'&&key!=='vwap')continue;out[key+src]=fn?fn(candles.map(c=>c[src]),n):calcVWAP(candles.map(c=>({...c,h:c[src],l:c[src],c:c[src]})));}return out;}
+  function hlcExtra(candles){const out={};for(const [key,n,fn] of [['wma12',12,calcWMA],['wma144',144,calcWMA],['ema21',21,calcEMA],['ema50',50,calcEMA],['ema200',200,calcEMA],['vwap',0,null],['avwap15m'],['avwap30m'],['avwap1h'],['avwap4h']])for(const src of (base.startsWith('avwap')?['']:base==='vwap'?['','h','c','l']:['h','c','l'])){if(src==='c'&&key!=='vwap')continue;out[key+src]=fn?fn(candles.map(c=>c[src]),n):calcVWAP(candles.map(c=>({...c,h:c[src],l:c[src],c:c[src]})));}return out;}
   function computeIndicators(candles) {
     const closes = candles.map(c => c.c);
     const dmi = calcADX(candles, 14);
@@ -1530,7 +1531,22 @@
     }
   }
 
-  function renderChart(candles, ind, orb) {
+  function chartVwap(candles){
+ const step=300000,now=Date.now(),end=Math.floor(now/step)*step;
+ const source=state.deltaCandleKeys[getSeriesKey(state.symbol,'5m')]===true?ensureSeries(state.symbol,'5m'):[];
+ const periods={vwap:86400000,avwap15m:900000,avwap30m:1800000,avwap1h:3600000,avwap4h:14400000};
+ const out={},states={},ref=new Map();
+ for(const c of source.filter(c=>c.t+step<=end).sort((a,b)=>a.t-b.t)){
+ const values={};for(const [k,p] of Object.entries(periods)){
+ const a=Math.floor(c.t/p)*p;let s=states[k];if(!s||s.a!==a)s=states[k]={a,next:a,pv:0,v:0,ok:true};
+ if(s.next!==c.t||![c.h,c.l,c.c,c.v].every(Number.isFinite)||c.v<0)s.ok=false;
+ s.next=c.t+step;s.pv+=(c.h+c.l+c.c)/3*c.v;s.v+=c.v;values[k]=s.ok&&s.v>0?s.pv/s.v:null;
+ }ref.set(c.t+step,values);}
+ for(const k of Object.keys(periods))out[k]=candles.map(c=>ref.get(Math.floor(Math.min(c.t+TF_CONFIG[state.tf].ms,end)/step)*step)?.[k]??null);
+ return out;
+ }
+ function renderChart(candles, ind, orb) {
+    ind={...ind,...chartVwap(candles)};
     const canvas = document.getElementById('priceCanvas');
     if (!canvas || !Array.isArray(candles) || candles.length === 0) return;
     const ctx = canvas.getContext('2d');
@@ -2382,7 +2398,7 @@
     document.getElementById('installPwaBtn').style.display = 'none';
   });
 
-;(()=>{const root=document.getElementById('hlcOptions');if(!root)return;const actions=document.createElement('div'),status=document.createElement('p'),save=document.createElement('button'),reset=document.createElement('button');status.setAttribute('role','status');status.textContent='Indicator settings: Auto Save enabled';save.type=reset.type='button';save.textContent='SAVE & APPLY';reset.textContent='Reset Default';function persist(){try{const value=JSON.stringify(hlcPrefs);localStorage.setItem('ASSTRADES_PRO_HLC',value);if(localStorage.getItem('ASSTRADES_PRO_HLC')!==value)throw Error('Verification failed');status.textContent='✓ All indicator settings saved · '+new Date().toLocaleTimeString();}catch{status.textContent='Save failed — settings not confirmed';}renderAll();window.dispatchEvent(new Event('resize'));}save.onclick=persist;reset.onclick=()=>{if(!confirm('Reset all indicator visibility, width and style to defaults?'))return;for(const fn of resets)fn();persist();};const resets=[];actions.append(save,reset,status);root.closest('details').open=false;root.closest('details').after(actions);actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0';status.style.cssText='flex-basis:100%;font-size:12px;margin:0';for(const [base] of [['wma12',12,calcWMA],['wma144',144,calcWMA],['ema21',21,calcEMA],['ema50',50,calcEMA],['ema200',200,calcEMA],['vwap',0,null]])for(const src of ['h','c','l']){const key=src==='c'&&base!=='vwap'?base:base+src,p=hlcPrefs[key]??={enabled:(src==='c'&&base!=='vwap')||base==='wma12',width:3,style:src==='h'?'dashed':src==='l'?'dotted':'solid'};const row=document.createElement('div'),check=document.createElement('input'),w=document.createElement('select'),s=document.createElement('select');check.type='checkbox';check.id='hlc-'+key;check.checked=p.enabled;const pill=document.querySelector('.ind-pill[data-ind="'+key+'"]');if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}for(let i=1;i<=6;i++)w.add(new Option(i+'px',i));for(const v of ['solid','dashed','dotted'])s.add(new Option(v,v));w.value=p.width;s.value=p.style;row.append(check,key.toUpperCase()+' ',w,s);root.append(row);check.onchange=w.onchange=s.onchange=()=>{Object.assign(p,{enabled:check.checked,width:Number(w.value),style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}persist();};resets.push(()=>{check.checked=(src==='c'&&base!=='vwap')||base==='wma12';w.value=3;s.value=src==='h'?'dashed':src==='l'?'dotted':'solid';Object.assign(p,{enabled:check.checked,width:3,style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}});}})();
+;(()=>{const root=document.getElementById('hlcOptions');if(!root)return;const actions=document.createElement('div'),status=document.createElement('p'),save=document.createElement('button'),reset=document.createElement('button');status.setAttribute('role','status');status.textContent='Indicator settings: Auto Save enabled';save.type=reset.type='button';save.textContent='SAVE & APPLY';reset.textContent='Reset Default';function persist(){try{const value=JSON.stringify(hlcPrefs);localStorage.setItem('ASSTRADES_PRO_HLC',value);if(localStorage.getItem('ASSTRADES_PRO_HLC')!==value)throw Error('Verification failed');status.textContent='✓ All indicator settings saved · '+new Date().toLocaleTimeString();}catch{status.textContent='Save failed — settings not confirmed';}renderAll();window.dispatchEvent(new Event('resize'));}save.onclick=persist;reset.onclick=()=>{if(!confirm('Reset all indicator visibility, width and style to defaults?'))return;for(const fn of resets)fn();persist();};const resets=[];actions.append(save,reset,status);root.closest('details').open=false;root.closest('details').after(actions);actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0';status.style.cssText='flex-basis:100%;font-size:12px;margin:0';for(const [base] of [['wma12',12,calcWMA],['wma144',144,calcWMA],['ema21',21,calcEMA],['ema50',50,calcEMA],['ema200',200,calcEMA],['vwap',0,null]])for(const src of ['h','c','l']){const key=src==='c'&&base!=='vwap'?base:base+src,p=hlcPrefs[key]??={enabled:(src==='c'&&base!=='vwap')||base==='wma12'||src===''&&(base==='vwap'||base.startsWith('avwap')),width:3,style:src==='h'?'dashed':src==='l'?'dotted':'solid'};const row=document.createElement('div'),check=document.createElement('input'),w=document.createElement('select'),s=document.createElement('select');check.type='checkbox';check.id='hlc-'+key;check.checked=p.enabled;const pill=document.querySelector('.ind-pill[data-ind="'+key+'"]');if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}for(let i=1;i<=6;i++)w.add(new Option(i+'px',i));for(const v of ['solid','dashed','dotted'])s.add(new Option(v,v));w.value=p.width;s.value=p.style;row.append(check,key.toUpperCase()+' ',w,s);root.append(row);check.onchange=w.onchange=s.onchange=()=>{Object.assign(p,{enabled:check.checked,width:Number(w.value),style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}persist();};resets.push(()=>{check.checked=(src==='c'&&base!=='vwap')||base==='wma12'||src===''&&(base==='vwap'||base.startsWith('avwap'));w.value=3;s.value=src==='h'?'dashed':src==='l'?'dotted':'solid';Object.assign(p,{enabled:check.checked,width:3,style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}});}})();
 
   // Bootstrap all series & start live polling
   SYMBOLS.forEach(s => {
