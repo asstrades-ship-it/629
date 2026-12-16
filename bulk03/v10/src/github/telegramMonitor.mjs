@@ -137,7 +137,7 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
   const displayValues=[...keys,'AVWAP1H','AVWAP4H'].map(k=>o[k]?.values.at(-1)).filter(Number.isFinite);
   const displayAbove=displayValues.filter(v=>c.close>v).length,displayBelow=displayValues.filter(v=>c.close<v).length;
   const displayDirection=displayValues.length!==8?'WAIT DATA':displayAbove===8?'LONG':displayBelow===8?'SHORT':'MIXED';
-  if(s.summary)summaryPanels.push({tf:frame,closedAt:c.ts+span,close:c.close,above:displayAbove,below:displayBelow,total:displayValues.length,direction:displayDirection,signal:frame===s.signalTf?decision.action:'WATCH',atr:s.atr?b.atr14.at(-1):null,phase:s.levels?state?.phase:null});
+  if(s.summary)summaryPanels.push({tf:frame,closedAt:c.ts+span,close:c.close,above:displayAbove,below:displayBelow,total:displayValues.length,direction:displayDirection,maStates:[...keys,'AVWAP1H','AVWAP4H'].map(k=>{const v=o[k]?.values.at(-1);return !Number.isFinite(v)?'MISSING':c.close>v?'ABOVE':c.close<v?'BELOW':'EQUAL'}),rsi:b.rsi14.at(-1),adx:b.adx14.at(-1),volumeInfo:s.volume?volumeStrength(rows,{tf:frame,nowMs}):null,signal:frame===s.signalTf?decision.action:'WATCH',atr:s.atr?b.atr14.at(-1):null,phase:s.levels?state?.phase:null});
   if(!visible)continue;
   const volume=volumeStrength(rows,{tf:frame,nowMs});
   const baseline=(s.volumeMA==='SMA20'?b.volSma20:b.volEma20).at(-2);
@@ -171,7 +171,7 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
   if(selected.some(p=>!p.missing))charts.push({panels:selected,compact:s.layout==='grid',caption:selected.map(p=>p.tf).join(' / ')+' • Closed candles IST\n'+selected.map(p=>p.missing?p.tf+' WAIT DATA':p.tf+' • '+formatIstTimestamp(p.closedAt)+' • '+fmt(p.close)+' • MA '+p.above+'/'+p.below+' • ATR '+fmt(p.atr)+' • '+(p.phase??'MA levels')).join('\n')});
  }
  const studies=studyText(session);
- if(s.summary)charts.push({summary:STATUS_TFS.map(tf=>summaryPanels.find(p=>p.tf===tf)??{tf,missing:true}),caption:'Master Summary • Research\n'+studies});
+ if(s.summary)charts.push({summary:STATUS_TFS.map(tf=>summaryPanels.find(p=>p.tf===tf)??{tf,missing:true}),masterDetails:{frame:s.signalTf,action:decision.action,reason:decision.reason,studies:s.levels?studies:'',events:events.slice(-5).map(e=>e.frame+' '+formatIstTimestamp(e.close)+' '+e.message)},caption:'Master Summary • Research'});
  const close=histories[s.signalTf]?.at(-1)?.ts+RESOLUTION_MS[s.signalTf];
  const report=reportParts({decision,charts,events,frame:s.signalTf,nowMs:Number.isFinite(close)?close:nowMs,details:lines.join('\n')});
  const triggers=events.sort((a,b)=>a.close-b.close).map(e=>e.frame+' '+formatIstTimestamp(e.close)+' • '+e.message);
