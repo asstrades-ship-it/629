@@ -103,6 +103,18 @@ export function retestCandidate(rows,b,trend){
  if(!approached||!touched||!held||!confirmed)return null;
  return {action:trend,reason:'RETEST_'+trend,zoneLow:lo,zoneHigh:hi,ts:bar.ts};
 }
+// Caller must persist nextState only after successful delivery or a silent scan.
+export function directionDelivery({rows,nowMs,settings,previous}){
+ const span=RESOLUTION_MS['15m'];
+ const closed=(rows??[]).filter(c=>Number.isFinite(c.ts)&&c.ts+span<=nowMs);
+ const direction=entryDirection(closed);
+ const stamp=closed.at(-1)?.ts+span;
+ if(!Number.isFinite(stamp)||direction==='WAIT')return {directionChanged:false,periodicDue:false,nextState:previous??null};
+ const bucket=Math.floor(stamp/(settings.directionInterval*60000));
+ if(previous&&stamp<=previous.stamp)return {directionChanged:false,periodicDue:false,nextState:previous};
+ const changed=!!previous&&previous.direction!==direction;
+ return {directionChanged:settings.imageMode!=='entry'&&changed,periodicDue:settings.imageMode==='periodic'&&(!previous||bucket>previous.bucket),nextState:{direction,stamp,bucket}};
+}
 const fastFrames=['1m','3m'];
 // Advisory direction uses only completed MA/VWAP candles; missing data fails closed.
 export function entryDirection(rows){
@@ -112,7 +124,7 @@ export function entryDirection(rows){
  if(!Number.isFinite(p)||!v.every(Number.isFinite))return 'WAIT';
  return v.every(x=>p>x)?'BUY':v.every(x=>p<x)?'SELL':'MIXED';
 }
-export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastCloses={},previousPlan,baseDecision}){
+export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastCloses={},previousPlan,baseDecision,previousDirection}){
  const panels=[],summaryPanels=[],charts=[],lines=['ASSTRADES BTCUSD • completed candles'],events=[];
  const session=sessionStudies({...histories,'1d':histories.annual??histories['1d']},nowMs);
  let decision={action:'WAIT',reason:'WAIT_DATA',plan:previousPlan??null};
@@ -235,10 +247,11 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
  const scanner={mode:s.rangeMode,range:Number.isFinite(range)&&range>0?range:null,reference:Number.isFinite(reference?.close)?reference.close:null,closedAt:reference?.closedAt??null};
  if(s.summary)charts.push({summary:STATUS_TFS.map(tf=>summaryPanels.find(p=>p.tf===tf)??{tf,missing:true}),masterDetails:{scanner,theme:s.masterTheme,frame:s.signalTf,action:decision.action,reason:decision.reason,studies:s.levels?studies:'',events:events.slice(-5).map(e=>e.frame+' '+formatIstTimestamp(e.close)+' '+e.message)},caption:'Master Summary • Research'});
  const close=histories[s.signalTf]?.at(-1)?.ts+RESOLUTION_MS[s.signalTf];
- const report=reportParts({decision,charts,events,frame:s.signalTf,nowMs:Number.isFinite(close)?close:nowMs,details:lines.join('\n')});
+ const delivery=previousDirection===undefined?undefined:directionDelivery({rows:histories['15m'],nowMs,settings:s,previous:previousDirection});
+ const report=reportParts({delivery,decision,charts,events,frame:s.signalTf,nowMs:Number.isFinite(close)?close:nowMs,details:lines.join('\n')});
  const triggers=events.sort((a,b)=>a.close-b.close).map(e=>e.frame+' '+formatIstTimestamp(e.close)+' • '+e.message);
  const fastEvents=events.filter(e=>fastFrames.includes(e.frame));
  const latest=fastEvents.at(-1);
  const fastSummary=latest?fastEvents.length+' fast candle event(s) • '+latest.frame+' '+formatIstTimestamp(latest.close)+' • '+latest.message:null;
- return {report,decision,muted:quietTime(s,nowMs),charts,fastCloses,fastSummary,details:s.details,triggered:triggers.length>0,text:[s.signalTf+' • '+decision.action+' • '+(decision.reason??decision.price??''),...triggers,...lines].join('\n\n')};
+ return {report,decision,nextDirection:delivery?.nextState,muted:quietTime(s,nowMs),charts,fastCloses,fastSummary,details:s.details,triggered:triggers.length>0,text:[s.signalTf+' • '+decision.action+' • '+(decision.reason??decision.price??''),...triggers,...lines].join('\n\n')};
 }
