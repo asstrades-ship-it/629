@@ -37,7 +37,7 @@ export function mountMonitor(call,apply){
   model=data;
   const s=data.settings;
   const frames=['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d'];
-  s.images??=[];s.alertFrames??=frames.slice();
+  s.markets??=['BTCUSD','ETHUSD'];s.images??=[];s.alertFrames??=frames.slice();
   function field(name,key,choices,initial){
    const row=document.createElement('label'),control=document.createElement(choices?'select':'input');
    if(choices)for(const v of choices)control.add(new Option(v,v));
@@ -68,13 +68,18 @@ export function mountMonitor(call,apply){
   toggle('Require volume threshold',s.volumeFilter,on=>s.volumeFilter=on);
   field('Volume average','volumeMA',['SMA20','EMA20'],'SMA20');
   field('Volume multiplier','multiplier',[1,1.5,2],1);
+  section('Background markets');
+  for(const market of ['BTCUSD','ETHUSD'])option('markets',[market],market);
+  section('Automatic delivery rules');
+  for(const [key,title] of Object.entries({every5mStatus:'Every 5M status',buyEntry:'BUY / LONG',sellEntry:'SELL / SHORT',retestEntry:'Confirmed retest',directionAlerts:'Direction change',candleRecovery:'Candle recovery'}))toggle(title,s[key]??key!=='every5mStatus',on=>s[key]=on);
+  field('Chart layout','layout',['grid','vertical'],'grid');
   section('Alert timeframes');
   for(const frame of frames)option('alertFrames',[frame],frame);
   section('Images and report content');
   for(const [key,title] of Object.entries({charts:'Candle images',summary:'Master Summary image',master:'Master MA counts',volume:'Volume',atr:'ATR14',levels:'Support and resistance',details:'Full dashboard appendix'}))
    toggle(title,s[key],on=>s[key]=on);
   section('Chart groups');
-  for(const group of [['1m','3m','5m'],['15m','30m','1h'],['2h','4h'],['6h','1d']])option('frames',group,group.join(' / '));
+  for(const group of [['1m','3m','5m','15m'],['30m','1h','2h','4h'],['6h','1d']])option('frames',group,group.join(' / '));
   section('Alert types');
   for(const name of ['status','cross','break','retest'])option('alerts',[name],name);
   section('Strategy manager · select one or combine');
