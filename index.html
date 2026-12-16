@@ -1624,6 +1624,7 @@
 
     const scale=state.priceScale||1,shift=state.priceShift||0,baseSpan=maxP-minP,center=(Number.isFinite(state.priceFocus)?state.priceFocus:(maxP+minP)/2)+shift*baseSpan;
     minP=center-baseSpan/(2*scale);maxP=center+baseSpan/(2*scale);
+    const latest=displayBars[displayBars.length-1];if(offset===0&&(latest.l<minP||latest.h>maxP)){const margin=baseSpan*0.03;minP=Math.min(minP,latest.l-margin);maxP=Math.max(maxP,latest.h+margin);}
     const priceToY = (p) => padTop + ((maxP - p) / (maxP - minP)) * plotH;
 
     // Grid & Price Axis
@@ -1757,7 +1758,7 @@
       { key: 'vwap',   name: 'VWAP', color: LINE_COLORS.vwap }
     ];
 
-    for(const [key,p] of Object.entries(hlcPrefs))if(p.enabled&&ind[key]&&!lineMeta.some(m=>m.key===key))lineMeta.push({key,name:key.toUpperCase(),color:LINE_COLORS[key.slice(0,-1)]||'#00FF00'});
+    for(const [key,p] of Object.entries(hlcPrefs))if(p.enabled&&ind[key]&&!lineMeta.some(m=>m.key===key))lineMeta.push({key,name:key.toUpperCase(),color:LINE_COLORS[key]||LINE_COLORS[key.slice(0,-1)]||'#00FF00'});
     ctx.lineWidth = 1.7;
     ctx.font = 'bold 10px Inter, sans-serif';
     for (const m of lineMeta) {
@@ -1794,7 +1795,7 @@
     ctx.setLineDash([]);
     ctx.restore();
     // Right-side MA labels: visible-window endpoint, collision avoidance.
-    const tags=lineKeys.filter(k=>(hlcPrefs[k]?.enabled??state.showInd[k])&&Number.isFinite(ind[k]?.[endIdx-1])).map(k=>{const v=ind[k][endIdx-1];const color=k.startsWith('wma12')&&!k.startsWith('wma144')?'#000000':k.startsWith('wma144')?'#00FFFF':k.startsWith('ema21')?'#00FF00':k.startsWith('ema50')?'#008000':k.startsWith('ema200')?'#FF00FF':'#6A6AFF';return {v,color,y:priceToY(v)};});
+    const tags=lineKeys.filter(k=>(hlcPrefs[k]?.enabled??state.showInd[k])&&Number.isFinite(ind[k]?.[endIdx-1])).map(k=>{const v=ind[k][endIdx-1];const color=LINE_COLORS[k]|| (k.startsWith('wma12')&&!k.startsWith('wma144')?'#000000':k.startsWith('wma144')?'#00FFFF':k.startsWith('ema21')?'#00FF00':k.startsWith('ema50')?'#008000':k.startsWith('ema200')?'#FF00FF':'#6A6AFF');return {v,color,y:priceToY(v)};});
     tags.push({v:slice[count-1].c,color:'#dc2626',y:priceToY(slice[count-1].c)});
     for(let i=tags.length-1;i>=0;i--)if(tags[i].y<padTop||tags[i].y>padTop+plotH)tags.splice(i,1);
     tags.sort((a,b)=>a.y-b.y);
