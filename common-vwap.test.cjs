@@ -9,4 +9,6 @@ assert.equal(commonVWAP(rows.filter((_,i)=>i!==2),t+60*60000).vwap,null);
 assert.equal(commonVWAP(rows,t+step).vwap,100);
 assert.equal(commonVWAP(rows,t+step-1).vwap,null);
 assert.equal(commonVWAP([...rows,{t:t+86400000,h:210,l:190,c:200,v:1}],t+86400000+step).vwap,200);
+assert.equal(commonVWAP(rows,t+4*3600000).avwap4h,123.5);
+assert.equal(commonVWAP(rows,t+4*3600000).avwap1h,141.5);
 console.log('Common VWAP reference tests PASS');
