@@ -16,18 +16,22 @@ const groups=[['1m','3m','5m','15m'],['30m','1h','2h','4h'],['6h','1d']];
 const allLines=[...Object.keys(extraLines),...keys,...['WMA12','WMA144','EMA21','EMA50','EMA200','VWAP'].flatMap(k=>[k+'H',k+'L']),'VWAPC'];
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'—';
 export function monitorSettings(raw){
- const defaults={layout:'grid',signalTf:'5m',night:false,nightStart:'22:00',nightEnd:'06:00',rr:3,volumeFilter:false,volumeMA:'SMA20',multiplier:1,images:[],strategies:[],details:true,alertFrames:STATUS_TFS,frames:groups.slice(0,2).flat(),summary:true,widths:{},indicators:[...keys,'AVWAP1H','AVWAP4H'],alerts:['status','cross','break','retest'],charts:true,master:true,volume:true,atr:true,levels:true};
+ const defaults={rangeMode:'AUTO_ATR',rangeAtr:3,rangePercent:1,rangePoints:1000,masterTheme:'light',layout:'grid',signalTf:'5m',night:false,nightStart:'22:00',nightEnd:'06:00',rr:3,volumeFilter:false,volumeMA:'SMA20',multiplier:1,images:[],strategies:[],details:true,alertFrames:STATUS_TFS,frames:groups.slice(0,2).flat(),summary:true,widths:{},indicators:[...keys,'AVWAP1H','AVWAP4H'],alerts:['status','cross','break','retest'],charts:true,master:true,volume:true,atr:true,levels:true};
  const input=raw===undefined?{}:JSON.parse(raw);
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('INVALID_SETTINGS');
  for(const [key,value] of Object.entries(input)){
   if(!Object.hasOwn(defaults,key))throw Error('INVALID_SETTINGS');
-  const enums={layout:['grid','vertical'],signalTf:STATUS_TFS,rr:[3,5],volumeMA:['SMA20','EMA20'],multiplier:[1,1.5,2]};
+  const enums={rangeMode:['AUTO_ATR','PERCENTAGE','MANUAL_POINTS'],rangeAtr:[1,2,3],masterTheme:['light','dark'],layout:['grid','vertical'],signalTf:STATUS_TFS,rr:[3,5],volumeMA:['SMA20','EMA20'],multiplier:[1,1.5,2]};
   if(Object.hasOwn(enums,key)){
    if(!enums[key].includes(value))throw Error('INVALID_SETTINGS');
    continue;
   }
   if(key==='nightStart'||key==='nightEnd'){
    if(typeof value!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(value))throw Error('INVALID_SETTINGS');
+   continue;
+  }
+  if(key==='rangePercent'||key==='rangePoints'){
+   if(!Number.isFinite(value)||value<=0||(key==='rangePercent'&&value>100))throw Error('INVALID_SETTINGS');
    continue;
   }
   if(key==='widths'){
@@ -174,7 +178,11 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
   if(selected.some(p=>!p.missing))charts.push({panels:selected,compact:s.layout==='grid',caption:selected.map(p=>p.tf).join(' / ')+' • Closed candles IST\n'+selected.map(p=>p.missing?p.tf+' WAIT DATA':p.tf+' • '+formatIstTimestamp(p.closedAt)+' • '+fmt(p.close)+' • MA '+p.above+'/'+p.below+' • ATR '+fmt(p.atr)+' • '+(p.phase??'MA levels')).join('\n')});
  }
  const studies=studyText(session);
- if(s.summary)charts.push({summary:STATUS_TFS.map(tf=>summaryPanels.find(p=>p.tf===tf)??{tf,missing:true}),masterDetails:{frame:s.signalTf,action:decision.action,reason:decision.reason,studies:s.levels?studies:'',events:events.slice(-5).map(e=>e.frame+' '+formatIstTimestamp(e.close)+' '+e.message)},caption:'Master Summary • Research'});
+ const reference=summaryPanels.find(p=>p.tf===s.signalTf);
+ const hourly=summaryPanels.find(p=>p.tf==='1h');
+ const range=s.rangeMode==='AUTO_ATR'?(Number.isFinite(hourly?.atr)&&hourly.atr>0?hourly.atr*s.rangeAtr:null):s.rangeMode==='PERCENTAGE'?(Number.isFinite(reference?.close)?reference.close*s.rangePercent/100:null):s.rangePoints;
+ const scanner={mode:s.rangeMode,range:Number.isFinite(range)&&range>0?range:null,reference:Number.isFinite(reference?.close)?reference.close:null,closedAt:reference?.closedAt??null};
+ if(s.summary)charts.push({summary:STATUS_TFS.map(tf=>summaryPanels.find(p=>p.tf===tf)??{tf,missing:true}),masterDetails:{scanner,theme:s.masterTheme,frame:s.signalTf,action:decision.action,reason:decision.reason,studies:s.levels?studies:'',events:events.slice(-5).map(e=>e.frame+' '+formatIstTimestamp(e.close)+' '+e.message)},caption:'Master Summary • Research'});
  const close=histories[s.signalTf]?.at(-1)?.ts+RESOLUTION_MS[s.signalTf];
  const report=reportParts({decision,charts,events,frame:s.signalTf,nowMs:Number.isFinite(close)?close:nowMs,details:lines.join('\n')});
  const triggers=events.sort((a,b)=>a.close-b.close).map(e=>e.frame+' '+formatIstTimestamp(e.close)+' • '+e.message);
