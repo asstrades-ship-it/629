@@ -1571,7 +1571,7 @@
     const padRight = 76;
     const padTop = 14+legendSpace;
     const padBottom = 28;
-    const volHeight = 52;
+    const volHeight = Math.round((height - padTop - padBottom) * 0.20);
     const plotW = width - padLeft - padRight;
     const plotH = height - padTop - padBottom - volHeight;
 
@@ -1697,13 +1697,13 @@
       const v = slice[i].v || 0;
       const vh = maxVolScale > 0 ? (v / maxVolScale) * volPlotH : 0;
       const x = padLeft + i * stepX + (stepX - barW) / 2;
-      ctx.fillStyle = bar.c >= bar.o ? 'rgba(0, 0, 255, 0.28)' : 'rgba(255, 0, 0, 0.28)';
+      ctx.fillStyle = bar.c >= bar.o ? '#0000FF' : '#FF0000';
       ctx.fillRect(x, volTop + (volPlotH - vh), barW, vh);
     }
     // SMA20 overlay in amber so it remains distinguishable from volume bars.
     ctx.save();
     ctx.strokeStyle = '#f59e0b';
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
     let started = false;
     for (let i = 0; i < count; i++) {
@@ -1718,7 +1718,10 @@
     ctx.fillStyle = '#b45309';
     ctx.font = '10px Inter, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('VOL · SMA 20', padLeft + 4, volTop + 10);
+    const volumeBase = volumeSma20[count-1];
+    const volumeRatio = volumeBase > 0 ? Number(slice[count-1].v)/volumeBase : null;
+    ctx.font = 'bold 11px Inter, sans-serif';
+    ctx.fillText('VOL · SMA 20' + (Number.isFinite(volumeRatio) ? ' · '+volumeRatio.toFixed(2)+'x' : ''), padLeft + 4, volTop + 10);
     ctx.restore();
 
     ctx.restore();ctx.save();ctx.beginPath();ctx.rect(padLeft,padTop,plotW,plotH);ctx.clip();
