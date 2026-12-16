@@ -26,7 +26,7 @@ export function reportPlan({previous,rows,frame,signal,atr,rr}){
  return {action:signal.action,plan:{side:signal.action,entry,stop,target:sizing.target,rr,frame,closed}};
 }
 
-export function reportParts({decision,charts,events,frame,nowMs,details}){
+export function reportParts({decision,charts,events,frame,nowMs,details,delivery}){
  const {action,plan}=decision;
  const title='ASSTRADES BTCUSD • '+frame+' • '+action+' • Research';
  const context=plan?'Entry '+plan.entry+' · SL '+plan.stop+' · Target '+plan.target+' · net 1:'+plan.rr:
@@ -35,7 +35,12 @@ export function reportParts({decision,charts,events,frame,nowMs,details}){
  const important=events.filter(e=>/BREAK|BROKE|RETEST|TARGET|EXIT|\bSL\b/.test(e.message));
  const text=[title,formatIstTimestamp(nowMs),context,...important.map(e=>e.frame+' '+formatIstTimestamp(e.close)+' '+e.message)].filter(Boolean).join('\n');
  const messages=[];
- if(action!=='WAIT'||important.length||!charts.length){
+ if(delivery){
+  const actionable=['BUY','SELL','EXIT','SL','TARGET'].includes(action);
+  if(!actionable&&!delivery.directionChanged&&!delivery.periodicDue)return {messages:[],charts:[],fallback:'',silent:true};
+  if(!actionable)return {messages:[],charts:charts.map(c=>({...c,caption:c.caption?.slice(0,1000)})),fallback:'',silent:false};
+ }
+ if(action!=='WAIT'||(!delivery&&(important.length||!charts.length))){
   for(const line of text.split('\n')){
    if(!messages.length||messages.at(-1).length+line.length>3500)messages.push('AUTOMATIC RESEARCH — NOT A LIVE SIGNAL');
    messages[messages.length-1]+='\n'+line;
