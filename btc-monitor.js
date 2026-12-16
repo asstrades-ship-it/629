@@ -416,8 +416,12 @@ async function main(){
   const expected=Math.floor((last-old.lastCandle)/TF_CONFIG[tf].ms);
   if(expected>1 || Date.now()-close>12*60*1000){
    console.warn(tf,'MISSED CANDLE CHECK',JSON.stringify({expected,available:missing.length,previous:new Date(old.lastCandle).toISOString(),latest:new Date(last).toISOString()}));
-   await sendTelegram('⚠️ MISSED CANDLE CHECK — '+sym+' '+tf+' | Pending candles: '+expected+' | Available: '+missing.length+' | Historical signals not verified. Check chart before trading.');
-   old.lastCandle=last;old.lastSignal='NONE';persist();continue;
+   if(old.lastGapNotice!==last){
+    await sendTelegram('⚠️ MISSED CANDLE CHECK — '+sym+' '+tf+' | Pending candles: '+expected+' | Available: '+missing.length+' | Recovery pending. Historical signals not verified.');
+    old.lastGapNotice=last;persist();
+   }
+   console.warn(tf,'Recovery pending; processed cursor preserved');
+   continue;
   }
   const evalKey=sym+'_'+tf;
   state.alertBaselineReady[evalKey]=true;
