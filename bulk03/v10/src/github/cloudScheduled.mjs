@@ -1,6 +1,7 @@
 import {hasOutbox,drain} from './telegramOutbox.mjs';
 import {cloudTransport} from './cloudTransport.mjs';
 import {snapshotApi} from './snapshotApi.mjs';
+import {readMonitor} from './monitorStore.mjs';
 import {scanCloud} from './cloudScanner.mjs';
 import {backgroundStore} from './backgroundStore.mjs';
 import {notificationChannels} from './backgroundSettings.mjs';
@@ -22,8 +23,13 @@ export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=cons
      if(pending)recovery=await drain(db,await transportFactory(env,{telegram:true,mobile:false}),Date.now(),env);
     }
    }
-   const result=await scan({env});
-   if(!result.scanned){log.log(JSON.stringify({component:'ASSTRADES_CLOUD_CRON',stage,reason:result.reason}));return result;}
+   const markets=scan===scanCloud?(await readMonitor(env)).markets:['BTCUSD'];
+   const outcomes=[];
+   if(scan===scanCloud){const store=backgroundStore(env.CONTROL_DB);if(!await store.claim('CLOUD',Date.now()))return {scanned:false,reason:'ALREADY_CLAIMED_OR_STOPPED'};}
+   for(const market of markets){
+   try{
+   const result=await scan({env,market,claimed:scan===scanCloud});
+   if(!result.scanned){log.log(JSON.stringify({component:'ASSTRADES_CLOUD_CRON',stage,reason:result.reason}));outcomes.push(result);continue;}
    stage='PUBLISH';
    const store=backgroundStore(env.CONTROL_DB);
    const settings=await store.read();
@@ -47,7 +53,10 @@ export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=cons
    }
    if(recovery)log.log(JSON.stringify({component:'ASSTRADES_RECOVERY',status:recovery.status}));
    log.log(JSON.stringify({component:'ASSTRADES_CLOUD_CRON',scanned:true,published:true,sent:delivery.sent===true,reason:delivery.reason??null,results:(delivery.results??[]).map(r=>({channel:r.channel,status:r.status,errorCode:r.errorCode??null})),autoOrders:false}));
-   return {...result,published:true,delivery};
+   outcomes.push({...result,published:true,delivery});
+   }catch(e){log.error(JSON.stringify({component:'ASSTRADES_MARKET_SCAN_FAILED',market,stage}));outcomes.push({market,scanned:false,reason:'MARKET_SCAN_FAILED'});}
+   }
+   return outcomes.length===1?outcomes[0]:{scanned:outcomes.some(x=>x.scanned),markets:outcomes};
   }catch(e){
    const msg=String(e?.message??'');
    const reason=/^(UPSTREAM_HTTP_\d{3}|INVALID_OR_STALE_HISTORY|INVALID_SNAPSHOT|DB_UNAVAILABLE|INVALID_SETTINGS|UNSUPPORTED_TF)$/.test(msg)?msg:('ERROR_'+(e?.name==='TimeoutError'?'TIMEOUT':e?.name==='TypeError'?'TYPE':'OTHER'));
