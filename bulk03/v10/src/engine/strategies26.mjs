@@ -22,6 +22,9 @@ export function evaluateStrategySignal(strategyId, ctx) {
   const crossUp = (aP, bP, aC, bC) => [aP, bP, aC, bC].every(Number.isFinite) && aP <= bP && aC > bC;
   const crossDown = (aP, bP, aC, bC) => [aP, bP, aC, bC].every(Number.isFinite) && aP >= bP && aC < bC;
 
+  // Compare prices within the same anchor. A VWAP reset alone is not a cross.
+  const anchor={S11:86400000,S12:900000,S13:3600000,S14:14400000,S15:900000,S16:900000,S17:3600000}[id];
+  if(anchor&&Math.floor(prev.ts/anchor)!==Math.floor(curr.ts/anchor))return {action:'WAIT',reason:'ANCHOR_RESET'};
   switch (id) {
     case "S01": return crossUp(prevClose, w12Prev, close, w12) ? { action: "BUY", reason: "CLOSE_CROSSED_ABOVE_WMA12" } : crossDown(prevClose, w12Prev, close, w12) ? { action: "SELL", reason: "CLOSE_CROSSED_BELOW_WMA12" } : { action: "WAIT", reason: "NO_WMA12_CLOSE_CROSS" };
     case "S02": return crossUp(prevClose, e21Prev, close, e21) ? { action: "BUY", reason: "CLOSE_CROSSED_ABOVE_EMA21" } : crossDown(prevClose, e21Prev, close, e21) ? { action: "SELL", reason: "CLOSE_CROSSED_BELOW_EMA21" } : { action: "WAIT", reason: "NO_EMA21_CLOSE_CROSS" };

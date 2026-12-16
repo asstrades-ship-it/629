@@ -1,3 +1,4 @@
+import {monitorApi} from './monitorStore.mjs';
 import {cloudReadiness} from './cloudReadiness.mjs';
 import {cloudCronApi} from './cloudCronApi.mjs';
 import {deviceAuthorization} from './deviceAuthorization.mjs';
@@ -11,11 +12,12 @@ export async function backgroundControlApi(request,env){
  return json({ok:true,...cloudReadiness(env)});
  }
  if(path==='/background/cron')return cloudCronApi(request,env);
- if(path!=='/background/settings'&&path!=='/background/claim'&&path!=='/background/notifications'&&path!=='/background/device-session')return json({ok:false},404);
+ if(path!=='/background/monitor'&&path!=='/background/settings'&&path!=='/background/claim'&&path!=='/background/notifications'&&path!=='/background/device-session')return json({ok:false},404);
  if(!env.CONTROL_DB)return json({ok:false,error:'DB_UNAVAILABLE'},503);
  const store=backgroundStore(env.CONTROL_DB);
  try{
  const auth=await deviceAuthorization(request,env,path);if(auth.response)return auth.response;if(!auth.allowed)return json({ok:false,error:'UNAUTHORIZED'},401);
+ if(path==='/background/monitor')return await monitorApi(request,env);
  if(path==='/background/settings'&&request.method==='GET')return json({ok:true,settings:await store.read()});
  if(path==='/background/notifications'&&request.method==='GET')return json({ok:true,preferences:await store.readNotifications()});
  if(request.method!=='POST')return json({ok:false},405);

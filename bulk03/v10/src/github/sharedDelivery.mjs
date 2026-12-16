@@ -2,22 +2,35 @@ import {chartUrl} from './chartUrl.mjs';
 import {decisionText} from './strategyDecision.mjs';
 import {mobilePushPayload} from './mobilePush.mjs';
 import {validateSharedSnapshot} from './sharedAlertSnapshot.mjs';
-export function planSharedDelivery(snapshot,previous,{nowMs=Date.now()}={}){
- if(!validateSharedSnapshot(snapshot,{market:'BTCUSD',tf:snapshot?.tf,nowMs})||!['5m','15m'].includes(snapshot.tf))throw Error('INVALID_SNAPSHOT');
+export function planSharedDelivery(snapshot,previous,{monitor,nowMs=Date.now()}={}){
+ if(!['BTCUSD','ETHUSD'].includes(snapshot?.market)||!validateSharedSnapshot(snapshot,{market:snapshot?.market,tf:snapshot?.tf,nowMs})||!['5m','15m'].includes(snapshot.tf))throw Error('INVALID_SNAPSHOT');
  const push=mobilePushPayload(snapshot);
+ if(monitor?.report?.silent===true)return [];
+ if(monitor?.report?.silent===false||monitor?.report?.messages?.length&&['BUY','SELL','EXIT','SL','TARGET'].includes(monitor?.decision?.action)){
+  const report=monitor.report,id=push.tag;
+  return [
+   ...(report.messages.length||report.charts.length?[{channel:'telegram',id:id+':telegram',messages:report.messages}]:[]),
+   {channel:'push',id:id+':push',payload:push}
+  ];
+ }
  const status=s=>JSON.stringify([s?.marketZone,s?.signal?.action??s?.signal]);
  const comparable=previous?.account==='ASSTRADES'&&previous.market===snapshot.market&&previous.tf===snapshot.tf;
  if(comparable&&previous.candleTs>=snapshot.candleTs)return [];
  const changed=comparable&&status(previous)!==status(snapshot);
  const events=Array.isArray(snapshot.changes)?snapshot.changes:[];
- if(!changed&&!events.length)return [];
+ // Keep one notification per scan, including events that reversed before the latest bar.
+ const pushTriggered=changed||events.length>0||!!monitor?.fastSummary;
+ const telegramTriggered=monitor?monitor.triggered:pushTriggered;
+ if(!telegramTriggered&&!pushTriggered)return [];
  const id=push.tag;
- const summary=[decisionText(snapshot).text,snapshot.summary,snapshot.mtfSummary,'Open Chart: '+chartUrl(snapshot)].filter(x=>typeof x==='string').join('\n\n');
+ const summary=[decisionText(snapshot).text,monitor?.text,...(monitor?.details===false||monitor?.text===snapshot.summary?[]:[snapshot.summary,snapshot.mtfSummary]),'Open Chart: '+chartUrl(snapshot)].filter(x=>typeof x==='string').join('\n\n');
  const chunks=[];let chunk='';
  for(const line of summary.split('\n')){for(const part of Array.from(line.matchAll(/.{1,3000}/gu),m=>m[0])){if(chunk.length+part.length+1>3500){chunks.push(chunk);chunk='';}chunk+=(chunk?'\n':'')+part;}}
  if(chunk)chunks.push(chunk);
  const final=push.title+'\n'+push.body+'\nOpen Chart: '+chartUrl(snapshot);
  if(chunks.length&&chunks.at(-1).length+final.length+2<=3500)chunks[chunks.length-1]+='\n\n'+final;
  else chunks.push(final);
- return [{channel:'telegram',id:id+':telegram',messages:chunks.map(x=>'RESEARCH TEST — NOT A LIVE SIGNAL\n'+x)},{channel:'push',id:id+':push',payload:push}];
+ if(monitor?.fastSummary)push.body=monitor.fastSummary+"\n"+push.body;
+ const deliveries=[{channel:'telegram',id:id+':telegram',messages:chunks.map(x=>'RESEARCH TEST — NOT A LIVE SIGNAL\n'+x)},{channel:'push',id:id+':push',payload:push}];
+ return deliveries.filter(e=>e.channel==='telegram'?telegramTriggered:pushTriggered);
 }
