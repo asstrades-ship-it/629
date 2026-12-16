@@ -21,7 +21,7 @@ export async function snapshotApi(request,env,provider='GITHUB',expectedGenerati
  const s=JSON.parse(raw),now=Date.now(),span={'5m':300000,'15m':900000}[s.tf];
  if(s.version!==1||s.account!=='ASSTRADES'||s.market!=='BTCUSD'||!span||s.researchOnly!==true||s.autoOrders!==false||s.liveDelivery!==false||!Number.isFinite(s.price)||!Number.isInteger(s.candleTs)||s.candleTs%span!==0||s.candleTs+span>now||now-s.candleTs>span*3||!Number.isInteger(s.generatedAt)||s.generatedAt>now||now-s.generatedAt>900000)return json({ok:false,error:'INVALID_SNAPSHOT'},400);
  const fields=['version','account','market','tf','candleTs','generatedAt','price','marketZone','signal','plans','ranges','changes','summary','mtfSummary','chart','researchOnly','autoOrders','liveDelivery'];
- if(provider==='CLOUD'&&s.fastCloses)fields.push('fastCloses','researchPlan','finalDecision');
+ if(provider==='CLOUD'&&s.fastCloses)fields.push('fastCloses','researchPlan','finalDecision','directionCheckpoint');
  // Reject concurrent scans that calculated overlapping events from the same checkpoint.
  const guard=expectedGeneration===undefined?'':` AND (SELECT generated_at FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market='BTCUSD' AND tf=?) IS ?`;
  const args=expectedGeneration===undefined?[]:[s.tf,expectedGeneration];
