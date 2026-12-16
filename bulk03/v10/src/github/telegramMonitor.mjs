@@ -223,7 +223,12 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
    const gated=previousPlan?candidate:candidate?.action===direction?candidate:null;
    const retest=!previousPlan&&!recovery.gap&&recovery.pending.length&&first<rows.length?retestCandidate(rows,b,direction):null;
    if(retest)lines.push(frame+' RESEARCH RETEST '+retest.action+' '+fmt(retest.zoneLow)+' / '+fmt(retest.zoneHigh));
-   decision=reportPlan({rows,frame,signal:gated,previous:previousPlan,atr:b.atr14.at(-1),rr:s.rr});
+   const confirmedRetest=!previousPlan&&!s.strategies.length&&!s.volumeFilter&&missedEntry?.frame===frame&&missedEntry.side===direction&&retest?.action===direction&&retest.ts>=missedEntry.closedAt&&recovery.pending.length===1?retest:null;
+   decision=reportPlan({rows,frame,signal:gated??confirmedRetest,previous:previousPlan,atr:b.atr14.at(-1),rr:s.rr});
+   if(confirmedRetest&&!gated&&decision.plan&&decision.action===confirmedRetest.action){
+    decision.reason='RETEST_'+decision.action;
+    emit(rows.length-1,decision.reason+' '+fmt(confirmedRetest.zoneLow)+' / '+fmt(confirmedRetest.zoneHigh));
+   }
    if(decision.plan||['EXIT','SL','TARGET'].includes(decision.action))missedEntry=null;
    if(missedEntry)lines.push('PENDING MISSED '+missedEntry.side+' WAIT FOR RETEST');
    for(const name of s.images){
