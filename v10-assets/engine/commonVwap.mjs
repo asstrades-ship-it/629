@@ -21,5 +21,5 @@ export function commonVwap(rows,nowMs){
  return out;
 }
 export function projectCommonVwap(reference,rows,span){
- return Object.fromEntries(Object.keys(anchors).map(key=>[key,rows.map(c=>reference.get(c.ts+span)?.[key]??null)]));
+ return Object.fromEntries(Object.keys(anchors).map(key=>[key,rows.map(c=>reference.get(Math.floor((c.ts+span)/minute)*minute)?.[key]??null)]));
 }
