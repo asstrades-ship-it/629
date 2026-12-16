@@ -3,7 +3,7 @@ import {decisionText} from './strategyDecision.mjs';
 import {mobilePushPayload} from './mobilePush.mjs';
 import {validateSharedSnapshot} from './sharedAlertSnapshot.mjs';
 export function planSharedDelivery(snapshot,previous,{monitor,nowMs=Date.now()}={}){
- if(!validateSharedSnapshot(snapshot,{market:'BTCUSD',tf:snapshot?.tf,nowMs})||!['5m','15m'].includes(snapshot.tf))throw Error('INVALID_SNAPSHOT');
+ if(!['BTCUSD','ETHUSD'].includes(snapshot?.market)||!validateSharedSnapshot(snapshot,{market:snapshot?.market,tf:snapshot?.tf,nowMs})||!['5m','15m'].includes(snapshot.tf))throw Error('INVALID_SNAPSHOT');
  const push=mobilePushPayload(snapshot);
  if(monitor?.report?.silent===true)return [];
  if(monitor?.report?.silent===false||monitor?.report?.messages?.length&&['BUY','SELL','EXIT','SL','TARGET'].includes(monitor?.decision?.action)){
