@@ -15,8 +15,8 @@ self.addEventListener('push', event => {
 
   const options = {
     body: data.body || 'New market signal received',
-    icon: './icon-192.png',
-    badge: './icon-192.png',
+    icon: './icon-629.svg',
+    badge: './icon-629.svg',
     tag: data.tag || 'btc-ema-alert',
     renotify: true,
     data: {
