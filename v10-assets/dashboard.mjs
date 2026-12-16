@@ -37,7 +37,7 @@ export function mountMonitor(call,apply){
   model=data;
   const s=data.settings;
   const frames=['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d'];
-  s.markets??=['BTCUSD','ETHUSD'];s.images??=[];s.alertFrames??=frames.slice();
+  s.markets??=['BTCUSD'];s.images??=[];s.alertFrames??=frames.slice();
   function field(name,key,choices,initial){
    const row=document.createElement('label'),control=document.createElement(choices?'select':'input');
    if(choices)for(const v of choices)control.add(new Option(v,v));
@@ -69,7 +69,7 @@ export function mountMonitor(call,apply){
   field('Volume average','volumeMA',['SMA20','EMA20'],'SMA20');
   field('Volume multiplier','multiplier',[1,1.5,2],1);
   section('Background markets');
-  for(const market of ['BTCUSD','ETHUSD'])option('markets',[market],market);
+  for(const market of ['BTCUSD'])option('markets',[market],market);
   section('Automatic delivery rules');
   for(const [key,title] of Object.entries({every5mStatus:'Every 5M status',buyEntry:'BUY / LONG',sellEntry:'SELL / SHORT',retestEntry:'Confirmed retest',directionAlerts:'Direction change',candleRecovery:'Candle recovery'}))toggle(title,s[key]??key!=='every5mStatus',on=>s[key]=on);
   field('Chart layout','layout',['grid','vertical'],'grid');
