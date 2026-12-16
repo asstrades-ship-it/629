@@ -1286,7 +1286,7 @@
   async function sendTelegramAlert(msg) {
     const token=storageGet('delta_telegramBotToken'), chat=storageGet('delta_telegramChatId');
     if (!token || !chat) return;
-    if(!String(msg).startsWith('TEST ALERT')){try{const photo=await dashboardAlertPicture(msg);const form=new FormData();form.append('chat_id',chat);form.append('photo',photo,'asstrades-dashboard.png');form.append('caption',('629 • Dashboard snapshot\n'+String(msg).replace(/ \| /g,'\n')).slice(0,850)+'\nhttps://asstrades-ship-it.github.io/delta-btc-monitor/');const response=await fetch('https://api.telegram.org/bot'+encodeURIComponent(token)+'/sendPhoto',{method:'POST',body:form});const result=await response.json();if(response.ok&&result.ok)return;}catch{}}
+    if(!String(msg).startsWith('TEST ALERT')){try{const photo=await dashboardAlertPicture(msg);const form=new FormData();form.append('chat_id',chat);form.append('photo',photo,'asstrades-dashboard.png');form.append('caption',('629 • Dashboard snapshot\n'+String(msg).replace(/ \| /g,'\n')).slice(0,850)+'\nhttps://asstrades-ship-it.github.io/629/');const response=await fetch('https://api.telegram.org/bot'+encodeURIComponent(token)+'/sendPhoto',{method:'POST',body:form});const result=await response.json();if(response.ok&&result.ok)return;}catch{}}
     const r=await fetch('https://api.telegram.org/bot'+encodeURIComponent(token)+'/sendMessage', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chat,text:'📊 629 Alert\n'+msg+'\n'+new Date().toLocaleString()})});
     const j=await r.json(); if(!r.ok || !j.ok) throw new Error(j.description || 'Telegram send failed');
   }
