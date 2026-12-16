@@ -69,6 +69,14 @@ export function replayRange(candles,tf,b,overlays,onEvent){
 }
 
 const fastFrames=['1m','3m'];
+// Advisory direction uses only completed MA/VWAP candles; missing data fails closed.
+export function entryDirection(rows){
+ if(!rows||rows.length<21)return 'WAIT';
+ const b=computeIndicatorBundle(rows),p=rows.at(-1).close;
+ const v=[b.wma12.at(-1),b.ema21.at(-1),b.dailyVwap.at(-1)];
+ if(!Number.isFinite(p)||!v.every(Number.isFinite))return 'WAIT';
+ return v.every(x=>p>x)?'BUY':v.every(x=>p<x)?'SELL':'MIXED';
+}
 export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastCloses={},previousPlan,baseDecision}){
  const panels=[],summaryPanels=[],charts=[],lines=['ASSTRADES BTCUSD • completed candles'],events=[];
  const session=sessionStudies({...histories,'1d':histories.annual??histories['1d']},nowMs);
@@ -120,7 +128,11 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
   const resistance=state?.high??Math.min(...values.filter(v=>v>c.close));
   if(frame===s.signalTf){
    const signal=!s.strategies.length&&frame===tf&&enabled&&!s.volumeFilter?{action:baseDecision?.decision??'WAIT',reason:baseDecision?.reason}:selected;
-   decision=reportPlan({rows,frame,signal:first<rows.length?signal:null,previous:previousPlan,atr:b.atr14.at(-1),rr:s.rr});
+   const direction=entryDirection(histories['15m']);
+   const candidate=first<rows.length?signal:null;
+   // Existing active scenario retains its original exit and barrier monitoring.
+   const gated=previousPlan?candidate:candidate?.action===direction?candidate:null;
+   decision=reportPlan({rows,frame,signal:gated,previous:previousPlan,atr:b.atr14.at(-1),rr:s.rr});
    for(const name of s.images){
     if(levelImages.includes(name)){
      const values=levelStudy(name,session,{support,resistance});
