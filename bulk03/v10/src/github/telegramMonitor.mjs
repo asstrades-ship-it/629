@@ -16,7 +16,7 @@ const groups=[['1m','3m','5m','15m'],['30m','1h','2h','4h'],['6h','1d']];
 const allLines=[...Object.keys(extraLines),...keys,...['WMA12','WMA144','EMA21','EMA50','EMA200','VWAP'].flatMap(k=>[k+'H',k+'L']),'VWAPC'];
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'—';
 export function monitorSettings(raw){
- const defaults={signalTf:'5m',night:false,nightStart:'22:00',nightEnd:'06:00',rr:3,volumeFilter:false,volumeMA:'SMA20',multiplier:1,images:[],strategies:[],details:true,alertFrames:STATUS_TFS,frames:groups.slice(0,2).flat(),summary:true,widths:{},indicators:keys,alerts:['status','cross','break','retest'],charts:true,master:true,volume:true,atr:true,levels:true};
+ const defaults={signalTf:'5m',night:false,nightStart:'22:00',nightEnd:'06:00',rr:3,volumeFilter:false,volumeMA:'SMA20',multiplier:1,images:[],strategies:[],details:true,alertFrames:STATUS_TFS,frames:groups.slice(0,2).flat(),summary:true,widths:{},indicators:[...keys,'AVWAP1H','AVWAP4H'],alerts:['status','cross','break','retest'],charts:true,master:true,volume:true,atr:true,levels:true};
  const input=raw===undefined?{}:JSON.parse(raw);
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('INVALID_SETTINGS');
  for(const [key,value] of Object.entries(input)){
@@ -148,7 +148,17 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
    s.levels&&'Support '+fmt(support)+' / Resistance '+fmt(resistance)+' • '+(state?.phase??'MA levels')
   ].filter(Boolean).join('\n');
   lines.push(details);
-  panels.push({detail:details,direction:values.length===keys.length&&above===values.length?'LONG':values.length===keys.length&&below===values.length?'SHORT':'MIXED',signal:frame===s.signalTf?decision.action:'WAIT',tf:frame,closedAt:c.ts+RESOLUTION_MS[frame],close:c.close,above,below,total:values.length,atr:s.atr?b.atr14.at(-1):null,phase:s.levels?state?.phase:null,
+  const latestCross=[];
+  const seenPairs=new Set();
+  for(let i=rows.length-1;i>=200&&seenPairs.size<8;i--){
+   for(const e of crossoversAt('BTCUSD',frame,rows,b,i)){
+    const pair=e.pair.join('/');
+    if(seenPairs.has(pair))continue;
+    seenPairs.add(pair);
+    latestCross.push({pair,direction:e.direction,closedAt:e.ts+span,fresh:i===rows.length-1});
+   }
+  }
+  panels.push({crosses:latestCross,detail:details,direction:values.length===keys.length&&above===values.length?'LONG':values.length===keys.length&&below===values.length?'SHORT':'MIXED',signal:frame===s.signalTf?decision.action:'WAIT',tf:frame,closedAt:c.ts+RESOLUTION_MS[frame],close:c.close,above,below,total:values.length,atr:s.atr?b.atr14.at(-1):null,phase:s.levels?state?.phase:null,
    candles:rows.slice(-60),volume:s.volume,volumeLine:s.volume?(s.volumeMA==='SMA20'?b.volSma20:b.volEma20).slice(-60):undefined,volumeMA:s.volumeMA,
    levels:s.levels?[support,resistance].filter(Number.isFinite):[],
    overlays:Object.fromEntries(s.indicators.map(k=>[k,{enabled:true,color:o[k].color,style:o[k].style,width:s.widths[k]??3,values:o[k].values.slice(-60)}]))});
