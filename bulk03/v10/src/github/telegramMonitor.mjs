@@ -192,7 +192,7 @@ export function telegramMonitor({vwapReference,histories,changes,nowMs,tf,settin
   }
   if(!visible&&frame!==s.signalTf&&!s.alertFrames.includes(frame)&&!s.summary)continue;
   const o={...hlcOverlays(rows,b),...studyLines(b)};
-  if(vwapReference)for(const [key,values] of Object.entries(projectCommonVwap(vwapReference,rows,span)))if(o[key])o[key]={...o[key],values};
+  if(vwapReference)for(const [key,values] of Object.entries(projectCommonVwap(vwapReference,rows,span)))if(o[key]||key==='AVWAP30M')o[key]={...(o[key]??{color:'#14B8A6',style:'solid'}),values};
   const emit=(i,message)=>events.push({frame,close:rows[i].ts+span,message});
   const enabled=s.alertFrames.includes(frame);
   const {state}=replayRange(rows,frame,b,o,(i,event)=>{
