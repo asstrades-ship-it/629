@@ -1,0 +1,12 @@
+const assert=require('node:assert/strict');
+const {commonVWAP}=require('./common-vwap.cjs');
+const t=Date.UTC(2026,11,16),step=300000;
+const rows=Array.from({length:48},(_,i)=>({t:t+i*step,h:110+i,l:90+i,c:100+i,v:1}));
+let x=commonVWAP(rows,t+60*60000);
+assert.equal(x.vwap,105.5);assert.equal(x.vwaph,115.5);assert.equal(x.vwapl,95.5);
+assert.equal(x.avwap15m,110);assert.equal(x.avwap30m,108.5);assert.equal(x.avwap1h,105.5);
+assert.equal(commonVWAP(rows.filter((_,i)=>i!==2),t+60*60000).vwap,null);
+assert.equal(commonVWAP(rows,t+step).vwap,100);
+assert.equal(commonVWAP(rows,t+step-1).vwap,null);
+assert.equal(commonVWAP([...rows,{t:t+86400000,h:210,l:190,c:200,v:1}],t+86400000+step).vwap,200);
+console.log('Common VWAP reference tests PASS');
