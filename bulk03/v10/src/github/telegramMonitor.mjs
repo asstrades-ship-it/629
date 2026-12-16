@@ -153,11 +153,12 @@ export function entryDirection(rows){
  if(!Number.isFinite(p)||!v.every(Number.isFinite))return 'WAIT';
  return v.every(x=>p>x)?'BUY':v.every(x=>p<x)?'SELL':'MIXED';
 }
-export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastCloses={},previousPlan,baseDecision,previousDirection}){
+export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastCloses={},previousPlan,baseDecision,previousDirection,previousMissed}){
  const panels=[],summaryPanels=[],charts=[],lines=['ASSTRADES BTCUSD • completed candles'],events=[];
  const session=sessionStudies({...histories,'1d':histories.annual??histories['1d']},nowMs);
  let decision={action:'WAIT',reason:'WAIT_DATA',plan:previousPlan??null};
  const fastCloses={...lastCloses};
+ let missedEntry=previousMissed??null;
  const fresh=(frame,ts)=>ts+RESOLUTION_MS[frame]>Math.floor(nowMs/RESOLUTION_MS[tf])*RESOLUTION_MS[tf]-RESOLUTION_MS[tf];
  function change(e){
   if(!e||!s.alertFrames.includes(e.tf)||!s.alerts.includes(e.pair?'cross':'status'))return;
@@ -205,12 +206,16 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
   if(frame===s.signalTf){
    const signal=!s.strategies.length&&frame===tf&&enabled&&!s.volumeFilter?{action:baseDecision?.decision??'WAIT',reason:baseDecision?.reason}:selected;
    const direction=entryDirection(histories['15m']);
+   if(missedEntry&&missedEntry.side!==direction)missedEntry=null;
    const recovery=pendingEntryCandles(rows,frame,lastCloses[frame]);
    const candidate=first<rows.length&&!recovery.gap&&recovery.pending.length?signal:null;
    if(recovery.gap||recovery.missed)lines.push(frame+' RECOVERY: '+(recovery.gap?'HISTORY GAP':'MISSED CANDLES - HISTORICAL ENTRY NOT AUTHORIZED'));
    if(!recovery.gap){
     if(recovery.missed&&!previousPlan&&!s.strategies.length&&!s.volumeFilter){
-     for(const missed of replayMissedEntries(histories,frame,recovery.pending))lines.push(frame+' MISSED '+missed.side+' '+formatIstTimestamp(missed.closedAt)+' '+fmt(missed.price)+' WAIT FOR RETEST');
+     for(const missed of replayMissedEntries(histories,frame,recovery.pending)){
+      if(missed.side===direction)missedEntry={...missed,frame};
+      lines.push(frame+' MISSED '+missed.side+' '+formatIstTimestamp(missed.closedAt)+' '+fmt(missed.price)+' WAIT FOR RETEST');
+     }
     }
     fastCloses[frame]=recovery.last;
    }
@@ -219,6 +224,8 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
    const retest=!previousPlan&&!recovery.gap&&recovery.pending.length&&first<rows.length?retestCandidate(rows,b,direction):null;
    if(retest)lines.push(frame+' RESEARCH RETEST '+retest.action+' '+fmt(retest.zoneLow)+' / '+fmt(retest.zoneHigh));
    decision=reportPlan({rows,frame,signal:gated,previous:previousPlan,atr:b.atr14.at(-1),rr:s.rr});
+   if(decision.plan||['EXIT','SL','TARGET'].includes(decision.action))missedEntry=null;
+   if(missedEntry)lines.push('PENDING MISSED '+missedEntry.side+' WAIT FOR RETEST');
    for(const name of s.images){
     if(levelImages.includes(name)){
      const values=levelStudy(name,session,{support,resistance});
@@ -290,5 +297,5 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
  const fastEvents=events.filter(e=>fastFrames.includes(e.frame));
  const latest=fastEvents.at(-1);
  const fastSummary=latest?fastEvents.length+' fast candle event(s) • '+latest.frame+' '+formatIstTimestamp(latest.close)+' • '+latest.message:null;
- return {report,decision,nextDirection:delivery?.nextState,muted:quietTime(s,nowMs),charts,fastCloses,fastSummary,details:s.details,triggered:triggers.length>0,text:[s.signalTf+' • '+decision.action+' • '+(decision.reason??decision.price??''),...triggers,...lines].join('\n\n')};
+ return {report,decision,missedEntry,nextDirection:delivery?.nextState,muted:quietTime(s,nowMs),charts,fastCloses,fastSummary,details:s.details,triggered:triggers.length>0,text:[s.signalTf+' • '+decision.action+' • '+(decision.reason??decision.price??''),...triggers,...lines].join('\n\n')};
 }
