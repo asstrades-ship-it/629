@@ -1,0 +1,27 @@
+name: Verify staged Delta report once
+on:
+  push:
+    branches: [verify-b190e720]
+    paths: [.github/workflows/verify-b190e720.yml]
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check authenticated Telegram photo receipts
+        env:
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+        run: |
+          node <<'JS'
+          (async()=>{
+            const token=process.env.CONTROL_TOKEN;
+            if(!token||token.length<32)throw Error('Control secret unavailable');
+            const r=await fetch('https://b190e720-delta-monitor-pro-v10.asstrades.workers.dev/background/telegram-report?mode=master&tf=5m&tf=15m',{
+              method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(110000)
+            });
+            const d=await r.json();
+            console.log('HTTP',r.status,'Confirmed photos',d.receipts?.filter(Number.isSafeInteger).length??0);
+            if(!r.ok||d.account!=='ASSTRADES'||d.autoOrders!==false||!d.ok||new Set(d.receipts).size!==2)throw Error('Photo check incomplete');
+          })();
+          JS
