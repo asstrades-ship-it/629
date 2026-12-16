@@ -88,6 +88,21 @@ export function channelDirection(close,low,mid,high,ema,trend,position){
  }
  return 'MIXED';
 }
+// Pure research candidate: frozen prior-bar MA/VWAP zone, no repeated touch alerts.
+export function retestCandidate(rows,b,trend){
+ if(!rows||rows.length<202||!['BUY','SELL'].includes(trend))return null;
+ const i=rows.length-1,prev=rows[i-1],bar=rows[i],before=rows[i-2];
+ const levels=[b.wma12[i-2],b.ema21[i-2],b.dailyVwap[i-2]];
+ if(!levels.every(Number.isFinite))return null;
+ const lo=Math.min(...levels),hi=Math.max(...levels);
+ const long=trend==='BUY';
+ const approached=long?before.close>hi:before.close<lo;
+ const touched=prev.low<=hi&&prev.high>=lo;
+ const held=long?prev.close>=lo:prev.close<=hi;
+ const confirmed=long?bar.close>hi&&bar.close>prev.high:bar.close<lo&&bar.close<prev.low;
+ if(!approached||!touched||!held||!confirmed)return null;
+ return {action:trend,reason:'RETEST_'+trend,zoneLow:lo,zoneHigh:hi,ts:bar.ts};
+}
 const fastFrames=['1m','3m'];
 // Advisory direction uses only completed MA/VWAP candles; missing data fails closed.
 export function entryDirection(rows){
@@ -152,6 +167,8 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
    const candidate=first<rows.length?signal:null;
    // Existing active scenario retains its original exit and barrier monitoring.
    const gated=previousPlan?candidate:candidate?.action===direction?candidate:null;
+   const retest=!previousPlan&&first<rows.length?retestCandidate(rows,b,direction):null;
+   if(retest)lines.push(frame+' RESEARCH RETEST '+retest.action+' '+fmt(retest.zoneLow)+' / '+fmt(retest.zoneHigh));
    decision=reportPlan({rows,frame,signal:gated,previous:previousPlan,atr:b.atr14.at(-1),rr:s.rr});
    for(const name of s.images){
     if(levelImages.includes(name)){
