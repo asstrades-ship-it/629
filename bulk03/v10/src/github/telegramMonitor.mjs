@@ -19,7 +19,7 @@ const groups=[['1m','3m','5m','15m'],['30m','1h','2h','4h'],['6h','1d']];
 const allLines=[...Object.keys(extraLines),...keys,...['WMA12','WMA144','EMA21','EMA50','EMA200','VWAP'].flatMap(k=>[k+'H',k+'L']),'VWAPC'];
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'—';
 export function monitorSettings(raw){
- const defaults={directionInterval:15,imageMode:'change',rangeMode:'AUTO_ATR',rangeAtr:3,rangePercent:1,rangePoints:1000,masterTheme:'light',layout:'grid',signalTf:'5m',night:false,nightStart:'22:00',nightEnd:'06:00',rr:3,volumeFilter:false,volumeMA:'SMA20',multiplier:1,images:[],strategies:[],details:true,alertFrames:STATUS_TFS,frames:groups.slice(0,2).flat(),summary:true,widths:{},indicators:[...keys,'AVWAP1H','AVWAP4H'],alerts:['status','cross','break','retest'],charts:true,master:true,volume:true,atr:true,levels:true};
+ const defaults={every5mStatus:false,buyEntry:true,sellEntry:true,retestEntry:true,directionAlerts:true,candleRecovery:true,directionInterval:15,imageMode:'change',rangeMode:'AUTO_ATR',rangeAtr:3,rangePercent:1,rangePoints:1000,masterTheme:'light',layout:'grid',signalTf:'5m',night:false,nightStart:'22:00',nightEnd:'06:00',rr:3,volumeFilter:false,volumeMA:'SMA20',multiplier:1,images:[],strategies:[],details:true,alertFrames:STATUS_TFS,frames:groups.slice(0,2).flat(),summary:true,widths:{},indicators:[...keys,'AVWAP1H','AVWAP4H'],alerts:['status','cross','break','retest'],charts:true,master:true,volume:true,atr:true,levels:true};
  const input=raw===undefined?{}:JSON.parse(raw);
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('INVALID_SETTINGS');
  for(const [key,value] of Object.entries(input)){
@@ -211,7 +211,7 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
    const candidate=first<rows.length&&!recovery.gap&&recovery.pending.length?signal:null;
    if(recovery.gap||recovery.missed)lines.push(frame+' RECOVERY: '+(recovery.gap?'HISTORY GAP':'MISSED CANDLES - HISTORICAL ENTRY NOT AUTHORIZED'));
    if(!recovery.gap){
-    if(recovery.missed&&!previousPlan&&!s.strategies.length&&!s.volumeFilter){
+    if(s.candleRecovery&&recovery.missed&&!previousPlan&&!s.strategies.length&&!s.volumeFilter){
      for(const missed of replayMissedEntries(histories,frame,recovery.pending)){
       if(missed.side===direction)missedEntry={...missed,frame};
       lines.push(frame+' MISSED '+missed.side+' '+formatIstTimestamp(missed.closedAt)+' '+fmt(missed.price)+' WAIT FOR RETEST');
@@ -220,10 +220,11 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
     fastCloses[frame]=recovery.last;
    }
    // Existing active scenario retains its original exit and barrier monitoring.
-   const gated=previousPlan?candidate:candidate?.action===direction?candidate:null;
+   const allowed=side=>side==='BUY'?s.buyEntry:side==='SELL'?s.sellEntry:false;
+   const gated=previousPlan?candidate:candidate?.action===direction&&allowed(direction)?candidate:null;
    const retest=!previousPlan&&!recovery.gap&&recovery.pending.length&&first<rows.length?retestCandidate(rows,b,direction):null;
    if(retest)lines.push(frame+' RESEARCH RETEST '+retest.action+' '+fmt(retest.zoneLow)+' / '+fmt(retest.zoneHigh));
-   const confirmedRetest=!previousPlan&&!s.strategies.length&&!s.volumeFilter&&missedEntry?.frame===frame&&missedEntry.side===direction&&retest?.action===direction&&retest.ts>=missedEntry.closedAt&&recovery.pending.length===1?retest:null;
+   const confirmedRetest=s.retestEntry&&allowed(direction)&&!previousPlan&&!s.strategies.length&&!s.volumeFilter&&missedEntry?.frame===frame&&missedEntry.side===direction&&retest?.action===direction&&retest.ts>=missedEntry.closedAt&&recovery.pending.length===1?retest:null;
    decision=reportPlan({rows,frame,signal:gated??confirmedRetest,previous:previousPlan,atr:b.atr14.at(-1),rr:s.rr});
    if(confirmedRetest&&!gated&&decision.plan&&decision.action===confirmedRetest.action){
     decision.reason='RETEST_'+decision.action;
@@ -297,6 +298,14 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
  if(s.summary)charts.push({summary:STATUS_TFS.map(tf=>summaryPanels.find(p=>p.tf===tf)??{tf,missing:true}),masterDetails:{scanner,theme:s.masterTheme,frame:s.signalTf,action:decision.action,reason:decision.reason,studies:s.levels?studies:'',events:events.slice(-5).map(e=>e.frame+' '+formatIstTimestamp(e.close)+' '+e.message)},caption:'Master Summary • Research'});
  const close=histories[s.signalTf]?.at(-1)?.ts+RESOLUTION_MS[s.signalTf];
  const delivery=previousDirection===undefined?undefined:directionDelivery({rows:histories['15m'],nowMs,settings:s,previous:previousDirection});
+ if(delivery){
+  if(!s.directionAlerts){delivery.directionChanged=false;delivery.periodicDue=false;}
+  const latest5=histories['5m']?.at(-1)?.ts+RESOLUTION_MS['5m'];
+  if(s.every5mStatus&&Number.isFinite(latest5)&&latest5<=nowMs&&latest5>(lastCloses['5m']??0)){
+   delivery.periodicDue=true;
+   fastCloses['5m']=latest5;
+  }
+ }
  const report=reportParts({delivery,decision,charts,events,frame:s.signalTf,nowMs:Number.isFinite(close)?close:nowMs,details:lines.join('\n')});
  const triggers=events.sort((a,b)=>a.close-b.close).map(e=>e.frame+' '+formatIstTimestamp(e.close)+' • '+e.message);
  const fastEvents=events.filter(e=>fastFrames.includes(e.frame));
