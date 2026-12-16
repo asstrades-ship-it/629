@@ -9,6 +9,9 @@ import {hlcOverlays} from '../engine/hlc.mjs';
 import {computeIndicatorBundle,evaluateMaZone} from '../engine/indicators.mjs';
 import {waitRange,stepWaitRange} from '../engine/waitRange.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
+import {collectMaLevels,independentEntries,smartMaPlan} from '../engine/smartMaTargets.mjs';
+import {strategyDecision} from './strategyDecision.mjs';
+import {timeframeStatus} from '../engine/mtfStatus.mjs';
 import {volumeStrength} from './volumeStrength.mjs';
 
 const keys=['WMA12C','WMA144C','EMA21C','EMA50C','EMA200C','VWAP_STANDARD'];
@@ -124,6 +127,23 @@ export function pendingEntryCandles(rows,frame,checkpoint){
  const gap=pending.some((c,i)=>c.ts!==(i?pending[i-1].ts+span:after));
  return {pending,gap,last,missed:pending.length>1};
 }
+export function replayMissedEntries(histories,frame,pending){
+ const span=RESOLUTION_MS[frame],events=[];
+ for(const candle of pending.slice(0,-1)){
+  const at=candle.ts+span;
+  const historical=Object.fromEntries(STATUS_TFS.map(t=>[t,(histories[t]??[]).filter(c=>c.ts+RESOLUTION_MS[t]<=at)]));
+  const rows=historical[frame];
+  if(rows.length<201)continue;
+  const direction=entryDirection(historical['15m']);
+  const {levels,missing}=collectMaLevels(historical,at);
+  const atr=computeIndicatorBundle(rows).atr14.at(-1);
+  if(!(atr>0))continue;
+  const plans=independentEntries(rows,frame,at).map(e=>({...e,...smartMaPlan({...e,atr,levels,missing})}));
+  const d=strategyDecision(plans,timeframeStatus(rows,frame,at)?.status);
+  if(d.decision!=='WAIT'&&d.decision===direction)events.push({side:d.decision,closedAt:at,price:candle.close,status:'MISSED_ENTRY'});
+ }
+ return events;
+}
 const fastFrames=['1m','3m'];
 // Advisory direction uses only completed MA/VWAP candles; missing data fails closed.
 export function entryDirection(rows){
@@ -188,7 +208,12 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastClose
    const recovery=pendingEntryCandles(rows,frame,lastCloses[frame]);
    const candidate=first<rows.length&&!recovery.gap&&recovery.pending.length?signal:null;
    if(recovery.gap||recovery.missed)lines.push(frame+' RECOVERY: '+(recovery.gap?'HISTORY GAP':'MISSED CANDLES - HISTORICAL ENTRY NOT AUTHORIZED'));
-   if(!recovery.gap)fastCloses[frame]=recovery.last;
+   if(!recovery.gap){
+    if(recovery.missed&&!previousPlan&&!s.strategies.length&&!s.volumeFilter){
+     for(const missed of replayMissedEntries(histories,frame,recovery.pending))lines.push(frame+' MISSED '+missed.side+' '+formatIstTimestamp(missed.closedAt)+' '+fmt(missed.price)+' WAIT FOR RETEST');
+    }
+    fastCloses[frame]=recovery.last;
+   }
    // Existing active scenario retains its original exit and barrier monitoring.
    const gated=previousPlan?candidate:candidate?.action===direction?candidate:null;
    const retest=!previousPlan&&!recovery.gap&&recovery.pending.length&&first<rows.length?retestCandidate(rows,b,direction):null;
