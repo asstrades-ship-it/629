@@ -1,7 +1,7 @@
 import {getDailySessionStartMs,getAvwap15mAnchorMs,getAvwap1hAnchorMs,getAvwap4hAnchorMs} from '../core/istTime.mjs';
-const minute=60000;
-const anchors={VWAP_STANDARD:getDailySessionStartMs,AVWAP15M:getAvwap15mAnchorMs,AVWAP1H:getAvwap1hAnchorMs,AVWAP4H:getAvwap4hAnchorMs};
-// Only complete, contiguous minute histories produce a value.
+const minute=300000;
+const anchors={VWAP_STANDARD:getDailySessionStartMs,AVWAP15M:getAvwap15mAnchorMs,AVWAP30M:t=>Math.floor(t/1800000)*1800000,AVWAP1H:getAvwap1hAnchorMs,AVWAP4H:getAvwap4hAnchorMs};
+// Only complete, contiguous five-minute histories produce a value.
 export function commonVwap(rows,nowMs){
  const states={},out=new Map();
  for(const c of [...rows].sort((a,b)=>a.ts-b.ts)){
