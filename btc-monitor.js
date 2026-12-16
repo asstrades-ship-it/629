@@ -412,29 +412,37 @@ async function main(){
   const old=byTf[tf];
   if(!old?.initialized){byTf[tf]={initialized:true,lastCandle:last,lastSignal:'NONE'};persist();console.log(tf,'Baseline initialized');continue;}
   if(last<=old.lastCandle){console.log(tf,'No new completed candle');continue;}
-  const missing=candles.filter(c=>c.t>old.lastCandle);
-  const expected=Math.floor((last-old.lastCandle)/TF_CONFIG[tf].ms);
-  if(expected>1 || Date.now()-close>12*60*1000){
-   console.warn(tf,'MISSED CANDLE CHECK',JSON.stringify({expected,available:missing.length,previous:new Date(old.lastCandle).toISOString(),latest:new Date(last).toISOString()}));
-   if(old.lastGapNotice!==last){
-    await sendTelegram('⚠️ MISSED CANDLE CHECK — '+sym+' '+tf+' | Pending candles: '+expected+' | Available: '+missing.length+' | Recovery pending. Historical signals not verified.');
-    old.lastGapNotice=last;persist();
-   }
-   console.warn(tf,'Recovery pending; processed cursor preserved');
-   continue;
+  const pending=candles.filter(c=>c.t>old.lastCandle);
+  const step=TF_CONFIG[tf].ms;
+  const expected=(last-old.lastCandle)/step;
+  if(pending.length!==expected || pending.some((c,i)=>c.t!==old.lastCandle+(i+1)*step) || candles.findIndex(c=>c.t===pending[0]?.t)<199){
+   console.warn(tf,'Recovery blocked: missing history or warmup');continue;
   }
+  const fullSeries=state.candlesByKey;
+  for(const bar of pending){
+   const last=bar.t,close=last+step;
+   const delayed=Date.now()-close>12*60*1000 || pending.length>1;
+   state.candlesByKey=Object.fromEntries(Object.entries(fullSeries).map(([key,rows])=>{
+    const interval=key.split('__')[1];
+    if(!TF_CONFIG[interval])throw Error('Unknown series key '+key);
+    return [key,rows.filter(c=>c.t+TF_CONFIG[interval].ms<=close)];
+   }));
+   try{
+   const candles=ensureSeries(sym,tf);
   const evalKey=sym+'_'+tf;
   state.alertBaselineReady[evalKey]=true;
-  state.lastSignalState[evalKey+'_signal']=old.lastSignal||'NONE';
+  state.lastSignalState[evalKey+'_signal']=byTf[tf].lastSignal||'NONE';
   alerts.length=0;
   const ind=computeIndicators(candles),atrInfo=getAnchorATRs(sym,tf,candles),orb=calc1hORB(sym,tf,candles);
   evaluateCrossoversAndSignals(sym,tf,candles,ind,atrInfo,orb);
   const ist=new Date(close).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',hour12:true});
   const ref=commonVWAP(ensureSeries(sym,'5m'),close);
   const refText='\n5m reference (information only): '+Object.entries(ref).map(([k,v])=>k.toUpperCase()+': '+formatPrice(v,sym)).join(' | ');
-  for(const alert of alerts)await sendTelegram(alert.msg+'\nCandle close: '+ist+' IST'+refText);
+  for(const alert of alerts)await sendTelegram((delayed?'DELAYED ALERT — NOT FRESH ENTRY\n':'')+alert.msg+'\nCandle close: '+ist+' IST'+refText);
   byTf[tf]={initialized:true,lastCandle:last,lastSignal:state.lastSignalState[evalKey+'_signal']||'NONE'};
   persist();console.log(tf,'Completed candle',new Date(last).toISOString(),'alerts',alerts.length);
+   }finally{state.candlesByKey=fullSeries;}
+  }
  }
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1;});
