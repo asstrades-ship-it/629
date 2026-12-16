@@ -412,7 +412,13 @@ async function main(){
   const old=byTf[tf];
   if(!old?.initialized){byTf[tf]={initialized:true,lastCandle:last,lastSignal:'NONE'};persist();console.log(tf,'Baseline initialized');continue;}
   if(last<=old.lastCandle){console.log(tf,'No new completed candle');continue;}
-  if(Date.now()-close>12*60*1000){old.lastCandle=last;old.lastSignal='NONE';persist();console.log(tf,'Stale candle skipped');continue;}
+  const missing=candles.filter(c=>c.t>old.lastCandle);
+  const expected=Math.floor((last-old.lastCandle)/TF_CONFIG[tf].ms);
+  if(expected>1 || Date.now()-close>12*60*1000){
+   console.warn(tf,'MISSED CANDLE CHECK',JSON.stringify({expected,available:missing.length,previous:new Date(old.lastCandle).toISOString(),latest:new Date(last).toISOString()}));
+   await sendTelegram('⚠️ MISSED CANDLE CHECK — '+sym+' '+tf+' | Pending candles: '+expected+' | Available: '+missing.length+' | Historical signals not verified. Check chart before trading.');
+   old.lastCandle=last;old.lastSignal='NONE';persist();continue;
+  }
   const evalKey=sym+'_'+tf;
   state.alertBaselineReady[evalKey]=true;
   state.lastSignalState[evalKey+'_signal']=old.lastSignal||'NONE';
