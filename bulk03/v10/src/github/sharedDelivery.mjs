@@ -10,7 +10,8 @@ export function planSharedDelivery(snapshot,previous,{monitor,nowMs=Date.now()}=
  if(comparable&&previous.candleTs>=snapshot.candleTs)return [];
  const changed=comparable&&status(previous)!==status(snapshot);
  const events=Array.isArray(snapshot.changes)?snapshot.changes:[];
- const pushTriggered=changed||events.length>0;
+ // Keep one notification per scan, including events that reversed before the latest bar.
+ const pushTriggered=changed||events.length>0||!!monitor?.fastSummary;
  const telegramTriggered=monitor?monitor.triggered:pushTriggered;
  if(!telegramTriggered&&!pushTriggered)return [];
  const id=push.tag;
@@ -21,6 +22,7 @@ export function planSharedDelivery(snapshot,previous,{monitor,nowMs=Date.now()}=
  const final=push.title+'\n'+push.body+'\nOpen Chart: '+chartUrl(snapshot);
  if(chunks.length&&chunks.at(-1).length+final.length+2<=3500)chunks[chunks.length-1]+='\n\n'+final;
  else chunks.push(final);
+ if(monitor?.fastSummary)push.body=monitor.fastSummary+"\n"+push.body;
  const deliveries=[{channel:'telegram',id:id+':telegram',messages:chunks.map(x=>'RESEARCH TEST — NOT A LIVE SIGNAL\n'+x)},{channel:'push',id:id+':push',payload:push}];
  return deliveries.filter(e=>e.channel==='telegram'?telegramTriggered:pushTriggered);
 }

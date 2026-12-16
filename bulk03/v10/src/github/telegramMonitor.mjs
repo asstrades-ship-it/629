@@ -1,6 +1,8 @@
 import {STRATEGIES_26} from '../core/constants.mjs';
 import {evaluateStrategySignal} from '../engine/strategies26.mjs';
-import {STATUS_TFS} from '../engine/mtfStatus.mjs';
+import {formatIstTimestamp} from '../core/istTime.mjs';
+import {crossoversAt} from '../engine/mtfCrossovers.mjs';
+import {STATUS_TFS,statusAt,statusTransition} from '../engine/mtfStatus.mjs';
 import {hlcOverlays} from '../engine/hlc.mjs';
 import {computeIndicatorBundle,evaluateMaZone,stepRetestState} from '../engine/indicators.mjs';
 import {waitRange,stepWaitRange} from '../engine/waitRange.mjs';
@@ -12,7 +14,7 @@ const groups=[['1m','3m','5m'],['15m','30m','1h'],['2h','4h'],['6h','1d']];
 const allLines=[...keys,...['WMA12','WMA144','EMA21','EMA50','EMA200','VWAP'].flatMap(k=>[k+'H',k+'L']),'VWAPC'];
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'—';
 export function monitorSettings(raw){
- const defaults={strategies:[],details:true,alertFrames:STATUS_TFS,frames:groups.slice(0,2).flat(),summary:false,widths:{},indicators:keys,alerts:['status','cross','break','retest'],charts:true,master:true,volume:true,atr:true,levels:true};
+ const defaults={strategies:[],details:true,alertFrames:STATUS_TFS,frames:groups.slice(0,3).flat(),summary:true,widths:{},indicators:keys,alerts:['status','cross','break','retest'],charts:true,master:true,volume:true,atr:true,levels:true};
  const input=raw===undefined?{}:JSON.parse(raw);
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('INVALID_SETTINGS');
  for(const [key,value] of Object.entries(input)){
@@ -31,13 +33,14 @@ export function monitorSettings(raw){
 }
 
 // Reconstruct frozen ranges from completed history without a second durable ledger.
-export function replayRange(candles,tf,b,overlays){
+export function replayRange(candles,tf,b,overlays,onEvent){
  let state,event;
  for(let i=199;i<candles.length;i++){
   const c=candles[i];
   event=null;
   if(state&&['WAIT','BREAKOUT','BREAKDOWN'].includes(state.phase)){
    ({state,event}=stepWaitRange(state,c));
+   if(event)onEvent?.(i,event);
    continue;
   }
   const zone=evaluateMaZone(c.close,b.wma12[i],b.ema21[i]);
@@ -48,37 +51,68 @@ export function replayRange(candles,tf,b,overlays){
  return {state,event};
 }
 
-export function telegramMonitor({histories,changes,nowMs,tf,settings:s}){
- const panels=[],charts=[],lines=['ASSTRADES BTCUSD • completed candles'];
- const fresh=(frame,ts)=>ts+RESOLUTION_MS[frame]>Math.floor(nowMs/RESOLUTION_MS[tf])*RESOLUTION_MS[tf]-RESOLUTION_MS[tf];
- const triggers=changes.filter(e=>s.alertFrames.includes(e.tf)&&fresh(e.tf,e.ts)&&s.alerts.includes(e.pair?'cross':'status'))
-  .map(e=>e.tf+' '+(e.pair?e.pair.join(' / ')+' '+e.direction:e.previousStatus+' → '+e.status));
- for(const frame of s.frames){
-  const rows=histories[frame];
-  if(!rows){lines.push(frame+' WAIT DATA');panels.push({tf:frame,missing:true});continue;}
-  const c=rows.at(-1),b=computeIndicatorBundle(rows),o=hlcOverlays(rows,b);
-  const {state,event}=replayRange(rows,frame,b,o);
-  if(event&&s.alertFrames.includes(frame)&&fresh(frame,c.ts)&&s.alerts.includes(event.phase.startsWith('RETEST')?'retest':'break'))
-   triggers.push(frame+' '+event.phase+' '+fmt(event.low)+' – '+fmt(event.high));
-  if(s.alertFrames.includes(frame)&&fresh(frame,c.ts)){
-   const retests={};
-   for(const id of s.strategies){
-    // S24 checks the MA zone retest against both of its component lines.
-    const lines=id==='S05'?['wma12']:id==='S06'?['ema21']:id==='S24'?['wma12','ema21']:[];
-    for(const line of lines){
-     if(line in retests)continue;
-     let state=null;
-     for(const [i,bar] of rows.entries()){
-      const level=b[line][i];
-      if(Number.isFinite(level))state=stepRetestState(state,bar,level,state?.direction||(bar.close>level?'LONG':'SHORT'));
-     }
-     retests[line]=state;
-    }
-    const retestState=lines.map(k=>retests[k]).find(r=>r?.confirmed);
-    const signal=evaluateStrategySignal(id,{...b,candles:rows,i:rows.length-1,orb:b.orbByIndex.at(-1),retestState});
-    if(signal.action!=='WAIT')triggers.push(frame+' '+id+' '+signal.reason);
-   }
+const fastFrames=['1m','3m'];
+function strategyEvents(rows,b,strategies,first,emit){
+ if(!strategies.length)return;
+ const retests={};
+ for(let i=0;i<rows.length;i++){
+  const bar=rows[i];
+  for(const line of ['wma12','ema21']){
+   const level=b[line][i];
+   if(Number.isFinite(level))retests[line]=stepRetestState(retests[line],bar,level,retests[line]?.direction||(bar.close>level?'LONG':'SHORT'));
   }
+  if(i<first)continue;
+  for(const id of strategies){
+   const lines=id==='S05'?['wma12']:id==='S06'?['ema21']:id==='S24'?['wma12','ema21']:[];
+   const retestState=lines.map(k=>retests[k]).find(r=>r?.confirmed);
+   const signal=evaluateStrategySignal(id,{...b,candles:rows,i,orb:b.orbByIndex[i],retestState});
+   if(signal.action!=='WAIT')emit(i,id+' '+signal.reason);
+  }
+ }
+}
+
+export function telegramMonitor({histories,changes,nowMs,tf,settings:s,lastCloses={}}){
+ const panels=[],charts=[],lines=['ASSTRADES BTCUSD • completed candles'],events=[];
+ const fastCloses={...lastCloses};
+ const fresh=(frame,ts)=>ts+RESOLUTION_MS[frame]>Math.floor(nowMs/RESOLUTION_MS[tf])*RESOLUTION_MS[tf]-RESOLUTION_MS[tf];
+ function change(e){
+  if(!e||!s.alertFrames.includes(e.tf)||!s.alerts.includes(e.pair?'cross':'status'))return;
+  const message=e.pair?e.pair.join(' / ')+' '+e.direction:e.previousStatus+' → '+e.status;
+  events.push({frame:e.tf,close:e.ts+RESOLUTION_MS[e.tf],message});
+ }
+ // Fast frames are evaluated below, including their newest candle exactly once.
+ for(const e of changes)if(!fastFrames.includes(e.tf)&&fresh(e.tf,e.ts))change(e);
+ for(const frame of new Set([...s.frames,...fastFrames])){
+  const rows=histories[frame],visible=s.frames.includes(frame),span=RESOLUTION_MS[frame];
+  if(!rows){
+   if(visible){lines.push(frame+' WAIT DATA');panels.push({tf:frame,missing:true});}
+   continue;
+  }
+  const c=rows.at(-1),b=computeIndicatorBundle(rows);
+  let first=fresh(frame,c.ts)?rows.length-1:rows.length;
+  if(fastFrames.includes(frame)){
+   const after=lastCloses[frame]??c.ts;
+   const start=rows.findIndex(row=>row.ts+span>after);
+   first=start<0?rows.length:Math.max(200,start);
+   if(start>=0&&start<200){
+    console.warn('ASSTRADES_REPLAY_HISTORY_LIMIT',frame);
+    lines.push(frame+' • Incomplete history before indicator warmup');
+   }
+   for(let i=first;i<rows.length;i++){
+    change(statusTransition('BTCUSD',statusAt(rows,frame,b,i-1),statusAt(rows,frame,b,i)));
+    for(const e of crossoversAt('BTCUSD',frame,rows,b,i))change(e);
+   }
+   fastCloses[frame]=Math.max(after,c.ts+span);
+  }
+  if(!visible)continue;
+  const o=hlcOverlays(rows,b);
+  const emit=(i,message)=>events.push({frame,close:rows[i].ts+span,message});
+  const enabled=s.alertFrames.includes(frame);
+  const {state}=replayRange(rows,frame,b,o,(i,event)=>{
+   if(enabled&&i>=first&&s.alerts.includes(event.phase.startsWith('RETEST')?'retest':'break'))
+    emit(i,event.phase+' '+fmt(event.low)+' – '+fmt(event.high));
+  });
+  if(enabled&&first<rows.length)strategyEvents(rows,b,s.strategies,first,emit);
   const price=k=>o[k].values.at(-1);
   const values=keys.map(price).filter(Number.isFinite);
   const above=values.filter(v=>c.close>v).length,below=values.filter(v=>c.close<v).length;
@@ -86,7 +120,7 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s}){
   const resistance=state?.high??Math.min(...values.filter(v=>v>c.close));
   const volume=volumeStrength(rows,{tf:frame,nowMs});
   const details=[
-   frame+' • '+new Date(c.ts+RESOLUTION_MS[frame]).toISOString().slice(0,16)+' UTC • '+fmt(c.close),
+   frame+' • '+formatIstTimestamp(c.ts+RESOLUTION_MS[frame])+' • '+fmt(c.close),
    s.master&&'Master MA • price above '+above+' / below '+below+' of '+values.length,
    s.indicators.map(k=>k+' '+fmt(price(k))+(Number.isFinite(price(k))?c.close>price(k)?' ↑':c.close<price(k)?' ↓':' =':'')).join(' · '),
    s.volume&&'Volume '+fmt(c.volume)+' '+(volume.status==='OK'?fmt(volume.ratio)+'× '+volume.strength:''),
@@ -101,8 +135,12 @@ export function telegramMonitor({histories,changes,nowMs,tf,settings:s}){
  }
  if(s.charts)for(const group of groups){
   const selected=group.map(t=>panels.find(p=>p.tf===t)).filter(Boolean);
-  if(selected.some(p=>!p.missing))charts.push({panels:selected,caption:'ASSTRADES BTCUSD • Research • '+selected.map(p=>p.tf).join(' / ')+' • Closed candles UTC'});
+  if(selected.some(p=>!p.missing))charts.push({panels:selected,caption:'ASSTRADES BTCUSD • Research • '+selected.map(p=>p.tf).join(' / ')+' • Closed candles IST'});
  }
  if(s.summary)charts.push({summary:panels,caption:'ASSTRADES BTCUSD • Master Summary • Research'});
- return {charts,details:s.details,triggered:triggers.length>0,text:[...triggers,...lines].join('\n\n')};
+ const triggers=events.sort((a,b)=>a.close-b.close).map(e=>e.frame+' '+formatIstTimestamp(e.close)+' • '+e.message);
+ const fastEvents=events.filter(e=>fastFrames.includes(e.frame));
+ const latest=fastEvents.at(-1);
+ const fastSummary=latest?fastEvents.length+' fast candle event(s) • '+latest.frame+' '+formatIstTimestamp(latest.close)+' • '+latest.message:null;
+ return {charts,fastCloses,fastSummary,details:s.details,triggered:triggers.length>0,text:[...triggers,...lines].join('\n\n')};
 }

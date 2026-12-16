@@ -2,7 +2,7 @@ from playwright.sync_api import sync_playwright
 from pathlib import Path
 from urllib.parse import urlparse
 base=Path(__file__).resolve().parents[3]
-settings=dict(telegram=True,settings=dict(frames=['1m','3m','5m','15m','30m','1h'],widths={},indicators=['EMA21C'],alerts=['status'],strategies=[],charts=True,volume=True,atr=True,levels=True,master=True,summary=False,details=True))
+settings=dict(telegram=True,settings=dict(frames=['1m','3m','5m','15m','30m','1h','2h','4h'],widths={},indicators=['EMA21C'],alerts=['status'],strategies=[],charts=True,volume=True,atr=True,levels=True,master=True,summary=True,details=True))
 def route(r):
  u=urlparse(r.request.url)
  if u.hostname=='localhost':
@@ -38,7 +38,7 @@ with sync_playwright() as p:
   else:
    assert page.input_value('[aria-label="WMA12H width"]')=='6'
    assert page.is_checked('#hlc-wma12h')
-   assert not settings['telegram'] and settings['settings']['strategies']==['S01'] and settings['settings']['summary'] and '4h' in settings['settings']['frames']
+   assert not settings['telegram'] and settings['settings']['strategies']==['S01'] and not settings['settings']['summary'] and '4h' not in settings['settings']['frames']
    assert not errors,errors
    print('PASS 390px dashboard save, reload, width, Telegram, layouts, strategies')
  b.close()

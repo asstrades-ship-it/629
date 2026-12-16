@@ -57,16 +57,19 @@ test('scheduled Worker publishes once, authenticates bot and uploads distinct ca
  assert.equal(calls[0],'getMe');
  assert.match(messages.join(' '),/Master MA/);
  assert.ok(messages.every(m=>m.length<=4096));
- assert.equal(photos.length,2);
+ assert.equal(photos.length,4);
  for(const [i,frame] of ['1m / 3m / 5m','15m / 30m / 1h'].entries()){
   assert.ok(photos[i][0].includes(frame+' •'));
   assert.equal(photos[i][1].readUInt32BE(20),1260);
   assert.match(messages.join(' '),/Volume .*\nATR14 .*\nSupport .*Resistance/);
   assert.equal(photos[i][1].subarray(0,8).toString('hex'),'89504e470d0a1a0a');
  }
+ assert.ok(photos[2][0].includes('2h / 4h'));
+ assert.match(photos[3][0],/Master Summary/);
+ assert.match(messages.join(' '),/ IST/);
  assert.notDeepEqual(photos[0][1],photos[1][1]);
  assert.equal((await worker.scheduled({},env)).scanned,false);
- assert.equal(photos.length,2);
+ assert.equal(photos.length,4);
  assert.equal(CONTROL_DB.db.prepare('SELECT state FROM v10_delivery_ledger').get().state,'SENT');
  CONTROL_DB.db.close();
 });
@@ -76,7 +79,7 @@ test('frozen choppy range breaks then retests, settings suppress charts and filt
  const rows=Array.from({length:240},(_,i)=>({ts:nowMs-(240-i)*300000,open:100,high:102,low:98,close:100+(i%2),volume:10}));
  Object.assign(rows.at(-2),{close:105,high:106});
  Object.assign(rows.at(-1),{open:105,low:102,high:107,close:106});
- const run=alerts=>telegramMonitor({histories:{'5m':rows},tf:'5m',nowMs,changes:[],settings:monitorSettings(JSON.stringify({frames:['5m'],charts:false,indicators:['EMA21C'],alerts}))});
+ const run=alerts=>telegramMonitor({histories:{'5m':rows},tf:'5m',nowMs,changes:[],settings:monitorSettings(JSON.stringify({frames:['5m'],charts:false,summary:false,indicators:['EMA21C'],alerts}))});
  const report=run(['retest']);
  assert.match(report.text,/RETEST_BUY/);
  assert.equal(report.triggered,true);
@@ -197,4 +200,100 @@ test('published dashboard calculation modules match the Worker source',()=>{
   const source=readFileSync(new URL('../'+path,import.meta.url),'utf8');
   assert.equal(readFileSync(new URL('../../../../v10-assets/'+path,import.meta.url),'utf8'),source);
  }
+});
+
+import {snapshotApi} from '../github/snapshotApi.mjs';
+
+test('offset cron recovers intermediate closes across partial and failed scans without resending',async t=>{
+ const CONTROL_DB=database();
+ CONTROL_DB.db.exec("UPDATE v10_background_settings SET tf='5m'");
+ const env={CONTROL_DB,CONTROL_TOKEN:'a'.repeat(36),CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true',
+  TELEGRAM_BOT_TOKEN:'fixture',TELEGRAM_CHAT_ID:'42',ASSTRADES_ALERT_SETTINGS:JSON.stringify({
+   frames:['1m','3m'],alerts:[],strategies:['S10'],charts:false,summary:false,details:false
+  })};
+ const start=Date.UTC(2026,11,15,18,27);
+ const minute=60000;
+ let now=start,missing='',messages=[];
+ t.mock.method(Date,'now',()=>now);
+ t.mock.method(globalThis,'fetch',async(url,opts)=>{
+  const u=new URL(url);
+  if(u.hostname==='api.telegram.org'){
+   if(u.pathname.endsWith('/sendMessage'))messages.push(JSON.parse(opts.body).text);
+   return Response.json({ok:true,result:{username:'ASSTRADESbot'}});
+  }
+  const frame=u.searchParams.get('resolution'),step=RESOLUTION_MS[frame];
+  if(frame===missing)return new Response(null,{status:503});
+  const end=Math.floor(now/step)*step;
+  const result=Array.from({length:501},(_,i)=>{
+   const ts=end-(500-i)*step;
+   const spike=ts+step===start+3*minute||ts+step===start+12*minute||ts===end;
+   return {time:ts/1000,open:100,high:spike?112:102,low:98,close:spike?110:100,volume:12};
+  });
+  return Response.json({success:true,result});
+ });
+ const run=()=>worker.scheduled({},env);
+ const first=await run();
+ assert.equal(first.published,true);
+ assert.equal(messages.length,0);
+ now+=5*minute;
+ missing='3m';
+ const partial=await run();
+ assert.equal(partial.snapshot.fastCloses['3m'],start);
+ assert.equal(partial.snapshot.fastCloses['1m'],now);
+ assert.match(partial.monitor.fastSummary,/1m 2026-12-16 00:00:00 IST/);
+ assert.equal(messages.length,1);
+ assert.match(messages[0],/1m 2026-12-16 00:00:00 IST • S10 CLOSE_BROKE_PREV_HIGH/);
+ assert.doesNotMatch(messages[0],/3m .*S10/);
+ const stale=new Request('https://example.com/background/snapshot',{method:'POST',headers:{Authorization:'Bearer '+env.CONTROL_TOKEN},body:JSON.stringify({...partial.snapshot,generatedAt:now+1})});
+ now+=1000;
+ assert.equal((await snapshotApi(stale,env,'CLOUD',start)).status,409);
+ now=start+10*minute;
+ missing='5m';
+ await assert.rejects(run(),/CLOUD_SCAN_FAILED/);
+ now=start+15*minute;
+ missing='';
+ const recovered=await run();
+ assert.equal(recovered.published,true);
+ assert.equal(messages.length,2);
+ assert.match(messages[1],/3m 2026-12-16 00:00:00 IST • S10/);
+ assert.doesNotMatch(messages[1],/1m 2026-12-16 00:00:00 IST • S10/);
+ assert.equal(messages.join('').match(/S10 CLOSE_BROKE_PREV_HIGH/g).length,4);
+ assert.equal((await run()).scanned,false);
+ now+=5*minute;
+ assert.equal((await run()).delivery.sent,false);
+ assert.equal(messages.length,2);
+ CONTROL_DB.db.close();
+});
+
+test('intermediate status and MA crossings match independent completed-prefix scans',async()=>{
+ const {timeframeStatus,statusTransition}=await import('../engine/mtfStatus.mjs');
+ const {maCrossovers}=await import('../engine/mtfCrossovers.mjs');
+ const nowMs=Date.UTC(2026,11,15,12);
+ const rows=Array.from({length:300},(_,i)=>{
+  const close=i<296?1000+i:800;
+  return {ts:nowMs-(300-i)*60000,open:close,high:close+1,low:close-1,close,volume:50};
+ });
+ const settings=monitorSettings(JSON.stringify({frames:['1m'],alerts:['status','cross']}));
+ const args={histories:{'1m':rows},nowMs,tf:'5m',changes:[],settings};
+ const result=telegramMonitor({...args,lastCloses:{'1m':nowMs-300000}});
+ const expected=[];
+ for(let n=296;n<=300;n++){
+  const slice=rows.slice(0,n),time=slice.at(-1).ts+60000;
+  const current=timeframeStatus(slice,'1m',time);
+  const previous=timeframeStatus(slice.slice(0,-1),'1m',time-60000);
+  expected.push(...[statusTransition('BTCUSD',previous,current),...maCrossovers('BTCUSD','1m',slice,time)].filter(Boolean));
+ }
+ assert.ok(expected.some(e=>e.pair)&&expected.some(e=>e.previousStatus));
+ assert.equal(result.text.split('\n').filter(line=>line.startsWith('1m 2026')).length,expected.length);
+ assert.equal(telegramMonitor({...args,lastCloses:result.fastCloses}).triggered,false);
+});
+
+test('long panels and master summary can be disabled independently',()=>{
+ const nowMs=Date.UTC(2026,11,15,12);
+ const histories=Object.fromEntries(['5m','2h','4h'].map(tf=>[tf,Array.from({length:220},(_,i)=>({
+  ts:nowMs-(220-i)*RESOLUTION_MS[tf],open:100,high:102,low:98,close:101,volume:10
+ }))]));
+ const charts=input=>telegramMonitor({histories,nowMs,tf:'5m',settings:monitorSettings(JSON.stringify(input)),changes:[]}).charts;
+ assert.ok(charts({frames:['5m']}).at(-1).summary);
+ assert.deepEqual(charts({summary:false}).at(-1).panels.map(p=>p.tf),['2h','4h']);
 });

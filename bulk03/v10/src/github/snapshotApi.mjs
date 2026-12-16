@@ -1,4 +1,4 @@
-export async function snapshotApi(request,env,provider='GITHUB'){
+export async function snapshotApi(request,env,provider='GITHUB',expectedGeneration){
  if(!['GITHUB','CLOUD'].includes(provider))return Response.json({ok:false},{status:400});
  const url=new URL(request.url),origin=request.headers.get('Origin'),allowed='https://asstrades-ship-it.github.io';
  const headers={'Cache-Control':'no-store','Vary':'Origin'};
@@ -20,8 +20,12 @@ export async function snapshotApi(request,env,provider='GITHUB'){
  const s=JSON.parse(raw),now=Date.now(),span={'5m':300000,'15m':900000}[s.tf];
  if(s.version!==1||s.account!=='ASSTRADES'||s.market!=='BTCUSD'||!span||s.researchOnly!==true||s.autoOrders!==false||s.liveDelivery!==false||!Number.isFinite(s.price)||!Number.isInteger(s.candleTs)||s.candleTs%span!==0||s.candleTs+span>now||now-s.candleTs>span*3||!Number.isInteger(s.generatedAt)||s.generatedAt>now||now-s.generatedAt>900000)return json({ok:false,error:'INVALID_SNAPSHOT'},400);
  const fields=['version','account','market','tf','candleTs','generatedAt','price','marketZone','signal','plans','ranges','changes','summary','mtfSummary','chart','researchOnly','autoOrders','liveDelivery'];
+ if(provider==='CLOUD'&&s.fastCloses)fields.push('fastCloses');
+ // Reject concurrent scans that calculated overlapping events from the same checkpoint.
+ const guard=expectedGeneration===undefined?'':` AND (SELECT generated_at FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market='BTCUSD' AND tf=?) IS ?`;
+ const args=expectedGeneration===undefined?[]:[s.tf,expectedGeneration];
  const payload=JSON.stringify(Object.fromEntries(fields.filter(k=>Object.hasOwn(s,k)).map(k=>[k,s[k]])));
- const r=await db.prepare("INSERT INTO v10_latest_snapshot(account,market,tf,candle_ts,generated_at,payload) SELECT 'ASSTRADES','BTCUSD',?,?,?,? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=? ON CONFLICT(account,market,tf) DO UPDATE SET candle_ts=excluded.candle_ts,generated_at=excluded.generated_at,payload=excluded.payload WHERE excluded.candle_ts>v10_latest_snapshot.candle_ts OR (excluded.candle_ts=v10_latest_snapshot.candle_ts AND excluded.generated_at>v10_latest_snapshot.generated_at)").bind(s.tf,s.candleTs,s.generatedAt,payload,provider+'_ACTIVE',s.tf).run();
+ const r=await db.prepare("INSERT INTO v10_latest_snapshot(account,market,tf,candle_ts,generated_at,payload) SELECT 'ASSTRADES','BTCUSD',?,?,?,? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?"+guard+" ON CONFLICT(account,market,tf) DO UPDATE SET candle_ts=excluded.candle_ts,generated_at=excluded.generated_at,payload=excluded.payload WHERE excluded.candle_ts>v10_latest_snapshot.candle_ts OR (excluded.candle_ts=v10_latest_snapshot.candle_ts AND excluded.generated_at>v10_latest_snapshot.generated_at)").bind(s.tf,s.candleTs,s.generatedAt,payload,provider+'_ACTIVE',s.tf,...args).run();
  return r.meta?.changes===1?json({ok:true}):json({ok:false,error:'STOPPED_OR_STALE'},409);
  }catch{return json({ok:false,error:'SNAPSHOT_FAILED'},400);}
 }

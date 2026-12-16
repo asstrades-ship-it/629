@@ -1,3 +1,5 @@
+import {formatIstTimestamp} from '../core/istTime.mjs';
+const ist=ms=>formatIstTimestamp(ms).slice(5,16)+' IST';
 const u32=n=>new Uint8Array([n>>>24,n>>>16,n>>>8,n]);
 const join=(...a)=>{const b=new Uint8Array(a.reduce((n,x)=>n+x.length,0));let i=0;for(const x of a){b.set(x,i);i+=x.length;}return b;};
 const enc=new TextEncoder();
@@ -38,7 +40,8 @@ export async function workerChartPng(chart){
    rect(0,y,w,72,i%2? [250,252,254]:[239,245,252]);
    label(18,y+24,p.tf,ink,3);
    if(p.missing)return label(114,y+26,'WAIT DATA',muted);
-   label(114,y+26,fmt(p.close));
+   label(114,y+21,fmt(p.close));
+   label(114,y+46,ist(p.closedAt),muted,1);
    label(258,y+26,p.above+'/'+p.total,blue);
    label(354,y+26,p.below+'/'+p.total,red);
    label(462,y+26,fmt(p.atr));
@@ -54,7 +57,7 @@ export async function workerChartPng(chart){
   label(12,top+11,p.tf??'BTC',ink,3);
   label(86,top+14,'BTCUSD  '+fmt(end.close));
   if(Number.isFinite(p.atr))label(350,top+14,'ATR '+fmt(p.atr),muted);
-  if(Number.isFinite(p.closedAt))label(534,top+14,new Date(p.closedAt).toISOString().slice(5,16).replace('T',' ')+' UTC',muted);
+  if(Number.isFinite(p.closedAt))label(534,top+14,ist(p.closedAt),muted);
   const lines=Object.values(p.overlays??{}).filter(o=>o.enabled!==false&&Array.isArray(o.values));
   const levels=(p.levels??[]).filter(Number.isFinite);
   const values=[...levels,...rows.flatMap(c=>[c.high,c.low]),...lines.flatMap(o=>o.values.slice(-rows.length).filter(Number.isFinite))];

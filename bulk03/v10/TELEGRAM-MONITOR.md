@@ -14,10 +14,10 @@ The dashboard uses the PWA from main commit 2248b8c because the Worker branch ca
 | --- | --- |
 | [1m / 3m / 5m](samples/short.png) | On |
 | [15m / 30m / 1h](samples/medium.png) | On |
-| [2h / 4h](samples/long.png) | Off |
-| [Master Summary](samples/master.png) | Off |
+| [2h / 4h](samples/long.png) | On |
+| [Master Summary](samples/master.png) | On |
 
-Each panel shows up to 60 completed bars. Blue indicates bullish candles and red indicates bearish candles. Header times are UTC closes. Dashed horizontal lines mark frozen range boundaries or nearby MA levels. Master MA counts the price positions relative to WMA12, WMA144, EMA21, EMA50, EMA200 and standard daily VWAP. The five close lines and standard VWAP default to 3 px. Each H/C/L line has a separate switch and width from 1 to 6 px.
+Each panel shows up to 60 completed bars. Blue indicates bullish candles and red indicates bearish candles. Panel headers, Master Summary rows and alert event times show candle closes in India Standard Time (UTC+05:30). The 2h / 4h group and Master Summary have separate switches. Explicit saved preferences take precedence over defaults. Dashed horizontal lines mark frozen range boundaries or nearby MA levels. Master MA counts the price positions relative to WMA12, WMA144, EMA21, EMA50, EMA200 and standard daily VWAP. The five close lines and standard VWAP default to 3 px. Each H/C/L line has a separate switch and width from 1 to 6 px.
 
 The optional ASSTRADES_ALERT_SETTINGS JSON variable supplies defaults until preferences are saved. An example follows.
 
@@ -34,7 +34,9 @@ The optional ASSTRADES_ALERT_SETTINGS JSON variable supplies defaults until pref
 ```
 
 - The four alert types default to enabled. S01 through S26 are individually opt-in. S24 evaluates a confirmed component retest of WMA12 or EMA21 with the existing zone and previous-bar conditions. The original dashboard appendix can be hidden with details.
-- The frames list selects report groups. The optional alertFrames list defaults to all ten supported intervals. Status and pair changes use alertFrames. Range transitions and strategy triggers use the intersection of both lists. The existing 5m or 15m schedule samples the latest closed bar, so intermediate changes on faster frames can be missed.
+- The frames list selects report groups. The optional alertFrames list defaults to all ten supported intervals. Status and pair changes use alertFrames. Range transitions and strategy triggers use the intersection of both lists. The existing five-minute cron evaluates intermediate 1m and 3m closes in chronological order. The stored snapshot carries fastCloses for each frame. A missing history retains its last checkpoint. A failed publication cannot advance either checkpoint. On upgrade, the previous snapshot generation time is the starting point. Without a snapshot the first scan covers the last five minutes.
+- Each batch includes only closes later than the checkpoint. A conditional snapshot write rejects overlapping scans based on stale data. The existing delivery ledger still claims one batch per scan and channel. A successful scan means a published snapshot. Transport failures after publication are logged and do not cause automatic resends.
+- Replay is limited by the 500-bar history and 200-bar indicator warmup. Gaps exceeding 300 available closes per frame produce an ASSTRADES_REPLAY_HISTORY_LIMIT warning. Earlier events cannot be confirmed from that window.
 - Volume strength uses the previous 20 bars where available. Ranges are reconstructed from the available history after warmup. Older ranges can roll out of the window. Extra panels stay in memory. Text precedes photos and remains delivered if an automatic photo fails.
 
 ## Production comparison and review
@@ -42,6 +44,8 @@ The optional ASSTRADES_ALERT_SETTINGS JSON variable supplies defaults until pref
 Read-only comparison with delta-monitor-pro-v10 version 8bf31fba-1e65-4856-a794-fe7acc2397e8 at 100% traffic confirmed the 500-bar Delta request and 12-second timeout. The deployed source also contained Telegram fixes absent from the GitHub Worker base. The PR carries over the authenticated telegram-test and telegram-report routes, photo receipt checks, trimmed and encoded bot token, manual redirects, sanitized failure logging and text fallback.
 
 The proposed additive migration [0015_monitor.sql](migrations/0015_monitor.sql) is required for dashboard saves. It creates an ASSTRADES-only preference table. It has only been exercised locally. Before migration the scanner can use the environment defaults. The existing notification settings table stores the Telegram channel flag. Both changes are saved in one D1 batch. No live database, secrets, cron settings or deployment pins were changed.
+
+See the [deployment and rollback procedure](RELEASE-0015.md) for the live baseline and read-only schema comparison.
 
 ## Local checks
 

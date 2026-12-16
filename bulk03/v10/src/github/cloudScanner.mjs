@@ -12,7 +12,7 @@ export async function scanCloud({env,nowMs=Date.now(),fetchFn=fetch,previewFn=co
  const safe=s=>s?.account==='ASSTRADES'&&s.mode==='CLOUD_ACTIVE'&&s.researchOnly===true&&s.autoOrders===false&&s.liveDelivery===false&&['5m','15m'].includes(s.tf);
  const s=await store.read();
  if(!safe(s))return {scanned:false,reason:'INACTIVE'};
- if(!await store.claim('CLOUD'))return {scanned:false,reason:'ALREADY_CLAIMED_OR_STOPPED'};
+ if(!await store.claim('CLOUD',nowMs))return {scanned:false,reason:'ALREADY_CLAIMED_OR_STOPPED'};
  const current=await store.read();
  if(!safe(current)||current.tf!==s.tf)return {scanned:false,reason:'SETTINGS_CHANGED'};
  let monitorOptions;
@@ -21,11 +21,17 @@ export async function scanCloud({env,nowMs=Date.now(),fetchFn=fetch,previewFn=co
   console.warn('ASSTRADES_INVALID_ALERT_SETTINGS_TELEGRAM_MUTED');
   monitorOptions=monitorSettings('{"alerts":[]}');
  }
- const preview=await previewFn({market:'BTCUSD',tf:s.tf,nowMs,fetchFn,monitorOptions});
+ // Checkpoint and events are published together. Failed or partial scans
+ // must not consume the missing frame's pending closes.
+ const prior=await env.CONTROL_DB.prepare("SELECT generated_at,payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market='BTCUSD' AND tf=?").bind(s.tf).first();
+ const saved=prior?JSON.parse(prior.payload).fastCloses:null;
+ const lastCloses=Object.fromEntries(['1m','3m'].map(frame=>[frame,saved?.[frame]??prior?.generated_at??nowMs-300000]));
+ const preview=await previewFn({market:'BTCUSD',tf:s.tf,nowMs,fetchFn,monitorOptions,lastCloses});
  const snapshot=sharedAlertSnapshot(preview,nowMs);
+ if(preview.monitor)snapshot.fastCloses=preview.monitor.fastCloses;
  if(!validateSharedSnapshot(snapshot,{market:'BTCUSD',tf:s.tf,nowMs:Date.now()}))throw Error('INVALID_SNAPSHOT');
  const final=await store.read();
  if(!safe(final)||final.tf!==s.tf)return {scanned:false,reason:'SETTINGS_CHANGED_AFTER_SCAN'};
  const channels=notificationChannels(final,await store.readNotifications(),'CLOUD');
- return {scanned:true,snapshot,monitor:preview.monitor,channels,published:false,liveDelivery:false,autoOrders:false};
+ return {scanned:true,snapshot,expectedGeneration:prior?.generated_at??null,monitor:preview.monitor,channels,published:false,liveDelivery:false,autoOrders:false};
 }

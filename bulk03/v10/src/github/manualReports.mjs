@@ -1,3 +1,4 @@
+import {formatIstTimestamp} from '../core/istTime.mjs';
 import {timeframeStatus,STATUS_TFS} from '../engine/mtfStatus.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {computeIndicatorBundle} from '../engine/indicators.mjs';
@@ -35,7 +36,7 @@ function makeReport(rows, tf, mode, now) {
     .filter(([key])=>mode==='master' ? (key==='VWAP_STANDARD'||(key.endsWith('C')&&key!=='VWAPC')) : key===mode));
   const caption = [
     'ASSTRADES BTCUSD · '+tf+' · '+mode+' · research only',
-    'Closed '+new Date(end.ts+RESOLUTION_MS[tf]).toISOString().slice(0,16)+' UTC',
+    'Closed '+formatIstTimestamp(end.ts+RESOLUTION_MS[tf]),
     state.status+' · Close '+fmt(end.close),
     'ATR14 '+fmt(b.atr14.at(-1))+' · RSI14 '+fmt(b.rsi14.at(-1))+' · ADX14 '+fmt(state.adx),
     'Volume '+fmt(end.volume)+' · '+volume,
