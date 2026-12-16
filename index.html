@@ -1098,7 +1098,7 @@
   }
 
   const hlcPrefs=(()=>{try{const p=JSON.parse(localStorage.getItem('ASSTRADES_PRO_HLC')||'{}')||{};for(const s of ['','h','l']){if(p['ema20'+s]&&!p['ema21'+s])p['ema21'+s]=p['ema20'+s];delete p['ema20'+s];}if(p.ema21c){p.ema21=p.ema21c;delete p.ema21c;}return p;}catch{return {}}})();
-  function hlcExtra(candles){const out={};for(const [key,n,fn] of [['wma12',12,calcWMA],['wma144',144,calcWMA],['ema21',21,calcEMA],['ema50',50,calcEMA],['ema200',200,calcEMA],['vwap',0,null],['avwap15m'],['avwap30m'],['avwap1h'],['avwap4h']])for(const src of (base.startsWith('avwap')?['']:base==='vwap'?['','h','c','l']:['h','c','l'])){if(src==='c'&&key!=='vwap')continue;out[key+src]=fn?fn(candles.map(c=>c[src]),n):calcVWAP(candles.map(c=>({...c,h:c[src],l:c[src],c:c[src]})));}return out;}
+  function hlcExtra(candles){const out={};for(const [key,n,fn] of [['wma12',12,calcWMA],['wma144',144,calcWMA],['ema21',21,calcEMA],['ema50',50,calcEMA],['ema200',200,calcEMA],['vwap',0,null]])for(const src of ['h','c','l']){if(src==='c'&&key!=='vwap')continue;out[key+src]=fn?fn(candles.map(c=>c[src]),n):calcVWAP(candles.map(c=>({...c,h:c[src],l:c[src],c:c[src]})));}return out;}
   function computeIndicators(candles) {
     const closes = candles.map(c => c.c);
     const dmi = calcADX(candles, 14);
@@ -2025,7 +2025,7 @@
     const key = getSeriesKey(sym, tf);
     const resSec = tfSecMap[tf] || 300;
     const nowSec = Math.floor(Date.now() / 1000);
-    const startSec = nowSec - resSec * 245;
+    const startSec = nowSec - resSec * (tf==='5m'?500:245);
     const deltaEndpoints = [
       `https://api.india.delta.exchange/v2/history/candles?symbol=${sym}&resolution=${tf}&start=${startSec}&end=${nowSec}`,
       `https://api.delta.exchange/v2/history/candles?symbol=${sym}&resolution=${tf}&start=${startSec}&end=${nowSec}`,
