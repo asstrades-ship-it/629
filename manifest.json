@@ -1,8 +1,7 @@
-
 {
-  "name": "Delta BTC Monitor",
-  "short_name": "BTC Monitor",
-  "description": "Delta Exchange BTC Market Monitor and Alerts",
+  "name": "629",
+  "short_name": "629",
+  "description": "629 Market Monitor and Alerts",
   "start_url": "/delta-btc-monitor/",
   "scope": "/delta-btc-monitor/",
   "display": "standalone",
