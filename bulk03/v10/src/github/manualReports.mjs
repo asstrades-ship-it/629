@@ -72,3 +72,35 @@ export async function sendReports(request,env,headers) {
       'INVALID_OR_STALE_HISTORY':'REPORT_FAILED'},503);
   }
 }
+
+export async function sendCurrentStatus(request,env,headers){
+ const reply=(body,status=200)=>Response.json({account:'ASSTRADES',autoOrders:false,...body},{headers,status});
+ const results=[];
+ try{
+  const {readMonitor}=await import('./monitorStore.mjs');
+  const {combinedPreview}=await import('./combinedPreview.mjs');
+  const {telegramClient,confirmed}=await import('./telegramClient.mjs');
+  const settings=await readMonitor(env);
+  const client=telegramClient(await cloudTransport(env,{telegram:true,mobile:false}));
+  await client.verify();
+  for(const market of settings.markets){
+   const receipts=[];
+   try{
+    const preview=await combinedPreview({market,tf:'5m',monitorOptions:settings,nowMs:Date.now()});
+    const monitor=preview.monitor;
+    if(!monitor?.charts?.length)throw Error('NO_CHARTS');
+    const message='ASSTRADES '+market+' CURRENT STATUS — RESEARCH ONLY — NOT A NEW ENTRY\n'+String(monitor.text??preview.text??'WAIT DATA').slice(0,3500);
+    const msg=await client.text(message);
+    if(!confirmed(msg))throw Error('NO_RECEIPT');
+    receipts.push(msg.message_id);
+    for(const chart of monitor.charts.slice(0,3)){
+     const photo=await client.photo({...chart,caption:market+' CURRENT STATUS\n'+String(chart.caption??'').slice(0,900)});
+     if(!confirmed(photo,true))throw Error('NO_RECEIPT');
+     receipts.push(photo.message_id);
+    }
+    results.push({market,ok:true,receipts});
+   }catch{results.push({market,ok:false,receipts});}
+  }
+  return reply({ok:results.length>0&&results.every(r=>r.ok),results},results.length>0&&results.every(r=>r.ok)?200:503);
+ }catch{return reply({ok:false,results,reason:'STATUS_FAILED'},503);}
+}
