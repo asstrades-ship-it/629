@@ -380,10 +380,22 @@ async function getDeltaCandles(sym,tf){
 async function sendTelegram(msg){
  const token=process.env.TELEGRAM_BOT_TOKEN,chat=process.env.TELEGRAM_CHAT_ID;
  if(!token||!chat)throw new Error('Missing Telegram GitHub secrets');
- const r=await fetch('https://api.telegram.org/bot'+token+'/sendMessage',{
-  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chat,text:'📊 Delta Exchange alert\n'+msg})
- });
- const j=await r.json();if(!r.ok||!j.ok)throw new Error('Telegram send failed: '+(j.description||r.status));
+ for(let attempt=0;attempt<3;attempt++){
+  let r,j;
+  try{
+   r=await fetch('https://api.telegram.org/bot'+token+'/sendMessage',{
+    method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify({chat_id:chat,text:'📊 Delta Exchange alert\n'+msg})
+   });
+   j=await r.json();
+  }catch{throw Error('Telegram delivery uncertain; check chat before retry');}
+  if(r.ok&&j.ok)return;
+  if(r.status===429&&attempt<2){
+   const wait=Number(j.parameters?.retry_after);
+   if(Number.isFinite(wait)&&wait>=0&&wait<=30){await new Promise(resolve=>setTimeout(resolve,(wait+1)*1000));continue;}
+  }
+  throw Error('Telegram send failed: HTTP '+r.status);
+ }
+
 }
 async function main(){
  const path='btc-monitor-state.json';
