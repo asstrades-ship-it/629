@@ -3,6 +3,11 @@ import {formatIstTimestamp} from '../core/istTime.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 
 // Research scenarios only. A stop wins when both barriers occur in one bar.
+function alertSizing(side,entry,stop,rr){
+ const long=side==='BUY';
+ const spec={lotSize:1,tickSize:0.5,contractSizeUsd:0.001,marginRate:0.05,feeRate:0.0005,slippagePct:0.0002,fundingRatePer8h:0.0001};
+ return sizeNetTrade({side:long?'LONG':'SHORT',entry,stop,budget:500,capital:10000,spec,fx:85,rr});
+}
 export function reportPlan({previous,rows,frame,signal,atr,rr,nowMs=Date.now()}){
  const bar=rows?.at(-1);
  if(!bar)return {action:'WAIT',reason:'WAIT_DATA',plan:previous??null};
@@ -26,21 +31,33 @@ export function reportPlan({previous,rows,frame,signal,atr,rr,nowMs=Date.now()})
  const distance=long?entry-stop:stop-entry;
  if(!Number.isFinite(atr)||atr<=0||!Number.isFinite(entry)||entry<=0||
     !Number.isFinite(stop)||stop<=0||!Number.isFinite(distance)||distance<=0)return {action:'WAIT',reason:'INVALID_STOP'};
- const spec={lotSize:1,tickSize:0.5,contractSizeUsd:0.001,marginRate:0.05,feeRate:0.0005,slippagePct:0.0002,fundingRatePer8h:0.0001};
- const sizing=sizeNetTrade({side:long?'LONG':'SHORT',entry,stop,budget:500,capital:10000,spec,fx:85,rr});
+ const sizing=alertSizing(signal.action,entry,stop,rr);
  if(!sizing)return {action:'WAIT',reason:'RISK_LIMIT'};
  return {action:signal.action,plan:{side:signal.action,entry,stop,target:sizing.target,rr,frame,closed}};
 }
 
-export function reportParts({strategies,decision,charts,events,frame,nowMs,details,delivery}){
+export function reportParts({strategies,decision,charts,events,frame,nowMs,details,delivery,page}){
  const {action}=decision;
  const plan=decision.completedPlan??decision.plan;
  const actionable=['BUY','SELL','EXIT','SL','TARGET'].includes(action);
  const stamp=formatIstTimestamp(decision.closed??(actionable?plan?.closed:null)??nowMs);
  const side=plan?.side==='BUY'?'🔵 BUY / LONG':plan?.side==='SELL'?'🔴 SELL / SHORT':'';
  const label=action==='BUY'||action==='SELL'?side:action;
- const title='629 BTCUSD • '+frame+' • '+label+' • Research'+(strategies?' • '+(strategies.join('+')||'WMA12C'):'');
- const photos=charts.map(c=>({...c,caption:[title,decision.reason==='INVALID_STOP'?'WAIT — INVALID_STOP':null,stamp,String(c.caption??'').split('\n')[0].slice(0,100)].filter(Boolean).join('\n')}));
+ const ids=strategies?.join('+')||'WMA12C';
+ const names=page?.strategy??'';
+ const title='629 BTCUSD • '+frame+' • '+label+' • '+ids+(names&&names.length<=160?' / '+names:'');
+ const photos=charts.map(c=>{
+  const heading=String(c.caption??'').split('\n')[0].replace(' • Research','').slice(0,100);
+  let caption=[title,stamp,heading].filter(Boolean).join('\n');
+  const reasons=page?.reasons??[decision.reason];
+  const unique=[...new Set(reasons.filter(Boolean))];
+  for(const [i,reason] of unique.entries()){
+   const line=(i?'\n• ':'\nWAIT — ')+reason;
+   if(caption.length+line.length>970){caption+='\n+'+(unique.length-i)+' more';break;}
+   caption+=line;
+  }
+  return {...c,caption};
+ });
  if(!actionable){
   const silent=!photos.length||!!delivery&&!delivery.directionChanged&&!delivery.periodicDue;
   return {messages:[],charts:silent?[]:photos,fallback:'',silent};
@@ -50,7 +67,7 @@ export function reportParts({strategies,decision,charts,events,frame,nowMs,detai
   lines.push(side+' • '+action+' level: '+decision.price.toFixed(2));
   lines.push('Entry candle close: '+formatIstTimestamp(plan.closed));
  }
- else lines.push('ENTRY CONFIRMED (RESEARCH)');
+ else lines.push('ENTRY CONFIRMED');
  if(plan)lines.push('Entry: '+plan.entry.toFixed(2),'SL: '+plan.stop.toFixed(2),
   'Target: '+plan.target.toFixed(2),'Estimated net RR: 1:'+plan.rr);
  lines.push('Auto orders OFF');

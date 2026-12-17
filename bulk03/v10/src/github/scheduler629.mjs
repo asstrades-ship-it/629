@@ -43,11 +43,11 @@ export async function scheduledResearch(env,{fetchFn=fetch,previewFn=combinedPre
      previous.researchOnly!==true||previous.autoOrders!==false||previous.liveDelivery!==false))throw Error('INVALID_PRIOR');
   const nowMs=Date.now();
   const preview=await previewFn({market,tf,nowMs,fetchFn,monitorOptions:settings,
-   previousPlan:previous?.researchPlan,lastCloses:previous?.fastCloses??{'1m':nowMs-300000,'3m':nowMs-300000}});
+   previousPlan:previous?.researchPlan,previousAlert:previous?.alertState,lastCloses:previous?.fastCloses??{'1m':nowMs-300000,'3m':nowMs-300000}});
   monitor=preview.monitor;
   const s=sharedAlertSnapshot(preview,nowMs);
   const {action,reason=action,plan}=monitor.decision;
-  return {...s,fastCloses:monitor.fastCloses,researchPlan:plan??null,signal:{action,reason},
+  return {...s,fastCloses:monitor.fastCloses,alertState:monitor.alertState??previous?.alertState??null,researchPlan:plan??null,signal:{action,reason},
    finalDecision:{...s.finalDecision,decision:action,candidate:action,reason},summary:monitor.text,mtfSummary:''};
  }});
  if(!result.scanned)return skip(result.reason);

@@ -149,7 +149,7 @@ test('closing report carries the completed plan through the production PNG',asyn
  const chart=result.report.charts.at(-1);
  assert.deepEqual(chart.summary.find(p=>p.tf==='5m').plan,previousPlan);
  const png=Buffer.from(await chart629(chart));
- assert.equal(png.readUInt32BE(16),1440);assert.equal(png.readUInt32BE(20),1220);
+ assert.equal(png.readUInt32BE(16),1440);assert.equal(png.readUInt32BE(20),1760);
 });
 test('dashboard current-status route requires master auth and marks every manual part TEST',async t=>{
  const original=globalThis.fetch;

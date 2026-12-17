@@ -53,7 +53,7 @@ for(const action of ['BUY','SELL','WAIT','SL','TARGET','EXIT']){
      const png=Buffer.from(await body.get('photo').arrayBuffer());
      assert.equal(png.subarray(1,4).toString(),'PNG');
      const size=[png.readUInt32BE(16),png.readUInt32BE(20)];
-     if(file)assert.deepEqual(size,body.get('caption').includes('Master Summary')?[1440,action==='WAIT'?940:1220]:[2880,2640]);
+     if(file)assert.deepEqual(size,body.get('caption').includes('Master Summary')?[1440,1760]:[2880,2640]);
     }
     return Response.json({ok:true,result:{username:'asstradesbot',message_id:calls.length,photo:[{file_id:'test',width:1,height:1}]}});
    }}).telegram;
