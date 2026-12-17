@@ -14,8 +14,8 @@ concurrency:
   group: asstrades-production-deploy
   cancel-in-progress: false
 env:
-  REVISION: 5b2a7490a4333b7daec053c1f5e6b395b3880ab1
-  WORKER_SHA256: 1ad780166a67c8cd3861cabcb55a66dde463c024fa740e1dec5a4803d5441af8
+  REVISION: 92c23faeb4434373842c0ee147fb7b8e4dc81503
+  WORKER_SHA256: 47d87f7dd11d4150bd531c0d01c0987149a7cf7bdfc65e69b46eab0db21ec17e
 defaults:
   run:
     working-directory: bulk03/v10
@@ -39,7 +39,7 @@ jobs:
           REVIEW_WORKER=src/worker/production-entry.mjs node tests/bulk01.test.mjs
           TEST_MODULAR=1 node src/worker/monitor.integration.test.mjs
   release:
-    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/main' && inputs.confirm_revision == '5b2a7490a4333b7daec053c1f5e6b395b3880ab1'
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/main' && inputs.confirm_revision == '92c23faeb4434373842c0ee147fb7b8e4dc81503'
     needs: verify
     environment: production
     runs-on: ubuntu-24.04
@@ -61,7 +61,7 @@ jobs:
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import {readFileSync} from 'node:fs';
-          const base='https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/workers/scripts/delta-monitor-pro-v10';
+          const base='https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/workers/scripts/629';
           const baseline='90f915e4-d9e6-416e-8f0e-5922bfd07223';
           const token=process.env.CLOUDFLARE_API_TOKEN;
           assert.ok(token);
