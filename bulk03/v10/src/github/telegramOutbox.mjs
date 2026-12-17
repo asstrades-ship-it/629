@@ -23,7 +23,7 @@ export function enqueue(db,s,report){
 export async function drain(db,transport,now=Date.now(),env={}){
  const run=(sql,...args)=>db.prepare(sql).bind(...args).run();
  const result=status=>({channel:'telegram',status});
- await run("DELETE FROM v16_telegram_outbox WHERE account='ASSTRADES' AND created<?",now-86400000);
+ await run("DELETE FROM v16_telegram_outbox WHERE account='ASSTRADES' AND state IN ('DONE','FAILED') AND created<?",now-86400000);
  // A crash in a write leaves its outcome unknowable. Never replay that part.
  await run("UPDATE v16_telegram_outbox SET state='UNCERTAIN',payload='' WHERE account='ASSTRADES' AND state='SENDING' AND due<?",now-120000);
  await run("UPDATE v16_telegram_outbox SET state='FAILED',payload='' WHERE account='ASSTRADES' AND state='READY' AND created<?",now-ttl);

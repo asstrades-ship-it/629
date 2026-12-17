@@ -1,3 +1,4 @@
+import {workerWebPush} from './workerWebPush.mjs';
 export async function pushSubscriptionApi(request,env){
  const origin=request.headers.get('Origin');
  const allowed='https://asstrades-ship-it.github.io';
@@ -10,6 +11,16 @@ export async function pushSubscriptionApi(request,env){
  if(!env.CONTROL_DB)return json({ok:false,error:'DB_UNAVAILABLE'},503);
  try{
  const db=env.CONTROL_DB;
+ if(request.method==='GET' && new URL(request.url).pathname==='/background/push-subscription' &&
+    new URL(request.url).searchParams.get('check')==='crypto'){
+   const row=await db.prepare("SELECT subscription_json,enabled FROM v10_push_subscription WHERE account='ASSTRADES'").first();
+   if(row?.enabled!==1)return json({ok:false,error:'NO_ACTIVE_SUBSCRIPTION'},409);
+   // The transport is intentionally unreachable. Only exercise local cryptography.
+   const send=workerWebPush(env,{fetchFn:async()=>new Response(null,{status:201})});
+   try{await send(JSON.parse(row.subscription_json),'TEST');}
+   catch(e){return json({ok:false,error:['INVALID_PUSH_ENDPOINT','INVALID_PUSH_KEYS','PUSH_EXPIRED','PUSH_ENCRYPTION','VAPID_PAIR_INVALID'].includes(e.message)?e.message:'INVALID_SUBSCRIPTION'},422);}
+   return json({ok:true,crypto:true,transportTested:false});
+ }
  if(request.method==='GET' && new URL(request.url).pathname==='/background/push-subscription' &&
        new URL(request.url).searchParams.get('key')==='public'){
       const publicKey=env.VAPID_PUBLIC_KEY?.trim();

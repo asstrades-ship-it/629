@@ -15,9 +15,9 @@ const row=(offset,close=90000)=>({ts:nowMs-offset*span,open:close,high:close+10,
 const plan=(side,atr,close)=>({frame,rows:[row(1,close)],signal:{action:side},atr,rr:3,nowMs});
 const parts=decision=>api.reportParts({decision,charts,events:[],frame,nowMs});
 
-test('production renderer and WMA12C selection are identical to the live baseline',()=>{
+test('reviewed interpolated renderer and original WMA12C selection are pinned',()=>{
  for(const [from,to,expected] of [
-  ['workerChartPng','workerWebPush','7e408d9a6e7a7a0c68558b9f6a764b65c91d7386f6288af9f51249216ce2b9e9'],
+  ['workerChartPng','workerWebPush','721e0787892108c6102e4ead9a2ecc9d923707f1cb69c4c4a083e6e93651545b'],
   ['strategyDecision','combinedPreview','57edc56289628abe1b084548c54152b2838b287bc07a13f3f9729c75cd0ee054']
  ]){
   const at=name=>source.indexOf('// src/github/'+name+'.mjs');

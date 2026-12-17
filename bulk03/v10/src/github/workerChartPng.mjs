@@ -1,15 +1,19 @@
+import {chartLabels} from './chartLabels.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
 const ist=ms=>formatIstTimestamp(ms).slice(5,16)+' IST';
 const u32=n=>new Uint8Array([n>>>24,n>>>16,n>>>8,n]);
 const join=(...a)=>{const b=new Uint8Array(a.reduce((n,x)=>n+x.length,0));let i=0;for(const x of a){b.set(x,i);i+=x.length;}return b;};
 const enc=new TextEncoder();
-function chunk(name,data){const b=join(enc.encode(name),data);let c=0xffffffff;for(const v of b){c^=v;for(let j=0;j<8;j++)c=(c>>>1)^((c&1)?0xedb88320:0);}return join(u32(data.length),b,u32(c^0xffffffff));}
-// Five columns per glyph, least significant bit at the top.
-const alphabet='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.-/: ';
-const glyphs=[
- '3e5149453e','00427f4000','4261514946','2141454b31','1814127f10','2745454539','3c4a494930','0171090503','3649494936','064949291e',
- '7e1111117e','7f49494936','3e41414122','7f4141221c','7f49494941','7f09090901','3e4149497a','7f0808087f','00417f4100','2040413f01','7f08142241','7f40404040','7f020c027f','7f0408107f','3e4141413e','7f09090906','3e4151215e','7f09192946','4649494931','01017f0101','3f4040403f','1f2040201f','3f4038403f','6314081463','0708700807','6151494543','0060600000','0808080808','2010080402','0036360000','0000000000'
-].map(hex=>hex.match(/../g).map(x=>parseInt(x,16)));
+const pngCrc=Uint32Array.from({length:256},(_,c)=>{
+ for(let bit=0;bit<8;bit++)c=(c>>>1)^((c&1)?0xedb88320:0);
+ return c;
+});
+function chunk(name,data){
+ const b=join(enc.encode(name),data);
+ let c=0xffffffff;
+ for(let i=0;i<b.length;i++)c=(c>>>8)^pngCrc[(c^b[i])&255];
+ return join(u32(data.length),b,u32(c^0xffffffff));
+}
 const ink=[23,41,72],muted=[84,103,128],grid=[222,230,241],blue=[0,0,255],red=[255,0,0];
 const fmt=v=>Number.isFinite(v)?v.toFixed(2):'-';
 export async function workerChartPng(chart){
@@ -26,14 +30,7 @@ export async function workerChartPng(chart){
   for(let j=Math.max(0,y);j<Math.min(h,y+height);j++)
    for(let i=Math.max(0,x);i<Math.min(w,x+width);i++)raw.set(color,j*stride+1+i*3);
  }
- function label(x,y,value,color=ink,size=2){
-  for(const ch of String(value).toUpperCase()){
-   glyphs[alphabet.indexOf(ch)]?.forEach((bits,i)=>{
-    for(let j=0;j<7;j++)if(bits&(1<<j))rect(x+i*size,y+j*size,size,size,color);
-   });
-   x+=size*6;
-  }
- }
+ const label=chartLabels(raw,stride,w,h,1,()=>offsetX,ink);
  if(master){
   const bg=[15,23,36],fg=[230,238,248],green=[74,222,128],bear=[248,113,113],yellow=[250,204,21];
   rect(0,0,w,h,bg);label(12,12,'ASSTRADES / BTCUSD MASTER',fg,3);label(12,46,'TF',fg,2);['W12','W144','E21','E50','E200','VW','A1H','A4H'].forEach((n,j)=>label(95+j*61-n.length*6,46,n,fg,2));label(590,46,'TREND',fg,2);

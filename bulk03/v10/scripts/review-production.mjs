@@ -17,13 +17,15 @@ function block(source,from,to){
 // Keep the actual deployed code for presentation, calculations, defaults,
 // account guards, push transport and schedule. No textual patches at review time.
 for(const [from,to] of [
- ['// src/core/istTime.mjs','// src/github/reportPlan.mjs'],
+ ['// src/core/istTime.mjs','function getDailySessionStartMs('],
+ ['function getCalendarPeriodRange(','// src/github/reportPlan.mjs'],
  ['// src/engine/mtfStatus.mjs','function maCrossovers('],
  ['function crossoversAt(','function commonDisplayVwap('],
  ['// src/github/backgroundSettings.mjs','async function monitorApi('],
  ['// src/github/cloudReadiness.mjs','// src/worker/legacy-production.mjs'],
  ['// src/github/strategyDecision.mjs','async function combinedPreview('],
- ['// src/github/workerChartPng.mjs','// src/github/workerWebPush.mjs'],
+ ['var ink = [23, 41, 72]','  function label('],
+ ['  if (summary) {\n    const bg=[23,37,84]', '// src/github/workerWebPush.mjs'],
  ['// src/github/remotePushSubscription.mjs','// src/github/deliverySenders.mjs'],
  ['  if (subscription && typeof sendNotification','// src/github/sharedAlertSnapshot.mjs'],
  ['// src/github/sharedAlertSnapshot.mjs','// src/github/cloudScanner.mjs'],
@@ -34,7 +36,7 @@ for(const [from,to] of [
  assert.ok(candidate.includes(old),'Unexpected production change in '+from);
 }
 // Pin the complete reviewed candidate too, including changed transport and safety code.
-assert.equal(hash(candidate),'47d87f7dd11d4150bd531c0d01c0987149a7cf7bdfc65e69b46eab0db21ec17e','Unreviewed Worker changes');
+assert.equal(hash(candidate),'71fb2f2e4b6727ab4d4d5e2230074b7edb4b867eb1ba9317792edd22077dbe28','Unreviewed Worker changes');
 const pins={
   "async function monitorApi(": "ae5cf64ada2a791d6d545d6230d2d5e2cbca52863aaba21c163a1ea001925e99",
   "async function combinedPreview(": "71eaa6f57ea9598b216b49680d4ab6ec3ddc29fb7b9a6294d0f58ce8b8791f44",
