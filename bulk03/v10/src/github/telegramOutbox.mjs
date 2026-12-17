@@ -23,26 +23,26 @@ export function enqueue(db,s,report){
 export async function drain(db,transport,now=Date.now(),env={}){
  const run=(sql,...args)=>db.prepare(sql).bind(...args).run();
  const result=status=>({channel:'telegram',status});
- await run("DELETE FROM v16_telegram_outbox WHERE created<?",now-86400000);
+ await run("DELETE FROM v16_telegram_outbox WHERE account='ASSTRADES' AND created<?",now-86400000);
  // A crash in a write leaves its outcome unknowable. Never replay that part.
- await run("UPDATE v16_telegram_outbox SET state='UNCERTAIN',payload='' WHERE state='SENDING' AND due<?",now-120000);
- await run("UPDATE v16_telegram_outbox SET state='FAILED',payload='' WHERE state='READY' AND created<?",now-ttl);
+ await run("UPDATE v16_telegram_outbox SET state='UNCERTAIN',payload='' WHERE account='ASSTRADES' AND state='SENDING' AND due<?",now-120000);
+ await run("UPDATE v16_telegram_outbox SET state='FAILED',payload='' WHERE account='ASSTRADES' AND state='READY' AND created<?",now-ttl);
  const settings=await readMonitor({...env,CONTROL_DB:db});
  if(quietTime(settings,now))return result('MUTED');
- const row=await db.prepare(`SELECT * FROM v16_telegram_outbox WHERE state='READY' AND due<=? AND ${active} ORDER BY created LIMIT 1`).bind(now).first();
+ const row=await db.prepare(`SELECT * FROM v16_telegram_outbox WHERE account='ASSTRADES' AND state='READY' AND due<=? AND ${active} ORDER BY created LIMIT 1`).bind(now).first();
  if(!row)return result('EMPTY');
  const {id}=row;
  const job=JSON.parse(row.payload),client=telegramClient(transport);
  const parts=[...job.messages,...job.charts];
  // Legacy text fallbacks must never run after a rejected WAIT photo.
  if(row.fallback||row.part>=parts.length){
-  await run("UPDATE v16_telegram_outbox SET state='FAILED',payload='' WHERE id=? AND state='READY' AND part=?",id,row.part);
+  await run("UPDATE v16_telegram_outbox SET state='FAILED',payload='' WHERE account='ASSTRADES' AND id=? AND state='READY' AND part=?",id,row.part);
   return result('FAILED');
  }
  let verified=false;
  for(let i=row.part;i<parts.length;i++){
   const photo=typeof parts[i]!=='string';
-  const claim=await run(`UPDATE v16_telegram_outbox SET state='SENDING',due=? WHERE id=? AND state='READY' AND part=? AND due<=? AND ${active}`,now,id,i,now);
+  const claim=await run(`UPDATE v16_telegram_outbox SET state='SENDING',due=? WHERE account='ASSTRADES' AND id=? AND state='READY' AND part=? AND due<=? AND ${active}`,now,id,i,now);
   if(!claim.meta.changes)return result('SKIPPED');
   let state='READY',next=i+1,attempts=0,due=now;
   try{
@@ -60,7 +60,7 @@ export async function drain(db,transport,now=Date.now(),env={}){
   if(state==='FAILED'||state==='UNCERTAIN')next=i;
   if(state==='READY'&&next>=parts.length)state='DONE';
   const saved=await run(`UPDATE v16_telegram_outbox SET state=?,part=?,attempts=?,due=?,fallback=0,payload=CASE WHEN ?='READY' THEN payload ELSE '' END
-   WHERE id=? AND state='SENDING' AND part=?`,state,next,attempts,due,state,id,i);
+   WHERE account='ASSTRADES' AND id=? AND state='SENDING' AND part=?`,state,next,attempts,due,state,id,i);
   if(!saved.meta.changes)return result('UNCERTAIN');
   if(state!=='READY')return result(state==='DONE'?'SENT':state);
   if(next===i)return result('RETRY');

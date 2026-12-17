@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 5
     env:
       CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
-      CONTROL_URL: https://delta-monitor-pro-v10.asstrades.workers.dev
+      CONTROL_URL: https://629.asstrades.workers.dev
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

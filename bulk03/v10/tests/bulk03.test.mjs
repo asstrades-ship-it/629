@@ -40,13 +40,13 @@ function makeSynthetic5mCandles(count = 280, startTs = Date.UTC(2026, 11, 12, 0,
 test("1. Infrastructure & ASSTRADES isolation", () => {
   assert.equal(INFRASTRUCTURE.account, "ASSTRADES");
   assert.equal(INFRASTRUCTURE.cloudflareAccountId, "0be91e3375cc677d3efbb96d8f97d4a5");
-  assert.equal(INFRASTRUCTURE.workerName, "delta-monitor-background");
+  assert.equal(INFRASTRUCTURE.workerName, "629");
   assert.equal(INFRASTRUCTURE.d1Database, "delta-monitor-db");
   assert.equal(INFRASTRUCTURE.d1Id, "229b4a83-0449-4966-acb0-151f47cd6483");
   assert.equal(INFRASTRUCTURE.d1Binding, "DB");
-  assert.equal(INFRASTRUCTURE.githubRepo, "asstrades-ship-it/delta-btc-monitor");
-  assert.equal(INFRASTRUCTURE.workerUrl, "https://delta-monitor-background.asstrades.workers.dev");
-  assert.equal(INFRASTRUCTURE.appUrl, "https://asstrades-ship-it.github.io/delta-btc-monitor/");
+  assert.equal(INFRASTRUCTURE.githubRepo, "asstrades-ship-it/629");
+  assert.equal(INFRASTRUCTURE.workerUrl, "https://629.asstrades.workers.dev");
+  assert.equal(INFRASTRUCTURE.appUrl, "https://asstrades-ship-it.github.io/629/");
   assert.equal(INFRASTRUCTURE.telegramHandle, "@asstradesbot");
   assertAccountIsolation("ASSTRADES");
   assert.throws(() => assertAccountIsolation("SRI MATSYA TRADES"), /ACCOUNT_ISOLATION_DENIED/);
@@ -172,7 +172,7 @@ test("7, 8, 10, 12 & 13. Real data only, markets/TFs, fail-closed execution & sa
   assert.ok(msg.includes("Support/Resistance: AT LEVEL"));
   assert.ok(msg.includes("Previous Candle Break: UNAVAILABLE"));
 
-  const healthResp = await handleWorkerRequest(new Request("https://delta-monitor-background.asstrades.workers.dev/api/health"), {});
+  const healthResp = await handleWorkerRequest(new Request("https://629.asstrades.workers.dev/api/health"), {});
   assert.equal(healthResp.status, 200);
   const cronRes = await runScheduledCloudCron({ cron: "2-59/5 * * * *" }, {});
   assert.equal(cronRes.executed, false);

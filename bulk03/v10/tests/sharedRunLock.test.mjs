@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {acquireSharedRunLock} from '../src/execution/sharedRunLock.mjs';
-const env={RESEARCH_LEDGER_REPOSITORY:'asstrades-ship-it/delta-btc-monitor',RESEARCH_LEDGER_BRANCH:'test',RESEARCH_LEDGER_TOKEN:'mock'};
+const env={RESEARCH_LEDGER_REPOSITORY:'asstrades-ship-it/629',RESEARCH_LEDGER_BRANCH:'test',RESEARCH_LEDGER_TOKEN:'mock'};
 test('shared run lock blocks overlapping runs until owner releases',async()=>{let held=false;const f=async(u,o)=>{if(o.method==='PUT'){if(held)return {status:422};held=true;return {status:201,json:async()=>({content:{sha:'owner-sha'}})};}assert.equal(JSON.parse(o.body).sha,'owner-sha');held=false;return {ok:true};};const release=await acquireSharedRunLock(env,f);assert.equal(await acquireSharedRunLock(env,f),null);await release();assert.equal(typeof await acquireSharedRunLock(env,f),'function');});
 test('uncertain shared lock fails closed',async()=>{await assert.rejects(acquireSharedRunLock(env,async()=>({status:503})),/LOCK_UNCONFIRMED/);});
 import {recoverSharedRunLock} from '../src/execution/sharedRunLock.mjs';

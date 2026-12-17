@@ -11,7 +11,7 @@ export function workerWebPush(env,{fetchFn=fetch}={}){
  return async(subscription,payload,{TTL=120}={})=>{
  const endpoint=new URL(subscription.endpoint);
  if(endpoint.protocol!=='https:'||endpoint.username||endpoint.password||endpoint.port||!['fcm.googleapis.com','updates.push.services.mozilla.com','web.push.apple.com'].includes(endpoint.hostname))throw Error('INVALID_PUSH_ENDPOINT');
- const ua=decode(subscription.keys.p256dh),auth=decode(subscription.keys.auth),pub=decode(env.VAPID_PUBLIC_KEY),priv=decode(env.VAPID_PRIVATE_KEY);
+ const ua=decode(subscription.keys.p256dh),auth=decode(subscription.keys.auth),pub=decode(env.VAPID_PUBLIC_KEY.trim()),priv=decode(env.VAPID_PRIVATE_KEY.trim());
  if(ua.length!==65||auth.length!==16||pub.length!==65||priv.length!==32)throw Error('INVALID_PUSH_KEYS');
  const data=bytes(payload);if(data.length>3993)throw Error('PUSH_TOO_LARGE');
  const pair=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);
@@ -26,9 +26,9 @@ export function workerWebPush(env,{fetchFn=fetch}={}){
  const ciphertext=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv:nonce},aes,concat(data,new Uint8Array([2]))));
  const header=concat(salt,new Uint8Array([0,0,16,0,65]),server);
  const signing=await crypto.subtle.importKey('jwk',{kty:'EC',crv:'P-256',x:encode(pub.slice(1,33)),y:encode(pub.slice(33)),d:encode(priv),ext:true},{name:'ECDSA',namedCurve:'P-256'},false,['sign']);
- const jwt=encode(bytes(JSON.stringify({typ:'JWT',alg:'ES256'})))+'.'+encode(bytes(JSON.stringify({aud:endpoint.origin,exp:Math.floor(Date.now()/1000)+3600,sub:'https://asstrades-ship-it.github.io/delta-btc-monitor/'})));
+ const jwt=encode(bytes(JSON.stringify({typ:'JWT',alg:'ES256'})))+'.'+encode(bytes(JSON.stringify({aud:endpoint.origin,exp:Math.floor(Date.now()/1000)+3600,sub:'https://asstrades-ship-it.github.io/629/'})));
  const sig=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},signing,bytes(jwt));
  const r=await fetchFn(endpoint.href,{method:'POST',redirect:'error',headers:{Authorization:'vapid t='+jwt+'.'+encode(sig)+', k='+encode(pub),'Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream',TTL:String(Math.max(0,Math.min(3600,Number(TTL)||120)))},body:concat(header,ciphertext),signal:AbortSignal.timeout(15000)});
- if(!r.ok)throw Error('PUSH_HTTP_'+r.status);
+ if(!r.ok)throw Object.assign(Error('PUSH_HTTP_'+r.status),{statusCode:r.status});
  };
 }

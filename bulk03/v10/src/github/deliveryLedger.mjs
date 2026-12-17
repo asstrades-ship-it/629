@@ -28,7 +28,7 @@ export async function deliverResearchEvents({events,tf,ledger,senders,approved=f
  if(typeof send!=='function')continue;
  if(!await ledger.claim(event,tf)){results.push({channel:event.channel,status:'SKIPPED'});continue;}
  let success=false,errorCode;
- try{await send(event);success=true;}catch(e){const status=Number(e?.statusCode);errorCode=Number.isInteger(status)&&status>=400&&status<=599?'HTTP_'+status:['INVALID_PUSH_EVENT','INVALID_EVENT','BOT_ISOLATION','INVALID_MESSAGE','TELEGRAM_HTTP_FAILURE','TELEGRAM_REJECTED'].includes(e?.message)?e.message:'TRANSPORT_ERROR';}
+ try{await send(event);success=true;}catch(e){const status=Number(e?.statusCode);errorCode=Number.isInteger(status)&&status>=400&&status<=599?'HTTP_'+status:['INVALID_PUSH_KEYS','PUSH_TOO_LARGE','INVALID_PUSH_ENDPOINT','TELEGRAM_DESTINATION_MISMATCH','INVALID_PUSH_EVENT','INVALID_EVENT','BOT_ISOLATION','INVALID_MESSAGE','TELEGRAM_HTTP_FAILURE','TELEGRAM_REJECTED'].includes(e?.message)?e.message:'TRANSPORT_ERROR';}
  await ledger.finish(event,success);
  results.push({channel:event.channel,status:success?'SENT':'FAILED',...(!success?{errorCode}:{})});
  }

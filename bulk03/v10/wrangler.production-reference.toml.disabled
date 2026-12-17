@@ -1,5 +1,5 @@
 # Reference only. Do not deploy until existing production entrypoint is merged.
-name = "delta-monitor-pro-v10"
+name = "629"
 main = "src/worker/production-entry.mjs"
 compatibility_date = "2026-12-13"
 account_id = "0be91e3375cc677d3efbb96d8f97d4a5"

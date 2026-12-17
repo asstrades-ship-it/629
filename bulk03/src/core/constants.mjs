@@ -1,13 +1,13 @@
 export const INFRASTRUCTURE = Object.freeze({
   account: "ASSTRADES",
   cloudflareAccountId: "",
-  workerName: "delta-monitor-background",
+  workerName: "629",
   d1Database: "delta-monitor-db",
   d1Id: "",
   d1Binding: "DB",
-  githubRepo: "asstrades-ship-it/delta-btc-monitor",
-  workerUrl: "https://delta-monitor-background.asstrades.workers.dev",
-  appUrl: "https://asstrades-ship-it.github.io/delta-btc-monitor/",
+  githubRepo: "asstrades-ship-it/629",
+  workerUrl: "https://629.asstrades.workers.dev",
+  appUrl: "https://asstrades-ship-it.github.io/629/",
   telegramHandle: "@asstradesbot",
   deltaIndiaApiBase: "https://api.india.delta.exchange",
   forbiddenAccount: "SRI MATSYA TRADES"

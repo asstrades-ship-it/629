@@ -32,7 +32,8 @@ jobs:
               Notification.requestPermission=async()=> 'granted';
             });
             let saved=0;
-            await page.route('https://delta-monitor-pro-v10.asstrades.workers.dev/**',async route=>{
+            await page.route('https://629.asstrades.workers.dev/**',async route=>{
+              if(route.request().method()==='GET')return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({ok:true,account:'ASSTRADES',publicKey:Buffer.from([4,...Array(64).fill(1)]).toString('base64url')})});
               const body=route.request().postDataJSON();
               assert.equal(body.account,'ASSTRADES');
               saved++;
@@ -56,7 +57,7 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
-          const url='https://delta-monitor-pro-v10.asstrades.workers.dev/background/push-subscription';
+          const url='https://629.asstrades.workers.dev/background/push-subscription';
           const origin='https://asstrades-ship-it.github.io';
           const r=await fetch(url,{method:'OPTIONS',headers:{Origin:origin,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'authorization,content-type'}});
           assert.equal(r.status,204);

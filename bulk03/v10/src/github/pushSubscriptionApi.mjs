@@ -10,7 +10,27 @@ export async function pushSubscriptionApi(request,env){
  if(!env.CONTROL_DB)return json({ok:false,error:'DB_UNAVAILABLE'},503);
  try{
  const db=env.CONTROL_DB;
- if(new URL(request.url).pathname==='/background/push-subscription/transport'){
+ if(request.method==='GET' && new URL(request.url).pathname==='/background/push-subscription' &&
+       new URL(request.url).searchParams.get('key')==='public'){
+      const publicKey=env.VAPID_PUBLIC_KEY?.trim();
+      if(!/^[A-Za-z0-9_-]{87}$/.test(publicKey)||atob(publicKey.replace(/-/g,'+').replace(/_/g,'/')+'=').charCodeAt(0)!==4)
+        return json({ok:false,error:'VAPID_NOT_CONFIGURED'},503);
+      // Verify the pair locally before allowing a device to replace its subscription.
+      const privateKey=env.VAPID_PRIVATE_KEY?.trim();
+      if(!/^[A-Za-z0-9_-]{43}$/.test(privateKey))return json({ok:false,error:'VAPID_NOT_CONFIGURED'},503);
+      try{
+        const raw=Uint8Array.from(atob(publicKey.replace(/-/g,'+').replace(/_/g,'/')+'='),c=>c.charCodeAt(0));
+        const b64=a=>btoa(String.fromCharCode(...a)).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
+        const algo={name:'ECDSA',namedCurve:'P-256'},params={name:'ECDSA',hash:'SHA-256'};
+        const sign=await crypto.subtle.importKey('jwk',{kty:'EC',crv:'P-256',x:b64(raw.slice(1,33)),y:b64(raw.slice(33)),d:privateKey},algo,false,['sign']);
+        const verify=await crypto.subtle.importKey('raw',raw,algo,false,['verify']);
+        const challenge=crypto.getRandomValues(new Uint8Array(32));
+        const signature=await crypto.subtle.sign(params,sign,challenge);
+        if(!await crypto.subtle.verify(params,verify,signature,challenge))throw Error();
+      }catch{return json({ok:false,error:'VAPID_PAIR_INVALID'},503);}
+      return json({ok:true,account:'ASSTRADES',publicKey});
+    }
+    if(new URL(request.url).pathname==='/background/push-subscription/transport'){
  if(origin)return json({ok:false,error:'SERVER_ONLY'},403);
  if(request.method!=='GET')return json({ok:false},405);
  const row=await db.prepare("SELECT subscription_json,enabled FROM v10_push_subscription WHERE account='ASSTRADES'").first();

@@ -21,19 +21,25 @@ for(const [from,to] of [
  ['// src/engine/mtfStatus.mjs','function maCrossovers('],
  ['function crossoversAt(','function commonDisplayVwap('],
  ['// src/github/backgroundSettings.mjs','async function monitorApi('],
- ['// src/github/snapshotApi.mjs','async function combinedPreview('],
- ['// src/github/workerChartPng.mjs','// src/github/deliverySenders.mjs'],
- ['  if (subscription && typeof sendNotification','// src/github/sharedDelivery.mjs'],
- ['// src/worker/v13ControlAdapter.mjs','// src/worker/production-entry.mjs']
+ ['// src/github/cloudReadiness.mjs','// src/worker/legacy-production.mjs'],
+ ['// src/github/strategyDecision.mjs','async function combinedPreview('],
+ ['// src/github/workerChartPng.mjs','// src/github/workerWebPush.mjs'],
+ ['// src/github/remotePushSubscription.mjs','// src/github/deliverySenders.mjs'],
+ ['  if (subscription && typeof sendNotification','// src/github/sharedAlertSnapshot.mjs'],
+ ['// src/github/sharedAlertSnapshot.mjs','// src/github/cloudScanner.mjs'],
+ ['// src/worker/v13ControlAdapter.mjs','function withV13Controls('],
+ ['    if (new URL(request.url).pathname === "/background/connectivity")','// src/worker/production-entry.mjs']
 ]){
- const old=block(baseline,from,to);
+ const old=block(baseline,from,to).replaceAll(['delta','monitor','pro','v10'].join('-'),'629');
  assert.ok(candidate.includes(old),'Unexpected production change in '+from);
 }
+// Pin the complete reviewed candidate too, including changed transport and safety code.
+assert.equal(hash(candidate),'47d87f7dd11d4150bd531c0d01c0987149a7cf7bdfc65e69b46eab0db21ec17e','Unreviewed Worker changes');
 const pins={
   "async function monitorApi(": "ae5cf64ada2a791d6d545d6230d2d5e2cbca52863aaba21c163a1ea001925e99",
-  "async function combinedPreview(": "c290412de5e8bfbdb48c55c8c7ced3bf397b368ae8f8b8dd76f0555bd9da16fc",
+  "async function combinedPreview(": "71eaa6f57ea9598b216b49680d4ab6ec3ddc29fb7b9a6294d0f58ce8b8791f44",
   "function maCrossovers(": "3ffdc7f23665a394b5cf83752d25959d6158a8f4806d7bd769fa23b070283628",
-  "// src/engine/commonVwap.mjs": "8ae595694708da5bd6cb955bb4a7d451ee13fda6a07b79902d6a707775e22e49",
+  "// src/engine/commonVwap.mjs": "9314ecb26f03d5c9ca17ed5df88799a429e415a25198346c355cd587f416f4ea",
   "// src/github/reportPlan.mjs": "704f79b0fa01d5bb8f7e15514aaeca3b6038385a4825d1f6bf531479e606f8fe"
 };
 // The indicator and settings integration points changed in Repair 02.

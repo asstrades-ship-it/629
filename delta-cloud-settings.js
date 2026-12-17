@@ -2,7 +2,7 @@
   'use strict';
 
   const API =
-    'https://delta-monitor-background.asstrades.workers.dev/settings';
+    'https://629.asstrades.workers.dev/background/monitor';
 
   const TFS = ['5m', '15m', '30m', '1h'];
 
@@ -33,7 +33,7 @@
 
       <p id="dcStatus" role="status">Not connected</p>
       <small>IST | Completed candles only</small>
-      <p><small>Cloud scanner activation pending.</small></p>
+      <p><small>These alert frames do not change the active scheduler.</small></p>
     `;
 
     anchor.insertAdjacentElement('afterend', panel);
@@ -72,27 +72,26 @@
       const key = token.value.trim();
       if (!key) throw new Error('Enter secure access token');
 
-      const response = await fetch(API, {
-        method,
-        cache: 'no-store',
-        headers: {
-          Authorization: 'Bearer ' + key,
-          'Content-Type': 'application/json'
-        },
-        ...(data ? { body: JSON.stringify(data) } : {})
-      });
-
-      if (!response.ok) {
-        throw new Error('Cloud API HTTP ' + response.status);
+      const call=async body=>{
+        const response=await fetch(API,{
+          method:body?'POST':'GET',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000),
+          headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
+          body:body?JSON.stringify(body):undefined
+        });
+        if(!response.ok)throw Error('Cloud API HTTP '+response.status);
+        const result=await response.json();
+        if(!result.ok||!Array.isArray(result.settings?.alertFrames)||typeof result.telegram!=='boolean')
+          throw Error('Invalid cloud settings');
+        return result;
+      };
+      let result=await call();
+      if(method==='PUT'){
+        const settings=result.settings;
+        settings.alertFrames=[...settings.alertFrames.filter(tf=>!TFS.includes(tf)),...TFS.filter(tf=>data[tf])];
+        result=await call({settings,telegram:result.telegram});
+        if(TFS.some(tf=>data[tf]!==result.settings.alertFrames.includes(tf)))throw Error('Save not confirmed');
       }
-
-      const result = await response.json();
-
-      if (TFS.some(tf => typeof result[tf] !== 'boolean')) {
-        throw new Error('Invalid cloud settings');
-      }
-
-      return result;
+      return Object.fromEntries(TFS.map(tf=>[tf,result.settings.alertFrames.includes(tf)]));
     }
 
     function apply(settings) {

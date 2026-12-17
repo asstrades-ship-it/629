@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {autoHandoff} from '../src/execution/autoHandoff.mjs';
 test('15m priority and duplicate protection',async()=>{
- const env={AUTO_HANDOFF:'true',AUTO_ORDERS:'false',TELEGRAM_LIVE:'false',PERSISTENT_RESEARCH_LEDGER:'true',RESEARCH_LEDGER_REPOSITORY:'asstrades-ship-it/delta-btc-monitor',RESEARCH_LEDGER_TOKEN:'mock',RESEARCH_LEDGER_BRANCH:'test',HANDOFF_INTERVAL_MINUTES:'15'};
+ const env={AUTO_HANDOFF:'true',AUTO_ORDERS:'false',TELEGRAM_LIVE:'false',PERSISTENT_RESEARCH_LEDGER:'true',RESEARCH_LEDGER_REPOSITORY:'asstrades-ship-it/629',RESEARCH_LEDGER_TOKEN:'mock',RESEARCH_LEDGER_BRANCH:'test',HANDOFF_INTERVAL_MINUTES:'15'};
  const fetchFn=async()=>({ok:true,json:async()=>({content:Buffer.from(JSON.stringify({account:'ASSTRADES',mode:'AUTO_RESEARCH'})).toString('base64')})});
  const seen=new Set();
  const claim=async e=>{if(seen.has(e.eventId))return false;seen.add(e.eventId);return true};
