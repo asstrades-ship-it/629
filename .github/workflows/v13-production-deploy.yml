@@ -14,8 +14,8 @@ concurrency:
   group: asstrades-production-deploy
   cancel-in-progress: false
 env:
-  REVISION: 3644ad7c900f322fa50eb5ee997db0b912d8f67e
-  WORKER_SHA256: 7a9d3c5f22f0da72c008e2c922186b3870943f955592410d19509499f74733ef
+  REVISION: e5eea1a2330525cd2c514f57efaa9b541e86c5c1
+  WORKER_SHA256: e3a5a709a5cedd0fd3244eda7c5cd7509232c7b41449b5ed264302b540f99373
 defaults:
   run:
     working-directory: bulk03/v10
@@ -39,7 +39,7 @@ jobs:
           REVIEW_WORKER=src/worker/production-entry.mjs node tests/bulk01.test.mjs
           TEST_MODULAR=1 node src/worker/monitor.integration.test.mjs
   release:
-    if: vars.ALLOW_629_RELEASE == 'true' && github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/main' && inputs.confirm_revision == '3644ad7c900f322fa50eb5ee997db0b912d8f67e'
+    if: vars.ALLOW_629_RELEASE == 'true' && github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/main' && inputs.confirm_revision == 'e5eea1a2330525cd2c514f57efaa9b541e86c5c1'
     needs: verify
     environment: production
     runs-on: ubuntu-24.04
