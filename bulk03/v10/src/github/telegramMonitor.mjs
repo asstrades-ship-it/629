@@ -1,4 +1,4 @@
-import {projectCommonVwap} from '../engine/commonVwap.mjs';
+import {commonVwap,projectCommonVwap} from '../engine/commonVwap.mjs';
 import {levelImages,levelStudy,studyLines,extraLines,quietTime,sessionStudies,studyText} from '../engine/studies.mjs';
 import {strategyEvents} from '../engine/selection.mjs';
 import {reportPlan,reportParts} from './reportPlan.mjs';
@@ -17,10 +17,10 @@ import {volumeStrength} from './volumeStrength.mjs';
 
 const keys=['WMA12C','WMA144C','EMA21C','EMA50C','EMA200C','VWAP_STANDARD'];
 const groups=[['1m','3m','5m','15m'],['30m','1h','2h','4h'],['6h','1d']];
-const allLines=[...Object.keys(extraLines),...keys,...['WMA12','WMA144','EMA21','EMA50','EMA200','VWAP'].flatMap(k=>[k+'H',k+'L']),'VWAPC'];
+const allLines=['AVWAP30M',...Object.keys(extraLines),...keys,...['WMA12','WMA144','EMA21','EMA50','EMA200','VWAP'].flatMap(k=>[k+'H',k+'L']),'VWAPC'];
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'—';
 export function monitorSettings(raw){
- const defaults={markets:['BTCUSD'],every5mStatus:false,buyEntry:true,sellEntry:true,retestEntry:true,directionAlerts:true,candleRecovery:true,directionInterval:15,imageMode:'change',rangeMode:'AUTO_ATR',rangeAtr:3,rangePercent:1,rangePoints:1000,masterTheme:'light',layout:'grid',signalTf:'5m',night:false,nightStart:'22:00',nightEnd:'06:00',rr:3,volumeFilter:false,volumeMA:'SMA20',multiplier:1,images:[],strategies:[],details:true,alertFrames:STATUS_TFS,frames:groups.slice(0,2).flat(),summary:true,widths:{},indicators:[...keys,'AVWAP15M','AVWAP1H','AVWAP4H'],alerts:['status','cross','break','retest'],charts:true,master:true,volume:true,atr:true,levels:true};
+ const defaults={markets:['BTCUSD'],every5mStatus:true,buyEntry:true,sellEntry:true,retestEntry:true,directionAlerts:true,candleRecovery:true,directionInterval:15,imageMode:'change',rangeMode:'AUTO_ATR',rangeAtr:3,rangePercent:1,rangePoints:1000,masterTheme:'light',layout:'grid',signalTf:'5m',night:false,nightStart:'22:00',nightEnd:'06:00',rr:3,volumeFilter:false,volumeMA:'SMA20',multiplier:1,images:[],strategies:[],details:true,alertFrames:STATUS_TFS,frames:groups.slice(0,2).flat(),summary:true,widths:{},indicators:[...keys,'AVWAP15M','AVWAP30M','AVWAP1H','AVWAP4H'],alerts:['status','cross','break','retest'],charts:true,master:true,volume:true,atr:true,levels:true};
  const input=raw===undefined?{}:JSON.parse(raw);
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('INVALID_SETTINGS');
  for(const [key,value] of Object.entries(input)){
@@ -155,6 +155,7 @@ export function entryDirection(rows){
  return v.every(x=>p>x)?'BUY':v.every(x=>p<x)?'SELL':'MIXED';
 }
 export function telegramMonitor({vwapReference,histories,changes,nowMs,tf,settings:s,lastCloses={},previousPlan,baseDecision,previousDirection,previousMissed}){
+ vwapReference??=commonVwap(histories['5m']??[],nowMs);
  const panels=[],summaryPanels=[],charts=[],lines=['ASSTRADES BTCUSD • completed candles'],events=[];
  const session=sessionStudies({...histories,'1d':histories.annual??histories['1d']},nowMs);
  let decision={action:'WAIT',reason:'WAIT_DATA',plan:previousPlan??null};
@@ -192,7 +193,7 @@ export function telegramMonitor({vwapReference,histories,changes,nowMs,tf,settin
   }
   if(!visible&&frame!==s.signalTf&&!s.alertFrames.includes(frame)&&!s.summary)continue;
   const o={...hlcOverlays(rows,b),...studyLines(b)};
-  if(vwapReference)for(const [key,values] of Object.entries(projectCommonVwap(vwapReference,rows,span)))if(o[key]||key==='AVWAP30M')o[key]={...(o[key]??{color:'#14B8A6',style:'solid'}),values};
+  for(const [key,values] of Object.entries(projectCommonVwap(vwapReference,rows,span)))o[key]={...(o[key]??{color:'#2563EB',style:'solid'}),values};
   const emit=(i,message)=>events.push({frame,close:rows[i].ts+span,message});
   const enabled=s.alertFrames.includes(frame);
   const {state}=replayRange(rows,frame,b,o,(i,event)=>{

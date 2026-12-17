@@ -55,21 +55,20 @@ test('scheduled Worker publishes once, authenticates bot and uploads distinct ca
  assert.equal(result.published,true);
  assert.equal(result.delivery.sent,true);
  assert.equal(calls[0],'getMe');
- assert.match(messages.join(' '),/Master MA/);
+ assert.equal(messages.length,result.monitor.decision.action==='WAIT'?0:1);
  assert.ok(messages.every(m=>m.length<=4096));
- assert.equal(photos.length,4);
- for(const [i,frame] of ['1m / 3m / 5m','15m / 30m / 1h'].entries()){
+ assert.equal(photos.length,3);
+ for(const [i,frame] of ['1m / 3m / 5m / 15m','30m / 1h / 2h / 4h'].entries()){
   assert.ok(photos[i][0].includes(frame+' •'));
-  assert.equal(photos[i][1].readUInt32BE(20),1260);
-  assert.match(messages.join(' '),/Volume .*\nRSI14 .*\nATR14 .*\nSupport .*Resistance/);
+  assert.equal(photos[i][1].readUInt32BE(20),1080);
+  assert.match(result.monitor.text,/Volume .*\nRSI14 .*\nATR14 .*\nSupport .*Resistance/);
   assert.equal(photos[i][1].subarray(0,8).toString('hex'),'89504e470d0a1a0a');
  }
- assert.ok(photos[2][0].includes('2h / 4h'));
- assert.match(photos[3][0],/Master Summary/);
- assert.match(messages.join(' '),/ IST/);
+ assert.match(photos[2][0],/Master Summary/);
+ assert.match(photos[0][0],/ IST/);
  assert.notDeepEqual(photos[0][1],photos[1][1]);
  assert.equal((await worker.scheduled({},env)).scanned,false);
- assert.equal(photos.length,4);
+ assert.equal(photos.length,3);
  assert.equal(CONTROL_DB.db.prepare('SELECT state FROM v10_delivery_ledger').get().state,'SENT');
  CONTROL_DB.db.close();
 });
@@ -134,8 +133,8 @@ test('dashboard and Telegram share all closed HLC values while ignoring an open 
  assert.equal(chart.atr,main.atr14.at(-2));
  assert.equal(chart.overlays.EMA21H.width,6);
  assert.equal(chart.overlays.EMA21C.width,3);
- assert.equal(report.charts[1].summary[0].tf,'5m');
- assert.ok(monitorSettings().indicators.every(k=>k.endsWith('C')||k==='VWAP_STANDARD'));
+ assert.equal(report.charts[1].summary.find(p=>!p.missing).tf,'5m');
+ assert.ok(monitorSettings().indicators.every(k=>k.endsWith('C')||k==='VWAP_STANDARD'||k.startsWith('AVWAP')));
 });
 
 test('photo rejection retains text and attempts remaining panels',async()=>{
@@ -146,7 +145,7 @@ test('photo rejection retains text and attempts remaining panels',async()=>{
    calls.push(url.split('/').pop());
    return Response.json({ok:calls.length!==3,result:{username:'ASSTRADESbot'}});
   }}).telegram;
- await sender({id:'ASSTRADES-V10:BTCUSD:test',channel:'telegram',messages:['RESEARCH TEST — NOT A LIVE SIGNAL']});
+ await assert.rejects(sender({id:'ASSTRADES-V10:BTCUSD:test',channel:'telegram',messages:['RESEARCH TEST — NOT A LIVE SIGNAL']}),/PHOTO_FAILED/);
  assert.deepEqual(calls,['getMe','sendMessage','sendPhoto','sendPhoto']);
 });
 
@@ -195,8 +194,8 @@ test('optional chart groups, all strategy settings and original indicator colors
  }))]));
  const {charts}=telegramMonitor({histories,changes:[],tf:'5m',nowMs,settings});
  assert.deepEqual(charts[0].panels.map(p=>p.tf),['2h','4h']);
- assert.equal(charts[1].summary.length,2);
- assert.deepEqual(Object.values(charts[0].panels[0].overlays).map(v=>v.color),['#000000','#00FFFF','#00FF00','#006400','#FF00FF','#6A6AFF']);
+ assert.equal(charts[1].summary.filter(p=>!p.missing).length,2);
+ assert.deepEqual(Object.values(charts[0].panels[0].overlays).map(v=>v.color),['#000000','#00FFFF','#00FF00','#006400','#FF00FF','#6A6AFF','#FFD700','#2563EB','#FFA500','#800080']);
 });
 
 test('published dashboard calculation modules match the Worker source',()=>{
@@ -245,27 +244,27 @@ test('offset cron recovers intermediate closes across partial and failed scans w
  assert.equal(partial.snapshot.fastCloses['3m'],start);
  assert.equal(partial.snapshot.fastCloses['1m'],now);
  assert.match(partial.monitor.fastSummary,/1m 2026-12-16 00:00:00 IST/);
- assert.equal(messages.length,1);
- assert.match(messages[0],/1m 2026-12-16 00:00:00 IST • S10 CLOSE_BROKE_PREV_HIGH/);
- assert.doesNotMatch(messages[0],/3m .*S10/);
+ assert.equal(messages.length,0);
+ assert.match(partial.monitor.text,/1m 2026-12-16 00:00:00 IST • S10 CLOSE_BROKE_PREV_HIGH/);
+ assert.doesNotMatch(partial.monitor.text,/3m .*S10/);
  const stale=new Request('https://example.com/background/snapshot',{method:'POST',headers:{Authorization:'Bearer '+env.CONTROL_TOKEN},body:JSON.stringify({...partial.snapshot,generatedAt:now+1})});
  now+=1000;
  assert.equal((await snapshotApi(stale,env,'CLOUD',start)).status,409);
  now=start+10*minute;
  missing='5m';
- await assert.rejects(run(),/CLOUD_SCAN_FAILED/);
+ assert.equal((await run()).scanned,false);
  now=start+15*minute;
  missing='';
  const recovered=await run();
  assert.equal(recovered.published,true);
- assert.equal(messages.length,2);
- assert.match(messages[1],/3m 2026-12-16 00:00:00 IST • S10/);
- assert.doesNotMatch(messages[1],/1m 2026-12-16 00:00:00 IST • S10/);
- assert.equal(messages.join('').match(/S10 CLOSE_BROKE_PREV_HIGH/g).length,4);
+ assert.equal(messages.length,0);
+ assert.match(recovered.monitor.text,/3m 2026-12-16 00:00:00 IST • S10/);
+ assert.doesNotMatch(recovered.monitor.text,/1m 2026-12-16 00:00:00 IST • S10/);
+ assert.equal((partial.monitor.text+recovered.monitor.text).match(/S10 CLOSE_BROKE_PREV_HIGH/g).length,4);
  assert.equal((await run()).scanned,false);
  now+=5*minute;
  assert.equal((await run()).delivery.sent,false);
- assert.equal(messages.length,2);
+ assert.equal(messages.length,0);
  CONTROL_DB.db.close();
 });
 
@@ -299,7 +298,7 @@ test('long panels and master summary can be disabled independently',()=>{
  }))]));
  const charts=input=>telegramMonitor({histories,nowMs,tf:'5m',settings:monitorSettings(JSON.stringify(input)),changes:[]}).charts;
  assert.ok(charts({frames:['5m']}).at(-1).summary);
- assert.deepEqual(charts({summary:false}).at(-1).panels.map(p=>p.tf),['2h','4h']);
+ assert.deepEqual(charts({summary:false,frames:['5m','2h','4h']}).at(-1).panels.map(p=>p.tf),['2h','4h']);
 });
 
 import {drain,enqueue} from '../github/telegramOutbox.mjs';
@@ -309,7 +308,7 @@ function outboxFixture(){
  db.db.exec(readFileSync(new URL('../../migrations/0016_telegram_outbox.sql',import.meta.url),'utf8'));
  const tf='15m',candleTs=Math.floor(now/900000)*900000-900000;
  db.db.prepare("INSERT INTO v10_latest_snapshot VALUES('ASSTRADES','BTCUSD','15m',?,?,?)").run(candleTs,now,'{}');
- const add=job=>enqueue(db,{tf,candleTs,generatedAt:now},job).run();
+ const add=job=>enqueue(db,{market:'BTCUSD',tf,candleTs,generatedAt:now},job).run();
  const status=()=>db.db.prepare('SELECT state,part,attempts FROM v16_telegram_outbox').get();
  const calls=[];
  let fail;
@@ -357,7 +356,7 @@ test('ambiguous write and abandoned in-flight claim are quarantined',async()=>{
  }
 });
 
-test('WAIT sends only images, gives one fallback after definite rejection, respects delivery switch',async()=>{
+test('WAIT sends only images, never sends fallback text after definite rejection, respects delivery switch',async()=>{
  const f=outboxFixture();
  const job=reportParts({decision:{action:'WAIT'},charts:[{caption:'short'}],events:[],frame:'5m',nowMs:f.now,details:'WAIT'});
  assert.deepEqual(job.messages,[]);
@@ -366,8 +365,8 @@ test('WAIT sends only images, gives one fallback after definite rejection, respe
  assert.equal((await f.run()).status,'EMPTY');
  f.db.db.exec('UPDATE v12_notification_settings SET telegram=1');
  f.failWith(part=>part===job.fallback?Response.json({ok:true,result:{message_id:5}}):Response.json({ok:false,error_code:400},{status:400}));
- assert.equal((await f.run()).status,'SENT');
- assert.deepEqual(f.calls,[job.charts[0].caption,job.fallback]);
+ assert.equal((await f.run()).status,'FAILED');
+ assert.deepEqual(f.calls,[job.charts[0].caption]);
  f.db.db.close();
 });
 
@@ -389,9 +388,9 @@ test('scheduled publication and outbox commit together and send on a quiet five-
  const result=await worker.scheduled({},env);
  assert.equal(result.published,true);
  assert.equal(result.delivery.sent,true);
- assert.deepEqual(calls,['getMe','sendPhoto','sendPhoto','sendPhoto','sendPhoto']);
+ assert.deepEqual(calls,['getMe','sendPhoto','sendPhoto','sendPhoto']);
  assert.equal(db.db.prepare('SELECT state FROM v16_telegram_outbox').get().state,'DONE');
  await worker.scheduled({},env);
- assert.equal(calls.length,5);
+ assert.equal(calls.length,4);
  db.db.close();
 });

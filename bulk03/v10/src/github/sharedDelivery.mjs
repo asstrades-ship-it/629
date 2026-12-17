@@ -5,6 +5,8 @@ import {validateSharedSnapshot} from './sharedAlertSnapshot.mjs';
 export function planSharedDelivery(snapshot,previous,{monitor,nowMs=Date.now()}={}){
  if(!['BTCUSD','ETHUSD'].includes(snapshot?.market)||!validateSharedSnapshot(snapshot,{market:snapshot?.market,tf:snapshot?.tf,nowMs})||!['5m','15m'].includes(snapshot.tf))throw Error('INVALID_SNAPSHOT');
  const push=mobilePushPayload(snapshot);
+ const comparable=previous?.account==='ASSTRADES'&&previous.market===snapshot.market&&previous.tf===snapshot.tf;
+ if(comparable&&previous.candleTs>=snapshot.candleTs)return [];
  if(monitor?.report?.silent===true)return [];
  if(monitor?.report?.silent===false||monitor?.report?.messages?.length&&['BUY','SELL','EXIT','SL','TARGET'].includes(monitor?.decision?.action)){
   const report=monitor.report,id=push.tag;
@@ -14,8 +16,6 @@ export function planSharedDelivery(snapshot,previous,{monitor,nowMs=Date.now()}=
   ];
  }
  const status=s=>JSON.stringify([s?.marketZone,s?.signal?.action??s?.signal]);
- const comparable=previous?.account==='ASSTRADES'&&previous.market===snapshot.market&&previous.tf===snapshot.tf;
- if(comparable&&previous.candleTs>=snapshot.candleTs)return [];
  const changed=comparable&&status(previous)!==status(snapshot);
  const events=Array.isArray(snapshot.changes)?snapshot.changes:[];
  // Keep one notification per scan, including events that reversed before the latest bar.

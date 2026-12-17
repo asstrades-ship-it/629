@@ -1,24 +1,28 @@
 import {telegramClient,confirmed} from './telegramClient.mjs';
-export function createDeliverySenders({botToken,chatId,subscription,sendNotification,renderChart,chart,charts,fetchFn=fetch}={}){
+export function createDeliverySenders({botToken,chatId,subscription,sendNotification,renderChart,chart,charts,testMode=false,fetchFn=fetch}={}){
  const senders={};
  if(botToken&&chatId){
  const client=telegramClient({botToken,chatId,fetchFn,renderChart});
  senders.telegram=async event=>{
- if(event.channel!=='telegram'||!event.id.startsWith('ASSTRADES-V10:BTCUSD:')||!Array.isArray(event.messages)||!event.messages.length)throw Error('INVALID_EVENT');
+ if(event.channel!=='telegram'||!event.id.startsWith('ASSTRADES-V10:BTCUSD:')||!Array.isArray(event.messages)||(!event.messages.length&&!charts?.length))throw Error('INVALID_EVENT');
+ const testing=testMode||event.messages.some(m=>typeof m==='string'&&m.startsWith('RESEARCH TEST'));
+ if(charts?.length&&typeof renderChart!=='function')throw Error('INVALID_EVENT');
  await client.verify();
  for(const message of event.messages){
  if(typeof message!=='string'||!['RESEARCH TEST — NOT A LIVE SIGNAL','AUTOMATIC RESEARCH — NOT A LIVE SIGNAL'].some(prefix=>message.startsWith(prefix))||message.length>4096)throw Error('INVALID_MESSAGE');
- await client.text(message);
+ await client.text(testing?message.replace(/^AUTOMATIC RESEARCH/,'RESEARCH TEST'):message);
  }
+ let failed=false;
  if(typeof renderChart==='function')for(const frame of charts??(chart?[chart]:[])){
   try{
-   const msg=await client.photo(frame);
+   const msg=await client.photo(testing?{...frame,caption:('TEST • '+(frame.caption??'')).slice(0,1000)}:frame);
    if(event.receipts){
     if(!confirmed(msg,true))throw Error('PHOTO_UNCONFIRMED');
     event.receipts.push(msg.message_id);
    }
-  }catch{if(event.receipts)throw Error('PHOTO_FAILED');console.warn('ASSTRADES_TELEGRAM_PHOTO_FAILED_TEXT_SENT');}
+  }catch{if(event.receipts)throw Error('PHOTO_FAILED');failed=true;}
  }
+ if(failed)throw Error('PHOTO_FAILED');
  };
  }
  if(subscription&&typeof sendNotification==='function'){
