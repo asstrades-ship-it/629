@@ -954,14 +954,14 @@ function reportPlan({previous,rows,frame,signal,atr,rr,nowMs=Date.now()}){
  return {action:signal.action,plan:{side:signal.action,entry,stop,target:sizing.target,rr,frame,closed}};
 }
 
-function reportParts({decision,charts,events,frame,nowMs,details,delivery}){
+function reportParts({strategies,decision,charts,events,frame,nowMs,details,delivery}){
  const {action}=decision;
  const plan=decision.completedPlan??decision.plan;
  const actionable=['BUY','SELL','EXIT','SL','TARGET'].includes(action);
  const stamp=formatIstTimestamp(decision.closed??(actionable?plan?.closed:null)??nowMs);
  const side=plan?.side==='BUY'?'🔵 BUY / LONG':plan?.side==='SELL'?'🔴 SELL / SHORT':'';
  const label=action==='BUY'||action==='SELL'?side:action;
- const title='629 BTCUSD • '+frame+' • '+label+' • Research';
+ const title='629 BTCUSD • '+frame+' • '+label+' • Research'+(strategies?' • '+(strategies.join('+')||'WMA12C'):'');
  const photos=charts.map(c=>({...c,caption:[title,decision.reason==='INVALID_STOP'?'WAIT — INVALID_STOP':null,stamp,String(c.caption??'').split('\n')[0].slice(0,100)].filter(Boolean).join('\n')}));
  if(!actionable){
   const silent=!photos.length||!!delivery&&!delivery.directionChanged&&!delivery.periodicDue;
@@ -1017,11 +1017,13 @@ __name(statusTransition, "statusTransition");
 
 // src/engine/mtfCrossovers.mjs
 var MA_PAIRS = [["wma12", "wma144"], ["wma12", "ema21"], ["wma12", "ema50"], ["wma12", "ema200"], ["wma12", "dailyVwap"], ["ema21", "ema50"], ["ema21", "ema200"], ["ema50", "ema200"]];
-function maCrossovers(market, tf, candles, nowMs = Date.now()) {
+function maCrossovers(market, tf, candles, nowMs = Date.now(), reference) {
   if (!STATUS_TFS.includes(tf)) return [];
   const v = validateCandles(candles, { timeframe: tf, nowMs }), span = RESOLUTION_MS[tf];
   if (!v.ok || v.candles.length < 201 || v.candles.at(-1).ts !== Math.floor(nowMs / span) * span - span) return [];
-  return crossoversAt(market, tf, v.candles, computeIndicatorBundle(v.candles), v.candles.length - 1);
+  reference??=commonVwap(tf==="5m"?v.candles:[],nowMs);
+  const b=applyCommonVwap(computeIndicatorBundle(v.candles),reference,v.candles,span,nowMs);
+  return crossoversAt(market, tf, v.candles, b, v.candles.length - 1);
 }
 __name(maCrossovers, "maCrossovers");
 function crossoversAt(market, tf, rows, b, i) {
@@ -1166,8 +1168,45 @@ function replayRange(candles, tf, b, overlays, onEvent) {
 }
 __name(replayRange, "replayRange");
 var fastFrames = ["1m", "3m"];
-function commonDisplayVwap(source, rows, span, now, sessionStart) { const map = new Map(); let day = null, pv = 0, vol = 0, valid = false, prev = null; for (const c of source) { if(c.ts+300000>now) break; const d=sessionStart(c.ts); if(d!==day){day=d;pv=0;vol=0;valid=c.ts===d;prev=null;} if(prev!==null&&c.ts!==prev+300000)valid=false; prev=c.ts; pv+=(c.high+c.low+c.close)/3*c.volume;vol+=c.volume;map.set(c.ts+300000,valid&&vol>0?pv/vol:null); } return rows.map(c=>{const end=c.ts+span;const t=Math.floor(end/300000)*300000;return sessionStart(t-300000)===sessionStart(end-1)?map.get(t)??null:null;}); }
-function telegramMonitor({ histories, changes, nowMs, tf, settings: s, lastCloses = {}, previousPlan, baseDecision }) {
+// src/engine/commonVwap.mjs
+const fiveMinutes=300000;
+const anchors={VWAP_STANDARD:getDailySessionStartMs,AVWAP15M:getAvwap15mAnchorMs,AVWAP30M:t=>Math.floor(t/1800000)*1800000,AVWAP1H:getAvwap1hAnchorMs,AVWAP4H:getAvwap4hAnchorMs};
+// Only complete, contiguous five-minute histories produce a value.
+function commonVwap(rows,nowMs){
+ const states={},out=new Map();
+ for(const c of [...rows].sort((a,b)=>a.ts-b.ts)){
+  if(!Number.isFinite(c.ts)||c.ts%fiveMinutes||c.ts+fiveMinutes>nowMs)continue;
+  const values={};
+  for(const [key,anchorFn] of Object.entries(anchors)){
+   const anchor=anchorFn(c.ts);
+   let s=states[key];
+   if(!s||s.anchor!==anchor)s=states[key]={anchor,next:anchor,pv:0,vol:0,valid:true};
+   if(c.ts!==s.next||![c.high,c.low,c.close,c.volume].every(Number.isFinite)||c.volume<0)s.valid=false;
+   s.next=c.ts+fiveMinutes;
+   s.pv+=(c.high+c.low+c.close)/3*c.volume;s.vol+=c.volume;
+   values[key]=s.valid&&s.vol>0?s.pv/s.vol:null;
+  }
+  out.set(c.ts+fiveMinutes,values);
+ }
+ return out;
+}
+function projectCommonVwap(reference,rows,span,nowMs=Infinity){
+ return Object.fromEntries(Object.entries(anchors).map(([key,anchor])=>[key,rows.map(c=>{
+  const end=c.ts+span,closed=Math.floor(end/fiveMinutes)*fiveMinutes;
+  if(end>nowMs||anchor(closed-fiveMinutes)!==anchor(end-1))return null;
+  return reference.get(closed)?.[key]??null;
+ })]));
+}
+
+function applyCommonVwap(bundle,reference,rows,span,nowMs){
+ const series=projectCommonVwap(reference,rows,span,nowMs);
+ for(const [key,values] of Object.entries(series)){
+  bundle[key==='VWAP_STANDARD'?'dailyVwap':key.toLowerCase()]=values;
+ }
+ return bundle;
+}
+
+function telegramMonitor({ histories, changes, nowMs, vwapReference = commonVwap(histories["5m"] ?? [], nowMs), tf, settings: s, lastCloses = {}, previousPlan, baseDecision }) {
   const panels = [], summaryPanels = [], charts = [], lines = ["629 BTCUSD \u2022 completed candles"], events = [];
   const session = sessionStudies({ ...histories, "1d": histories.annual ?? histories["1d"] }, nowMs);
   let decision = { action: "WAIT", reason: "WAIT_DATA", plan: previousPlan ?? null };
@@ -1181,8 +1220,9 @@ function telegramMonitor({ histories, changes, nowMs, tf, settings: s, lastClose
   __name(change, "change");
   for (const e of changes) if (!fastFrames.includes(e.tf) && fresh(e.tf, e.ts)) change(e);
   for (const frame of /* @__PURE__ */ new Set([...s.frames, ...fastFrames, s.signalTf, ...s.alertFrames, ...s.summary ? STATUS_TFS : []])) {
-    const rows = histories[frame], visible = s.frames.includes(frame), span = RESOLUTION_MS[frame];
-    if (!rows) {
+    const visible=s.frames.includes(frame),span=RESOLUTION_MS[frame];
+    const rows=histories[frame]?.filter(c=>c.ts+span<=nowMs);
+    if (!rows?.length) {
       if (s.summary) summaryPanels.push({ tf: frame, missing: true });
       if (visible) {
         lines.push(frame + " WAIT DATA");
@@ -1190,7 +1230,7 @@ function telegramMonitor({ histories, changes, nowMs, tf, settings: s, lastClose
       }
       continue;
     }
-    const c = rows.at(-1), b = computeIndicatorBundle(rows);
+    const c = rows.at(-1), b = applyCommonVwap(computeIndicatorBundle(rows), vwapReference, rows, span, nowMs);
     let first = fresh(frame, c.ts) ? rows.length - 1 : rows.length;
     if (fastFrames.includes(frame)) {
       const after = lastCloses[frame] ?? c.ts;
@@ -1215,17 +1255,18 @@ function telegramMonitor({ histories, changes, nowMs, tf, settings: s, lastClose
         emit(i, event.phase + " " + fmt(event.low) + " \u2013 " + fmt(event.high));
     });
     const selected = enabled && s.strategies.length ? strategyEvents(rows, b, s, first, emit) : null;
-    const displayVwap = commonDisplayVwap(histories["5m"] ?? [], rows, span, nowMs, getDailySessionStartMs);
-    const price = /* @__PURE__ */ __name((k) => o[k].values.at(-1), "price");
-    const displaySeries = { VWAP_STANDARD: displayVwap };
-    for (const [k, anchor] of Object.entries({ AVWAP15M: getAvwap15mAnchorMs, AVWAP30M: (t) => Math.floor(t / 1800000) * 1800000, AVWAP1H: getAvwap1hAnchorMs, AVWAP4H: getAvwap4hAnchorMs })) displaySeries[k] = commonDisplayVwap(histories["5m"] ?? [], rows, span, nowMs, anchor);
+    const price = k => o[k].values.at(-1);
+    const displaySeries = { VWAP_STANDARD:b.dailyVwap, AVWAP15M:b.avwap15m, AVWAP30M:b.avwap30m, AVWAP1H:b.avwap1h, AVWAP4H:b.avwap4h };
     const displayPrice = (k) => (displaySeries[k] ?? o[k]?.values)?.at(-1);
     const values = keys.map(price).filter(Number.isFinite);
     const above = values.filter((v) => c.close > v).length, below = values.filter((v) => c.close < v).length;
     const support = state?.low ?? Math.max(...values.filter((v) => v < c.close));
     const resistance = state?.high ?? Math.min(...values.filter((v) => v > c.close));
     if (frame === s.signalTf) {
-      const signal = !s.strategies.length && frame === tf && enabled && !s.volumeFilter ? { action: baseDecision?.decision ?? "WAIT", reason: baseDecision?.reason } : selected;
+      const volumeGate=evaluateVolumeFilter({enabled:s.volumeFilter,maType:s.volumeMA,multiplier:s.multiplier,
+     volume:c.volume,volSma20:b.volSma20.at(-2),volEma20:b.volEma20.at(-2)});
+    const signal=s.strategies.length ? selected : frame!==(baseDecision?.frame??tf) || !enabled ? null :
+     volumeGate.pass ? {action:baseDecision?.decision??'WAIT',reason:baseDecision?.reason} : {action:'WAIT',reason:volumeGate.state};
       decision = reportPlan({ rows, frame, nowMs, signal: first < rows.length ? signal : null, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr });
       for (const name of s.images) {
         if (levelImages.includes(name)) {
@@ -1270,8 +1311,11 @@ function telegramMonitor({ histories, changes, nowMs, tf, settings: s, lastClose
         latestCross.push({ pair, direction: e.direction, closedAt: e.ts + span, fresh: i === rows.length - 1 });
       }
     }
-    const crossDirection=latestCross.length===0?"N/A":latestCross.every(e=>e.direction==="ABOVE")?"BULL":latestCross.every(e=>e.direction==="BELOW")?"BEAR":"MIXED";
-    if (s.summary) summaryPanels.push({ crossDirection, freshCount:latestCross.filter(e=>e.fresh).length, plan: frame === s.signalTf && ["BUY","SELL"].includes(decision.action) ? decision.plan : null, eventPrice: frame === s.signalTf ? decision.price : null, tf: frame, closedAt: frame === s.signalTf ? decision.closed ?? c.ts + span : c.ts + span, close: c.close, above: displayAbove, below: displayBelow, total: displayValues.length, direction: displayDirection, signal: frame === s.signalTf ? decision.action : "WATCH", atr: s.atr ? b.atr14.at(-1) : null, phase: s.levels ? state?.phase : null });
+    const directionOf=events=>!events.length?"N/A":events.every(e=>e.direction==="ABOVE")?"BULL":events.every(e=>e.direction==="BELOW")?"BEAR":"MIXED";
+    const crossDirection=directionOf(latestCross);
+    const freshDirection=directionOf(latestCross.filter(e=>e.fresh));
+    const historicalDirection=directionOf(latestCross.filter(e=>!e.fresh));
+    if (s.summary) summaryPanels.push({ freshDirection, historicalDirection, crossDirection, freshCount:latestCross.filter(e=>e.fresh).length, plan: frame === s.signalTf && ["BUY","SELL"].includes(decision.action) ? decision.plan : null, eventPrice: frame === s.signalTf ? decision.price : null, tf: frame, closedAt: frame === s.signalTf ? decision.closed ?? c.ts + span : c.ts + span, close: c.close, above: displayAbove, below: displayBelow, total: displayValues.length, direction: displayDirection, signal: frame === s.signalTf ? decision.action : "WATCH", atr: s.atr ? b.atr14.at(-1) : null, phase: s.levels ? state?.phase : null });
     if (!visible) continue;
     const volume = volumeStrength(rows, { tf: frame, nowMs });
     const baseline = (s.volumeMA === "SMA20" ? b.volSma20 : b.volEma20).at(-2);
@@ -1314,13 +1358,13 @@ function telegramMonitor({ histories, changes, nowMs, tf, settings: s, lastClose
   }
   const studies = studyText(session);
   if (s.summary) charts.push({ summary: STATUS_TFS.map((tf2) => summaryPanels.find((p) => p.tf === tf2) ?? { tf: tf2, missing: true }), caption: "Master Summary \u2022 Research\n" + studies });
-  const close = histories[s.signalTf]?.at(-1)?.ts + RESOLUTION_MS[s.signalTf];
-  const report = reportParts({ decision, charts, events, frame: s.signalTf, nowMs: Number.isFinite(close) ? close : nowMs, details: lines.join("\n") });
+  const close=histories[s.signalTf]?.findLast(c=>c.ts+RESOLUTION_MS[s.signalTf]<=nowMs)?.ts+RESOLUTION_MS[s.signalTf];
+  const report = reportParts({ strategies:s.strategies, decision, charts, events, frame: s.signalTf, nowMs: Number.isFinite(close) ? close : nowMs, details: lines.join("\n") });
   const triggers = events.sort((a, b) => a.close - b.close).map((e) => e.frame + " " + formatIstTimestamp(e.close) + " \u2022 " + e.message);
   const fastEvents = events.filter((e) => fastFrames.includes(e.frame));
   const latest = fastEvents.at(-1);
   const fastSummary = latest ? fastEvents.length + " fast candle event(s) \u2022 " + latest.frame + " " + formatIstTimestamp(latest.close) + " \u2022 " + latest.message : null;
-  return { report, decision, muted: quietTime(s, nowMs), charts, fastCloses, fastSummary, details: s.details, triggered: triggers.length > 0, text: [s.signalTf + " \u2022 " + decision.action + " \u2022 " + (decision.reason ?? decision.price ?? ""), ...triggers, ...lines].join("\n\n") };
+  return { report, decision, muted: quietTime(s, nowMs), charts, fastCloses, fastSummary, details: s.details, triggered: triggers.length > 0, text: [...(s.strategies.length?[s.strategies.join(" + ")]:[]), s.signalTf + " \u2022 " + decision.action + " \u2022 " + (decision.reason ?? decision.price ?? ""), ...triggers, ...lines].join("\n\n") };
 }
 __name(telegramMonitor, "telegramMonitor");
 
@@ -1418,7 +1462,8 @@ async function monitorApi(request, env) {
       mobile2 = input.mobile;
       if (mobile2 !== void 0 && typeof mobile2 !== "boolean") throw Error();
       if (typeof telegram2 !== "boolean" || !input.settings) throw Error();
-      settings = monitorSettings(JSON.stringify(input.settings));
+      settings=monitorSettings(JSON.stringify(input.settings));
+      if(!Object.hasOwn(input.settings,'strategies'))settings.strategies=(await readMonitor(env)).strategies;
     } catch {
       return reply({ ok: false }, 400);
     }
@@ -1919,8 +1964,24 @@ async function combinedPreview({ market = "BTCUSD", tf = "15m", chartType = "can
       mtf[t] = null;
     }
   }
-  const snapshot = dashboardSnapshot(candles, { market, tf, mtf });
-  const { levels, missing } = collectMaLevels(histories, nowMs);
+  const vwapReference=commonVwap(histories['5m']??[],nowMs);
+  const bundles=new Map();
+  function projected(t){
+    if(!bundles.has(t))bundles.set(t,applyCommonVwap(computeIndicatorBundle(histories[t]),vwapReference,histories[t],RESOLUTION_MS[t],nowMs));
+    return bundles.get(t);
+  }
+  const snapshot=dashboardSnapshot(candles,{market,tf,mtf});
+  applyCommonVwap(snapshot.series,vwapReference,candles,RESOLUTION_MS[tf],nowMs);
+  bundles.set(tf,snapshot.series);
+  snapshot.ma.VWAP=snapshot.series.dailyVwap.at(-1);
+  const level=snapshot.ma.VWAP;
+  snapshot.direction.VWAP=!Number.isFinite(level)?'UNAVAILABLE':snapshot.candle.close>level?'ABOVE':snapshot.candle.close<level?'BELOW':'AT';
+  const {levels:rawLevels,missing}=collectMaLevels(histories,nowMs);
+  const levels=rawLevels.flatMap(level=>{
+    if(level.indicator!=='VWAP_STANDARD')return [level];
+    const price=projected(level.tf).dailyVwap.at(-1);
+    return Number.isFinite(price)?[{...level,price}]:[];
+  });
   const plans = independentEntries(candles, tf, nowMs).map((e) => ({ ...e, ...smartMaPlan({ ...e, atr: snapshot.atr, levels, missing }) }));
   const statusLines = STATUS_TFS.map((t) => {
     const s = timeframeStatus(histories[t], t, nowMs);
@@ -1930,13 +1991,13 @@ async function combinedPreview({ market = "BTCUSD", tf = "15m", chartType = "can
     const h = histories[t];
     if (!h) return [];
     const s = timeframeStatus(h, t, nowMs), p = timeframeStatus(h.slice(0, -1), t, nowMs - RESOLUTION_MS[t]);
-    return [statusTransition(market, p, s), ...maCrossovers(market, t, h, nowMs)].filter(Boolean);
+    return [statusTransition(market, p, s), ...crossoversAt(market,t,h,projected(t),h.length-1)].filter(Boolean);
   });
   const entryMarket = timeframeStatus(candles, tf, nowMs)?.status ?? "WAIT DATA";
   const ranges = STATUS_TFS.flatMap((t) => {
     const h = histories[t], s = timeframeStatus(h, t, nowMs);
     if (!s || !h) return [];
-    const ma = Object.fromEntries(Object.entries(hlcOverlays(h)).filter(([k]) => ["WMA12C", "WMA144C", "EMA21C", "EMA50C", "EMA200C", "VWAP_STANDARD"].includes(k)).map(([k, v]) => [k, v.values.at(-1)]));
+    const ma = Object.fromEntries(Object.entries(hlcOverlays(h,projected(t))).filter(([k]) => ["WMA12C", "WMA144C", "EMA21C", "EMA50C", "EMA200C", "VWAP_STANDARD"].includes(k)).map(([k, v]) => [k, v.values.at(-1)]));
     const r = waitRange({ status: s.status, candles: h, ma, tf: t });
     return r ? [r] : [];
   });
@@ -1944,7 +2005,7 @@ async function combinedPreview({ market = "BTCUSD", tf = "15m", chartType = "can
     const p = plans.find((x) => x.strategy === k);
     return p ? k + " " + p.side + " | Market " + entryMarket + " | Decision " + (["CHOPPY", "MIXED", "WAIT DATA"].includes(entryMarket) || p.status !== "RESEARCH_CANDIDATE" ? "WAIT" : "RESEARCH CANDIDATE") + " | Candidate plan " + p.status + " | Entry " + p.entry.toFixed(2) + " | SL " + p.sl.toFixed(2) + " | " + p.fixed.map((x) => x.rr + "R " + x.price.toFixed(2)).join(" | ") + " | Next MA " + (p.nearestObstacle ? p.nearestObstacle.tf + " " + p.nearestObstacle.indicator + " " + p.nearestObstacle.price.toFixed(2) : "Unavailable") : k + ": WAIT \u2014 no fresh crossover | Market " + entryMarket;
   });
-  const overlays = overlayPreferences(hlcOverlays(candles), preferences);
+  const overlays = overlayPreferences(hlcOverlays(candles,snapshot.series), preferences);
   const hlcText = Object.entries(overlays).filter(([, v]) => v.enabled).map(([k, v]) => {
     const n = v.values.at(-1);
     return k + " " + (Number.isFinite(n) ? n.toFixed(2) + " | " + (snapshot.candle.close > n ? "ABOVE" : snapshot.candle.close < n ? "BELOW" : "AT") : "Unavailable");
@@ -1956,8 +2017,16 @@ async function combinedPreview({ market = "BTCUSD", tf = "15m", chartType = "can
       histories.annual = histories["1d"];
     }
   }
-  const baseDecision = strategyDecision(plans, entryMarket);
-  return { ...monitorOptions ? { monitor: telegramMonitor({ histories, changes, nowMs, tf, lastCloses, previousPlan, baseDecision, settings: monitorOptions }) } : {}, snapshot, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent)].join("\n"), text: dashboardText(snapshot) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
+  const baseDecision=strategyDecision(plans,entryMarket);
+  // The reporting interval and the saved decision timeframe are independent.
+  let monitorDecision=baseDecision;
+  const frame=monitorOptions?.signalTf;
+  if(frame&&frame!==tf&&!monitorOptions.strategies?.length&&histories[frame]){
+    const rows=histories[frame],atr=mtf[frame]?.atr;
+    const entries=independentEntries(rows,frame,nowMs).map(e=>({...e,...smartMaPlan({...e,atr,levels,missing})}));
+    monitorDecision={...strategyDecision(entries,timeframeStatus(rows,frame,nowMs)?.status??'WAIT DATA'),frame};
+  }
+  return { ...monitorOptions ? { monitor: telegramMonitor({ vwapReference, histories, changes, nowMs, tf, lastCloses, previousPlan, baseDecision:monitorDecision, settings: monitorOptions }) } : {}, snapshot, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent)].join("\n"), text: dashboardText(snapshot) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
 }
 __name(combinedPreview, "combinedPreview");
 // Delta may repeat a page boundary. Only identical closed observations can coalesce.

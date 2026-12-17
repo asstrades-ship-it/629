@@ -792,7 +792,7 @@
 import {annualHistory,quietTime,sessionStudies,studyText} from './v10-assets/engine/studies.mjs';
 import {mountBacktest,chartPlan} from './v10-assets/research.mjs';
 import {calcAtr} from './v10-assets/engine/indicators.mjs';
-import {commonVwap,projectCommonVwap} from './v10-assets/engine/commonVwap.mjs';
+import {commonVwap} from './v10-assets/engine/commonVwap.mjs';
 import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
 (function () {
   'use strict';
@@ -978,11 +978,11 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
 
   function getAnchorATRs(sym, activeTf, activeCandles) {
     const byTf = {};
-    for (const tf of ['1m','3m','5m','15m','30m','1h','4h','1d',activeTf]) {
+    for (const tf of ['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d',activeTf]) {
       const series = tf === activeTf ? activeCandles :
         (state.deltaCandleKeys[getSeriesKey(sym, tf)] === true ? ensureSeries(sym, tf) : []);
       const closed=series.filter(c=>c.t+TF_CONFIG[tf].ms<=Date.now()).slice(-500);
-      byTf[tf]=calcAtr(closed.map(c=>({high:c.h,low:c.l,close:c.c}))).at(-1)??0;
+      byTf[tf]=calcAtr(closed.map(c=>({high:c.h,low:c.l,close:c.c}))).at(-1)??null;
     }
     return {tfAtr: byTf[activeTf], atr1h: byTf['1h'], atr4h: byTf['4h'], byTf};
   }
@@ -1002,8 +1002,12 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   }
 
   const hlcPrefs=(()=>{try{const p=JSON.parse(localStorage.getItem('ASSTRADES_PRO_HLC')||'{}')||{};for(const s of ['','h','l']){if(p['ema20'+s]&&!p['ema21'+s])p['ema21'+s]=p['ema20'+s];delete p['ema20'+s];}if(p.ema21c){p.ema21=p.ema21c;delete p.ema21c;}return p;}catch{return {}}})();
-  function computeIndicators(candles,tf=state.tf) {
-    return completedIndicators(candles,TF_CONFIG[tf].ms);
+  function fiveMinuteReference(sym,now=Date.now()){
+    const source=state.deltaCandleKeys[getSeriesKey(sym,'5m')]===true?ensureSeries(sym,'5m'):[];
+    return commonVwap(source.map(c=>({ts:c.t,high:c.h,low:c.l,close:c.c,volume:c.v})),now);
+  }
+  function computeIndicators(candles,tf=state.tf,sym=state.symbol,now=Date.now()) {
+    return completedIndicators(candles,TF_CONFIG[tf].ms,now,fiveMinuteReference(sym,now));
   }
 
   function getClosed15mTrend(sym) {
@@ -1015,7 +1019,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     while (i >= 0 && candles[i].t + tfMs > Date.now()) i--;
     if (i < 50) return { direction: 'UNAVAILABLE', label: 'Waiting for closed 15m candle' };
     const closed = candles.slice(0, i + 1);
-    const mtf = computeIndicators(closed,'15m');
+    const mtf = computeIndicators(closed,'15m',sym);
     const price = closed[i].c, e21 = mtf.ema21[i], e50 = mtf.ema50[i];
     if (![e21, e50].every(Number.isFinite)) return { direction: 'UNAVAILABLE', label: '15m EMA warming up' };
     if (price > e21 && e21 > e50) return { direction: 'BULLISH', label: 'Bullish · 15m 21 EMA > 50 EMA', price, e21, e50 };
@@ -1231,7 +1235,8 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const recentVols = candles.slice(Math.max(0, i - 20), i).map(x => x.v || 0);
     const avgVol=recentVols.length===20?recentVols.reduce((a,b)=>a+b,0)/20:0;
     const volRatio = avgVol > 0 ? (candles[i].v || 0) / avgVol : 0;
-    const atr = atrInfo.tfAtr || atrInfo.atr1h || Math.abs(curr - e50);
+    const atr = atrInfo.tfAtr;
+    if (!(atr > 0)) return;
     const mtfTrend = getClosed15mTrend(sym);
     if(savedMonitor().strategies?.length)return;
     const bullTrend = curr > e21 && e21 > e50 && (!Number.isFinite(e200) || e50 >= e200) && curr > vw;
@@ -1271,7 +1276,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const w12 = ind.wma12[i];
     const rsi = ind.rsi14[i];
     const adx = ind.adx14[i];
-    const atr = atrInfo.tfAtr || atrInfo.atr1h || 0;
+    const atr = atrInfo.tfAtr;
 
     const recentVols = candles.slice(-21, -1).map(x => x.v || 0);
     const avgVol=recentVols.length===20?recentVols.reduce((a,b)=>a+b,0)/20:0;
@@ -1402,11 +1407,6 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   }
 
   function renderChart(candles, ind, orb) {
-    const source=state.deltaCandleKeys[getSeriesKey(state.symbol,'5m')]===true?ensureSeries(state.symbol,'5m'):[];
-    const reference=commonVwap(source.map(c=>({ts:c.t,high:c.h,low:c.l,close:c.c,volume:c.v})),Date.now());
-    const projected=projectCommonVwap(reference,candles.map(c=>({ts:c.t})),TF_CONFIG[state.tf].ms);
-    ind={...ind,vwap:projected.VWAP_STANDARD,avwap15m:projected.AVWAP15M,avwap30m:projected.AVWAP30M,avwap1h:projected.AVWAP1H,avwap4h:projected.AVWAP4H};
-
     const canvas = document.getElementById('priceCanvas');
     if (!canvas || !Array.isArray(candles) || candles.length === 0) return;
     const ctx = canvas.getContext('2d');
@@ -1706,7 +1706,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   function renderMasterMA() {
     const root = document.getElementById('masterMA');
     if (!root) return;
-    const keys = ['wma12','wma144','ema21','ema50','ema200','vwap'];
+    const keys = ['wma12','wma144','ema21','ema50','ema200','vwap','avwap1h','avwap4h'];
     const now = Date.now();
     const rows = ['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d'].map(tf => {
       const key = getSeriesKey(state.symbol,tf);
@@ -1714,7 +1714,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       const closed = all.filter(c=>c.t+TF_CONFIG[tf].ms<=now);
       let values = keys.map(()=>null);
       if(state.deltaCandleKeys[key]===true && candleFeedFresh(all,tf,now) && closed.length>=200 && now-(closed.at(-1).t+TF_CONFIG[tf].ms)<=TF_CONFIG[tf].ms+60000){
-        const ind=completedIndicators(closed,TF_CONFIG[tf].ms,now), i=closed.length-1;
+        const ind=computeIndicators(closed,tf,state.symbol,now), i=closed.length-1;
         values=keys.map(k=>Number.isFinite(ind[k]?.[i]) && ind[k][i]>0 ? Math.sign(closed[i].c-ind[k][i]):null);
       }
       const status=values.some(v=>v===null)?'WAIT DATA':values.every(v=>v===1)?'BULLISH':values.every(v=>v===-1)?'BEARISH':'MIXED';
@@ -1722,7 +1722,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     });
     const count=k=>rows.filter(r=>r.status===k).length;
     const cell=v=>v===1?'🟢':v===-1?'🔴':v===0?'＝':'⚪';
-    root.innerHTML='<strong>Master MA direction · '+state.symbol+'</strong><p>Completed candles · warning only</p><div style="overflow-x:auto"><table style="width:100%;text-align:center;font-size:12px"><thead><tr><th>TF</th><th>W12</th><th>W144</th><th>E21</th><th>E50</th><th>E200</th><th>VWAP</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>'<tr><th>'+r.tf+'</th>'+r.values.map(v=>'<td>'+cell(v)+'</td>').join('')+'<td>'+r.status+'</td></tr>').join('')+'</tbody></table></div><p>Master: '+(rows.some(r=>r.status==='WAIT DATA')?'WAIT DATA':rows.every(r=>r.status==='BULLISH')?'BULLISH':rows.every(r=>r.status==='BEARISH')?'BEARISH':'MIXED — WAIT')+'</p><p>Bullish '+count('BULLISH')+' | Mixed '+count('MIXED')+' | Bearish '+count('BEARISH')+' | Missing '+count('WAIT DATA')+'</p>';
+    root.innerHTML='<strong>Master MA direction · '+state.symbol+'</strong><p>Completed candles · warning only</p><div style="overflow-x:auto"><table style="width:100%;text-align:center;font-size:12px"><thead><tr><th>TF</th><th>W12</th><th>W144</th><th>E21</th><th>E50</th><th>E200</th><th>VWAP</th><th>A1h</th><th>A4h</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>'<tr><th>'+r.tf+'</th>'+r.values.map(v=>'<td>'+cell(v)+'</td>').join('')+'<td>'+r.status+'</td></tr>').join('')+'</tbody></table></div><p>Master: '+(rows.some(r=>r.status==='WAIT DATA')?'WAIT DATA':rows.every(r=>r.status==='BULLISH')?'BULLISH':rows.every(r=>r.status==='BEARISH')?'BEARISH':'MIXED — WAIT')+'</p><p>Bullish '+count('BULLISH')+' | Mixed '+count('MIXED')+' | Bearish '+count('BEARISH')+' | Missing '+count('WAIT DATA')+'</p>';
   }
   const savedMonitor=()=>{try{return JSON.parse(storageGet('asstrades.settings')||'{}');}catch{return {};}};
   const yearly=new Map();
@@ -1871,7 +1871,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
 
     // Approximate Price Range Card
     document.getElementById('rangeTfLabel').textContent = TF_CONFIG[state.tf].label;
-    document.getElementById('rangeAtrTf').textContent = `TF ATR(14): ${formatPrice(atrInfo.tfAtr, state.symbol)}`;
+    document.getElementById('rangeAtrTf').textContent = `TF ATR(14): ${Number.isFinite(atrInfo.tfAtr)?formatPrice(atrInfo.tfAtr, state.symbol):'—'}`;
     document.getElementById('rangeAtr1h').textContent = `1h ATR(14): ${(atrInfo.atr1h > 0 ? formatPrice(atrInfo.atr1h, state.symbol) : '—')}`;
     document.getElementById('rangeAtr4h').textContent = `4h ATR(14): ${(atrInfo.atr4h > 0 ? formatPrice(atrInfo.atr4h, state.symbol) : '—')}`;
 
@@ -1898,9 +1898,9 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     for(const n of [1,2])document.getElementById('planTp'+n+'Price').previousElementSibling.textContent=
       selected?'Net target 1:'+(n===1?3:5):'Target '+n+' ('+n+'R)';
     if(isDeltaLive&&selected){
-      const p=chartPlan(closed,state.symbol,prefs);
+      const p=chartPlan(closed,state.symbol,prefs,fiveMinuteReference(state.symbol),TF_CONFIG[state.tf].ms);
       const priceText=n=>Number.isFinite(n)?formatPrice(n,state.symbol):'—';
-      planField('ContextText','New entries · '+state.tf+' · '+prefs.strategies.join(' + ')+' · research only');
+      planField('ContextText','Chart · '+state.tf+' · Background BTCUSD '+prefs.signalTf+' · '+prefs.strategies.join(' + ')+' · research only');
       planField('SignalBadge',p.action);
       document.getElementById('planSignalBadge').className='plan-badge '+({BUY:'long',SELL:'short'}[p.action]??'wait');
       planField('EntryPrice',priceText(p.entry));
@@ -1912,7 +1912,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       planField('Tp2Price',priceText(p.targets?.[1]));
       planField('ExitRule','Exit on stop, net 1:'+(prefs.rr??3)+' or reversal');
     }else if(isDeltaLive){
-      planField('ContextText','Local EMA + VWAP + RSI/ADX + 15m trend + volume confirmation');
+      planField('ContextText','Background WMA12C · Local EMA + VWAP + RSI/ADX + 15m trend + volume confirmation');
       updateTradePlan(closed, ind, atrInfo, mtfTrend);
     }
     else {
@@ -2049,6 +2049,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       const targets = selectedMonitorSymbols();
       for (const sym of targets) {
         await fetchLiveCandles(sym, state.tf);
+        if (state.tf !== '5m' && sym!==state.symbol) await fetchLiveCandles(sym,'5m');
         if (state.tf !== '1h') await fetchLiveCandles(sym, '1h');
         if (state.tf !== '4h') await fetchLiveCandles(sym, '4h');
         if (state.tf !== '15m') await fetchLiveCandles(sym, '15m');
@@ -2067,7 +2068,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
         const key = getSeriesKey(sym, state.tf);
         const candles = ensureSeries(sym, state.tf);
         if (state.deltaCandleKeys[key] !== true || !candleFeedFresh(candles,state.tf)) continue;
-        const ind = computeIndicators(candles);
+        const ind = computeIndicators(candles,state.tf,sym);
         const atrInfo = getAnchorATRs(sym, state.tf, candles);
         const orb = calc1hORB(sym, state.tf, candles);
         evaluateCrossoversAndSignals(sym, state.tf, candles, ind, atrInfo, orb);
@@ -2188,7 +2189,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   monitorPanel.addEventListener('click',e=>{if(e.target.dataset.action==='all')saveMonitor(SYMBOLS.slice());if(e.target.dataset.action==='none')saveMonitor([]);});
   syncMonitor();
 
-  (()=>{const btn=document.getElementById('pauseAlertsBtn'),input=document.getElementById('masterToken'),status=document.getElementById('masterStatus');let token='',current=null;const base='https://delta-monitor-pro-v10.asstrades.workers.dev/background/';async function call(path,body){const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('HTTP '+r.status);const j=await r.json();if(j.ok!==true)throw Error('Rejected');return j;}async function read(){const [a,b]=await Promise.all([call('settings'),call('notifications')]);if(a.settings?.account!=='ASSTRADES'||b.preferences?.account!=='ASSTRADES')throw Error('Account mismatch');current={settings:a.settings,prefs:b.preferences};state.alertsPaused=!(a.settings.mode!=='STOP'&&b.preferences.automatic);btn.textContent=state.alertsPaused?'Alerts OFF — Turn ON':'Alerts ON — Turn OFF';status.textContent='Verified · '+a.settings.mode+' · '+a.settings.tf;input.hidden=true;}mountMonitor(call,data=>{
+  (()=>{const btn=document.getElementById('pauseAlertsBtn'),input=document.getElementById('masterToken'),status=document.getElementById('masterStatus');let token='',current=null;const base='https://delta-monitor-pro-v10.asstrades.workers.dev/background/';async function call(path,body){const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('HTTP '+r.status);const j=await r.json();if(j.ok!==true)throw Error('Rejected');return j;}async function read(){const [a,b]=await Promise.all([call('settings'),call('notifications')]);if(a.settings?.account!=='ASSTRADES'||b.preferences?.account!=='ASSTRADES')throw Error('Account mismatch');current={settings:a.settings,prefs:b.preferences};state.alertsPaused=!(a.settings.mode!=='STOP'&&b.preferences.automatic);btn.textContent=state.alertsPaused?'Alerts OFF — Turn ON':'Alerts ON — Turn OFF';status.textContent='Verified · '+a.settings.mode+' · '+a.settings.tf;input.hidden=true;}const loadMonitor=mountMonitor(call,data=>{
       if(current){if(data.interval)current.settings.tf=data.interval;current.prefs.telegram=data.telegram;current.prefs.mobile=data.mobile;}
       storageSet('asstrades.settings',JSON.stringify(data.settings));
       storageSet('asstrades.mobile.enabled',String(data.mobile));
@@ -2206,7 +2207,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       storageSet('ASSTRADES_PRO_HLC',JSON.stringify(hlcPrefs));
       renderAll();
     });
-    document.getElementById('testTelegramBtn').onclick=async()=>{const button=document.getElementById('testTelegramBtn'),out=document.getElementById('telegramStatus');if(!current){out.textContent='Unlock alerts first';return;}button.disabled=true;out.textContent='Sending selected market status...';try{const response=await fetch(base+'current-status',{method:'POST',headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(120000)});const data=await response.json();out.textContent=(data.results??[]).map(x=>x.market+': '+(x.ok?'Sent':'Incomplete')+' ('+x.receipts.length+' receipts)').join(' · ')||'Status delivery failed';}catch(e){out.textContent='Delivery not verified: '+e.message;}finally{button.disabled=false;}};btn.onclick=async()=>{btn.disabled=true;try{if(!current){token=input.value.trim();input.value='';if(token.length<32)throw Error('Enter control password');await read();return;}const enable=state.alertsPaused;const p=current.prefs;if(enable&&!(p.telegram||p.mobile))throw Error('No delivery channel enabled');if(enable&&current.settings.mode==='STOP')await call('settings',{mode:'CLOUD_ACTIVE',tf:current.settings.tf??'5m'});await call('notifications',{automatic:enable,telegram:p.telegram,mobile:p.mobile});await read();if(state.alertsPaused===enable)throw Error('Readback mismatch');}catch(e){current=null;token='';input.hidden=false;btn.textContent='Unlock alerts';status.textContent='Not verified: '+e.message;}finally{btn.disabled=false;}};})();
+    document.getElementById('testTelegramBtn').onclick=async()=>{const button=document.getElementById('testTelegramBtn'),out=document.getElementById('telegramStatus');if(!current){out.textContent='Unlock alerts first';return;}button.disabled=true;out.textContent='Sending selected market status...';try{const response=await fetch(base+'current-status',{method:'POST',headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(120000)});const data=await response.json();out.textContent=(data.results??[]).map(x=>x.market+': '+(x.ok?'Sent':'Incomplete')+' ('+x.receipts.length+' receipts)').join(' · ')||'Status delivery failed';}catch(e){out.textContent='Delivery not verified: '+e.message;}finally{button.disabled=false;}};btn.onclick=async()=>{btn.disabled=true;try{if(!current){token=input.value.trim();input.value='';if(token.length<32)throw Error('Enter control password');await read();await loadMonitor();return;}const enable=state.alertsPaused;const p=current.prefs;if(enable&&!(p.telegram||p.mobile))throw Error('No delivery channel enabled');if(enable&&current.settings.mode==='STOP')await call('settings',{mode:'CLOUD_ACTIVE',tf:current.settings.tf??'5m'});await call('notifications',{automatic:enable,telegram:p.telegram,mobile:p.mobile});await read();if(state.alertsPaused===enable)throw Error('Readback mismatch');}catch(e){current=null;token='';input.hidden=false;btn.textContent='Unlock alerts';status.textContent='Not verified: '+e.message;}finally{btn.disabled=false;}};})();
 
   document.getElementById('testSoundBtn').addEventListener('click', () => playAlertTone('bull'));
   document.getElementById('testAlertBtn').addEventListener('click', () => {

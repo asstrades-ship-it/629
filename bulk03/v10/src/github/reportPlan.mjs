@@ -32,14 +32,14 @@ export function reportPlan({previous,rows,frame,signal,atr,rr,nowMs=Date.now()})
  return {action:signal.action,plan:{side:signal.action,entry,stop,target:sizing.target,rr,frame,closed}};
 }
 
-export function reportParts({decision,charts,events,frame,nowMs,details,delivery}){
+export function reportParts({strategies,decision,charts,events,frame,nowMs,details,delivery}){
  const {action}=decision;
  const plan=decision.completedPlan??decision.plan;
  const actionable=['BUY','SELL','EXIT','SL','TARGET'].includes(action);
  const stamp=formatIstTimestamp(decision.closed??(actionable?plan?.closed:null)??nowMs);
  const side=plan?.side==='BUY'?'🔵 BUY / LONG':plan?.side==='SELL'?'🔴 SELL / SHORT':'';
  const label=action==='BUY'||action==='SELL'?side:action;
- const title='629 BTCUSD • '+frame+' • '+label+' • Research';
+ const title='629 BTCUSD • '+frame+' • '+label+' • Research'+(strategies?' • '+(strategies.join('+')||'WMA12C'):'');
  const photos=charts.map(c=>({...c,caption:[title,decision.reason==='INVALID_STOP'?'WAIT — INVALID_STOP':null,stamp,String(c.caption??'').split('\n')[0].slice(0,100)].filter(Boolean).join('\n')}));
  if(!actionable){
   const silent=!photos.length||!!delivery&&!delivery.directionChanged&&!delivery.periodicDue;
