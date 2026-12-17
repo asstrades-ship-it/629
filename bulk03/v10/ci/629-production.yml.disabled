@@ -1,0 +1,110 @@
+# Review template only. Activate in a separate change after environment approval.
+name: 629 pinned production Worker
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_revision:
+        description: Full approved 40-character repair commit (blank runs tests only)
+        type: string
+        required: false
+        default: ''
+permissions:
+  contents: read
+concurrency:
+  group: asstrades-production-deploy
+  cancel-in-progress: false
+env:
+  REVISION: 5b2a7490a4333b7daec053c1f5e6b395b3880ab1
+  WORKER_SHA256: 1ad780166a67c8cd3861cabcb55a66dde463c024fa740e1dec5a4803d5441af8
+defaults:
+  run:
+    working-directory: bulk03/v10
+    shell: bash
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - run: |
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          echo "$WORKER_SHA256  src/worker/production-entry.mjs" | sha256sum --check -
+          node --test --test-isolation=none tests/*.test.mjs src/github/*.test.mjs src/worker/*.test.mjs
+          REVIEW_WORKER=src/worker/production-entry.mjs node tests/bulk01.test.mjs
+          TEST_MODULAR=1 node src/worker/monitor.integration.test.mjs
+  release:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/main' && inputs.confirm_revision == '5b2a7490a4333b7daec053c1f5e6b395b3880ab1'
+    needs: verify
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Verify baseline and publish only the reviewed module
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          echo "$WORKER_SHA256  src/worker/production-entry.mjs" | sha256sum --check -
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const base='https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/workers/scripts/delta-monitor-pro-v10';
+          const baseline='90f915e4-d9e6-416e-8f0e-5922bfd07223';
+          const token=process.env.CLOUDFLARE_API_TOKEN;
+          assert.ok(token);
+          async function api(path,body){
+            const json=body && !(body instanceof FormData);
+            const headers={Authorization:'Bearer '+token};
+            if(json)headers['Content-Type']='application/json';
+            const res=await fetch(base+path,{method:body?'POST':'GET',headers,redirect:'error',
+              body:json?JSON.stringify(body):body,signal:AbortSignal.timeout(30000)});
+            if(!res.ok)throw Error(path+' HTTP '+res.status);
+            const data=await res.json();
+            if(!data.success)throw Error(path+' rejected');
+            return data.result;
+          }
+          async function active(expected){
+            const versions=(await api('/deployments')).deployments[0].versions;
+            assert.equal(versions.length,1);
+            assert.equal(versions[0].percentage,100);
+            assert.equal(versions[0].version_id,expected);
+            assert.deepEqual((await api('/schedules')).schedules.map(s=>s.cron),['2-59/5 * * * *']);
+          }
+          await active(baseline);
+          assert.equal((await api('/versions')).items[0].id,baseline);
+          const settings=await api('/settings');
+          assert.equal(settings.compatibility_date,'2026-12-13');
+          assert.deepEqual(settings.compatibility_flags,[]);
+          const db=settings.bindings.filter(b=>b.type==='d1');
+          assert.equal(db.length,1);
+          assert.equal(db[0].name,'CONTROL_DB');
+          assert.equal(db[0].id??db[0].database_id,'f7b694c5-eeac-43d2-87d9-1a0a31e9c7b9');
+          const inventory=bindings=>bindings.map(b=>b.type+'/'+b.name).sort();
+          assert.ok(settings.bindings.every(b=>['secret_text','plain_text','d1'].includes(b.type)));
+          const name='production-entry.js',form=new FormData();
+          form.set('metadata',JSON.stringify({main_module:name,compatibility_date:settings.compatibility_date,
+            compatibility_flags:[],bindings:settings.bindings.map(({name})=>({type:'inherit',name}))}));
+          form.set(name,new Blob([readFileSync('src/worker/production-entry.mjs')],{type:'application/javascript+module'}),name);
+          const {id}=await api('/versions',form);
+          assert.match(id,/^[0-9a-f-]{36}$/);
+          assert.notEqual(id,baseline);
+          const version=await api('/versions/'+id);
+          assert.deepEqual(inventory(version.resources.bindings),inventory(settings.bindings));
+          await active(baseline);
+          await api('/deployments',{strategy:'percentage',versions:[{version_id:id,percentage:100}]});
+          await active(id);
+          console.log('Verified Worker version',id);
+          NODE
