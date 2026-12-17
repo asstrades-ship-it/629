@@ -25,7 +25,8 @@ for(const [from,to] of [
  ['// src/github/cloudReadiness.mjs','// src/worker/legacy-production.mjs'],
  ['// src/github/strategyDecision.mjs','async function combinedPreview('],
  ['var ink = [23, 41, 72]','  function label('],
- ['  if (summary) {\n    const bg=[23,37,84]', '// src/github/workerWebPush.mjs'],
+ ['  if (summary) {\n    const bg=[23,37,84]', '  const compressed = new Uint8Array('],
+ ['  return join(new Uint8Array([137, 80, 78, 71', '// src/github/workerWebPush.mjs'],
  ['// src/github/remotePushSubscription.mjs','// src/github/deliverySenders.mjs'],
  ['  if (subscription && typeof sendNotification','// src/github/sharedAlertSnapshot.mjs'],
  ['// src/github/sharedAlertSnapshot.mjs','// src/github/cloudScanner.mjs'],
@@ -36,7 +37,7 @@ for(const [from,to] of [
  assert.ok(candidate.includes(old),'Unexpected production change in '+from);
 }
 // Pin the complete reviewed candidate too, including changed transport and safety code.
-assert.equal(hash(candidate),'71fb2f2e4b6727ab4d4d5e2230074b7edb4b867eb1ba9317792edd22077dbe28','Unreviewed Worker changes');
+assert.equal(hash(candidate),'7a9d3c5f22f0da72c008e2c922186b3870943f955592410d19509499f74733ef','Unreviewed Worker changes');
 const pins={
   "async function monitorApi(": "ae5cf64ada2a791d6d545d6230d2d5e2cbca52863aaba21c163a1ea001925e99",
   "async function combinedPreview(": "71eaa6f57ea9598b216b49680d4ab6ec3ddc29fb7b9a6294d0f58ce8b8791f44",

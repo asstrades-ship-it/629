@@ -169,6 +169,6 @@ export async function workerChartPng(chart){
    }
   }
  });
- const compressed=new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+ const compressed=new Uint8Array(await new Response(new ReadableStream({start(c){c.enqueue(raw);c.close();}}).pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
  return join(new Uint8Array([137,80,78,71,13,10,26,10]),chunk('IHDR',join(u32(w),u32(h),new Uint8Array([8,2,0,0,0]))),chunk('IDAT',compressed),chunk('IEND',new Uint8Array()));
 }

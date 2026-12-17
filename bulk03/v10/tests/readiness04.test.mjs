@@ -95,3 +95,29 @@ test('interpolated text stays within legacy bounds and matches the standalone re
  assert.ok(raw.some(n=>n>0&&n<255));
  for(let y=0;y<40;y++)for(let x=0;x<100;x++)if(y<2||y>=30||x<2||x>=70)assert.equal(raw[y*301+1+x*3],255);
 });
+
+test('workerd dispatches the VAPID request in manual mode and never follows a redirect',async()=>{
+ for(const make of [workerWebPush,api.workerWebPush]){
+  let requests=0;
+  const send=make(env,{fetchFn:async(url,options)=>{
+   requests++;
+   assert.equal(url,sub.endpoint);
+   assert.equal(options.redirect,'manual');
+   return Response.redirect('https://redirect.invalid/blocked',307);
+  }});
+  await assert.rejects(send(sub,'TEST'),{message:'PUSH_REDIRECT'});
+  assert.equal(requests,1);
+ }
+});
+test('warm glyph masks preserve coverage across colours, positions and independent images',()=>{
+ for(const render of [chartLabels,api.chartLabels]){
+  const paint=(ink,x)=>{
+   const buf=new Uint8Array(1201*64).fill(255);
+   render(buf,1201,400,64,2,()=>x,ink)(0,0,'629 / +1.5',ink,3);
+   return buf;
+  };
+  const first=paint([0,0,0],0);
+  assert.notDeepEqual(first,paint([255,10,20],4));
+  assert.deepEqual(first,paint([0,0,0],0));
+ }
+});

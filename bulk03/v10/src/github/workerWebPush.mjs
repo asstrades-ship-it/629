@@ -37,13 +37,15 @@ export function workerWebPush(env,{fetchFn=fetch}={}){
  const verifier=await crypto.subtle.importKey('raw',pub,{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
  if(!await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},verifier,sig,bytes(jwt)))throw Error(stage);
  stage='PUSH_NETWORK';
- const r=await fetchFn(endpoint.href,{method:'POST',redirect:'error',headers:{Authorization:'vapid t='+jwt+'.'+encode(sig)+', k='+encode(pub),'Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream',TTL:String(Math.max(0,Math.min(3600,Number(TTL)||120)))},body:concat(header,ciphertext),signal:AbortSignal.timeout(15000)});
+ const r=await fetchFn(endpoint.href,{method:'POST',redirect:'manual',headers:{Authorization:'vapid t='+jwt+'.'+encode(sig)+', k='+encode(pub),'Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream',TTL:String(Math.max(0,Math.min(3600,Number(TTL)||120)))},body:concat(header,ciphertext),signal:AbortSignal.timeout(15000)});
+ // workerd rejects redirect: error before dispatch. Never follow a provider redirect.
+ if(r.status>=300 && r.status<400)throw Error('PUSH_REDIRECT');
  if(!r.ok)throw Object.assign(Error('PUSH_HTTP_'+r.status),{statusCode:r.status});
  }catch(e){
   if(stage==='PUSH_NETWORK' && Number.isInteger(e.statusCode) && e.statusCode>=400 && e.statusCode<=599)
    throw Object.assign(Error('PUSH_HTTP_'+e.statusCode),{statusCode:e.statusCode});
   if(stage==='PUSH_NETWORK' && ['AbortError','TimeoutError'].includes(e.name))throw Error('PUSH_TIMEOUT');
-  throw Error(['PUSH_EXPIRED','PUSH_TOO_LARGE'].includes(e.message)?e.message:stage);
+  throw Error(['PUSH_EXPIRED','PUSH_TOO_LARGE','PUSH_REDIRECT'].includes(e.message)?e.message:stage);
  }
  };
 }
