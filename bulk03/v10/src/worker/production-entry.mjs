@@ -1,3 +1,2626 @@
-import existing from './legacy-production.mjs';
-import {withV13Controls} from './v13ControlAdapter.mjs';
-export default withV13Controls(existing);
+var __defProp = Object.defineProperty;
+var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
+
+// src/github/deliveryLedger.mjs
+function deliveryLedger(db, provider = "GITHUB") {
+  if (!["GITHUB", "CLOUD"].includes(provider)) throw Error("INVALID_PROVIDER");
+  return {
+    async claim(event, tf, now = Date.now()) {
+      if (!["telegram", "push"].includes(event.channel) || typeof event.id !== "string" || !event.id.startsWith("ASSTRADES-V10:BTCUSD:") || event.id.length > 512 || !["5m", "15m"].includes(tf)) throw Error("INVALID_EVENT");
+      const r = await db.prepare("INSERT OR IGNORE INTO v10_delivery_ledger(account,event_id,channel,state,updated_at) SELECT 'ASSTRADES',?,?,'CLAIMED',? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?").bind(event.id, event.channel, now, provider + "_ACTIVE", tf).run();
+      return r.meta?.changes === 1;
+    },
+    async finish(event, success, now = Date.now()) {
+      const r = await db.prepare("UPDATE v10_delivery_ledger SET state=?,updated_at=? WHERE account='ASSTRADES' AND event_id=? AND channel=? AND state='CLAIMED'").bind(success ? "SENT" : "FAILED", now, event.id, event.channel).run();
+      return r.meta?.changes === 1;
+    }
+  };
+}
+__name(deliveryLedger, "deliveryLedger");
+async function deliverResearchEvents({ events, tf, ledger, senders, approved = false }) {
+  if (approved !== true) throw Error("DELIVERY_NOT_APPROVED");
+  const results = [];
+  for (const event of events) {
+    const send = senders[event.channel];
+    if (typeof send !== "function") continue;
+    if (!await ledger.claim(event, tf)) {
+      results.push({ channel: event.channel, status: "SKIPPED" });
+      continue;
+    }
+    let success = false, errorCode;
+    try {
+      await send(event);
+      success = true;
+    } catch (e) {
+      const status = Number(e?.statusCode);
+      errorCode = Number.isInteger(status) && status >= 400 && status <= 599 ? "HTTP_" + status : ["INVALID_PUSH_EVENT", "INVALID_EVENT", "BOT_ISOLATION", "INVALID_MESSAGE", "TELEGRAM_HTTP_FAILURE", "TELEGRAM_REJECTED"].includes(e?.message) ? e.message : "TRANSPORT_ERROR";
+    }
+    await ledger.finish(event, success);
+    results.push({ channel: event.channel, status: success ? "SENT" : "FAILED", ...!success ? { errorCode } : {} });
+  }
+  return results;
+}
+__name(deliverResearchEvents, "deliverResearchEvents");
+
+// src/github/deliveryApi.mjs
+async function deliveryApi(request, env) {
+  const reply = /* @__PURE__ */ __name((body, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } }), "reply");
+  if (request.method !== "POST") return reply({ ok: false }, 405);
+  if (typeof env.CONTROL_TOKEN !== "string" || env.CONTROL_TOKEN.length < 32 || request.headers.get("Authorization") !== "Bearer " + env.CONTROL_TOKEN) return reply({ ok: false }, 401);
+  if (!env.CONTROL_DB) return reply({ ok: false }, 503);
+  try {
+    const raw = await request.text();
+    if (raw.length > 2048) return reply({ ok: false }, 413);
+    const b = JSON.parse(raw), match = typeof b.id === "string" && b.id.match(/^ASSTRADES-V10:BTCUSD:(5m|15m):(\d+):(BUY|SELL|WAIT|MIXED|CHOPPY):(telegram|push)$/);
+    if (!match || match[4] !== b.channel) return reply({ ok: false }, 400);
+    const event = { id: b.id, channel: b.channel }, ledger = deliveryLedger(env.CONTROL_DB), path = new URL(request.url).pathname;
+    if (path.endsWith("/claim")) {
+      if (b.tf !== match[1] || Math.abs(Date.now() - Number(match[2])) > 36e5) return reply({ ok: false }, 400);
+      return reply({ ok: true, claimed: await ledger.claim(event, b.tf) });
+    }
+    if (path.endsWith("/finish") && typeof b.success === "boolean") return reply({ ok: true, finished: await ledger.finish(event, b.success) });
+    return reply({ ok: false }, 400);
+  } catch {
+    return reply({ ok: false }, 400);
+  }
+}
+__name(deliveryApi, "deliveryApi");
+
+// src/github/telegramClient.mjs
+function telegramClient({ botToken, chatId, fetchFn = fetch, renderChart }) {
+  const api = "https://api.telegram.org/bot" + encodeURIComponent(String(botToken).trim()) + "/";
+  async function call(method, body) {
+    const multipart = body instanceof FormData;
+    let response, data;
+    try {
+      response = await fetchFn(api + method, {
+        method: "POST",
+        redirect: "manual",
+        signal: AbortSignal.timeout(15e3),
+        ...multipart ? { body } : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+      });
+      data = await response.json();
+    } catch {
+      throw Object.assign(Error("TELEGRAM_HTTP_FAILURE"), { uncertain: method !== "getMe", retry: method === "getMe" });
+    }
+    if (!response.ok || data?.ok !== true) {
+      const code = Number(data?.error_code ?? response.status);
+      const rejected = data?.ok === false;
+      throw Object.assign(Error(response.ok ? "TELEGRAM_REJECTED" : "TELEGRAM_HTTP_FAILURE"), {
+        uncertain: !rejected && method !== "getMe",
+        retry: code === 429 || code >= 500,
+        delay: Math.max(0, Number(data?.parameters?.retry_after) || 0) * 1e3
+      });
+    }
+    return data.result;
+  }
+  __name(call, "call");
+  return {
+    async verify() {
+      if (!botToken?.trim() || !chatId) throw Object.assign(Error("NOT_CONFIGURED"), { retry: true });
+      const bot = await call("getMe", {});
+      if (bot?.username?.toLowerCase() !== "asstradesbot") throw Error("BOT_ISOLATION");
+    },
+    text: /* @__PURE__ */ __name((message) => call("sendMessage", { chat_id: chatId, text: message }), "text"),
+    async photo(frame) {
+      const png = await renderChart(frame);
+      const form = new FormData();
+      form.set("chat_id", String(chatId));
+      form.set("caption", frame.caption ?? "629 BTCUSD | Research candle chart");
+      form.set("photo", new Blob([png], { type: "image/png" }), "btc-chart.png");
+      return call("sendPhoto", form);
+    }
+  };
+}
+__name(telegramClient, "telegramClient");
+function confirmed(msg, photo = false) {
+  return Number.isSafeInteger(msg?.message_id) && msg.message_id > 0 && (!photo || msg.photo?.some((p) => p.file_id && p.width > 0 && p.height > 0));
+}
+__name(confirmed, "confirmed");
+
+// src/core/istTime.mjs
+var IST_OFFSET_MS = 5.5 * 60 * 60 * 1e3;
+var DAY_MS = 24 * 60 * 60 * 1e3;
+var SESSION_START_MINUTES_IST = 5 * 60 + 30;
+function toIstDate(epochMs) {
+  return new Date(Number(epochMs) + IST_OFFSET_MS);
+}
+__name(toIstDate, "toIstDate");
+function formatIstTimestamp(epochMs) {
+  const d = toIstDate(epochMs);
+  const pad = /* @__PURE__ */ __name((n) => String(n).padStart(2, "0"), "pad");
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} IST`;
+}
+__name(formatIstTimestamp, "formatIstTimestamp");
+function getDailySessionStartMs(epochMs) {
+  const d = toIstDate(epochMs);
+  const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
+  const baseDayStartIstMidnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - IST_OFFSET_MS;
+  const todaySessionStart = baseDayStartIstMidnight + SESSION_START_MINUTES_IST * 60 * 1e3;
+  return mins >= SESSION_START_MINUTES_IST ? todaySessionStart : todaySessionStart - DAY_MS;
+}
+__name(getDailySessionStartMs, "getDailySessionStartMs");
+function getAvwap15mAnchorMs(epochMs) {
+  const fifteenMinMs = 15 * 60 * 1e3;
+  return Math.floor(Number(epochMs) / fifteenMinMs) * fifteenMinMs;
+}
+__name(getAvwap15mAnchorMs, "getAvwap15mAnchorMs");
+function getAvwap1hAnchorMs(epochMs) {
+  const d = toIstDate(epochMs);
+  const istMinutes = d.getUTCMinutes();
+  const anchorIst = new Date(Date.UTC(
+    d.getUTCFullYear(),
+    d.getUTCMonth(),
+    d.getUTCDate(),
+    d.getUTCHours(),
+    30,
+    0,
+    0
+  ));
+  if (istMinutes < 30) {
+    anchorIst.setUTCHours(anchorIst.getUTCHours() - 1);
+  }
+  return anchorIst.getTime() - IST_OFFSET_MS;
+}
+__name(getAvwap1hAnchorMs, "getAvwap1hAnchorMs");
+function getAvwap4hAnchorMs(epochMs) {
+  const d = toIstDate(epochMs);
+  const year = d.getUTCFullYear();
+  const month = d.getUTCMonth();
+  const day2 = d.getUTCDate();
+  const totalMins = d.getUTCHours() * 60 + d.getUTCMinutes();
+  const slots = [90, 330, 570, 810, 1050, 1290];
+  let chosenSlotMins = slots[slots.length - 1];
+  let dayDelta = -1;
+  for (let i = slots.length - 1; i >= 0; i--) {
+    if (totalMins >= slots[i]) {
+      chosenSlotMins = slots[i];
+      dayDelta = 0;
+      break;
+    }
+  }
+  const istAnchorMs = Date.UTC(year, month, day2 + dayDelta, Math.floor(chosenSlotMins / 60), chosenSlotMins % 60, 0, 0);
+  return istAnchorMs - IST_OFFSET_MS;
+}
+__name(getAvwap4hAnchorMs, "getAvwap4hAnchorMs");
+function getCalendarPeriodRange(period, epochMs, offsetPeriods = 0) {
+  const p = String(period).toUpperCase();
+  const offset = Number(offsetPeriods) || 0;
+  const d = toIstDate(epochMs);
+  const y = d.getUTCFullYear();
+  const m = d.getUTCMonth();
+  const day2 = d.getUTCDate();
+  if (p === "D") {
+    const start = getDailySessionStartMs(epochMs) + offset * DAY_MS;
+    return { period: "D", startMs: start, endMs: start + DAY_MS };
+  }
+  if (p === "W") {
+    const istMidnight = Date.UTC(y, m, day2);
+    const dow = new Date(istMidnight).getUTCDay();
+    const daysSinceMonday = dow === 0 ? 6 : dow - 1;
+    let weekStart = istMidnight - daysSinceMonday * DAY_MS - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
+    if (epochMs < weekStart) weekStart -= 7 * DAY_MS;
+    weekStart += offset * 7 * DAY_MS;
+    return { period: "W", startMs: weekStart, endMs: weekStart + 7 * DAY_MS };
+  }
+  if (p === "M") {
+    let monthIdx = m;
+    const firstOfMonthSessionStart = Date.UTC(y, monthIdx, 1) - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
+    if (epochMs < firstOfMonthSessionStart) monthIdx -= 1;
+    monthIdx += offset;
+    const startMs = Date.UTC(y, monthIdx, 1) - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
+    const endMs = Date.UTC(y, monthIdx + 1, 1) - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
+    return { period: "M", startMs, endMs };
+  }
+  if (p === "Y") {
+    let yearVal = y;
+    const jan1SessionStart = Date.UTC(yearVal, 0, 1) - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
+    if (epochMs < jan1SessionStart) yearVal -= 1;
+    yearVal += offset;
+    const startMs = Date.UTC(yearVal, 0, 1) - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
+    const endMs = Date.UTC(yearVal + 1, 0, 1) - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
+    return { period: "Y", startMs, endMs };
+  }
+  throw new Error(`UNSUPPORTED_CALENDAR_PERIOD: ${period}`);
+}
+__name(getCalendarPeriodRange, "getCalendarPeriodRange");
+
+// src/engine/indicators.mjs
+function calcWma(values, period) {
+  const out = new Array(values.length).fill(null);
+  if (!Array.isArray(values) || period <= 0 || values.length < period) return out;
+  const denom = period * (period + 1) / 2;
+  for (let i = period - 1; i < values.length; i++) {
+    let weightedSum = 0;
+    for (let j = 0; j < period; j++) weightedSum += values[i - period + 1 + j] * (j + 1);
+    out[i] = weightedSum / denom;
+  }
+  return out;
+}
+__name(calcWma, "calcWma");
+function calcEma(values, period) {
+  const out = new Array(values.length).fill(null);
+  if (!Array.isArray(values) || period <= 0 || values.length < period) return out;
+  const k = 2 / (period + 1);
+  let sum = 0;
+  for (let i = 0; i < period; i++) sum += values[i];
+  let prev = sum / period;
+  out[period - 1] = prev;
+  for (let i = period; i < values.length; i++) {
+    prev = values[i] * k + prev * (1 - k);
+    out[i] = prev;
+  }
+  return out;
+}
+__name(calcEma, "calcEma");
+function calcRsi(values, period = 14) {
+  const out = new Array(values.length).fill(null);
+  if (values.length <= period) return out;
+  let gainSum = 0, lossSum = 0;
+  for (let i = 1; i <= period; i++) {
+    const diff = values[i] - values[i - 1];
+    if (diff >= 0) gainSum += diff;
+    else lossSum += Math.abs(diff);
+  }
+  let avgGain = gainSum / period;
+  let avgLoss = lossSum / period;
+  out[period] = avgLoss === 0 ? avgGain === 0 ? 50 : 100 : 100 - 100 / (1 + avgGain / avgLoss);
+  for (let i = period + 1; i < values.length; i++) {
+    const diff = values[i] - values[i - 1];
+    avgGain = (avgGain * (period - 1) + (diff > 0 ? diff : 0)) / period;
+    avgLoss = (avgLoss * (period - 1) + (diff < 0 ? Math.abs(diff) : 0)) / period;
+    out[i] = avgLoss === 0 ? avgGain === 0 ? 50 : 100 : 100 - 100 / (1 + avgGain / avgLoss);
+  }
+  return out;
+}
+__name(calcRsi, "calcRsi");
+function calcAtr(candles, period = 14) {
+  const out = new Array(candles.length).fill(null);
+  if (candles.length < period + 1) return out;
+  const trs = new Array(candles.length).fill(null);
+  for (let i = 1; i < candles.length; i++) {
+    trs[i] = Math.max(
+      candles[i].high - candles[i].low,
+      Math.abs(candles[i].high - candles[i - 1].close),
+      Math.abs(candles[i].low - candles[i - 1].close)
+    );
+  }
+  let sum = 0;
+  for (let i = 1; i <= period; i++) sum += trs[i];
+  let atr = sum / period;
+  out[period] = atr;
+  for (let i = period + 1; i < candles.length; i++) {
+    atr = (atr * (period - 1) + trs[i]) / period;
+    out[i] = atr;
+  }
+  return out;
+}
+__name(calcAtr, "calcAtr");
+function calcAdx(candles, period = 14) {
+  const out = new Array(candles.length).fill(null);
+  if (candles.length < period * 2) return out;
+  const plusDm = new Array(candles.length).fill(0);
+  const minusDm = new Array(candles.length).fill(0);
+  const tr = new Array(candles.length).fill(0);
+  for (let i = 1; i < candles.length; i++) {
+    const upMove = candles[i].high - candles[i - 1].high;
+    const downMove = candles[i - 1].low - candles[i].low;
+    plusDm[i] = upMove > downMove && upMove > 0 ? upMove : 0;
+    minusDm[i] = downMove > upMove && downMove > 0 ? downMove : 0;
+    tr[i] = Math.max(
+      candles[i].high - candles[i].low,
+      Math.abs(candles[i].high - candles[i - 1].close),
+      Math.abs(candles[i].low - candles[i - 1].close)
+    );
+  }
+  let smoothTr = 0, smoothPlus = 0, smoothMinus = 0;
+  for (let i = 1; i <= period; i++) {
+    smoothTr += tr[i];
+    smoothPlus += plusDm[i];
+    smoothMinus += minusDm[i];
+  }
+  const dx = new Array(candles.length).fill(null);
+  const computeDx = /* @__PURE__ */ __name((sTr, sP, sM) => {
+    if (sTr === 0) return 0;
+    const pdi = 100 * sP / sTr;
+    const mdi = 100 * sM / sTr;
+    return pdi + mdi === 0 ? 0 : 100 * Math.abs(pdi - mdi) / (pdi + mdi);
+  }, "computeDx");
+  dx[period] = computeDx(smoothTr, smoothPlus, smoothMinus);
+  for (let i = period + 1; i < candles.length; i++) {
+    smoothTr = smoothTr - smoothTr / period + tr[i];
+    smoothPlus = smoothPlus - smoothPlus / period + plusDm[i];
+    smoothMinus = smoothMinus - smoothMinus / period + minusDm[i];
+    dx[i] = computeDx(smoothTr, smoothPlus, smoothMinus);
+  }
+  let adxSum = 0;
+  for (let i = period; i < period * 2; i++) adxSum += dx[i];
+  let adx = adxSum / period;
+  out[period * 2 - 1] = adx;
+  for (let i = period * 2; i < candles.length; i++) {
+    adx = (adx * (period - 1) + dx[i]) / period;
+    out[i] = adx;
+  }
+  return out;
+}
+__name(calcAdx, "calcAdx");
+function calcAnchoredVwapSeries(candles5m, anchorFn) {
+  const out = new Array(candles5m.length).fill(null);
+  let currentAnchor = null;
+  let cumPv = 0;
+  let cumVol = 0;
+  for (let i = 0; i < candles5m.length; i++) {
+    const c = candles5m[i];
+    const anchor = anchorFn(c.ts);
+    if (anchor !== currentAnchor) {
+      currentAnchor = anchor;
+      cumPv = 0;
+      cumVol = 0;
+    }
+    const typical = (c.high + c.low + c.close) / 3;
+    cumPv += typical * c.volume;
+    cumVol += c.volume;
+    out[i] = cumVol > 0 ? cumPv / cumVol : null;
+  }
+  return out;
+}
+__name(calcAnchoredVwapSeries, "calcAnchoredVwapSeries");
+function evaluateMaZone(close, wma12, ema21, { trendFilterEnabled = true } = {}) {
+  if (!Number.isFinite(close) || !Number.isFinite(wma12) || !Number.isFinite(ema21)) {
+    return { state: "UNAVAILABLE", allowedSide: "NONE", upper: null, lower: null };
+  }
+  const upper = Math.max(wma12, ema21);
+  const lower = Math.min(wma12, ema21);
+  if (close > upper) return { state: "STRONG BULLISH", allowedSide: trendFilterEnabled ? "LONG" : "BOTH", upper, lower };
+  if (close < lower) return { state: "STRONG BEARISH", allowedSide: trendFilterEnabled ? "SHORT" : "BOTH", upper, lower };
+  return { state: "MIXED / WAIT", allowedSide: trendFilterEnabled ? "WAIT" : "BOTH", upper, lower };
+}
+__name(evaluateMaZone, "evaluateMaZone");
+function evaluateVwapAlignment(price, avwap15m, avwap1h, avwap4h) {
+  if (![price, avwap15m, avwap1h, avwap4h].every(Number.isFinite)) return "UNAVAILABLE";
+  if (price > avwap15m && avwap15m > avwap1h && avwap1h > avwap4h) return "BULLISH";
+  if (price < avwap15m && avwap15m < avwap1h && avwap1h < avwap4h) return "BEARISH";
+  return "MIXED";
+}
+__name(evaluateVwapAlignment, "evaluateVwapAlignment");
+function stepRetestState(prevState, candle, level, side) {
+  const state = prevState || { phase: "IDLE", direction: side || null, breakCandleTs: null };
+  if (!Number.isFinite(level)) return { phase: "IDLE", direction: null, breakCandleTs: null, confirmed: false };
+  if (state.phase === "IDLE") {
+    if (side !== "SHORT" && candle.close > level) return { phase: "WAIT RETEST", direction: "LONG", breakCandleTs: candle.ts, confirmed: false };
+    if (side !== "LONG" && candle.close < level) return { phase: "WAIT RETEST", direction: "SHORT", breakCandleTs: candle.ts, confirmed: false };
+    return { phase: "IDLE", direction: null, breakCandleTs: null, confirmed: false };
+  }
+  if (state.phase === "WAIT RETEST") {
+    if (state.direction === "LONG") {
+      if (candle.close < level) return { phase: "FAILED", direction: "LONG", breakCandleTs: state.breakCandleTs, confirmed: false };
+      if (candle.low <= level && candle.close > level) return { phase: "RETEST OK", direction: "LONG", breakCandleTs: state.breakCandleTs, confirmed: true };
+      return state;
+    }
+    if (state.direction === "SHORT") {
+      if (candle.close > level) return { phase: "FAILED", direction: "SHORT", breakCandleTs: state.breakCandleTs, confirmed: false };
+      if (candle.high >= level && candle.close < level) return { phase: "RETEST OK", direction: "SHORT", breakCandleTs: state.breakCandleTs, confirmed: true };
+      return state;
+    }
+  }
+  return { phase: "IDLE", direction: null, breakCandleTs: null, confirmed: false };
+}
+__name(stepRetestState, "stepRetestState");
+function computeIndicatorBundle(candles5m) {
+  const closes = candles5m.map((c) => c.close);
+  const volumes = candles5m.map((c) => c.volume);
+  const wma12 = calcWma(closes, 12);
+  const wma144 = calcWma(closes, 144);
+  const ema21 = calcEma(closes, 21);
+  const ema50 = calcEma(closes, 50);
+  const ema200 = calcEma(closes, 200);
+  const dailyVwap = calcAnchoredVwapSeries(candles5m, getDailySessionStartMs);
+  const avwap15m = calcAnchoredVwapSeries(candles5m, getAvwap15mAnchorMs);
+  const avwap30m = calcAnchoredVwapSeries(candles5m, (t) => Math.floor(t / 1800000) * 1800000);
+  const avwap1h = calcAnchoredVwapSeries(candles5m, getAvwap1hAnchorMs);
+  const avwap4h = calcAnchoredVwapSeries(candles5m, getAvwap4hAnchorMs);
+  const rsi14 = calcRsi(closes, 14);
+  const adx14 = calcAdx(candles5m, 14);
+  const atr14 = calcAtr(candles5m, 14);
+  const volEma20 = calcEma(volumes, 20);
+  const volSma20 = calcSma(volumes, 20);
+  const volMa20 = volEma20;
+  const orbByIndex = new Array(candles5m.length).fill(null);
+  const span = candles5m[1]?.ts - candles5m[0]?.ts;
+  let session = null, high = -Infinity, low = Infinity, first = 0;
+  for (let i = 0; i < candles5m.length; i++) {
+    const c = candles5m[i], start = getDailySessionStartMs(c.ts);
+    if (start !== session) {
+      session = start;
+      high = -Infinity;
+      low = Infinity;
+      first = i;
+    }
+    if (c.ts < start + 36e5) {
+      high = Math.max(high, c.high);
+      low = Math.min(low, c.low);
+    } else if (span > 0 && span <= 36e5 && candles5m[first].ts === start && i - first >= 36e5 / span) orbByIndex[i] = { high, low };
+  }
+  return { wma12, wma144, ema21, ema50, ema200, dailyVwap, avwap15m, avwap30m, avwap1h, avwap4h, rsi14, adx14, atr14, volMa20, volSma20, volEma20, orbByIndex };
+}
+__name(computeIndicatorBundle, "computeIndicatorBundle");
+function calcSma(values, period) {
+  const out = Array(values.length).fill(null);
+  let sum = 0;
+  for (let i = 0; i < values.length; i++) {
+    sum += values[i];
+    if (i >= period) sum -= values[i - period];
+    if (i >= period - 1) out[i] = sum / period;
+  }
+  return out;
+}
+__name(calcSma, "calcSma");
+
+// src/engine/studies.mjs
+var extraLines = {
+  AVWAP15M: ["avwap15m", "#FFD700"],
+  AVWAP30M: ["avwap30m", "#2563EB"],
+  AVWAP1H: ["avwap1h", "#FFA500"],
+  AVWAP4H: ["avwap4h", "#800080"]
+};
+function studyLines(bundle) {
+  return Object.fromEntries(Object.entries(extraLines).map(([k, [field, color]]) => [k, { values: bundle[field], color, style: "solid" }]));
+}
+__name(studyLines, "studyLines");
+function advanceRetests(states, bar, b, i) {
+  for (const line of ["wma12", "ema21"]) {
+    const level = b[line][i];
+    if (Number.isFinite(level)) states[line] = stepRetestState(states[line], bar, level, states[line]?.direction || (bar.close > level ? "LONG" : "SHORT"));
+  }
+}
+__name(advanceRetests, "advanceRetests");
+function confirmedRetest(id, states) {
+  const lines = id === "S05" ? ["wma12"] : id === "S06" ? ["ema21"] : id === "S24" ? ["wma12", "ema21"] : [];
+  return lines.map((k) => states[k]).find((r) => r?.confirmed);
+}
+__name(confirmedRetest, "confirmedRetest");
+function consensus(signals) {
+  const active2 = signals.filter((s) => s.action === "BUY" || s.action === "SELL");
+  const sides = new Set(active2.map((s) => s.action));
+  return { action: sides.size === 1 ? active2[0].action : "WAIT", reason: sides.size > 1 ? "CONFLICT" : active2.map((s) => s.reason).join(" / ") || "NO_SIGNAL" };
+}
+__name(consensus, "consensus");
+function quietTime(settings, ms) {
+  if (!settings?.night) return false;
+  const time = formatIstTimestamp(ms).slice(11, 16);
+  const { nightStart: a, nightEnd: b } = settings;
+  return a < b ? time >= a && time < b : time >= a || time < b;
+}
+__name(quietTime, "quietTime");
+var day = 864e5;
+function complete(rows, from, to, span) {
+  const bars = (rows ?? []).filter((c) => c.ts >= from && c.ts < to);
+  if (!bars.length || bars.length * span !== to - from || bars.some((bar, i) => bar.ts !== from + i * span)) return null;
+  const high = Math.max(...bars.map((c) => c.high)), low = Math.min(...bars.map((c) => c.low));
+  return { open: bars[0].open, high, low, close: bars.at(-1).close, mid: (high + low) / 2 };
+}
+__name(complete, "complete");
+function sessionStudies(histories, now) {
+  const cpr = {};
+  let previous;
+  for (const period of ["D", "W", "M", "Y"]) {
+    const { startMs, endMs } = getCalendarPeriodRange(period, now, -1);
+    const bar = complete(histories["1d"], startMs, endMs, day);
+    if (period === "D") previous = bar;
+    if (!bar) {
+      cpr[period] = null;
+      continue;
+    }
+    const pivot = (bar.high + bar.low + bar.close) / 3, other = 2 * pivot - bar.mid;
+    cpr[period] = { bottom: Math.min(bar.mid, other), pivot, top: Math.max(bar.mid, other) };
+  }
+  const boundary = Math.floor(now / 144e5) * 144e5;
+  const four = complete(histories["4h"], boundary - 144e5, boundary, 144e5);
+  const start = getCalendarPeriodRange("D", now).startMs;
+  const orb = now >= start + 36e5 ? complete(histories["1h"], start, start + 36e5, 36e5) : null;
+  const fib = previous ? Object.fromEntries([0, 0.236, 0.382, 0.5, 0.618, 0.786, 1].map((r) => [r, previous.high - r * (previous.high - previous.low)])) : null;
+  return { previous, four, orb, cpr, fib };
+}
+__name(sessionStudies, "sessionStudies");
+function studyText(data) {
+  const f = /* @__PURE__ */ __name((v) => Number.isFinite(v) ? Number(v.toPrecision(7)).toString() : "\u2014", "f");
+  const format = /* @__PURE__ */ __name((obj) => obj ? Object.entries(obj).map(([k, v]) => k + " " + f(v)).join(" \xB7 ") : "WAIT DATA", "format");
+  return [
+    ...Object.entries(data.cpr).map(([k, v]) => "CPR " + k + " \xB7 " + format(v)),
+    "Previous day \xB7 " + format(data.previous),
+    "4H \xB7 " + format(data.four),
+    "Opening hour \xB7 " + format(data.orb),
+    "Previous day Fibonacci \xB7 " + format(data.fib)
+  ].join("\n");
+}
+__name(studyText, "studyText");
+async function annualHistory(daily, market, now, fetchFn = fetch) {
+  const { startMs } = getCalendarPeriodRange("Y", now, -1);
+  const to = daily?.[0]?.ts;
+  if (!to || to <= startMs || to - startMs > 500 * day) return daily;
+  const url = new URL("https://api.india.delta.exchange/v2/history/candles");
+  url.search = new URLSearchParams({ symbol: market, resolution: "1d", start: String(startMs / 1e3), end: String(to / 1e3) });
+  const r = await fetchFn(url.href, { signal: AbortSignal.timeout(12e3) });
+  if (!r.ok) return daily;
+  const data = await r.json();
+  if (!data.success || !Array.isArray(data.result)) return daily;
+  const prefix = data.result.map((c) => ({ ts: Number(c.time) * 1e3, open: +c.open, high: +c.high, low: +c.low, close: +c.close })).filter((c) => c.ts >= startMs && c.ts < to && [c.open, c.high, c.low, c.close].every((v) => Number.isFinite(v) && v > 0) && c.high >= Math.max(c.open, c.close) && c.low <= Math.min(c.open, c.close)).sort((a, b) => a.ts - b.ts);
+  return complete(prefix, startMs, to, day) ? prefix.concat(daily) : daily;
+}
+__name(annualHistory, "annualHistory");
+var levelImages = ["CPR D", "CPR W", "CPR M", "CPR Y", "FIBONACCI", "ORB", "PRIOR DAY", "4H OHLC", "SUPPORT RANGE"];
+function levelStudy(name, data, range) {
+  if (name.startsWith("CPR ")) return data.cpr[name.at(-1)];
+  return { FIBONACCI: data.fib, ORB: data.orb, "PRIOR DAY": data.previous, "4H OHLC": data.four, "SUPPORT RANGE": range }[name];
+}
+__name(levelStudy, "levelStudy");
+
+// src/core/constants.mjs
+var INFRASTRUCTURE = Object.freeze({
+  account: "ASSTRADES",
+  cloudflareAccountId: "0be91e3375cc677d3efbb96d8f97d4a5",
+  workerName: "delta-monitor-pro-v10",
+  d1Database: "delta-monitor-db",
+  d1Id: "229b4a83-0449-4966-acb0-151f47cd6483",
+  d1Binding: "DB",
+  githubRepo: "asstrades-ship-it/629",
+  workerUrl: "https://delta-monitor-pro-v10.asstrades.workers.dev",
+  appUrl: "https://asstrades-ship-it.github.io/629/",
+  telegramHandle: "@asstradesbot",
+  deltaIndiaApiBase: "https://api.india.delta.exchange",
+  forbiddenAccount: "SRI MATSYA TRADES"
+});
+var EXECUTION_MODES = Object.freeze({
+  CLOUD_ACTIVE: "CLOUD_ACTIVE",
+  GITHUB_ACTIVE: "GITHUB_ACTIVE",
+  STOP_ALL: "STOP_ALL"
+});
+var DELIVERY_STATES = Object.freeze({
+  PENDING: "PENDING",
+  SENDING: "SENDING",
+  SENT: "SENT",
+  FAILED: "FAILED",
+  UNCERTAIN: "UNCERTAIN"
+});
+var LEGACY_ALERT_STATUSES = Object.freeze([
+  "pending",
+  "sent",
+  "failed",
+  "uncertain"
+]);
+var MARKETS = Object.freeze([
+  "BTCUSD",
+  "ETHUSD",
+  "SOLUSD",
+  "XRPUSD",
+  "XAUTUSD",
+  "SLVONUSD",
+  "OILUSD"
+]);
+var BACKGROUND_TIMEFRAMES = Object.freeze(["5m", "15m", "30m", "1h"]);
+var CHART_TIMEFRAMES = Object.freeze([
+  "1m",
+  "3m",
+  "5m",
+  "15m",
+  "30m",
+  "1h",
+  "2h",
+  "3h",
+  "4h",
+  "6h",
+  "D",
+  "W",
+  "M"
+]);
+var BACKTEST_ENTRY_TIMEFRAMES = Object.freeze(["5m", "15m", "30m", "1h"]);
+var CALENDAR_PERIODS = Object.freeze(["D", "W", "M", "Y"]);
+var INDICATOR_COLORS = Object.freeze({
+  WMA12: "#000000",
+  WMA144: "#00FFFF",
+  EMA21: "#00FF00",
+  EMA50: "#008000",
+  EMA200: "#FF00FF",
+  DAILY_VWAP: "#6A6AFF",
+  AVWAP15m: "Yellow",
+  AVWAP1H: "Orange",
+  AVWAP4H: "Purple",
+  RSI14: "#334155",
+  ADX14: "#0F766E",
+  ATR14: "#B45309",
+  VOLUME_MA20: "#64748B",
+  ORB: "#1D4ED8"
+});
+var DEFAULT_INDICATOR_TOGGLES = Object.freeze({
+  WMA12: true,
+  WMA144: true,
+  EMA21: true,
+  EMA50: true,
+  EMA200: true,
+  DAILY_VWAP: true,
+  AVWAP15m: true,
+  AVWAP1H: true,
+  AVWAP4H: true,
+  RSI14: true,
+  ADX14: true,
+  ATR14: true,
+  VOLUME_MA20: true,
+  ORB: true
+});
+var STRATEGIES_26 = Object.freeze([
+  { id: "S01", name: "WMA12 Pure Close Crossover", pure: true },
+  { id: "S02", name: "EMA21 Pure Close Crossover", pure: true },
+  { id: "S03", name: "WMA12 Support and Resistance", pure: true },
+  { id: "S04", name: "EMA21 Support and Resistance", pure: true },
+  { id: "S05", name: "WMA12 Breakout and Retest", pure: true },
+  { id: "S06", name: "EMA21 Breakout and Retest", pure: true },
+  { id: "S07", name: "Combined WMA12 + EMA21 MA Zone", pure: true },
+  { id: "S08", name: "MA Zone Breakout / Breakdown", pure: true },
+  { id: "S09", name: "MA Zone Retest", pure: true },
+  { id: "S10", name: "Previous Candle High / Low Close Break", pure: true },
+  { id: "S11", name: "Daily VWAP Crossover", pure: true },
+  { id: "S12", name: "AVWAP 15m Crossover", pure: true },
+  { id: "S13", name: "AVWAP 1H Crossover", pure: true },
+  { id: "S14", name: "AVWAP 4H Crossover", pure: true },
+  { id: "S15", name: "AVWAP 15m vs 1H Crossover", pure: true },
+  { id: "S16", name: "AVWAP 15m vs 4H Crossover", pure: true },
+  { id: "S17", name: "AVWAP 1H vs 4H Crossover", pure: true },
+  { id: "S18", name: "Combined AVWAP Alignment", pure: true },
+  { id: "S19", name: "WMA12 / WMA144 Crossover", pure: true },
+  { id: "S20", name: "EMA50 / EMA200 Crossover", pure: true },
+  { id: "S21", name: "ORB Breakout", pure: true },
+  { id: "S22", name: "ORB Retest", pure: true },
+  { id: "S23", name: "MA Zone + Previous Candle Break", pure: false },
+  { id: "S24", name: "MA Zone + Retest + Previous Candle Break", pure: false },
+  { id: "S25", name: "MA Zone + VWAP Confirmation", pure: false },
+  { id: "S26", name: "All Combined Strategy", pure: false }
+]);
+var SAFETY_LOCKS = Object.freeze({
+  productionScanner: false,
+  liveTelegram: false,
+  autoOrders: false,
+  executionMode: EXECUTION_MODES.STOP_ALL,
+  liveStrategyDeliveryEnabled: false,
+  backtestAllStrategiesEnabled: true,
+  initialCapitalInr: 1e4,
+  riskPercent: 5,
+  initialRiskBudgetInr: 500,
+  defaultUsdInr: 85,
+  allowedNetRr: Object.freeze([3, 5])
+});
+var DEFAULT_VOLUME_FILTER = Object.freeze({ enabled: false, maType: "SMA20", multiplier: 1 });
+var VOLUME_MA_TYPES = Object.freeze(["SMA20", "EMA20"]);
+var VOLUME_MULTIPLIERS = Object.freeze([1, 1.5, 2]);
+
+// src/engine/volumeFilter.mjs
+function normalizeVolumeFilter(cfg = {}) {
+  const { enabled, maType, multiplier } = { ...DEFAULT_VOLUME_FILTER, ...cfg };
+  if (typeof enabled !== "boolean" || !VOLUME_MA_TYPES.includes(maType) || !VOLUME_MULTIPLIERS.includes(multiplier)) throw Error("INVALID_VOLUME_SETTINGS");
+  return { enabled, maType, multiplier };
+}
+__name(normalizeVolumeFilter, "normalizeVolumeFilter");
+function evaluateVolumeFilter({ volume, volSma20, volEma20, ...cfg }) {
+  const { enabled, maType, multiplier } = normalizeVolumeFilter(cfg);
+  const baseline = maType === "SMA20" ? volSma20 : volEma20;
+  const valid = Number.isFinite(volume) && volume >= 0 && Number.isFinite(baseline) && baseline > 0;
+  const pass = !enabled || valid && volume >= baseline * multiplier;
+  return { pass, passed: pass, state: !enabled ? "DISABLED" : !valid ? "WAIT_DATA" : pass ? "PASS" : "LOW_VOLUME", baseline: valid ? baseline : null };
+}
+__name(evaluateVolumeFilter, "evaluateVolumeFilter");
+
+// src/engine/strategies26.mjs
+function evaluateStrategySignal(strategyId, ctx) {
+  const id = String(strategyId).toUpperCase();
+  if (!STRATEGIES_26.some((s) => s.id === id)) throw new Error(`UNKNOWN_STRATEGY_ID:${strategyId}`);
+  const { i, candles, wma12, wma144, ema21, ema50, ema200, dailyVwap, avwap15m, avwap1h, avwap4h, orb, retestState } = ctx;
+  if (i < 1) return { action: "WAIT", reason: "INSUFFICIENT_HISTORY" };
+  const curr = candles[i], prev = candles[i - 1];
+  const close = curr.close, prevClose = prev.close;
+  const w12 = wma12[i], w12Prev = wma12[i - 1];
+  const e21 = ema21[i], e21Prev = ema21[i - 1];
+  const w144 = wma144[i], w144Prev = wma144[i - 1];
+  const e50 = ema50[i], e50Prev = ema50[i - 1];
+  const e200 = ema200[i], e200Prev = ema200[i - 1];
+  const dv = dailyVwap[i], dvPrev = dailyVwap[i - 1];
+  const a15 = avwap15m[i], a15Prev = avwap15m[i - 1];
+  const a1h = avwap1h[i], a1hPrev = avwap1h[i - 1];
+  const a4h = avwap4h[i], a4hPrev = avwap4h[i - 1];
+  const crossUp = /* @__PURE__ */ __name((aP, bP, aC, bC) => [aP, bP, aC, bC].every(Number.isFinite) && aP <= bP && aC > bC, "crossUp");
+  const crossDown = /* @__PURE__ */ __name((aP, bP, aC, bC) => [aP, bP, aC, bC].every(Number.isFinite) && aP >= bP && aC < bC, "crossDown");
+  const anchor = { S11: 864e5, S12: 9e5, S13: 36e5, S14: 144e5, S15: 9e5, S16: 9e5, S17: 36e5 }[id];
+  if (anchor && Math.floor(prev.ts / anchor) !== Math.floor(curr.ts / anchor)) return { action: "WAIT", reason: "ANCHOR_RESET" };
+  switch (id) {
+    case "S01":
+      return crossUp(prevClose, w12Prev, close, w12) ? { action: "BUY", reason: "CLOSE_CROSSED_ABOVE_WMA12" } : crossDown(prevClose, w12Prev, close, w12) ? { action: "SELL", reason: "CLOSE_CROSSED_BELOW_WMA12" } : { action: "WAIT", reason: "NO_WMA12_CLOSE_CROSS" };
+    case "S02":
+      return crossUp(prevClose, e21Prev, close, e21) ? { action: "BUY", reason: "CLOSE_CROSSED_ABOVE_EMA21" } : crossDown(prevClose, e21Prev, close, e21) ? { action: "SELL", reason: "CLOSE_CROSSED_BELOW_EMA21" } : { action: "WAIT", reason: "NO_EMA21_CLOSE_CROSS" };
+    case "S03":
+      return !Number.isFinite(w12) ? { action: "WAIT", reason: "UNAVAILABLE_WMA12" } : curr.low <= w12 && close > w12 ? { action: "BUY", reason: "WMA12_SUPPORT_BOUNCE" } : curr.high >= w12 && close < w12 ? { action: "SELL", reason: "WMA12_RESISTANCE_REJECTION" } : { action: "WAIT", reason: "NO_WMA12_SR_TEST" };
+    case "S04":
+      return !Number.isFinite(e21) ? { action: "WAIT", reason: "UNAVAILABLE_EMA21" } : curr.low <= e21 && close > e21 ? { action: "BUY", reason: "EMA21_SUPPORT_BOUNCE" } : curr.high >= e21 && close < e21 ? { action: "SELL", reason: "EMA21_RESISTANCE_REJECTION" } : { action: "WAIT", reason: "NO_EMA21_SR_TEST" };
+    case "S05":
+      return retestState?.confirmed && retestState.direction === "LONG" ? { action: "BUY", reason: "WMA12_RETEST_OK_LONG" } : retestState?.confirmed && retestState.direction === "SHORT" ? { action: "SELL", reason: "WMA12_RETEST_OK_SHORT" } : { action: "WAIT", reason: retestState?.phase || "WAIT_WMA12_RETEST" };
+    case "S06":
+      return retestState?.confirmed && retestState.direction === "LONG" ? { action: "BUY", reason: "EMA21_RETEST_OK_LONG" } : retestState?.confirmed && retestState.direction === "SHORT" ? { action: "SELL", reason: "EMA21_RETEST_OK_SHORT" } : { action: "WAIT", reason: retestState?.phase || "WAIT_EMA21_RETEST" };
+    case "S07": {
+      const z = evaluateMaZone(close, w12, e21);
+      return z.state === "STRONG BULLISH" ? { action: "BUY", reason: "MA_ZONE_STRONG_BULLISH" } : z.state === "STRONG BEARISH" ? { action: "SELL", reason: "MA_ZONE_STRONG_BEARISH" } : { action: "WAIT", reason: z.state };
+    }
+    case "S08": {
+      const zp = evaluateMaZone(prevClose, w12Prev, e21Prev), zc = evaluateMaZone(close, w12, e21);
+      return zp.state !== "STRONG BULLISH" && zc.state === "STRONG BULLISH" ? { action: "BUY", reason: "MA_ZONE_BREAKOUT" } : zp.state !== "STRONG BEARISH" && zc.state === "STRONG BEARISH" ? { action: "SELL", reason: "MA_ZONE_BREAKDOWN" } : { action: "WAIT", reason: "NO_MA_ZONE_BREAK" };
+    }
+    case "S09": {
+      const z = evaluateMaZone(close, w12, e21);
+      return z.upper !== null && curr.low <= z.upper && close > z.upper ? { action: "BUY", reason: "MA_ZONE_UPPER_RETEST" } : z.lower !== null && curr.high >= z.lower && close < z.lower ? { action: "SELL", reason: "MA_ZONE_LOWER_RETEST" } : { action: "WAIT", reason: "NO_MA_ZONE_RETEST" };
+    }
+    case "S10":
+      return prevClose <= prev.high && close > prev.high ? { action: "BUY", reason: "CLOSE_BROKE_PREV_HIGH" } : prevClose >= prev.low && close < prev.low ? { action: "SELL", reason: "CLOSE_BROKE_PREV_LOW" } : { action: "WAIT", reason: "NO_PREV_HL_BREAK" };
+    case "S11":
+      return crossUp(prevClose, dvPrev, close, dv) ? { action: "BUY", reason: "CROSSED_ABOVE_DAILY_VWAP" } : crossDown(prevClose, dvPrev, close, dv) ? { action: "SELL", reason: "CROSSED_BELOW_DAILY_VWAP" } : { action: "WAIT", reason: "NO_DAILY_VWAP_CROSS" };
+    case "S12":
+      return crossUp(prevClose, a15Prev, close, a15) ? { action: "BUY", reason: "CROSSED_ABOVE_AVWAP15M" } : crossDown(prevClose, a15Prev, close, a15) ? { action: "SELL", reason: "CROSSED_BELOW_AVWAP15M" } : { action: "WAIT", reason: "NO_AVWAP15M_CROSS" };
+    case "S13":
+      return crossUp(prevClose, a1hPrev, close, a1h) ? { action: "BUY", reason: "CROSSED_ABOVE_AVWAP1H" } : crossDown(prevClose, a1hPrev, close, a1h) ? { action: "SELL", reason: "CROSSED_BELOW_AVWAP1H" } : { action: "WAIT", reason: "NO_AVWAP1H_CROSS" };
+    case "S14":
+      return crossUp(prevClose, a4hPrev, close, a4h) ? { action: "BUY", reason: "CROSSED_ABOVE_AVWAP4H" } : crossDown(prevClose, a4hPrev, close, a4h) ? { action: "SELL", reason: "CROSSED_BELOW_AVWAP4H" } : { action: "WAIT", reason: "NO_AVWAP4H_CROSS" };
+    case "S15":
+      return crossUp(a15Prev, a1hPrev, a15, a1h) ? { action: "BUY", reason: "AVWAP15M_CROSSED_ABOVE_AVWAP1H" } : crossDown(a15Prev, a1hPrev, a15, a1h) ? { action: "SELL", reason: "AVWAP15M_CROSSED_BELOW_AVWAP1H" } : { action: "WAIT", reason: "NO_AVWAP15M_1H_CROSS" };
+    case "S16":
+      return crossUp(a15Prev, a4hPrev, a15, a4h) ? { action: "BUY", reason: "AVWAP15M_CROSSED_ABOVE_AVWAP4H" } : crossDown(a15Prev, a4hPrev, a15, a4h) ? { action: "SELL", reason: "AVWAP15M_CROSSED_BELOW_AVWAP4H" } : { action: "WAIT", reason: "NO_AVWAP15M_4H_CROSS" };
+    case "S17":
+      return crossUp(a1hPrev, a4hPrev, a1h, a4h) ? { action: "BUY", reason: "AVWAP1H_CROSSED_ABOVE_AVWAP4H" } : crossDown(a1hPrev, a4hPrev, a1h, a4h) ? { action: "SELL", reason: "AVWAP1H_CROSSED_BELOW_AVWAP4H" } : { action: "WAIT", reason: "NO_AVWAP1H_4H_CROSS" };
+    case "S18": {
+      const al = evaluateVwapAlignment(close, a15, a1h, a4h);
+      return al === "BULLISH" ? { action: "BUY", reason: "AVWAP_STACK_BULLISH" } : al === "BEARISH" ? { action: "SELL", reason: "AVWAP_STACK_BEARISH" } : { action: "WAIT", reason: `AVWAP_${al}` };
+    }
+    case "S19":
+      return crossUp(w12Prev, w144Prev, w12, w144) ? { action: "BUY", reason: "WMA12_CROSSED_ABOVE_WMA144" } : crossDown(w12Prev, w144Prev, w12, w144) ? { action: "SELL", reason: "WMA12_CROSSED_BELOW_WMA144" } : { action: "WAIT", reason: "NO_WMA12_144_CROSS" };
+    case "S20":
+      return crossUp(e50Prev, e200Prev, e50, e200) ? { action: "BUY", reason: "EMA50_CROSSED_ABOVE_EMA200" } : crossDown(e50Prev, e200Prev, e50, e200) ? { action: "SELL", reason: "EMA50_CROSSED_BELOW_EMA200" } : { action: "WAIT", reason: "NO_EMA50_200_CROSS" };
+    case "S21":
+      return !orb ? { action: "WAIT", reason: "ORB_UNAVAILABLE" } : prevClose <= orb.high && close > orb.high ? { action: "BUY", reason: "ORB_HIGH_BREAKOUT" } : prevClose >= orb.low && close < orb.low ? { action: "SELL", reason: "ORB_LOW_BREAKDOWN" } : { action: "WAIT", reason: "NO_ORB_BREAKOUT" };
+    case "S22":
+      return !orb ? { action: "WAIT", reason: "ORB_UNAVAILABLE" } : curr.low <= orb.high && close > orb.high ? { action: "BUY", reason: "ORB_HIGH_RETEST_HOLD" } : curr.high >= orb.low && close < orb.low ? { action: "SELL", reason: "ORB_LOW_RETEST_HOLD" } : { action: "WAIT", reason: "NO_ORB_RETEST" };
+    case "S23": {
+      const z = evaluateMaZone(close, w12, e21);
+      return z.state === "STRONG BULLISH" && close > prev.high ? { action: "BUY", reason: "MA_ZONE_BULL_AND_PREV_HIGH" } : z.state === "STRONG BEARISH" && close < prev.low ? { action: "SELL", reason: "MA_ZONE_BEAR_AND_PREV_LOW" } : { action: "WAIT", reason: "NO_MA_ZONE_PREV_BREAK" };
+    }
+    case "S24": {
+      const z = evaluateMaZone(close, w12, e21);
+      return z.state === "STRONG BULLISH" && retestState?.confirmed && retestState.direction === "LONG" && close > prev.high ? { action: "BUY", reason: "MA_ZONE_RETEST_PREV_HIGH" } : z.state === "STRONG BEARISH" && retestState?.confirmed && retestState.direction === "SHORT" && close < prev.low ? { action: "SELL", reason: "MA_ZONE_RETEST_PREV_LOW" } : { action: "WAIT", reason: "NO_MA_ZONE_RETEST_PREV_BREAK" };
+    }
+    case "S25": {
+      const z = evaluateMaZone(close, w12, e21), al = evaluateVwapAlignment(close, a15, a1h, a4h);
+      return z.state === "STRONG BULLISH" && al === "BULLISH" ? { action: "BUY", reason: "MA_ZONE_AND_AVWAP_BULLISH" } : z.state === "STRONG BEARISH" && al === "BEARISH" ? { action: "SELL", reason: "MA_ZONE_AND_AVWAP_BEARISH" } : { action: "WAIT", reason: "MA_ZONE_VWAP_MISMATCH" };
+    }
+    case "S26": {
+      const z = evaluateMaZone(close, w12, e21), al = evaluateVwapAlignment(close, a15, a1h, a4h);
+      return z.state === "STRONG BULLISH" && al === "BULLISH" && Number.isFinite(e200) && close > e200 ? { action: "BUY", reason: "ALL_COMBINED_BULLISH" } : z.state === "STRONG BEARISH" && al === "BEARISH" && Number.isFinite(e200) && close < e200 ? { action: "SELL", reason: "ALL_COMBINED_BEARISH" } : { action: "WAIT", reason: "ALL_COMBINED_NOT_ALIGNED" };
+    }
+    default:
+      return { action: "WAIT", reason: "UNHANDLED" };
+  }
+}
+__name(evaluateStrategySignal, "evaluateStrategySignal");
+
+// src/engine/selection.mjs
+function strategyEvents(rows, b, s, first, emit = () => {
+}) {
+  const retests = {};
+  let final;
+  for (let i = 0; i < rows.length; i++) {
+    advanceRetests(retests, rows[i], b, i);
+    if (i < first && i !== rows.length - 1) continue;
+    const volume = evaluateVolumeFilter({
+      enabled: !!s.volumeFilter,
+      maType: s.volumeMA,
+      multiplier: s.multiplier,
+      volume: rows[i].volume,
+      volSma20: b.volSma20[i - 1],
+      volEma20: b.volEma20[i - 1]
+    });
+    const signals = s.strategies.map((id) => ({ id, ...evaluateStrategySignal(id, { ...b, candles: rows, i, orb: b.orbByIndex[i], retestState: confirmedRetest(id, retests) }) }));
+    final = volume.pass ? consensus(signals) : { action: "WAIT", reason: volume.state };
+    if (i >= first && final.action !== "WAIT") for (const signal of signals) {
+      if (signal.action === final.action) emit(i, signal.id + " " + signal.reason);
+    }
+  }
+  return final;
+}
+__name(strategyEvents, "strategyEvents");
+
+// src/engine/backtester.mjs
+function roundToTick(price, tickSize = 0.5) {
+  if (!Number.isFinite(tickSize) || tickSize <= 0) return price;
+  return Math.round(price / tickSize) * tickSize;
+}
+__name(roundToTick, "roundToTick");
+function sizeNetTrade({ side, entry, stop, budget, capital, spec, fx, rr, fundingHours = 24 }) {
+  const d = side === "LONG" ? 1 : -1, f = spec.feeRate || 0, slip = spec.slippagePct || 0, tick = spec.tickSize, unit = spec.contractSizeUsd * fx;
+  const stopFill = roundToTick(stop * (1 - d * slip), tick);
+  const funding = entry * (spec.fundingRatePer8h || 0) * fundingHours / 8;
+  const loss = (d * (entry - stopFill) + f * (entry + stopFill) + funding) * unit;
+  if (!(loss > 0 && unit > 0 && tick > 0 && budget > 0 && capital > 0)) return null;
+  const lot = spec.lotSize || 1;
+  const margin = entry * unit * ((spec.marginRate || 0.05) + f);
+  const qty = Math.floor(Math.min(budget / loss, capital / margin) / lot) * lot;
+  if (!(qty >= lot)) return null;
+  const targetFill = (rr * loss / unit + d * entry + f * entry + funding) / (d - f);
+  const raw = targetFill / (1 - d * slip);
+  const target = (d === 1 ? Math.ceil(raw / tick) : Math.floor(raw / tick)) * tick;
+  if (!(target > 0 && d * (target - entry) > 0)) return null;
+  return { qty, target, plannedRiskInr: loss * qty };
+}
+__name(sizeNetTrade, "sizeNetTrade");
+
+// src/core/dataValidator.mjs
+var RESOLUTION_MS = Object.freeze({
+  "1m": 60 * 1e3,
+  "3m": 3 * 60 * 1e3,
+  "5m": 5 * 60 * 1e3,
+  "15m": 15 * 60 * 1e3,
+  "30m": 30 * 60 * 1e3,
+  "1h": 60 * 60 * 1e3,
+  "2h": 2 * 60 * 60 * 1e3,
+  "3h": 3 * 60 * 60 * 1e3,
+  "4h": 4 * 60 * 60 * 1e3,
+  "6h": 6 * 60 * 60 * 1e3,
+  "1d": 24 * 60 * 60 * 1e3,
+  "D": 24 * 60 * 60 * 1e3,
+  "1w": 7 * 24 * 60 * 60 * 1e3,
+  "W": 7 * 24 * 60 * 60 * 1e3,
+  "1M": 30 * 24 * 60 * 60 * 1e3,
+  "M": 30 * 24 * 60 * 60 * 1e3
+});
+function validateCandles(candles, {
+  timeframe = "5m",
+  nowMs = Date.now(),
+  maxStaleMs = null,
+  requireClosed = true,
+  allowSynthetic = false
+} = {}) {
+  const tfMs = RESOLUTION_MS[timeframe];
+  if (!tfMs) return { ok: false, state: "WAIT DATA", reason: `UNSUPPORTED_TIMEFRAME:${timeframe}`, candles: [] };
+  if (!Array.isArray(candles) || candles.length === 0) return { ok: false, state: "WAIT DATA", reason: "EMPTY_CANDLES", candles: [] };
+  const seenTs = /* @__PURE__ */ new Set();
+  const normalized = [];
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    if (!c || typeof c !== "object") return { ok: false, state: "WAIT DATA", reason: `MALFORMED_CANDLE_AT_${i}`, candles: [] };
+    if (!allowSynthetic && (c.synthetic === true || c.mock === true || c.random === true || c.source === "synthetic" || c.source === "mock")) {
+      return { ok: false, state: "WAIT DATA", reason: "SYNTHETIC_OR_MOCK_REJECTED_IN_PROD", candles: [] };
+    }
+    const ts = Number(c.ts ?? c.time ?? c.timestamp);
+    const open = Number(c.open);
+    const high = Number(c.high);
+    const low = Number(c.low);
+    const close = Number(c.close);
+    const volume = Number(c.volume);
+    if (!Number.isFinite(ts) || ts <= 0) return { ok: false, state: "WAIT DATA", reason: `INVALID_TIMESTAMP_AT_${i}`, candles: [] };
+    if (![open, high, low, close, volume].every(Number.isFinite) || open <= 0 || high <= 0 || low <= 0 || close <= 0 || volume < 0) {
+      return { ok: false, state: "WAIT DATA", reason: `MALFORMED_OHLCV_AT_${i}`, candles: [] };
+    }
+    if (high < Math.max(open, close) || low > Math.min(open, close) || high < low) {
+      return { ok: false, state: "WAIT DATA", reason: `INVALID_OHLC_BOUNDS_AT_${i}`, candles: [] };
+    }
+    if (ts % tfMs !== 0) return { ok: false, state: "WAIT DATA", reason: `MISALIGNED_TIMESTAMP_AT_${i}`, candles: [] };
+    if (requireClosed && ts + tfMs > nowMs) return { ok: false, state: "WAIT DATA", reason: `UNCLOSED_OR_FUTURE_CANDLE_AT_${i}`, candles: [] };
+    if (seenTs.has(ts)) return { ok: false, state: "WAIT DATA", reason: `DUPLICATE_CANDLE_TS_${ts}`, candles: [] };
+    seenTs.add(ts);
+    if (i > 0) {
+      const prevTs = normalized[i - 1].ts;
+      if (ts < prevTs) return { ok: false, state: "WAIT DATA", reason: `UNSORTED_CANDLES_AT_${i}`, candles: [] };
+      if (ts - prevTs !== tfMs) return { ok: false, state: "WAIT DATA", reason: `MISSING_GAP_CANDLE_BETWEEN_${prevTs}_AND_${ts}`, candles: [] };
+    }
+    normalized.push({ ts, open, high, low, close, volume });
+  }
+  const lastCandle = normalized[normalized.length - 1];
+  const staleThreshold = maxStaleMs ?? tfMs * 3;
+  if (nowMs - (lastCandle.ts + tfMs) > staleThreshold) {
+    return { ok: false, state: "WAIT DATA", reason: "STALE_CANDLE_FEED", candles: [] };
+  }
+  return { ok: true, state: "OK", reason: "VERIFIED", candles: normalized };
+}
+__name(validateCandles, "validateCandles");
+
+// src/github/reportPlan.mjs
+function reportPlan({ previous, rows, frame, signal, atr, rr }) {
+  const bar = rows?.at(-1);
+  if (!bar) return { action: "WAIT", reason: "WAIT_DATA", plan: previous ?? null };
+  const closed = bar.ts + RESOLUTION_MS[frame];
+  if (previous?.frame === frame) {
+    const long2 = previous.side === "BUY";
+    for (const c of rows) {
+      if (c.ts < previous.closed) continue;
+      if (long2 ? c.low <= previous.stop : c.high >= previous.stop) return { action: "SL", price: previous.stop };
+      if (long2 ? c.high >= previous.target : c.low <= previous.target) return { action: "TARGET", price: previous.target };
+    }
+    if (signal && signal.action !== "WAIT" && signal.action !== previous.side) return { action: "EXIT", price: bar.close };
+    return { action: "WAIT", reason: "HOLD", plan: previous };
+  }
+  if (!signal || signal.action === "WAIT" || !(atr > 0)) return { action: "WAIT", reason: signal?.reason ?? "NO_SIGNAL" };
+  const entry = bar.close, long = signal.action === "BUY", stop = Math.round((entry + (long ? -1 : 1) * 1.5 * atr) * 2) / 2;
+  if (stop <= 0) return { action: "WAIT", reason: "INVALID_STOP" };
+  const spec = { lotSize: 1, tickSize: 0.5, contractSizeUsd: 1e-3, marginRate: 0.05, feeRate: 5e-4, slippagePct: 2e-4, fundingRatePer8h: 1e-4 };
+  const sizing = sizeNetTrade({ side: long ? "LONG" : "SHORT", entry, stop, budget: 500, capital: 1e4, spec, fx: 85, rr });
+  if (!sizing) return { action: "WAIT", reason: "RISK_LIMIT" };
+  return { action: signal.action, plan: { side: signal.action, entry, stop, target: sizing.target, rr, frame, closed } };
+}
+__name(reportPlan, "reportPlan");
+function reportParts({ decision, charts, events, frame, nowMs, details }) {
+  const { action, plan } = decision;
+  const entryEvent = (action === "BUY" || action === "SELL") && plan;
+  const title = "629 BTCUSD • " + frame + " • " + (entryEvent ? (action === "BUY" ? "🔵 BUY / LONG" : "🔴 SELL / SHORT") : action) + " • Research";
+  const context = entryEvent ? ["ENTRY CONFIRMED (RESEARCH)", "Entry: "+Number(plan.entry).toFixed(2), "SL: "+Number(plan.stop).toFixed(2), "Target: "+Number(plan.target).toFixed(2), "Estimated net RR: 1:"+plan.rr, "Candle close: "+formatIstTimestamp(plan.closed), "Auto orders OFF"].join("\n") : plan ? "Entry "+plan.entry+" · SL "+plan.stop+" · Target "+plan.target+" · net 1:"+plan.rr : decision.price ? "Level "+decision.price : decision.reason;
+  events.sort((a, b) => a.close - b.close);
+  const important = events.filter((e) => /BREAK|BROKE|RETEST|TARGET|EXIT|\bSL\b/.test(e.message));
+  const text = [title, formatIstTimestamp(nowMs), context, ...important.map((e) => e.frame + " " + formatIstTimestamp(e.close) + " " + e.message)].filter(Boolean).join("\n");
+  const messages = [];
+  if (action !== "WAIT" || important.some((e) => /\b(?:EXIT|SL|TARGET)\b/.test(e.message)) || !charts.length) {
+    for (const line of text.split("\n")) {
+      if (!messages.length || messages.at(-1).length + line.length > 3500) messages.push("AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL");
+      messages[messages.length - 1] += "\n" + line;
+    }
+  }
+  const updates = events.filter((e) => !important.includes(e)).map((e) => e.frame + " " + formatIstTimestamp(e.close) + " " + e.message).join("\n");
+  return {
+    messages,
+    charts: charts.map((c, i) => ({ ...c, caption: action === "WAIT" && !important.some((e) => /\b(?:EXIT|SL|TARGET)\b/.test(e.message)) ? [title, formatIstTimestamp(nowMs), String(c.caption ?? "").split("\n")[0].slice(0, 100)].filter(Boolean).join("\n") : [title, updates.slice(i * 650, (i + 1) * 650), c.caption].filter(Boolean).join("\n").slice(0, 1e3) })),
+    fallback: ("AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL\n" + text + "\nImage unavailable\n" + details).slice(0, 3900)
+  };
+}
+__name(reportParts, "reportParts");
+
+// src/engine/mtfStatus.mjs
+var STATUS_TFS = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "1d"];
+function timeframeStatus(candles, tf, nowMs = Date.now()) {
+  const span = RESOLUTION_MS[tf];
+  if (!STATUS_TFS.includes(tf)) return null;
+  const v = validateCandles(candles, { timeframe: tf, nowMs });
+  if (!v.ok || v.candles.length < 200 || v.candles.at(-1).ts !== Math.floor(nowMs / span) * span - span) return null;
+  return statusAt(v.candles, tf, computeIndicatorBundle(v.candles), v.candles.length - 1);
+}
+__name(timeframeStatus, "timeframeStatus");
+function statusAt(rows, tf, b, i) {
+  if (i < 199) return null;
+  const c = rows[i], adx = b.adx14[i], wma = b.wma12[i], ema = b.ema21[i];
+  if (![adx, wma, ema].every(Number.isFinite)) return null;
+  const zone = evaluateMaZone(c.close, wma, ema);
+  return { tf, ts: c.ts, price: c.close, adx, wma12: wma, ema21: ema, status: adx < 20 ? "CHOPPY" : zone.allowedSide === "LONG" ? "BULLISH" : zone.allowedSide === "SHORT" ? "BEARISH" : "MIXED" };
+}
+__name(statusAt, "statusAt");
+function statusTransition(market, previous, current) {
+  if (!current || !previous || previous.tf !== current.tf || current.ts <= previous.ts || current.status === previous.status) return null;
+  return { id: [market, current.tf, current.ts, current.status].join(":"), market, ...current, previousStatus: previous.status, entryAuthorized: false };
+}
+__name(statusTransition, "statusTransition");
+
+// src/engine/mtfCrossovers.mjs
+var MA_PAIRS = [["wma12", "wma144"], ["wma12", "ema21"], ["wma12", "ema50"], ["wma12", "ema200"], ["wma12", "dailyVwap"], ["ema21", "ema50"], ["ema21", "ema200"], ["ema50", "ema200"]];
+function maCrossovers(market, tf, candles, nowMs = Date.now()) {
+  if (!STATUS_TFS.includes(tf)) return [];
+  const v = validateCandles(candles, { timeframe: tf, nowMs }), span = RESOLUTION_MS[tf];
+  if (!v.ok || v.candles.length < 201 || v.candles.at(-1).ts !== Math.floor(nowMs / span) * span - span) return [];
+  return crossoversAt(market, tf, v.candles, computeIndicatorBundle(v.candles), v.candles.length - 1);
+}
+__name(maCrossovers, "maCrossovers");
+function crossoversAt(market, tf, rows, b, i) {
+  if (i < 200) return [];
+  const c = rows[i], p = rows[i - 1];
+  return MA_PAIRS.flatMap(([a, z]) => {
+    if (z === "dailyVwap" && Math.floor(c.ts / 864e5) !== Math.floor(p.ts / 864e5)) return [];
+    const x = b[a][i - 1], y = b[z][i - 1], u = b[a][i], w = b[z][i];
+    if (![x, y, u, w].every(Number.isFinite)) return [];
+    const direction = x <= y && u > w ? "ABOVE" : x >= y && u < w ? "BELOW" : null;
+    return direction ? [{ id: [market, tf, c.ts, a, z, direction].join(":"), market, tf, ts: c.ts, price: c.close, pair: [a, z], values: [u, w], direction, entryAuthorized: false }] : [];
+  });
+}
+__name(crossoversAt, "crossoversAt");
+
+// src/engine/hlc.mjs
+function hlcOverlays(candles, b = computeIndicatorBundle(candles)) {
+  const out = {};
+  for (const [name, fn, n, key, color] of [["WMA12", calcWma, 12, "wma12", "#000000"], ["WMA144", calcWma, 144, "wma144", "#00FFFF"], ["EMA21", calcEma, 21, "ema21", "#00FF00"], ["EMA50", calcEma, 50, "ema50", "#006400"], ["EMA200", calcEma, 200, "ema200", "#FF00FF"]]) {
+    for (const [suffix, source, style] of [["H", "high", "dashed"], ["C", "close", "solid"], ["L", "low", "dotted"]]) out[name + suffix] = { values: suffix === "C" && b[key] ? b[key] : fn(candles.map((c) => c[source]), n), color, style };
+  }
+  for (const [suffix, source, style] of [["H", "high", "dashed"], ["C", "close", "solid"], ["L", "low", "dotted"]]) {
+    let day2 = null, pv = 0, v = 0;
+    const values = candles.map((c) => {
+      const d = getDailySessionStartMs(c.ts);
+      if (d !== day2) {
+        day2 = d;
+        pv = 0;
+        v = 0;
+      }
+      pv += c[source] * c.volume;
+      v += c.volume;
+      return v > 0 ? pv / v : null;
+    });
+    out["VWAP" + suffix] = { values, color: "#6A6AFF", style };
+  }
+  out.VWAP_STANDARD = { values: b.dailyVwap, color: "#6A6AFF", style: "solid" };
+  return out;
+}
+__name(hlcOverlays, "hlcOverlays");
+function overlayPreferences(overlays, saved = {}) {
+  return Object.fromEntries(Object.entries(overlays).map(([key, v]) => {
+    const p = saved[key] ?? {};
+    return [key, { ...v, enabled: typeof p.enabled === "boolean" ? p.enabled : key === "VWAP_STANDARD" || key.endsWith("C") && key !== "VWAPC", width: Number.isInteger(p.width) && p.width >= 1 && p.width <= 6 ? p.width : 3, style: ["solid", "dashed", "dotted"].includes(p.style) ? p.style : v.style }];
+  }));
+}
+__name(overlayPreferences, "overlayPreferences");
+
+// src/engine/waitRange.mjs
+function waitRange({ status, candles, ma, tf }) {
+  if (!["CHOPPY", "MIXED"].includes(status) || !candles?.length) return null;
+  const c = candles.at(-1), values = Object.values(ma ?? {}).filter((x) => Number.isFinite(x) && x > 0);
+  const recent = candles.slice(-12);
+  if (status === "MIXED" && values.length < 2 || status === "CHOPPY" && recent.length < 12) return null;
+  const high = status === "MIXED" ? Math.max(...values) : Math.max(...recent.map((x) => x.high));
+  const low = status === "MIXED" ? Math.min(...values) : Math.min(...recent.map((x) => x.low));
+  if (![high, low, c.close].every(Number.isFinite) || high <= low || low <= 0 || c.close <= 0) return null;
+  return { tf, ts: c.ts, lastTs: c.ts, status, phase: "WAIT", high, low, price: c.close, width: high - low, widthPct: 100 * (high - low) / c.close, reason: status === "MIXED" ? "MA cluster disagreement" : "ADX choppy; last 12 completed candles", ma: { ...ma } };
+}
+__name(waitRange, "waitRange");
+function stepWaitRange(saved, c) {
+  if (!saved || !c || c.ts <= saved.lastTs || !["WAIT", "BREAKOUT", "BREAKDOWN"].includes(saved.phase)) return { state: saved, event: null };
+  const s = { ...saved, lastTs: c.ts, price: c.close };
+  let phase = s.phase;
+  if (phase === "WAIT") phase = c.close > s.high ? "BREAKOUT" : c.close < s.low ? "BREAKDOWN" : "WAIT";
+  else if (phase === "BREAKOUT") phase = c.close <= s.high ? "FAILED_BREAKOUT" : c.low <= s.high ? "RETEST_BUY" : phase;
+  else if (phase === "BREAKDOWN") phase = c.close >= s.low ? "FAILED_BREAKDOWN" : c.high >= s.low ? "RETEST_SELL" : phase;
+  s.phase = phase;
+  return { state: s, event: phase === saved.phase ? null : { id: [s.tf, s.ts, c.ts, phase].join(":"), phase, price: c.close, high: s.high, low: s.low, entryAuthorized: false } };
+}
+__name(stepWaitRange, "stepWaitRange");
+function formatWaitRange(r) {
+  if (!r) return "WAIT RANGE: unavailable";
+  const f = /* @__PURE__ */ __name((x) => x.toFixed(2), "f");
+  return [r.tf + " " + r.status + " | " + r.reason, "Range H " + f(r.high) + " / L " + f(r.low) + " | Width " + f(r.width) + " (" + f(r.widthPct) + "%)", "Close above " + f(r.high) + " \u2192 BUY watch + retest", "Close below " + f(r.low) + " \u2192 SELL watch + retest", "Inside range \u2192 WAIT"].join("\n");
+}
+__name(formatWaitRange, "formatWaitRange");
+
+// src/github/volumeStrength.mjs
+function volumeStrength(candles, { tf, nowMs = Date.now() } = {}) {
+  const duration = { "1m": 6e4, "3m": 18e4, "6h": 216e5, "1d": 864e5, "5m": 3e5, "15m": 9e5, "30m": 18e5, "1h": 36e5, "2h": 72e5, "4h": 144e5 }[tf];
+  if (!duration || !Array.isArray(candles)) return { status: "WAIT_DATA" };
+  const closed = candles.filter((c) => Number.isFinite(c.ts) && c.ts + duration <= nowMs).slice(-21);
+  if (closed.length !== 21 || closed.some((c, i) => !Number.isFinite(c.volume) || c.volume < 0 || i > 0 && c.ts - closed[i - 1].ts !== duration)) return { status: "WAIT_DATA" };
+  const avg = closed.slice(0, 20).reduce((s, c) => s + c.volume, 0) / 20;
+  if (avg <= 0) return { status: "WAIT_DATA" };
+  const ratio = closed[20].volume / avg;
+  return { status: "OK", tf, candleTs: closed[20].ts, ratio, averageVolume: avg, strength: ratio < 0.8 ? "WEAK" : ratio < 1.2 ? "NORMAL" : ratio < 1.5 ? "STRONG" : "VERY_STRONG", informationalOnly: true };
+}
+__name(volumeStrength, "volumeStrength");
+
+// src/github/telegramMonitor.mjs
+var keys = ["WMA12C", "WMA144C", "EMA21C", "EMA50C", "EMA200C", "VWAP_STANDARD"];
+var groups = [["1m", "3m", "5m", "15m"], ["30m", "1h", "2h", "4h"], ["6h", "1d"]];
+var allLines = [...Object.keys(extraLines), ...keys, ...["WMA12", "WMA144", "EMA21", "EMA50", "EMA200", "VWAP"].flatMap((k) => [k + "H", k + "L"]), "VWAPC"];
+var fmt = /* @__PURE__ */ __name((x) => Number.isFinite(x) ? x.toFixed(2) : "\u2014", "fmt");
+function monitorSettings(raw) {
+  const defaults = { layout: "grid", signalTf: "5m", night: false, nightStart: "22:00", nightEnd: "06:00", rr: 3, volumeFilter: false, volumeMA: "SMA20", multiplier: 1, images: [], strategies: [], details: true, alertFrames: STATUS_TFS, frames: groups.slice(0, 2).flat(), summary: true, widths: {}, indicators: [...keys, "AVWAP15M", "AVWAP30M", "AVWAP1H", "AVWAP4H"], alerts: ["status", "cross", "break", "retest"], charts: true, master: true, volume: true, atr: true, levels: true };
+  const input = raw === void 0 ? {} : JSON.parse(raw);
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("INVALID_SETTINGS");
+  for (const [key, value] of Object.entries(input)) {
+    if (!Object.hasOwn(defaults, key)) throw Error("INVALID_SETTINGS");
+    const enums = { layout: ["grid", "vertical"], signalTf: STATUS_TFS, rr: [3, 5], volumeMA: ["SMA20", "EMA20"], multiplier: [1, 1.5, 2] };
+    if (Object.hasOwn(enums, key)) {
+      if (!enums[key].includes(value)) throw Error("INVALID_SETTINGS");
+      continue;
+    }
+    if (key === "nightStart" || key === "nightEnd") {
+      if (typeof value !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) throw Error("INVALID_SETTINGS");
+      continue;
+    }
+    if (key === "widths") {
+      if (!value || typeof value !== "object" || Array.isArray(value) || Object.entries(value).some(([name, n]) => !allLines.includes(name) || !Number.isInteger(n) || n < 1 || n > 6)) throw Error("INVALID_SETTINGS");
+      continue;
+    }
+    const choices = key === "images" ? [...allLines, ...levelImages, "RSI14", "ADX14", "ATR14", "VOLUME"] : key === "indicators" ? allLines : key === "strategies" ? STRATEGIES_26.map((s) => s.id) : key === "frames" ? STATUS_TFS : defaults[key];
+    if (Array.isArray(choices)) {
+      if (!Array.isArray(value) || new Set(value).size !== value.length || value.some((v) => !choices.includes(v)) || key === "frames" && (!value.length || value.length > 10)) throw Error("INVALID_SETTINGS");
+    } else if (typeof value !== "boolean") throw Error("INVALID_SETTINGS");
+  }
+  const config = { ...defaults, ...input };
+  if (config.night && config.nightStart === config.nightEnd) throw Error("INVALID_SETTINGS");
+  return config;
+}
+__name(monitorSettings, "monitorSettings");
+function replayRange(candles, tf, b, overlays, onEvent) {
+  let state, event;
+  for (let i = 199; i < candles.length; i++) {
+    const c = candles[i];
+    event = null;
+    if (state && ["WAIT", "BREAKOUT", "BREAKDOWN"].includes(state.phase)) {
+      ({ state, event } = stepWaitRange(state, c));
+      if (event) onEvent?.(i, event);
+      continue;
+    }
+    const zone = evaluateMaZone(c.close, b.wma12[i], b.ema21[i]);
+    const status = b.adx14[i] < 20 ? "CHOPPY" : zone.allowedSide === "WAIT" ? "MIXED" : null;
+    const ma = Object.fromEntries(keys.map((k) => [k, overlays[k].values[i]]));
+    state = waitRange({ status, candles: candles.slice(i - 11, i + 1), ma, tf });
+  }
+  return { state, event };
+}
+__name(replayRange, "replayRange");
+var fastFrames = ["1m", "3m"];
+function commonDisplayVwap(source, rows, span, now, sessionStart) { const map = new Map(); let day = null, pv = 0, vol = 0, valid = false, prev = null; for (const c of source) { if(c.ts+300000>now) break; const d=sessionStart(c.ts); if(d!==day){day=d;pv=0;vol=0;valid=c.ts===d;prev=null;} if(prev!==null&&c.ts!==prev+300000)valid=false; prev=c.ts; pv+=(c.high+c.low+c.close)/3*c.volume;vol+=c.volume;map.set(c.ts+300000,valid&&vol>0?pv/vol:null); } return rows.map(c=>{const end=c.ts+span;const t=Math.floor(end/300000)*300000;return sessionStart(t-300000)===sessionStart(end-1)?map.get(t)??null:null;}); }
+function telegramMonitor({ histories, changes, nowMs, tf, settings: s, lastCloses = {}, previousPlan, baseDecision }) {
+  const panels = [], summaryPanels = [], charts = [], lines = ["629 BTCUSD \u2022 completed candles"], events = [];
+  const session = sessionStudies({ ...histories, "1d": histories.annual ?? histories["1d"] }, nowMs);
+  let decision = { action: "WAIT", reason: "WAIT_DATA", plan: previousPlan ?? null };
+  const fastCloses = { ...lastCloses };
+  const fresh = /* @__PURE__ */ __name((frame, ts) => ts + RESOLUTION_MS[frame] > Math.floor(nowMs / RESOLUTION_MS[tf]) * RESOLUTION_MS[tf] - RESOLUTION_MS[tf], "fresh");
+  function change(e) {
+    if (!e || !s.alertFrames.includes(e.tf) || !s.alerts.includes(e.pair ? "cross" : "status")) return;
+    const message = e.pair ? e.pair.join(" / ") + " " + e.direction : e.previousStatus + " \u2192 " + e.status;
+    events.push({ frame: e.tf, close: e.ts + RESOLUTION_MS[e.tf], message });
+  }
+  __name(change, "change");
+  for (const e of changes) if (!fastFrames.includes(e.tf) && fresh(e.tf, e.ts)) change(e);
+  for (const frame of /* @__PURE__ */ new Set([...s.frames, ...fastFrames, s.signalTf, ...s.alertFrames, ...s.summary ? STATUS_TFS : []])) {
+    const rows = histories[frame], visible = s.frames.includes(frame), span = RESOLUTION_MS[frame];
+    if (!rows) {
+      if (s.summary) summaryPanels.push({ tf: frame, missing: true });
+      if (visible) {
+        lines.push(frame + " WAIT DATA");
+        panels.push({ tf: frame, missing: true });
+      }
+      continue;
+    }
+    const c = rows.at(-1), b = computeIndicatorBundle(rows);
+    let first = fresh(frame, c.ts) ? rows.length - 1 : rows.length;
+    if (fastFrames.includes(frame)) {
+      const after = lastCloses[frame] ?? c.ts;
+      const start = rows.findIndex((row) => row.ts + span > after);
+      first = start < 0 ? rows.length : Math.max(200, start);
+      if (start >= 0 && start < 200) {
+        console.warn("ASSTRADES_REPLAY_HISTORY_LIMIT", frame);
+        lines.push(frame + " \u2022 Incomplete history before indicator warmup");
+      }
+      for (let i = first; i < rows.length; i++) {
+        change(statusTransition("BTCUSD", statusAt(rows, frame, b, i - 1), statusAt(rows, frame, b, i)));
+        for (const e of crossoversAt("BTCUSD", frame, rows, b, i)) change(e);
+      }
+      fastCloses[frame] = Math.max(after, c.ts + span);
+    }
+    if (!visible && frame !== s.signalTf && !s.alertFrames.includes(frame) && !s.summary) continue;
+    const o = { ...hlcOverlays(rows, b), ...studyLines(b) };
+    const emit = /* @__PURE__ */ __name((i, message) => events.push({ frame, close: rows[i].ts + span, message }), "emit");
+    const enabled = s.alertFrames.includes(frame);
+    const { state } = replayRange(rows, frame, b, o, (i, event) => {
+      if (enabled && i >= first && s.alerts.includes(event.phase.startsWith("RETEST") ? "retest" : "break"))
+        emit(i, event.phase + " " + fmt(event.low) + " \u2013 " + fmt(event.high));
+    });
+    const selected = enabled && s.strategies.length ? strategyEvents(rows, b, s, first, emit) : null;
+    const displayVwap = commonDisplayVwap(histories["5m"] ?? [], rows, span, nowMs, getDailySessionStartMs);
+    const price = /* @__PURE__ */ __name((k) => o[k].values.at(-1), "price");
+    const displaySeries = { VWAP_STANDARD: displayVwap };
+    for (const [k, anchor] of Object.entries({ AVWAP15M: getAvwap15mAnchorMs, AVWAP30M: (t) => Math.floor(t / 1800000) * 1800000, AVWAP1H: getAvwap1hAnchorMs, AVWAP4H: getAvwap4hAnchorMs })) displaySeries[k] = commonDisplayVwap(histories["5m"] ?? [], rows, span, nowMs, anchor);
+    const displayPrice = (k) => (displaySeries[k] ?? o[k]?.values)?.at(-1);
+    const values = keys.map(price).filter(Number.isFinite);
+    const above = values.filter((v) => c.close > v).length, below = values.filter((v) => c.close < v).length;
+    const support = state?.low ?? Math.max(...values.filter((v) => v < c.close));
+    const resistance = state?.high ?? Math.min(...values.filter((v) => v > c.close));
+    if (frame === s.signalTf) {
+      const signal = !s.strategies.length && frame === tf && enabled && !s.volumeFilter ? { action: baseDecision?.decision ?? "WAIT", reason: baseDecision?.reason } : selected;
+      decision = reportPlan({ rows, frame, signal: first < rows.length ? signal : null, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr });
+      for (const name of s.images) {
+        if (levelImages.includes(name)) {
+          const values2 = levelStudy(name, session, { support, resistance });
+          const entries = Object.entries(values2 ?? {}).filter(([, v]) => Number.isFinite(v));
+          const description = entries.map(([key, v]) => key + " " + fmt(v)).join(" \xB7 ") || "WAIT DATA";
+          charts.push({
+            tf: frame,
+            study: name,
+            candles: rows.slice(-60),
+            closedAt: c.ts + span,
+            levels: entries.map(([, v]) => v),
+            missing: !entries.length,
+            caption: name + " \u2022 " + frame + " \u2022 " + formatIstTimestamp(c.ts + span) + "\n" + description
+          });
+          continue;
+        }
+        const series = { RSI14: b.rsi14, ADX14: b.adx14, ATR14: b.atr14, VOLUME: s.volumeMA === "SMA20" ? b.volSma20 : b.volEma20 }[name];
+        const overlay = o[name];
+        charts.push({
+          tf: frame,
+          candles: rows.slice(-60),
+          closedAt: c.ts + span,
+          volume: name === "VOLUME",
+          study: name,
+          plot: series?.slice(-60),
+          caption: name + " \u2022 " + frame + " \u2022 " + formatIstTimestamp(c.ts + span),
+          overlays: overlay ? { [name]: { ...overlay, values: (displaySeries[name] ?? overlay.values).slice(-60), width: s.widths[name] ?? 3 } } : {}
+        });
+      }
+    }
+    const displayValues = [...keys, "AVWAP1H", "AVWAP4H"].map(displayPrice).filter(Number.isFinite);
+    const displayAbove = displayValues.filter((v) => c.close > v).length, displayBelow = displayValues.filter((v) => c.close < v).length;
+    const displayDirection = displayValues.length !== 8 ? "WAIT DATA" : displayAbove === 8 ? "LONG" : displayBelow === 8 ? "SHORT" : "MIXED";
+    const latestCross = [];
+    const seenPairs = /* @__PURE__ */ new Set();
+    for (let i = rows.length - 1; i >= 200 && seenPairs.size < 8; i--) {
+      for (const e of crossoversAt("BTCUSD", frame, rows, b, i)) {
+        const pair = e.pair.join("/");
+        if (seenPairs.has(pair)) continue;
+        seenPairs.add(pair);
+        latestCross.push({ pair, direction: e.direction, closedAt: e.ts + span, fresh: i === rows.length - 1 });
+      }
+    }
+    const crossDirection=latestCross.length===0?"N/A":latestCross.every(e=>e.direction==="ABOVE")?"BULL":latestCross.every(e=>e.direction==="BELOW")?"BEAR":"MIXED";
+    if (s.summary) summaryPanels.push({ crossDirection, freshCount:latestCross.filter(e=>e.fresh).length, plan: frame === s.signalTf && ["BUY","SELL"].includes(decision.action) ? decision.plan : null, eventPrice: frame === s.signalTf ? decision.price : null, tf: frame, closedAt: c.ts + span, close: c.close, above: displayAbove, below: displayBelow, total: displayValues.length, direction: displayDirection, signal: frame === s.signalTf ? decision.action : "WATCH", atr: s.atr ? b.atr14.at(-1) : null, phase: s.levels ? state?.phase : null });
+    if (!visible) continue;
+    const volume = volumeStrength(rows, { tf: frame, nowMs });
+    const baseline = (s.volumeMA === "SMA20" ? b.volSma20 : b.volEma20).at(-2);
+    const details = [
+      frame + " \u2022 " + formatIstTimestamp(c.ts + RESOLUTION_MS[frame]) + " \u2022 " + fmt(c.close),
+      s.master && "Master MA \u2022 price above " + displayAbove + " / below " + displayBelow + " of " + displayValues.length,
+      s.indicators.map((k) => k + " " + fmt(displayPrice(k)) + (Number.isFinite(displayPrice(k)) ? c.close > displayPrice(k) ? " \u2191" : c.close < displayPrice(k) ? " \u2193" : " =" : "")).join(" \xB7 "),
+      s.volume && "Volume " + fmt(c.volume) + " " + (volume.status === "OK" ? fmt(volume.ratio) + "\xD7 " + volume.strength : ""),
+      "RSI14 " + fmt(b.rsi14.at(-1)) + " \xB7 ADX14 " + fmt(b.adx14.at(-1)) + " \xB7 " + s.volumeMA + " " + fmt(baseline) + " \xD7 " + s.multiplier,
+      s.atr && "ATR14 " + fmt(b.atr14.at(-1)),
+      s.levels && "Support " + fmt(support) + " / Resistance " + fmt(resistance) + " \u2022 " + (state?.phase ?? "MA levels")
+    ].filter(Boolean).join("\n");
+    lines.push(details);
+    panels.push({
+      crosses: latestCross,
+      detail: details,
+      direction: displayDirection,
+      signal: frame === s.signalTf ? decision.action : "WATCH",
+      tf: frame,
+      closedAt: c.ts + RESOLUTION_MS[frame],
+      close: c.close,
+      above: displayAbove,
+      below: displayBelow,
+      total: displayValues.length,
+      atr: s.atr ? b.atr14.at(-1) : null,
+      phase: s.levels ? state?.phase : null,
+      candles: rows.slice(-60),
+      volume: s.volume,
+      volumeLine: s.volume ? (s.volumeMA === "SMA20" ? b.volSma20 : b.volEma20).slice(-60) : void 0,
+      volumeMA: s.volumeMA,
+      volumeStrength: volume.status === "OK" ? volume.strength : null,
+      volumeRatio: volume.status === "OK" ? volume.ratio : null,
+      levels: s.levels ? [support, resistance].filter(Number.isFinite) : [],
+      overlays: Object.fromEntries(Object.keys(o).filter(k=>/^(WMA12|WMA144|EMA21|EMA50|EMA200)[HCL]$/.test(k)||k==="VWAP_STANDARD").map((k) => [k, { enabled: true, color: o[k].color, style: o[k].style, width: s.widths[k] ?? 3, values: (displaySeries[k] ?? o[k].values).slice(-60) }]))
+    });
+  }
+  if (s.charts) for (const group of groups) {
+    const selected = group.map((t) => panels.find((p) => p.tf === t)).filter(Boolean);
+    if (selected.some((p) => !p.missing)) charts.push({ panels: selected, compact: s.layout === "grid", caption: selected.map((p) => p.tf).join(" / ") + " \u2022 Closed candles IST\n" + selected.map((p) => p.missing ? p.tf + " WAIT DATA" : p.tf + " \u2022 " + formatIstTimestamp(p.closedAt) + " \u2022 " + fmt(p.close) + " \u2022 MA " + p.above + "/" + p.below + " \u2022 ATR " + fmt(p.atr) + " \u2022 " + (p.phase ?? "MA levels")).join("\n") });
+  }
+  const studies = studyText(session);
+  if (s.summary) charts.push({ summary: STATUS_TFS.map((tf2) => summaryPanels.find((p) => p.tf === tf2) ?? { tf: tf2, missing: true }), caption: "Master Summary \u2022 Research\n" + studies });
+  const close = histories[s.signalTf]?.at(-1)?.ts + RESOLUTION_MS[s.signalTf];
+  const report = reportParts({ decision, charts, events, frame: s.signalTf, nowMs: Number.isFinite(close) ? close : nowMs, details: lines.join("\n") });
+  const triggers = events.sort((a, b) => a.close - b.close).map((e) => e.frame + " " + formatIstTimestamp(e.close) + " \u2022 " + e.message);
+  const fastEvents = events.filter((e) => fastFrames.includes(e.frame));
+  const latest = fastEvents.at(-1);
+  const fastSummary = latest ? fastEvents.length + " fast candle event(s) \u2022 " + latest.frame + " " + formatIstTimestamp(latest.close) + " \u2022 " + latest.message : null;
+  return { report, decision, muted: quietTime(s, nowMs), charts, fastCloses, fastSummary, details: s.details, triggered: triggers.length > 0, text: [s.signalTf + " \u2022 " + decision.action + " \u2022 " + (decision.reason ?? decision.price ?? ""), ...triggers, ...lines].join("\n\n") };
+}
+__name(telegramMonitor, "telegramMonitor");
+
+// src/github/backgroundSettings.mjs
+function normalizeBackgroundSettings(input = {}) {
+  const mode = input.mode ?? "STOP";
+  if (!["STOP", "GITHUB_ACTIVE", "CLOUD_ACTIVE"].includes(mode)) throw Error("INVALID_MODE");
+  const tf = input.tf ?? "15m";
+  if (!["5m", "15m"].includes(tf)) throw Error("INVALID_TF");
+  return { account: "ASSTRADES", mode, tf, researchOnly: true, autoOrders: false, liveDelivery: false };
+}
+__name(normalizeBackgroundSettings, "normalizeBackgroundSettings");
+function backgroundSlot(settings, provider, nowMs = Date.now()) {
+  const s = normalizeBackgroundSettings(settings);
+  if (!Number.isSafeInteger(nowMs) || nowMs < 0) throw Error("INVALID_TIME");
+  if (s.mode === "STOP" || s.mode !== provider + "_ACTIVE") return null;
+  const interval = s.tf === "5m" ? 3e5 : 9e5;
+  return { account: s.account, tf: s.tf, slot: Math.floor(nowMs / interval) * interval };
+}
+__name(backgroundSlot, "backgroundSlot");
+function normalizeNotificationSettings(input = {}) {
+  for (const k of ["automatic", "mobile", "telegram"]) if (input[k] !== void 0 && typeof input[k] !== "boolean") throw Error("INVALID_NOTIFICATION_SETTING");
+  return { account: "ASSTRADES", automatic: input.automatic === true, mobile: input.mobile === true, telegram: input.telegram === true };
+}
+__name(normalizeNotificationSettings, "normalizeNotificationSettings");
+function notificationChannels(settings, preferences, provider = "GITHUB") {
+  if (!["GITHUB", "CLOUD"].includes(provider)) return { mobile: false, telegram: false };
+  const p = normalizeNotificationSettings(preferences);
+  const active2 = settings?.account === "ASSTRADES" && settings.mode === provider + "_ACTIVE" && settings.autoOrders === false && settings.researchOnly === true && settings.liveDelivery === false && p.automatic;
+  return { mobile: !!(active2 && p.mobile), telegram: !!(active2 && p.telegram) };
+}
+__name(notificationChannels, "notificationChannels");
+
+// src/github/backgroundStore.mjs
+function backgroundStore(db) {
+  if (!db || typeof db.prepare !== "function") throw Error("DB_REQUIRED");
+  return {
+    async readNotifications() {
+      const r = await db.prepare("SELECT automatic,mobile,telegram FROM v12_notification_settings WHERE account='ASSTRADES'").first();
+      return normalizeNotificationSettings({ automatic: r?.automatic === 1, mobile: r?.mobile === 1, telegram: r?.telegram === 1 });
+    },
+    async saveNotifications(input) {
+      const s = normalizeNotificationSettings(input);
+      await db.prepare("INSERT INTO v12_notification_settings(account,automatic,mobile,telegram) VALUES('ASSTRADES',?,?,?) ON CONFLICT(account) DO UPDATE SET automatic=excluded.automatic,mobile=excluded.mobile,telegram=excluded.telegram").bind(+s.automatic, +s.mobile, +s.telegram).run();
+      return s;
+    },
+    async read() {
+      const r = await db.prepare("SELECT mode,tf FROM v10_background_settings WHERE account='ASSTRADES'").first();
+      return normalizeBackgroundSettings(r ?? {});
+    },
+    async save(input, now = Date.now()) {
+      const s = normalizeBackgroundSettings(input);
+      await db.prepare("UPDATE v10_background_settings SET mode=?,tf=?,updated_at=? WHERE account='ASSTRADES'").bind(s.mode, s.tf, now).run();
+      return s;
+    },
+    async claim(provider, now = Date.now()) {
+      const s = await this.read(), slot = backgroundSlot(s, provider, now);
+      if (!slot) return false;
+      const r = await db.prepare("INSERT OR IGNORE INTO v10_background_claims(account,tf,slot,provider) SELECT account,tf,?,? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?").bind(slot.slot, provider, s.mode, s.tf).run();
+      return r.success === true && r.meta?.changes === 1;
+    },
+    async claimEvent(id, now = Date.now()) {
+      if (typeof id !== "string" || !id.length || id.length > 512) throw Error("INVALID_EVENT");
+      const r = await db.prepare("INSERT OR IGNORE INTO v10_background_events(account,event_id,created_at) VALUES ('ASSTRADES',?,?)").bind(id, now).run();
+      return r.success === true && r.meta?.changes === 1;
+    }
+  };
+}
+__name(backgroundStore, "backgroundStore");
+
+// src/github/monitorStore.mjs
+async function readMonitor(env) {
+  let row;
+  try {
+    row = await env.CONTROL_DB.prepare("SELECT payload FROM v15_monitor_settings WHERE account='ASSTRADES'").first();
+  } catch (e) {
+    if (!String(e.message).includes("no such table: v15_monitor_settings")) throw e;
+  }
+  return monitorSettings(row?.payload ?? env.ASSTRADES_ALERT_SETTINGS);
+}
+__name(readMonitor, "readMonitor");
+async function monitorApi(request, env) {
+  const reply = /* @__PURE__ */ __name((data, status = 200) => Response.json(data, { status }), "reply");
+  const db = env.CONTROL_DB;
+  if (!db) return reply({ ok: false }, 503);
+  if (request.method === "POST") {
+    const raw = await request.text();
+    if (raw.length > 8192) return reply({ ok: false }, 413);
+    let settings, telegram2, mobile2, interval;
+    try {
+      const input = JSON.parse(raw);
+      interval = input.interval;
+      if (interval !== void 0 && !["5m", "15m"].includes(interval)) throw Error();
+      telegram2 = input.telegram;
+      mobile2 = input.mobile;
+      if (mobile2 !== void 0 && typeof mobile2 !== "boolean") throw Error();
+      if (typeof telegram2 !== "boolean" || !input.settings) throw Error();
+      settings = monitorSettings(JSON.stringify(input.settings));
+    } catch {
+      return reply({ ok: false }, 400);
+    }
+    await db.batch([
+      db.prepare("INSERT INTO v15_monitor_settings(account,payload) VALUES('ASSTRADES',?) ON CONFLICT(account) DO UPDATE SET payload=excluded.payload").bind(JSON.stringify(settings)),
+      db.prepare("INSERT INTO v12_notification_settings(account,telegram) VALUES('ASSTRADES',?) ON CONFLICT(account) DO UPDATE SET telegram=excluded.telegram").bind(+telegram2),
+      ...interval === void 0 ? [] : [db.prepare("UPDATE v10_background_settings SET tf=?,updated_at=? WHERE account='ASSTRADES' AND tf<>?").bind(interval, Date.now(), interval)],
+      ...mobile2 === void 0 ? [] : [db.prepare("UPDATE v12_notification_settings SET mobile=? WHERE account='ASSTRADES'").bind(+mobile2)]
+    ]);
+  } else if (request.method !== "GET") return reply({ ok: false }, 405);
+  const { telegram, mobile } = await backgroundStore(db).readNotifications();
+  return reply({ ok: true, interval: (await backgroundStore(db).read()).tf, settings: await readMonitor(env), telegram, mobile });
+}
+__name(monitorApi, "monitorApi");
+
+// src/github/telegramOutbox.mjs
+var ttl = 30 * 6e4;
+var active = "EXISTS(SELECT 1 FROM v10_background_settings b JOIN v12_notification_settings n ON n.account=b.account WHERE b.account='ASSTRADES' AND b.mode='CLOUD_ACTIVE' AND b.tf=v16_telegram_outbox.tf AND n.automatic=1 AND n.telegram=1)";
+async function hasOutbox(db) {
+  return !!await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='v16_telegram_outbox'").first();
+}
+__name(hasOutbox, "hasOutbox");
+function enqueue(db, s, report) {
+  const id = "ASSTRADES-V10:BTCUSD:" + s.tf + ":" + s.candleTs + ":report";
+  return db.prepare(`INSERT INTO v16_telegram_outbox(account,id,tf,created,due,state,payload)
+ SELECT 'ASSTRADES',?,?,?,?,'READY',? FROM v10_latest_snapshot
+ WHERE account='ASSTRADES' AND market='BTCUSD' AND tf=? AND generated_at=?
+ ON CONFLICT(id) DO NOTHING`).bind(id, s.tf, s.generatedAt, s.generatedAt, JSON.stringify(report), s.tf, s.generatedAt);
+}
+__name(enqueue, "enqueue");
+async function drain(db, transport, now = Date.now(), env = {}) {
+  const run = /* @__PURE__ */ __name((sql, ...args) => db.prepare(sql).bind(...args).run(), "run");
+  const result = /* @__PURE__ */ __name((status) => ({ channel: "telegram", status }), "result");
+  await run("DELETE FROM v16_telegram_outbox WHERE created<?", now - 864e5);
+  await run("UPDATE v16_telegram_outbox SET state='UNCERTAIN',payload='' WHERE state='SENDING' AND due<?", now - 12e4);
+  await run("UPDATE v16_telegram_outbox SET state='FAILED',payload='' WHERE state='READY' AND created<?", now - ttl);
+  const settings = await readMonitor({ ...env, CONTROL_DB: db });
+  if (quietTime(settings, now)) return result("MUTED");
+  const row = await db.prepare(`SELECT * FROM v16_telegram_outbox WHERE state='READY' AND due<=? AND ${active} ORDER BY created LIMIT 1`).bind(now).first();
+  if (!row) return result("EMPTY");
+  const { id } = row;
+  const job = JSON.parse(row.payload), client = telegramClient(transport);
+  const parts = [...job.messages, ...job.charts];
+  let fallback = !!row.fallback, verified = false;
+  for (let i = row.part; i < parts.length || fallback; i++) {
+    const isFallback = i >= parts.length, photo = !isFallback && typeof parts[i] !== "string";
+    const claim = await run(`UPDATE v16_telegram_outbox SET state='SENDING',due=? WHERE id=? AND state='READY' AND part=? AND due<=? AND ${active}`, now, id, i, now);
+    if (!claim.meta.changes) return result("SKIPPED");
+    let state = "READY", next = i + 1, attempts = 0, due = now;
+    try {
+      if (!verified) {
+        await client.verify();
+        verified = true;
+      }
+      const msg = photo ? await client.photo(parts[i]) : await client.text(isFallback ? job.fallback : parts[i]);
+      if (!confirmed(msg, photo)) throw Object.assign(Error("NO_RECEIPT"), { uncertain: true });
+      if (isFallback) fallback = false;
+    } catch (e) {
+      if (e.uncertain) state = "UNCERTAIN";
+      else if (e.retry && (i !== row.part || row.attempts < 2)) {
+        attempts = i === row.part ? row.attempts + 1 : 1;
+        next = i;
+        due = now + Math.max(3e4 * 2 ** attempts, e.delay || 0);
+      } else if (verified && photo && e.message !== "BOT_ISOLATION" && e.message !== "NOT_CONFIGURED") {
+        fallback = job.messages.length === 0;
+      } else state = "FAILED";
+    }
+    if (state === "READY" && next >= parts.length && !fallback) state = "DONE";
+    const saved = await run(`UPDATE v16_telegram_outbox SET state=?,part=?,attempts=?,due=?,fallback=?,payload=CASE WHEN ?='READY' THEN payload ELSE '' END
+   WHERE id=? AND state='SENDING' AND part=?`, state, next, attempts, due, +fallback, state, id, i);
+    if (!saved.meta.changes) return result("UNCERTAIN");
+    if (state !== "READY") return result(state === "DONE" ? "SENT" : state);
+    if (next === i) return result("RETRY");
+  }
+  return result("EMPTY");
+}
+__name(drain, "drain");
+
+// src/github/snapshotApi.mjs
+async function snapshotApi(request, env, provider = "GITHUB", expectedGeneration, report) {
+  if (!["GITHUB", "CLOUD"].includes(provider)) return Response.json({ ok: false }, { status: 400 });
+  const url = new URL(request.url), origin2 = request.headers.get("Origin"), allowed = "https://asstrades-ship-it.github.io";
+  const headers = { "Cache-Control": "no-store", "Vary": "Origin" };
+  if (origin2 === allowed) headers["Access-Control-Allow-Origin"] = allowed;
+  const json = /* @__PURE__ */ __name((body, status = 200) => Response.json(body, { status, headers }), "json");
+  if (origin2 && origin2 !== allowed) return json({ ok: false }, 403);
+  if (!env.CONTROL_DB) return json({ ok: false }, 503);
+  const db = env.CONTROL_DB;
+  try {
+    if (request.method === "GET") {
+      const tf = url.searchParams.get("tf");
+      if (!["5m", "15m"].includes(tf)) return json({ ok: false }, 400);
+      const row = await db.prepare("SELECT payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market='BTCUSD' AND tf=? AND generated_at>=?").bind(tf, Date.now() - 9e5).first();
+      return row ? json(JSON.parse(row.payload)) : json({ ok: false, error: "WAIT_DATA" }, 404);
+    }
+    if (request.method !== "POST") return json({ ok: false }, 405);
+    if (typeof env.CONTROL_TOKEN !== "string" || env.CONTROL_TOKEN.length < 32 || request.headers.get("Authorization") !== "Bearer " + env.CONTROL_TOKEN) return json({ ok: false }, 401);
+    const raw = await request.text();
+    if (raw.length > 2e5) return json({ ok: false }, 413);
+    const s = JSON.parse(raw), now = Date.now(), span = { "5m": 3e5, "15m": 9e5 }[s.tf];
+    if (s.version !== 1 || s.account !== "ASSTRADES" || s.market !== "BTCUSD" || !span || s.researchOnly !== true || s.autoOrders !== false || s.liveDelivery !== false || !Number.isFinite(s.price) || !Number.isInteger(s.candleTs) || s.candleTs % span !== 0 || s.candleTs + span > now || now - s.candleTs > span * 3 || !Number.isInteger(s.generatedAt) || s.generatedAt > now || now - s.generatedAt > 9e5) return json({ ok: false, error: "INVALID_SNAPSHOT" }, 400);
+    const fields = ["version", "account", "market", "tf", "candleTs", "generatedAt", "price", "marketZone", "signal", "plans", "ranges", "changes", "summary", "mtfSummary", "chart", "researchOnly", "autoOrders", "liveDelivery"];
+    if (provider === "CLOUD" && s.fastCloses) fields.push("fastCloses", "researchPlan", "finalDecision");
+    const guard = expectedGeneration === void 0 ? "" : ` AND (SELECT generated_at FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market='BTCUSD' AND tf=?) IS ?`;
+    const args = expectedGeneration === void 0 ? [] : [s.tf, expectedGeneration];
+    const payload = JSON.stringify(Object.fromEntries(fields.filter((k) => Object.hasOwn(s, k)).map((k) => [k, s[k]])));
+    const publish = db.prepare("INSERT INTO v10_latest_snapshot(account,market,tf,candle_ts,generated_at,payload) SELECT 'ASSTRADES','BTCUSD',?,?,?,? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?" + guard + " ON CONFLICT(account,market,tf) DO UPDATE SET candle_ts=excluded.candle_ts,generated_at=excluded.generated_at,payload=excluded.payload WHERE excluded.candle_ts>v10_latest_snapshot.candle_ts OR (excluded.candle_ts=v10_latest_snapshot.candle_ts AND excluded.generated_at>v10_latest_snapshot.generated_at)").bind(s.tf, s.candleTs, s.generatedAt, payload, provider + "_ACTIVE", s.tf, ...args);
+    const r = report && provider === "CLOUD" ? (await db.batch([publish, enqueue(db, s, report)]))[0] : await publish.run();
+    return r.meta?.changes === 1 ? json({ ok: true }) : json({ ok: false, error: "STOPPED_OR_STALE" }, 409);
+  } catch {
+    return json({ ok: false, error: "SNAPSHOT_FAILED" }, 400);
+  }
+}
+__name(snapshotApi, "snapshotApi");
+
+// src/github/pushSubscriptionApi.mjs
+async function pushSubscriptionApi(request, env) {
+  const origin2 = request.headers.get("Origin");
+  const allowed = "https://asstrades-ship-it.github.io";
+  const headers = { "Cache-Control": "no-store", "Vary": "Origin" };
+  if (origin2 === allowed) Object.assign(headers, { "Access-Control-Allow-Origin": allowed, "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type" });
+  const json = /* @__PURE__ */ __name((data, status = 200) => Response.json(data, { status, headers }), "json");
+  if (origin2 && origin2 !== allowed) return json({ ok: false, error: "ORIGIN_DENIED" }, 403);
+  if (request.method === "OPTIONS") return origin2 === allowed ? new Response(null, { status: 204, headers }) : json({ ok: false }, 403);
+  if (typeof env.CONTROL_TOKEN !== "string" || env.CONTROL_TOKEN.length < 32 || request.headers.get("Authorization") !== "Bearer " + env.CONTROL_TOKEN) return json({ ok: false, error: "UNAUTHORIZED" }, 401);
+  if (!env.CONTROL_DB) return json({ ok: false, error: "DB_UNAVAILABLE" }, 503);
+  try {
+    const db = env.CONTROL_DB;
+    if (new URL(request.url).pathname === "/background/push-subscription/transport") {
+      if (origin2) return json({ ok: false, error: "SERVER_ONLY" }, 403);
+      if (request.method !== "GET") return json({ ok: false }, 405);
+      const row = await db.prepare("SELECT subscription_json,enabled FROM v10_push_subscription WHERE account='ASSTRADES'").first();
+      return json({ ok: true, account: "ASSTRADES", enabled: row?.enabled === 1, ...row?.enabled === 1 ? { subscription: JSON.parse(row.subscription_json) } : {} });
+    }
+    if (new URL(request.url).pathname !== "/background/push-subscription") return json({ ok: false }, 404);
+    if (request.method === "GET") {
+      const row = await db.prepare("SELECT enabled,updated_at FROM v10_push_subscription WHERE account='ASSTRADES'").first();
+      return json({ ok: true, account: "ASSTRADES", registered: !!row, enabled: row?.enabled === 1 });
+    }
+    if (request.method !== "POST") return json({ ok: false }, 405);
+    const raw = await request.text();
+    if (raw.length > 8192) return json({ ok: false, error: "TOO_LARGE" }, 413);
+    const b = JSON.parse(raw);
+    if (b.account !== "ASSTRADES") return json({ ok: false, error: "ACCOUNT_MISMATCH" }, 400);
+    if (b.enabled === true && !b.subscription) {
+      const result = await db.prepare("UPDATE v10_push_subscription SET enabled=1,updated_at=? WHERE account='ASSTRADES'").bind(Date.now()).run();
+      return result.meta.changes === 1 ? json({ ok: true, enabled: true }) : json({ ok: false, error: "REGISTER_FIRST" }, 409);
+    }
+    if (b.enabled === false && !b.subscription) {
+      await db.prepare("UPDATE v10_push_subscription SET enabled=0,updated_at=? WHERE account='ASSTRADES'").bind(Date.now()).run();
+      return json({ ok: true, enabled: false });
+    }
+    const s = b.subscription, u = new URL(s.endpoint);
+    if (u.protocol !== "https:" || u.username || u.password || u.port || u.hash || !["fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com"].includes(u.hostname)) throw Error("INVALID_ENDPOINT");
+    for (const [k, n] of [["p256dh", 65], ["auth", 16]]) {
+      const v = s.keys?.[k];
+      if (typeof v !== "string" || !/^[A-Za-z0-9_-]+$/.test(v) || atob(v.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(v.length / 4) * 4, "=")).length !== n) throw Error("INVALID_KEY");
+    }
+    const payload = JSON.stringify({ endpoint: u.href, keys: { p256dh: s.keys.p256dh, auth: s.keys.auth } });
+    await db.prepare("INSERT INTO v10_push_subscription(account,subscription_json,enabled,updated_at) VALUES ('ASSTRADES',?,0,?) ON CONFLICT(account) DO UPDATE SET subscription_json=excluded.subscription_json,enabled=0,updated_at=excluded.updated_at").bind(payload, Date.now()).run();
+    return json({ ok: true, registered: true, enabled: false });
+  } catch {
+    return json({ ok: false, error: "REGISTRATION_FAILED" }, 400);
+  }
+}
+__name(pushSubscriptionApi, "pushSubscriptionApi");
+
+// src/github/cloudReadiness.mjs
+function cloudReadiness(env = {}) {
+  const present = /* @__PURE__ */ __name((k) => typeof env[k] === "string" && env[k].trim().length > 0, "present");
+  const checks = { database: typeof env.CONTROL_DB?.prepare === "function", controlToken: present("CONTROL_TOKEN") && env.CONTROL_TOKEN.length >= 32, cronToken: present("CF_CRON_TOKEN"), telegram: present("TELEGRAM_BOT_TOKEN") && present("TELEGRAM_CHAT_ID"), webPush: present("VAPID_PUBLIC_KEY") && present("VAPID_PRIVATE_KEY"), scanEnabled: env.CLOUD_SCAN_READY === "true", deliveryEnabled: env.CLOUD_DELIVERY_READY === "true", cronEnabled: env.CLOUD_CRON_READY === "true" };
+  return { account: "ASSTRADES", checks, configured: Object.values(checks).every(Boolean), deliveryVerified: false, autoOrders: false };
+}
+__name(cloudReadiness, "cloudReadiness");
+
+// src/github/cloudCronControl.mjs
+var schedulesByTf = { "5m": "2-59/5 * * * *", "15m": "2,17,32,47 * * * *" };
+async function cloudCronControl(env, enabled, { fetchFn = fetch, tf = "5m" } = {}) {
+  const cron = schedulesByTf[tf];
+  if (!cron) throw Error("INVALID_TF");
+  if (typeof enabled !== "boolean") throw Error("INVALID_CRON_SETTING");
+  if (enabled && env.CLOUD_SCAN_READY !== "true") throw Error("SCANNER_NOT_READY");
+  if (!env.CF_CRON_TOKEN) throw Error("CRON_TOKEN_REQUIRED");
+  const url = "https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/workers/scripts/delta-monitor-pro-v10/schedules";
+  async function call(method, body) {
+    const r = await fetchFn(url, { method, headers: { Authorization: "Bearer " + env.CF_CRON_TOKEN, "Content-Type": "application/json" }, body: body === void 0 ? void 0 : JSON.stringify(body), redirect: "error" });
+    const data = await r.json();
+    if (!r.ok || data.success !== true) throw Error("CRON_API_FAILED");
+    return data.result;
+  }
+  __name(call, "call");
+  const before = await call("GET");
+  if (!Array.isArray(before?.schedules) || before.schedules.some((s) => !Object.values(schedulesByTf).includes(s.cron))) throw Error("UNMANAGED_CRON_PRESENT");
+  await call("PUT", enabled ? [{ cron }] : []);
+  const after = await call("GET");
+  if (!Array.isArray(after?.schedules) || after.schedules.length !== (enabled ? 1 : 0) || after.schedules.some((s) => s.cron !== cron)) throw Error("CRON_READBACK_MISMATCH");
+  return { configured: enabled, propagationPending: true };
+}
+__name(cloudCronControl, "cloudCronControl");
+
+// src/github/cloudCronApi.mjs
+async function cloudCronApi(request, env, { control = cloudCronControl } = {}) {
+  const json = /* @__PURE__ */ __name((data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } }), "json");
+  if (request.method !== "POST") return json({ ok: false }, 405);
+  if (typeof env.CONTROL_TOKEN !== "string" || env.CONTROL_TOKEN.length < 32 || request.headers.get("Authorization") !== "Bearer " + env.CONTROL_TOKEN) return json({ ok: false }, 401);
+  try {
+    const body = await request.json();
+    if (typeof body.enabled !== "boolean") return json({ ok: false, error: "INVALID_SETTING" }, 400);
+    const store = backgroundStore(env.CONTROL_DB);
+    const current = await store.read();
+    if (body.enabled) {
+      if (env.CLOUD_SCAN_READY !== "true" || env.CLOUD_DELIVERY_READY !== "true" || env.CLOUD_CRON_READY !== "true") return json({ ok: false, error: "NOT_READY" }, 409);
+      if (current.mode !== "CLOUD_ACTIVE") return json({ ok: false, error: "CLOUD_MODE_REQUIRED" }, 409);
+    } else if (current.mode === "CLOUD_ACTIVE") {
+      await store.save({ mode: "STOP", tf: current.tf });
+    }
+    const result = await control(env, body.enabled, { tf: current.tf });
+    return json({ ok: true, ...result });
+  } catch {
+    return json({ ok: false, error: "CRON_CONTROL_FAILED" }, 503);
+  }
+}
+__name(cloudCronApi, "cloudCronApi");
+
+// src/github/deviceAuthorization.mjs
+var hex = /* @__PURE__ */ __name((b) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join(""), "hex");
+var hash = /* @__PURE__ */ __name(async (s) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))), "hash");
+async function deviceAuthorization(request, env, path) {
+  const bearer = request.headers.get("Authorization") || "";
+  const master = typeof env.CONTROL_TOKEN === "string" && env.CONTROL_TOKEN.length >= 32 && bearer === "Bearer " + env.CONTROL_TOKEN;
+  const db = env.CONTROL_DB, now = Date.now();
+  const reply = /* @__PURE__ */ __name((data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } }), "reply");
+  if (path === "/background/device-session" && request.method === "POST" && master) {
+    const token2 = "device_" + hex(crypto.getRandomValues(new Uint8Array(32))), expires = now + 7 * 864e5;
+    await db.prepare("DELETE FROM v12_device_sessions WHERE expires_at<=?").bind(now).run();
+    await db.prepare("INSERT INTO v12_device_sessions(token_hash,expires_at) VALUES(?,?)").bind(await hash(token2), expires).run();
+    return { response: reply({ ok: true, token: token2, expires }) };
+  }
+  if (master && path !== "/background/device-session") return { allowed: true };
+  const token = bearer.slice(7);
+  if (!/^device_[a-f0-9]{64}$/.test(token) || !bearer.startsWith("Bearer ")) return { allowed: false };
+  const digest = await hash(token);
+  if (path === "/background/device-session" && request.method === "DELETE") {
+    await db.prepare("DELETE FROM v12_device_sessions WHERE token_hash=?").bind(digest).run();
+    return { response: reply({ ok: true }) };
+  }
+  if (!["/background/monitor", "/background/settings", "/background/notifications"].includes(path)) return { allowed: false };
+  const row = await db.prepare("SELECT expires_at FROM v12_device_sessions WHERE token_hash=? AND expires_at>?").bind(digest, now).first();
+  return { allowed: !!row };
+}
+__name(deviceAuthorization, "deviceAuthorization");
+
+// src/github/backgroundControlApi.mjs
+async function backgroundControlApi(request, env) {
+  const json = /* @__PURE__ */ __name((data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } }), "json");
+  const path = new URL(request.url).pathname;
+  if (path === "/background/readiness") {
+    if (request.method !== "GET") return json({ ok: false }, 405);
+    if (typeof env.CONTROL_TOKEN !== "string" || env.CONTROL_TOKEN.length < 32 || request.headers.get("Authorization") !== "Bearer " + env.CONTROL_TOKEN) return json({ ok: false }, 401);
+    return json({ ok: true, ...cloudReadiness(env) });
+  }
+  if (path === "/background/cron") return cloudCronApi(request, env);
+  if (path !== "/background/monitor" && path !== "/background/settings" && path !== "/background/claim" && path !== "/background/notifications" && path !== "/background/device-session") return json({ ok: false }, 404);
+  if (!env.CONTROL_DB) return json({ ok: false, error: "DB_UNAVAILABLE" }, 503);
+  const store = backgroundStore(env.CONTROL_DB);
+  try {
+    const auth = await deviceAuthorization(request, env, path);
+    if (auth.response) return auth.response;
+    if (!auth.allowed) return json({ ok: false, error: "UNAUTHORIZED" }, 401);
+    if (path === "/background/monitor") return await monitorApi(request, env);
+    if (path === "/background/settings" && request.method === "GET") return json({ ok: true, settings: await store.read() });
+    if (path === "/background/notifications" && request.method === "GET") return json({ ok: true, preferences: await store.readNotifications() });
+    if (request.method !== "POST") return json({ ok: false }, 405);
+    const body = await request.json();
+    if (path === "/background/notifications") return json({ ok: true, preferences: await store.saveNotifications(body) });
+    if (path === "/background/settings") return json({ ok: true, settings: await store.save(body) });
+    if (!["GITHUB", "CLOUD"].includes(body.provider)) return json({ ok: false, error: "INVALID_PROVIDER" }, 400);
+    return json({ ok: true, claimed: await store.claim(body.provider), researchOnly: true, liveDelivery: false, autoOrders: false });
+  } catch {
+    return json({ ok: false, error: "CONTROL_REQUEST_FAILED" }, 400);
+  }
+}
+__name(backgroundControlApi, "backgroundControlApi");
+
+// src/execution/executionGuard.mjs
+function buildEventIdentity({ market, strategy, timeframe, eventType, candleTs }) {
+  return `${String(market).toUpperCase()}|${String(strategy).toUpperCase()}|${String(timeframe)}|${String(eventType).toUpperCase()}|${Number(candleTs)}`;
+}
+__name(buildEventIdentity, "buildEventIdentity");
+
+// src/github/portableScanner.mjs
+async function executePortableScanner({ env = {}, fetchFn = fetch, nowMs = Date.now() } = {}) {
+  const stopped = /* @__PURE__ */ __name((reason) => ({ ok: true, scanned: false, mode: "STOP_ALL", reason, liveTelegramDispatched: false }), "stopped");
+  if (env.REQUESTED_MODE !== "GITHUB_ACTIVE" || env.DRY_RUN !== "false" || env.INDEPENDENT_RESEARCH !== "true" || env.ACCOUNT_ISOLATION_ID !== "ASSTRADES") return stopped("DRY_RUN_OR_DISABLED");
+  if (env.TELEGRAM_LIVE !== "false" || env.AUTO_ORDERS !== "false") return stopped("SAFETY_LOCK");
+  const select = /* @__PURE__ */ __name((key, allowed, fallback) => {
+    const a = env[key] ? env[key].split(",").map((x) => x.trim()) : fallback;
+    if (!a.length || a.some((x) => !allowed.includes(x))) throw Error("INVALID_" + key);
+    return [...new Set(a)];
+  }, "select");
+  try {
+    const markets = select("SCAN_MARKETS", MARKETS, ["BTCUSD"]), tfs = select("SCAN_TIMEFRAMES", BACKGROUND_TIMEFRAMES, ["15m"]), strategies = select("SCAN_STRATEGIES", STRATEGIES_26.map((x) => x.id), ["S01"]);
+    const events = /* @__PURE__ */ new Map(), results = [];
+    for (const market of markets) for (const tf of tfs) {
+      try {
+        const span = RESOLUTION_MS[tf], end = Math.floor(nowMs / span) * span;
+        const url = new URL("/v2/history/candles", INFRASTRUCTURE.deltaIndiaApiBase);
+        for (const [k, v] of Object.entries({ symbol: market, resolution: tf, start: (end - 260 * span) / 1e3, end: end / 1e3 })) url.searchParams.set(k, String(v));
+        const response = await fetchFn(url.toString(), { signal: AbortSignal.timeout(15e3) });
+        if (!response.ok) throw Error("UPSTREAM_HTTP_" + response.status);
+        const body = await response.json();
+        if (!Array.isArray(body.result)) throw Error("INVALID_RESPONSE");
+        const rows = body.result.map((c) => ({ ...c, ts: Number(c.time) * (Number(c.time) < 1e12 ? 1e3 : 1) })).sort((a, b) => a.ts - b.ts).filter((c) => c.ts < end);
+        const data = validateCandles(rows, { timeframe: tf, nowMs });
+        if (!data.ok) throw Error(data.reason);
+        if (data.candles.length < 200) throw Error("INSUFFICIENT_WARMUP");
+        const candles = data.candles, i = candles.length - 1, bundle = computeIndicatorBundle(candles);
+        for (const strategy of strategies) {
+          let retestState = null;
+          if (["S05", "S06", "S24"].includes(strategy)) for (let j = 1; j <= i; j++) {
+            const level = strategy === "S05" ? bundle.wma12[j] : strategy === "S06" ? bundle.ema21[j] : Math.max(bundle.wma12[j], bundle.ema21[j]);
+            if (Number.isFinite(level)) retestState = stepRetestState(retestState, candles[j], level, retestState?.direction);
+          }
+          const sig = evaluateStrategySignal(strategy, { i, candles, ...bundle, orb: bundle.orbByIndex[i], retestState });
+          if (["BUY", "SELL"].includes(sig.action)) {
+            const eventId = buildEventIdentity({ market, strategy, timeframe: tf, eventType: sig.action, candleTs: candles[i].ts });
+            events.set(eventId, { eventId, market, tf, strategy, candleTs: candles[i].ts, signal: sig });
+          }
+        }
+        results.push({ market, tf, ok: true });
+      } catch (e) {
+        results.push({ market, tf, ok: false, reason: e.message });
+      }
+    }
+    return { ok: results.every((r) => r.ok), scanned: results.some((r) => r.ok), account: "ASSTRADES", researchOnly: true, results, events: [...events.values()], liveTelegramDispatched: false };
+  } catch (e) {
+    return { ...stopped(e.message), ok: false };
+  }
+}
+__name(executePortableScanner, "executePortableScanner");
+
+// src/worker/legacy-production.mjs
+var legacy_production_default = { async fetch(request, env) {
+  const path = new URL(request.url).pathname;
+  if (path === "/background/control" && request.method === "GET") return new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ASSTRADES Background</title><style>body{font:16px system-ui;background:#111827;color:#eee;padding:20px;max-width:480px;margin:auto}input,select,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0}pre{white-space:pre-wrap}</style><h2>ASSTRADES Background Control</h2><p>Research only. Live delivery and orders OFF.</p><label>Control token<input id="token" type="password" autocomplete="off"></label><label>Provider<select id="provider"><option>GITHUB</option><option>CLOUD</option></select></label><label>Interval<select id="tf"><option>5m</option><option selected>15m</option></select></label><button id="read">Read status</button><button id="start" disabled>START</button><button id="stop" disabled>STOP</button><pre id="out">Not connected</pre><script>const g=id=>document.getElementById(id);let busy=false;async function call(mode){if(busy)return;busy=true;g('start').disabled=g('stop').disabled=true;try{const r=await fetch('/background/settings',{method:mode?'POST':'GET',headers:{Authorization:'Bearer '+g('token').value,'Content-Type':'application/json'},body:mode?JSON.stringify({mode,tf:g('tf').value}):undefined,cache:'no-store'});const d=await r.json();if(!r.ok||!d.ok)throw Error('HTTP '+r.status);g('tf').value=d.settings.tf;g('out').textContent=JSON.stringify(d.settings,null,2);g('start').disabled=g('stop').disabled=false;}catch(e){g('out').textContent=e.message;}finally{busy=false;}}g('read').onclick=()=>call();g('start').onclick=()=>call(g('provider').value+'_ACTIVE');g('stop').onclick=()=>call('STOP');g('token').oninput=()=>{g('start').disabled=g('stop').disabled=true;};<\/script></html>`, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'" } });
+  if (path === "/background/push-subscription" || path === "/background/push-subscription/transport") return pushSubscriptionApi(request, env);
+  if (path === "/background/snapshot") return snapshotApi(request, env);
+  if (path === "/background/delivery/claim" || path === "/background/delivery/finish") return deliveryApi(request, env);
+  if (path.startsWith("/background/")) {
+    const origin2 = request.headers.get("Origin");
+    const headers = { "Access-Control-Allow-Origin": "https://asstrades-ship-it.github.io", "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Vary": "Origin" };
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
+    const r2 = await backgroundControlApi(request, env);
+    if (origin2 === "https://asstrades-ship-it.github.io") {
+      const h = new Headers(r2.headers);
+      for (const [k, v] of Object.entries(headers)) h.set(k, v);
+      return new Response(r2.body, { status: r2.status, headers: h });
+    }
+    return r2;
+  }
+  if (path === "/control" && request.method === "GET") return new Response(`<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><title>ASSTRADES V10 Research Control</title><style>body{font:16px system-ui;background:#111827;color:#eee;padding:20px}input,button{box-sizing:border-box;width:100%;padding:14px;margin:8px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style><h2>V10 Research Control</h2><p>BTCUSD \xB7 15m \xB7 S01 \xB7 One-shot test only. Telegram and orders OFF.</p><label>Control token<input id="token" type="password" autocomplete="off"></label><button id="scan">Test research scan</button><pre id="out"></pre><script>document.getElementById('scan').onclick=async()=>{const b=document.getElementById('scan'),t=document.getElementById('token'),o=document.getElementById('out');b.disabled=true;try{const token=t.value;t.value='';const r=await fetch('/research/scan',{method:'POST',headers:{Authorization:'Bearer '+token},cache:'no-store'});o.textContent='HTTP '+r.status+'\\n'+await r.text()}catch(e){o.textContent=e.message}finally{b.disabled=false}};<\/script></html>`, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'" } });
+  if (path === "/" || path === "/health") return Response.json({ app: "DELTA MONITOR PRO V10", account: "ASSTRADES", status: "ONLINE", scanner: "STOP", researchOnly: true, telegram: false, autoOrders: false, portableScanner: true });
+  if (path !== "/research/scan" || request.method !== "POST") return new Response("Not found", { status: 404 });
+  if (!env.CONTROL_TOKEN || env.CONTROL_TOKEN.length < 32 || request.headers.get("Authorization") !== "Bearer " + env.CONTROL_TOKEN) return new Response("Unauthorized", { status: 401 });
+  const r = await executePortableScanner({ env: { REQUESTED_MODE: "GITHUB_ACTIVE", DRY_RUN: "false", INDEPENDENT_RESEARCH: "true", ACCOUNT_ISOLATION_ID: "ASSTRADES", TELEGRAM_LIVE: "false", AUTO_ORDERS: "false", SCAN_MARKETS: "BTCUSD", SCAN_TIMEFRAMES: "15m", SCAN_STRATEGIES: "S01" } });
+  return Response.json(r, { status: r.ok ? 200 : 503, headers: { "Cache-Control": "no-store" } });
+} };
+
+// src/github/strategyDecision.mjs
+function strategyDecision(plans, market) {
+  const p = plans?.find((x) => x.strategy === "WMA12C");
+  const candidate = ["BUY", "SELL"].includes(p?.side) ? p.side : "WAIT";
+  const allowed = p?.status === "RESEARCH_CANDIDATE" && (candidate === "BUY" && market === "BULLISH" || candidate === "SELL" && market === "BEARISH");
+  return { candidate, decision: allowed ? candidate : "WAIT", market, reason: allowed ? "RESEARCH_CANDIDATE" : !p ? "NO_FRESH_CROSSOVER" : p.status !== "RESEARCH_CANDIDATE" ? p.status : "WAIT_TREND_CONFIRMATION", obstacle: p?.nearestObstacle ?? null };
+}
+__name(strategyDecision, "strategyDecision");
+function decisionText(s) {
+  if (Object.hasOwn(s, "researchPlan")) {
+    const decision2 = s.finalDecision?.decision ?? "WAIT", p = s.researchPlan;
+    return { decision: decision2, text: ["Research \u2022 " + decision2, s.finalDecision?.reason, p && "Entry " + p.entry + " \xB7 SL " + p.stop + " \xB7 Target " + p.target + " \xB7 net 1:" + p.rr, "Auto orders OFF"].filter(Boolean).join("\n") };
+  }
+  const d = s.finalDecision ?? {}, decision = ["BUY", "SELL", "WAIT"].includes(d.decision) ? d.decision : "WAIT";
+  const candleTime = new Date(s.candleTs).toLocaleString("en-GB", { timeZone: "Asia/Kolkata", hour12: false }) + " IST (candle open)";
+  const span = { "5m": 3e5, "15m": 9e5, "30m": 18e5, "1h": 36e5 }[s.tf];
+  const closeTime = span ? new Date(s.candleTs + span).toLocaleString("en-GB", { timeZone: "Asia/Kolkata", hour12: false }) + " IST" : "N/A";
+  const plan = s.plans?.find((p) => p.strategy === "WMA12C");
+  const fmt3 = /* @__PURE__ */ __name((v) => Number.isFinite(v) ? v.toFixed(2) : "N/A", "fmt");
+  const planLines = plan ? ["Candidate plan only: " + plan.status, "Entry: " + fmt3(plan.entry) + " | SL: " + fmt3(plan.sl), ...(plan.fixed ?? []).map((t) => t.rr + "R: " + fmt3(t.price))] : ["Entry / SL / Targets: N/A"];
+  const o = d.obstacle;
+  const distance = Number.isFinite(o?.price) && Number.isFinite(s.price) ? Math.abs(s.price - o.price).toFixed(2) : "N/A";
+  return { decision, text: ["WMA12C FINAL: " + decision, "Candidate: " + (d.candidate ?? "WAIT"), "Market: " + (d.market ?? "WAIT DATA"), "Reason: " + (d.reason ?? "WAIT_DATA"), "Candle: " + candleTime, "Candle close: " + closeTime, "Price: " + Number(s.price).toFixed(2), "Obstacle: " + (o ? o.tf + " " + o.indicator + " " + o.price : "N/A"), "Distance: " + distance, ...planLines, "Research only \u2014 Auto orders OFF"].join("\n") };
+}
+__name(decisionText, "decisionText");
+
+// src/engine/smartMaTargets.mjs
+function collectMaLevels(histories, nowMs = Date.now()) {
+  const levels = [], missing = [];
+  for (const tf of STATUS_TFS) {
+    const span = RESOLUTION_MS[tf], v = validateCandles(histories[tf], { timeframe: tf, nowMs });
+    if (!v.ok || v.candles.length < 200 || v.candles.at(-1).ts !== Math.floor(nowMs / span) * span - span) {
+      missing.push(tf);
+      continue;
+    }
+    for (const [indicator, o] of Object.entries(hlcOverlays(v.candles))) {
+      const price = o.values.at(-1);
+      if (Number.isFinite(price) && price > 0) levels.push({ tf, indicator, price, ts: v.candles.at(-1).ts });
+    }
+  }
+  return { levels, missing };
+}
+__name(collectMaLevels, "collectMaLevels");
+function independentEntries(candles, tf, nowMs = Date.now()) {
+  const span = RESOLUTION_MS[tf], v = validateCandles(candles, { timeframe: tf, nowMs });
+  if (!span || !v.ok || v.candles.length < 201 || v.candles.at(-1).ts !== Math.floor(nowMs / span) * span - span) return [];
+  const o = hlcOverlays(v.candles), c = v.candles.at(-1), p = v.candles.at(-2);
+  return ["WMA12C", "EMA21C"].flatMap((strategy) => {
+    const a = o[strategy].values.at(-2), b = o[strategy].values.at(-1);
+    if (![a, b].every(Number.isFinite)) return [];
+    const side = p.close <= a && c.close > b ? "BUY" : p.close >= a && c.close < b ? "SELL" : null;
+    return side ? [{ strategy, side, tf, ts: c.ts, entry: c.close, indicatorPrice: b }] : [];
+  });
+}
+__name(independentEntries, "independentEntries");
+function smartMaPlan({ entry, side, atr, levels = [], missing = [], minRR = 3, atrMultiplier = 1.5 }) {
+  if (![entry, atr, minRR, atrMultiplier].every(Number.isFinite) || entry <= 0 || atr <= 0 || minRR <= 0 || atrMultiplier <= 0 || !["BUY", "SELL"].includes(side)) throw Error("INVALID_PLAN");
+  const sign = side === "BUY" ? 1 : -1, risk = atr * atrMultiplier, sl = entry - sign * risk;
+  if (sl <= 0) throw Error("INVALID_STOP");
+  const valid = levels.filter((x) => Number.isFinite(x.price) && x.price > 0);
+  const ahead = valid.filter((x) => sign * (x.price - entry) > 0).sort((a, b) => sign * (a.price - b.price));
+  const behind = valid.filter((x) => sign * (x.price - entry) < 0).sort((a, b) => sign * (b.price - a.price));
+  const targets = ahead.map((x) => ({ ...x, rr: sign * (x.price - entry) / risk }));
+  const fixed = [1, 2, 3, 5].map((rr) => ({ rr, price: entry + sign * risk * rr })).filter((x) => x.price > 0);
+  const first = targets[0] ?? null;
+  return { entry, side, sl, risk, fixed, targets, nearestObstacle: first, nearestSupport: behind[0] ?? null, missing: [...missing], status: missing.length || !first ? "WAIT_DATA" : first.rr < minRR ? "WAIT_OBSTACLE" : "RESEARCH_CANDIDATE", researchOnly: true, autoOrders: false };
+}
+__name(smartMaPlan, "smartMaPlan");
+
+// src/github/mtfAlertScanner.mjs
+function formatMtfEvent(e) {
+  const f = /* @__PURE__ */ __name((n) => Number.isFinite(n) ? n.toFixed(2) : "Unavailable", "f");
+  const names = { wma12: "WMA12", wma144: "WMA144", ema21: "EMA21", ema50: "EMA50", ema200: "EMA200", dailyVwap: "VWAP" };
+  return ["ASSTRADES PRO | " + e.market + " | " + e.tf, new Date(e.ts + RESOLUTION_MS[e.tf]).toLocaleString("en-GB", { timeZone: "Asia/Kolkata" }) + " IST (closed)", e.pair ? names[e.pair[0]] + " crossed " + e.direction + " " + names[e.pair[1]] : e.previousStatus + " \u2192 " + e.status, "Price: USD " + f(e.price), ...e.pair ? e.pair.map((p, i) => names[p] + ": " + f(e.values[i])) : ["WMA12: " + f(e.wma12), "EMA21: " + f(e.ema21), "ADX: " + f(e.adx)], "Entry: WAIT \u2014 independent indicator event"].join("\n");
+}
+__name(formatMtfEvent, "formatMtfEvent");
+
+// src/engine/dashboardSnapshot.mjs
+function dashboardSnapshot(candles, { tf = "15m", market = "BTCUSD", mtf = {} } = {}) {
+  if (candles.length < 200) throw Error("INSUFFICIENT_WARMUP");
+  const b = computeIndicatorBundle(candles), i = candles.length - 1, c = candles[i], p = candles[i - 1];
+  const high = calcWma(candles.map((x) => x.high), 12), low = calcWma(candles.map((x) => x.low), 12);
+  const ma = { WMA12H: high[i], WMA12: b.wma12[i], WMA12L: low[i], WMA144: b.wma144[i], EMA21: b.ema21[i], EMA50: b.ema50[i], EMA200: b.ema200[i], VWAP: b.dailyVwap[i] };
+  const orb = b.orbByIndex[i], signal = evaluateStrategySignal("S01", { i, candles, ...b, orb });
+  const zone = evaluateMaZone(c.close, b.wma12[i], b.ema21[i]), atr = b.atr14[i], risk = atr * 1.5;
+  const side = signal.action === "BUY" && zone.allowedSide === "LONG" ? 1 : signal.action === "SELL" && zone.allowedSide === "SHORT" ? -1 : 0;
+  return { account: "ASSTRADES", researchOnly: true, autoOrders: false, telegramLive: false, market, tf, candle: c, previousHigh: p.high, previousLow: p.low, ma, direction: Object.fromEntries(Object.entries(ma).map(([k, v]) => [k, !Number.isFinite(v) ? "UNAVAILABLE" : c.close > v ? "ABOVE" : c.close < v ? "BELOW" : "AT"])), zone, signal, orb: orb ? { ...orb, mid: (orb.high + orb.low) / 2 } : null, rsi: b.rsi14[i], adx: b.adx14[i], atr, volume: c.volume, volumeSma20: b.volSma20[i], volumeRatio: b.volSma20[i] > 0 ? c.volume / b.volSma20[i] : null, mtf, plan: side && risk > 0 ? { status: "RESEARCH_CANDIDATE", entry: c.close, sl: c.close - side * risk, targets: [1, 2, 3, 5].map((r) => c.close + side * risk * r), exit: "Opposite completed WMA12 crossover" } : { status: "WAIT", entry: null, sl: null, targets: [] }, series: { ...b, wma12High: high, wma12Low: low } };
+}
+__name(dashboardSnapshot, "dashboardSnapshot");
+function heikinAshi(candles) {
+  let prev;
+  return candles.map((c) => {
+    const close = (c.open + c.high + c.low + c.close) / 4, open = prev ? (prev.open + prev.close) / 2 : (c.open + c.close) / 2;
+    return prev = { ...c, open, close, high: Math.max(c.high, open, close), low: Math.min(c.low, open, close) };
+  });
+}
+__name(heikinAshi, "heikinAshi");
+
+// src/github/dashboardText.mjs
+function dashboardText(d) {
+  if (d.account !== "ASSTRADES" || d.researchOnly !== true || d.autoOrders !== false || d.telegramLive !== false) throw Error("SAFETY_LOCK");
+  const f = /* @__PURE__ */ __name((v) => Number.isFinite(v) ? v.toFixed(2) : "Unavailable", "f");
+  const c = d.candle, p = d.plan, o = d.orb;
+  const status = p.status !== "WAIT" ? d.signal.action : Number.isFinite(d.adx) && d.adx < 20 ? "CHOPPY" : String(d.zone.state).includes("MIXED") ? "MIXED" : "WAIT";
+  const icons = { BUY: "\u{1F7E2}", SELL: "\u{1F534}", CHOPPY: "\u{1F7E1}", MIXED: "\u{1F7E0}", WAIT: "\u26AA" };
+  const lines = ["ASSTRADES | DELTA MONITOR PRO V10", d.market + " | " + d.tf + " | " + new Date(c.ts).toLocaleString("en-GB", { timeZone: "Asia/Kolkata" }) + " IST (candle open)", "FINAL STATUS: " + icons[status] + " " + status + " | " + d.zone.state, "ENTRY DECISION: " + (p.status === "WAIT" ? "WAIT" : d.signal.action), "WMA12 candidate: " + d.signal.action + " | " + d.signal.reason, "\u{1F4B0} PRICE (completed candle close): USD " + f(c.close), "OHLC: " + [c.open, c.high, c.low, c.close].map(f).join(" / "), "Previous H/L: " + f(d.previousHigh) + " / " + f(d.previousLow), "MA DIRECTION", ...Object.entries(d.ma).map(([k, v]) => k + " " + f(v) + " | " + d.direction[k]), "RSI " + f(d.rsi) + " | ADX " + f(d.adx) + " | ATR " + f(d.atr), "Volume " + f(d.volume) + " | SMA20 " + f(d.volumeSma20) + " | Ratio " + f(d.volumeRatio) + "x", "ORB 1H H/M/L: " + (o ? [o.high, o.mid, o.low].map(f).join(" / ") : "Unavailable"), "MTF ATR / approximate range", ...["5m", "15m", "30m", "1h", "4h", "1d"].map((tf) => {
+    const m = d.mtf[tf];
+    return tf + ": " + (m ? f(m.atr) + " | " + f(m.low) + " - " + f(m.high) : "Unavailable");
+  }), "TRADE PLAN: " + p.status, ...p.status === "WAIT" ? ["Entry / SL / Targets: Not authorized"] : ["Entry " + f(p.entry) + " | SL " + f(p.sl), ...p.targets.map((v, i) => "Target " + [1, 2, 3, 5][i] + "R: " + f(v))], p.exit || "No confirmed entry", "Research only | No orders | Live delivery OFF"];
+  return lines.join("\n");
+}
+__name(dashboardText, "dashboardText");
+
+// src/github/combinedPreview.mjs
+async function combinedPreview({ market = "BTCUSD", tf = "15m", chartType = "candle", preferences = {}, monitorOptions, lastCloses, previousPlan, fetchFn = fetch, nowMs = Date.now() } = {}) {
+  if (!["BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD", "XAUTUSD", "SLVONUSD", "OILUSD"].includes(market) || !["5m", "15m", "30m", "1h"].includes(tf) || !["candle", "ha"].includes(chartType)) throw Error("INVALID_SETTINGS");
+  const load = /* @__PURE__ */ __name((t) => loadCompletedCandles(t, { market, fetchFn, nowMs }), "load");
+  const candles = await load(tf), mtf = {}, histories = { [tf]: candles };
+  for (const t of STATUS_TFS) {
+    try {
+      const c = t === tf ? candles : await load(t);
+      histories[t] = c;
+      const atr = calcAtr(c).at(-1), price = c.at(-1).close;
+      mtf[t] = { atr, low: price - atr, high: price + atr };
+    } catch {
+      mtf[t] = null;
+    }
+  }
+  const snapshot = dashboardSnapshot(candles, { market, tf, mtf });
+  const { levels, missing } = collectMaLevels(histories, nowMs);
+  const plans = independentEntries(candles, tf, nowMs).map((e) => ({ ...e, ...smartMaPlan({ ...e, atr: snapshot.atr, levels, missing }) }));
+  const statusLines = STATUS_TFS.map((t) => {
+    const s = timeframeStatus(histories[t], t, nowMs);
+    return t + ": " + (s ? s.status + " | " + s.price.toFixed(2) : "WAIT DATA");
+  });
+  const changes = STATUS_TFS.flatMap((t) => {
+    const h = histories[t];
+    if (!h) return [];
+    const s = timeframeStatus(h, t, nowMs), p = timeframeStatus(h.slice(0, -1), t, nowMs - RESOLUTION_MS[t]);
+    return [statusTransition(market, p, s), ...maCrossovers(market, t, h, nowMs)].filter(Boolean);
+  });
+  const entryMarket = timeframeStatus(candles, tf, nowMs)?.status ?? "WAIT DATA";
+  const ranges = STATUS_TFS.flatMap((t) => {
+    const h = histories[t], s = timeframeStatus(h, t, nowMs);
+    if (!s || !h) return [];
+    const ma = Object.fromEntries(Object.entries(hlcOverlays(h)).filter(([k]) => ["WMA12C", "WMA144C", "EMA21C", "EMA50C", "EMA200C", "VWAP_STANDARD"].includes(k)).map(([k, v]) => [k, v.values.at(-1)]));
+    const r = waitRange({ status: s.status, candles: h, ma, tf: t });
+    return r ? [r] : [];
+  });
+  const planLines = ["WMA12C", "EMA21C"].map((k) => {
+    const p = plans.find((x) => x.strategy === k);
+    return p ? k + " " + p.side + " | Market " + entryMarket + " | Decision " + (["CHOPPY", "MIXED", "WAIT DATA"].includes(entryMarket) || p.status !== "RESEARCH_CANDIDATE" ? "WAIT" : "RESEARCH CANDIDATE") + " | Candidate plan " + p.status + " | Entry " + p.entry.toFixed(2) + " | SL " + p.sl.toFixed(2) + " | " + p.fixed.map((x) => x.rr + "R " + x.price.toFixed(2)).join(" | ") + " | Next MA " + (p.nearestObstacle ? p.nearestObstacle.tf + " " + p.nearestObstacle.indicator + " " + p.nearestObstacle.price.toFixed(2) : "Unavailable") : k + ": WAIT \u2014 no fresh crossover | Market " + entryMarket;
+  });
+  const overlays = overlayPreferences(hlcOverlays(candles), preferences);
+  const hlcText = Object.entries(overlays).filter(([, v]) => v.enabled).map(([k, v]) => {
+    const n = v.values.at(-1);
+    return k + " " + (Number.isFinite(n) ? n.toFixed(2) + " | " + (snapshot.candle.close > n ? "ABOVE" : snapshot.candle.close < n ? "BELOW" : "AT") : "Unavailable");
+  }).join("\n");
+  if (monitorOptions && histories["1d"]) {
+    try {
+      histories.annual = await annualHistory(histories["1d"], market, nowMs, fetchFn);
+    } catch {
+      histories.annual = histories["1d"];
+    }
+  }
+  const baseDecision = strategyDecision(plans, entryMarket);
+  return { ...monitorOptions ? { monitor: telegramMonitor({ histories, changes, nowMs, tf, lastCloses, previousPlan, baseDecision, settings: monitorOptions }) } : {}, snapshot, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent)].join("\n"), text: dashboardText(snapshot) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
+}
+__name(combinedPreview, "combinedPreview");
+async function loadCompletedCandles(t, { market = "BTCUSD", fetchFn = fetch, nowMs = Date.now() } = {}) {
+  const span = RESOLUTION_MS[t];
+  if (!span) throw Error("UNSUPPORTED_TF");
+  const end = Math.floor(nowMs / span) * span;
+  const u = new URL("https://api.india.delta.exchange/v2/history/candles");
+  for (const [k, v] of Object.entries({ symbol: market, resolution: t, start: (end - 500 * span) / 1e3, end: end / 1e3 })) u.searchParams.set(k, v);
+  const r = await fetchFn(u.toString(), { headers: { Accept: "application/json", "User-Agent": "ASSTRADES-Delta-Monitor/14.0" }, signal: AbortSignal.timeout(12e3) });
+  if (!r.ok) throw Error("UPSTREAM_HTTP_" + r.status);
+  const body = await r.json();
+  if (body.success !== true || !Array.isArray(body.result)) throw Error("INVALID_OR_STALE_HISTORY");
+  const rows = [...new Map(body.result.map((c) => ({ ...c, ts: Number(c.time) * 1e3 })).filter((c) => c.ts < end).map((c) => [c.ts, c])).values()].sort((a, b) => a.ts - b.ts);
+  const d = validateCandles(rows, { timeframe: t, nowMs });
+  if (!d.ok || d.candles.length < 200 || d.candles.at(-1).ts !== end - span) throw Error("INVALID_OR_STALE_HISTORY");
+  return d.candles;
+}
+__name(loadCompletedCandles, "loadCompletedCandles");
+
+// src/github/workerChartPng.mjs
+var ist = /* @__PURE__ */ __name((ms) => formatIstTimestamp(ms).slice(5, 16) + " IST", "ist");
+var u32 = /* @__PURE__ */ __name((n) => new Uint8Array([n >>> 24, n >>> 16, n >>> 8, n]), "u32");
+var join = /* @__PURE__ */ __name((...a) => {
+  const b = new Uint8Array(a.reduce((n, x) => n + x.length, 0));
+  let i = 0;
+  for (const x of a) {
+    b.set(x, i);
+    i += x.length;
+  }
+  return b;
+}, "join");
+var enc = new TextEncoder();
+function chunk(name, data) {
+  const b = join(enc.encode(name), data);
+  let c = 4294967295;
+  for (const v of b) {
+    c ^= v;
+    for (let j = 0; j < 8; j++) c = c >>> 1 ^ (c & 1 ? 3988292384 : 0);
+  }
+  return join(u32(data.length), b, u32(c ^ 4294967295));
+}
+__name(chunk, "chunk");
+var alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.-/: ";
+var glyphs = [
+  "3e5149453e",
+  "00427f4000",
+  "4261514946",
+  "2141454b31",
+  "1814127f10",
+  "2745454539",
+  "3c4a494930",
+  "0171090503",
+  "3649494936",
+  "064949291e",
+  "7e1111117e",
+  "7f49494936",
+  "3e41414122",
+  "7f4141221c",
+  "7f49494941",
+  "7f09090901",
+  "3e4149497a",
+  "7f0808087f",
+  "00417f4100",
+  "2040413f01",
+  "7f08142241",
+  "7f40404040",
+  "7f020c027f",
+  "7f0408107f",
+  "3e4141413e",
+  "7f09090906",
+  "3e4151215e",
+  "7f09192946",
+  "4649494931",
+  "01017f0101",
+  "3f4040403f",
+  "1f2040201f",
+  "3f4038403f",
+  "6314081463",
+  "0708700807",
+  "6151494543",
+  "0060600000",
+  "0808080808",
+  "2010080402",
+  "0036360000",
+  "0000000000"
+].map((hex2) => hex2.match(/../g).map((x) => parseInt(x, 16)));
+var ink = [23, 41, 72];
+var muted = [84, 103, 128];
+var grid = [222, 230, 241];
+var blue = [0, 0, 255];
+var red = [255, 0, 0];
+var fmt2 = /* @__PURE__ */ __name((v) => Number.isFinite(v) ? v.toFixed(2) : "-", "fmt");
+async function workerChartPng(chart) {
+  const panels = chart?.panels ?? [chart], summary = chart?.summary;
+  if (!panels.length || panels.length > 4 || summary?.length > 10) throw Error("INVALID_CHART");
+  const compact = !!chart?.compact && !summary;
+  const w = compact ? 1440 : 720, h = summary ? (summary.some(p=>p.plan || Number.isFinite(p.eventPrice)) ? 610 : 470) : (compact ? 660 : 540) * (compact ? Math.ceil(panels.length / 2) : panels.length), scale = 2, pw = w * scale, ph = h * scale, stride = pw * 3 + 1;
+  let offsetX = 0;
+  const raw = new Uint8Array(stride * ph).fill(255);
+  for (let i = 0; i < ph; i++) raw[i * stride] = 0;
+  function rect(x, y, width, height, color) {
+    const left=Math.max(0,Math.round((x+offsetX)*scale)), right=Math.min(pw,Math.round((x+offsetX+width)*scale)), top=Math.max(0,Math.round(y*scale)), bottom=Math.min(ph,Math.round((y+height)*scale));
+    if(right<=left||bottom<=top)return;
+    const first=top*stride+1+left*3, len=(right-left)*3;
+    for(let k=0;k<len;k+=3){raw[first+k]=color[0];raw[first+k+1]=color[1];raw[first+k+2]=color[2];}
+    for(let j=top+1;j<bottom;j++)raw.copyWithin(j*stride+1+left*3,first,first+len);
+  }
+  __name(rect, "rect");
+  function label(x, y, value, color = ink, size = 2) {
+    for (const ch of String(value).toUpperCase()) {
+      (ch === "+" ? [8,8,62,8,8] : glyphs[alphabet.indexOf(ch)])?.forEach((bits, i) => {
+        for (let j = 0; j < 7; j++) if (bits & 1 << j) rect(Math.round(x+i*size),Math.round(y+j*size),Math.round(x+(i+1)*size)-Math.round(x+i*size),Math.round(y+(j+1)*size)-Math.round(y+j*size),color);
+      });
+      x += size * 6;
+    }
+  }
+  __name(label, "label");
+  if (summary) {
+    const bg=[23,37,84], tile=[23,37,84], white=[255,255,255], soft=[203,213,225], green=[147,197,253], bear=[248,113,113], amber=[253,224,71];
+    rect(0,0,w,h,bg); label(16,13,"629 / BTCUSD - MTF TREND",white,3);
+    summary.forEach((p,i)=>{const x=10+(i%5)*142,y=58+Math.floor(i/5)*121; const d=p.missing?"WAIT DATA":p.direction??"MIXED"; const c=d==="LONG"?green:d==="SHORT"?bear:amber; rect(x,y,132,111,c); rect(x+2,y+2,128,107,tile); label(x+8,y+7,p.tf,white,3); if(!p.missing)label(x+8,y+33,"A:"+p.above+" B:"+p.below,white,2); label(x+8,y+60,d,c,2); const xd=p.crossDirection??"N/A"; label(x+8,y+80,"X:"+xd,xd==="BEAR"?bear:xd==="BULL"?green:xd==="MIXED"?amber:soft,2); label(x+8,y+98,"NEW:"+(p.freshCount??0),soft,1); });
+    const m=summary.find(p=>String(p.tf).toLowerCase()==="5m");
+    rect(10,304,700,114,tile);
+    label(20,313,"5M CLOSE",soft,2); label(370,313,"5M ATR",soft,2);
+    label(20,333,fmt2(m?.close),white,3); label(370,333,fmt2(m?.atr),white,3);
+    label(20,364,"TREND: "+(m?.direction??"WAIT DATA"),m?.direction==="SHORT"?bear:m?.direction==="LONG"?green:amber,2);
+    label(370,364,"ENTRY: "+(m?.signal??"WAIT"),m?.signal==="BUY"?green:m?.signal==="SELL"?bear:amber,2);
+    label(20,393,"RANGE: "+(m?.phase??"WAIT DATA").replaceAll("_"," "),white,2);
+    const stamp=m?.closedAt?ist(m.closedAt):"WAIT DATA"; label(w-12-stamp.length*12,428,stamp,soft,2);
+    label(20,450,"X: LATEST HISTORICAL CROSSES / AUTO ORDERS OFF",soft,2);
+    const e=summary.find(p=>p.plan || Number.isFinite(p.eventPrice));
+    if(e){const c=e.signal==="BUY"?green:e.signal==="TARGET"?[22,163,74]:bear;rect(10,474,700,126,tile);rect(10,474,700,30,c);label(20,480,e.tf+" "+({BUY:"BUY / LONG - ENTRY CONFIRMED",SELL:"SELL / SHORT - ENTRY CONFIRMED",TARGET:"TARGET HIT",SL:"STOP LOSS HIT",EXIT:"EXIT"}[e.signal]??e.signal),[15,23,42],2);if(e.plan){label(20,515,"ENTRY "+fmt2(e.plan.entry),white,3);label(20,542,"SL "+fmt2(e.plan.stop),white,3);label(20,569,"TARGET "+fmt2(e.plan.target)+" NET 1:"+e.plan.rr,white,2);}else label(20,525,"LEVEL "+fmt2(e.eventPrice),white,3);}
+  } else panels.forEach((p, index) => {
+    offsetX = compact ? index % 2 * 720 : 0;
+    const top = (compact ? Math.floor(index / 2) : index) * (compact ? 660 : 540);
+    rect(0, top, 720, 42, [237, 243, 252]);
+    if (p?.missing) return label(18, top + 12, p.tf + " / WAIT DATA");
+    const rows = p?.candles?.slice(-60);
+    if (!rows?.length || rows.some((c) => !["open", "high", "low", "close"].every((k) => Number.isFinite(c[k])) || c.high < Math.max(c.open, c.close) || c.low > Math.min(c.open, c.close))) throw Error("INVALID_CHART");
+    const end = rows.at(-1);
+    label(12, top + 11, p.tf ?? "BTC", ink, 3);
+    label(86, top + 14, "BTCUSD  " + fmt2(end.close));
+    if (p.study) label(350, top + 14, p.study.replace("_", " "), muted);
+    else if (Number.isFinite(p.atr)) label(350, top + 14, "ATR " + fmt2(p.atr), muted);
+    if (Number.isFinite(p.closedAt)) label(534, top + 14, ist(p.closedAt), muted);
+    if (compact) {
+      const direction = p.direction ?? "MIXED", signal = p.signal ?? "WAIT", phase = (p.phase ?? "NO RETEST").replaceAll("_", " ");
+      const green = [23, 37, 84], bear = [180, 35, 45], amber = [250, 210, 75], white = [255, 255, 255];
+      rect(0, top, 720, 42, [237, 243, 252]);
+      label(10, top + 8, p.tf, ink, 2);
+      rect(65, top + 4, 100, 22, direction === "LONG" ? green : direction === "SHORT" ? bear : amber);
+      label(72, top + 8, direction, direction === "LONG" || direction === "SHORT" ? white : ink, direction.length>7?1:2);
+      rect(170, top + 4, 100, 22, signal === "BUY" ? green : signal === "SELL" ? bear : amber);
+      label(176, top + 8, signal, signal === "BUY" || signal === "SELL" ? white : ink, 2);
+      rect(275, top + 4, 205, 22, [220, 230, 240]);
+      label(280, top + 9, phase, ink, 1);
+      label(490, top + 7, "C " + fmt2(end.close), ink, 2);
+      if (Number.isFinite(p.closedAt)) label(490, top + 29, ist(p.closedAt), muted, 1);
+      if (Number.isFinite(p.atr)) label(10, top + 30, "ATR " + fmt2(p.atr), muted, 1);
+    }
+    if (p.plot) {
+      const values2 = p.plot.filter(Number.isFinite);
+      if (!values2.length) return label(20, top + 180, "WAIT DATA");
+      const low = Math.min(...values2), high = Math.max(...values2);
+      const y = /* @__PURE__ */ __name((v) => top + 88 + (high - v) * 246 / (high - low || 1), "y");
+      for (let j = 0; j <= 4; j++) {
+        rect(14, top + 88 + j * 61.5, 574, 1, grid);
+        label(596, top + 82 + j * 61.5, fmt2(high - j * (high - low) / 4), muted, 1);
+      }
+      for (let j = 1; j < p.plot.length; j++) {
+        const a = p.plot[j - 1], b = p.plot[j];
+        if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+        const n = Math.max(12, Math.ceil(Math.abs(y(a) - y(b))));
+        for (let i = 0; i <= n; i++) rect(14 + 570 * (j - 1 + i / n) / (p.plot.length - 1), y(a) + (y(b) - y(a)) * i / n, 3, 3, blue);
+      }
+      label(16, top + 366, p.study + "  " + fmt2(values2.at(-1)));
+      return;
+    }
+    const lines = Object.values(p.overlays ?? {}).filter((o) => o.enabled !== false && Array.isArray(o.values));
+    const levels = (p.levels ?? []).filter(Number.isFinite);
+    const values = [...rows.flatMap((c) => [c.high, c.low]), ...lines.flatMap((o) => o.values.slice(-rows.length).filter(Number.isFinite)), ...p.study ? levels : []];
+    const min = Math.min(...values), max = Math.max(...values), pad = (max - min || 1) * 0.04;
+    const lo = min - pad, hi = max + pad, span = hi - lo;
+    const height = compact ? (p.volume ? 440 : 550) : (p.volume ? 260 : 324);
+    const plotWidth = compact ? 520 : 582;
+    const X = /* @__PURE__ */ __name((i) => Math.round(10 + (i + 0.5) * plotWidth / rows.length), "X"), Y = /* @__PURE__ */ __name((v) => top + 58 + Math.round((hi - v) * height / span), "Y");
+    for (let i = 0; i <= 4; i++) {
+      const y = top + 58 + i * height / 4;
+      rect(8, y, plotWidth + 4, 1, grid);
+      if (!compact) label(602, y - 6, fmt2(hi - i * span / 4), muted);
+    }
+    for (const level of levels.filter((v) => v >= lo && v <= hi)) for (let x = 10; x < plotWidth + 8; x += 12) rect(x, Y(level), 7, 2, muted);
+    const peak = Math.max(1, ...rows.map((c) => c.volume ?? 0), ...(p.volumeLine ?? []).filter(Number.isFinite));
+    rows.forEach((c, i) => {
+      const x = X(i), color = c.close >= c.open ? blue : red;
+      rect(x, Y(c.high), 1, Y(c.low) - Y(c.high) + 1, color);
+      rect(x - 3, Y(Math.max(c.open, c.close)), 7, Math.max(2, Math.abs(Y(c.close) - Y(c.open))), color);
+      const vol = Math.round((compact ? 110 : 57) * c.volume / peak);
+      if (p.volume && vol > 0) rect(x - 3, top + (compact ? 620 : 398) - vol, 7, vol, color);
+    });
+    if (p.volume) {
+      label(compact ? 569 : 604, top + (compact ? 520 : 374), p.volumeMA ?? "VOL", muted);
+      if (compact && p.volumeStrength) label(569, top + 540, p.volumeStrength + " " + fmt2(p.volumeRatio) + "X", ink, 1);
+      for (let i = 1; i < (p.volumeLine?.length ?? 0); i++) {
+        const a = p.volumeLine[i - 1], b = p.volumeLine[i];
+        if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+        const n = Math.ceil(Math.max(X(i) - X(i - 1), (compact ? 110 : 57) * Math.abs(a - b) / peak));
+        for (let j = 0; j <= n; j++) rect(X(i - 1) + (X(i) - X(i - 1)) * j / n, top + (compact ? 620 : 398) - (compact ? 110 : 57) * (a + (b - a) * j / n) / peak, 2, 2, [255, 144, 0]);
+      }
+    }
+    if (Number.isFinite(p.closedAt)) {
+      label(10, top + (compact ? 638 : 407), ist(p.closedAt), muted, 1);
+      label(250, top + (compact ? 638 : 407), "O " + fmt2(end.open) + " H " + fmt2(end.high) + " L " + fmt2(end.low) + " C " + fmt2(end.close), muted, 1);
+    }
+    if (!compact) Object.entries(p.overlays ?? {}).filter(([, o]) => o.enabled !== false && Array.isArray(o.values)).slice(0, 12).forEach(([k, o], i) => {
+      const v = o.values.at(-1), color = /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((x2) => parseInt(x2, 16)) : ink;
+      const x = 10 + i % 3 * 236, y = top + 425 + Math.floor(i / 3) * 19;
+      rect(x, y + 3, 10, 3, color);
+      label(x + 14, y, k + " " + fmt2(v) + " " + (end.close > v ? "ABOVE" : end.close < v ? "BELOW" : "EQUAL"), ink, 1);
+    });
+    if (compact) {
+      const ladder = [{ name: "CLOSE", value: end.close, color: blue }, ...Object.entries(p.overlays ?? {}).filter(([, o]) => o.enabled !== false && Array.isArray(o.values)).map(([name, o]) => ({ name, value: o.values.at(-1), color: /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((v) => parseInt(v, 16)) : ink }))].filter((o) => Number.isFinite(o.value)).sort((a, b) => b.value - a.value);
+      rect(539, top + 48, 181, 450, [245, 248, 252]);
+      label(545, top + 54, "PRICE / DIFF", ink, 2);
+      const shown=ladder.slice(0,18); const ladderValue=o=>(/^(WMA12|WMA144|EMA21|EMA50|EMA200)[HCL]$/.test(o.name)?o.name.slice(-1)+" ":"")+fmt2(o.value); const maxPrice=Math.max(0,...shown.map(o=>ladderValue(o).length)); const maxDiff=Math.max(5,...shown.map(o=>((o.value>end.close?"+":"")+fmt2(o.value-end.close)).length)); const font=(maxPrice+maxDiff)*9<=160?1.5:1; const gap=23, lower=top+58+height-16, upper=top+78; const ys=shown.map(o=>Math.max(upper,Math.min(lower,Y(o.value)-7))); for(let i=1;i<ys.length;i++)ys[i]=Math.max(ys[i],ys[i-1]+gap); if(ys.length&&ys.at(-1)>lower){ys[ys.length-1]=lower;for(let i=ys.length-2;i>=0;i--)ys[i]=Math.min(ys[i],ys[i+1]-gap);} shown.forEach((o,i)=>{const y=ys[i]; const isClose=o.name==='CLOSE', d=o.value-end.close, val=ladderValue(o), diff=isClose?'CLOSE':(d>0?'+':'')+fmt2(d);const light=o.color[0]*.299+o.color[1]*.587+o.color[2]*.114>140;rect(539,y-2,177,21,isClose?[23,37,84]:[255,255,255]);if(!isClose){rect(541,y,5,14,o.color);if(light)rect(548,y-2,85,21,[30,41,59]);}const vs=font,ds=font;label(550,y,val,isClose?[255,255,255]:o.color,vs);label(714-diff.length*6*ds,y,diff,isClose?[255,255,255]:d>0?[185,28,28]:d<0?[21,128,61]:ink,ds);
+      });
+    }
+    if (compact) {
+      for (const i of [0, Math.floor((rows.length - 1) / 2), rows.length - 1]) {
+        const ts = rows[i].ts;
+        if (Number.isFinite(ts)) label(Math.min(plotWidth - 32, Math.max(10, X(i) - 15)), top + 624, formatIstTimestamp(ts).slice(11, 16), muted, 1);
+      }
+
+    }
+    if (levels.length) label(10, top + (compact ? 650 : 510), "LEVELS " + levels.slice(0, 4).map(fmt2).join(" / "), muted, 1);
+    for (const o of lines) {
+      const a = o.values.slice(-rows.length), offset = rows.length - a.length;
+      const color = /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((v) => parseInt(v, 16)) : ink;
+      const width = Number.isInteger(o.width) && o.width >= 1 && o.width <= 6 ? o.width : 3;
+      for (let i = 1; i < a.length; i++) {
+        if (!Number.isFinite(a[i - 1]) || !Number.isFinite(a[i])) continue;
+        const x = X(i - 1 + offset), y = Y(a[i - 1]), dx = X(i + offset) - x, dy = Y(a[i]) - y, n = Math.max(dx, Math.abs(dy));
+        for (let j = 0; j < n; j++) {
+          const pos = x + j * dx / n;
+          if (o.style === "dashed" && pos % 12 >= 8 || o.style === "dotted" && pos % 8 >= 2) continue;
+          rect(pos - Math.floor(width / 2), y + j * dy / n - Math.floor(width / 2), width, width, color);
+        }
+      }
+    }
+  });
+  const compressed = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
+  return join(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", join(u32(pw), u32(ph), new Uint8Array([8, 2, 0, 0, 0]))), chunk("IDAT", compressed), chunk("IEND", new Uint8Array()));
+}
+__name(workerChartPng, "workerChartPng");
+
+// src/github/workerWebPush.mjs
+var enc2 = new TextEncoder();
+var bytes = /* @__PURE__ */ __name((s) => enc2.encode(s), "bytes");
+var concat = /* @__PURE__ */ __name((...parts) => {
+  const a = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let i = 0;
+  for (const p of parts) {
+    a.set(p, i);
+    i += p.length;
+  }
+  return a;
+}, "concat");
+var decode = /* @__PURE__ */ __name((s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - s.length % 4) % 4)), (c) => c.charCodeAt(0)), "decode");
+var encode = /* @__PURE__ */ __name((a) => btoa(String.fromCharCode(...new Uint8Array(a))).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_"), "encode");
+async function derive(secret, salt, info, length) {
+  const k = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveBits"]);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, k, length * 8));
+}
+__name(derive, "derive");
+function workerWebPush(env, { fetchFn = fetch } = {}) {
+  return async (subscription, payload, { TTL = 120 } = {}) => {
+    const endpoint = new URL(subscription.endpoint);
+    if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.port || !["fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com"].includes(endpoint.hostname)) throw Error("INVALID_PUSH_ENDPOINT");
+    const ua = decode(subscription.keys.p256dh), auth = decode(subscription.keys.auth), pub = decode(env.VAPID_PUBLIC_KEY), priv = decode(env.VAPID_PRIVATE_KEY);
+    if (ua.length !== 65 || auth.length !== 16 || pub.length !== 65 || priv.length !== 32) throw Error("INVALID_PUSH_KEYS");
+    const data = bytes(payload);
+    if (data.length > 3993) throw Error("PUSH_TOO_LARGE");
+    const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+    const server = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+    const receiver = await crypto.subtle.importKey("raw", ua, { name: "ECDH", namedCurve: "P-256" }, false, []);
+    const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: receiver }, pair.privateKey, 256));
+    const ikm = await derive(shared, auth, concat(bytes("WebPush: info\0"), ua, server), 32);
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const key = await derive(ikm, salt, bytes("Content-Encoding: aes128gcm\0"), 16);
+    const nonce = await derive(ikm, salt, bytes("Content-Encoding: nonce\0"), 12);
+    const aes = await crypto.subtle.importKey("raw", key, "AES-GCM", false, ["encrypt"]);
+    const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, aes, concat(data, new Uint8Array([2]))));
+    const header = concat(salt, new Uint8Array([0, 0, 16, 0, 65]), server);
+    const signing = await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x: encode(pub.slice(1, 33)), y: encode(pub.slice(33)), d: encode(priv), ext: true }, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+    const jwt = encode(bytes(JSON.stringify({ typ: "JWT", alg: "ES256" }))) + "." + encode(bytes(JSON.stringify({ aud: endpoint.origin, exp: Math.floor(Date.now() / 1e3) + 3600, sub: "https://asstrades-ship-it.github.io/629/" })));
+    const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, signing, bytes(jwt));
+    const r = await fetchFn(endpoint.href, { method: "POST", redirect: "error", headers: { Authorization: "vapid t=" + jwt + "." + encode(sig) + ", k=" + encode(pub), "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", TTL: String(Math.max(0, Math.min(3600, Number(TTL) || 120))) }, body: concat(header, ciphertext), signal: AbortSignal.timeout(15e3) });
+    if (!r.ok) throw Error("PUSH_HTTP_" + r.status);
+  };
+}
+__name(workerWebPush, "workerWebPush");
+
+// src/github/remotePushSubscription.mjs
+async function loadResearchPushSubscription({ baseUrl, token, fetchFn = fetch } = {}) {
+  const u = new URL(baseUrl);
+  if (u.origin !== "https://delta-monitor-pro-v10.asstrades.workers.dev" || u.pathname !== "/" || u.search || u.hash || u.username || u.password || typeof token !== "string" || token.length < 32) throw Error("INVALID_CONTROL_CONFIG");
+  const r = await fetchFn(u.origin + "/background/push-subscription/transport", { headers: { Authorization: "Bearer " + token }, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(1e4) });
+  if (!r.ok) throw Error("PUSH_CONFIG_HTTP_" + r.status);
+  const b = await r.json();
+  if (b.ok !== true || b.account !== "ASSTRADES") throw Error("PUSH_ACCOUNT_MISMATCH");
+  if (b.enabled !== true) return { subscription: null, reason: "PUSH_DISABLED" };
+  const s = b.subscription;
+  if (!s?.endpoint || !s.keys?.p256dh || !s.keys?.auth) throw Error("PUSH_CONFIG_INVALID");
+  const endpoint = new URL(s.endpoint);
+  if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.port || endpoint.hash || !["fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com"].includes(endpoint.hostname)) throw Error("PUSH_ENDPOINT_INVALID");
+  return { subscription: s, reason: "PUSH_READY" };
+}
+__name(loadResearchPushSubscription, "loadResearchPushSubscription");
+
+// src/github/cloudTransport.mjs
+async function cloudTransport(env, channels, { sendNotification, fetchFn = fetch, loadSubscription = loadResearchPushSubscription } = {}) {
+  const transport = { fetchFn, unavailable: {} };
+  if (!sendNotification && env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) sendNotification = workerWebPush(env, { fetchFn });
+  if (channels.telegram) {
+    if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
+      transport.botToken = env.TELEGRAM_BOT_TOKEN;
+      transport.chatId = env.TELEGRAM_CHAT_ID;
+      transport.renderChart = workerChartPng;
+    } else transport.unavailable.telegram = "TELEGRAM_NOT_CONFIGURED";
+  }
+  if (channels.mobile) {
+    if (typeof sendNotification !== "function") transport.unavailable.push = "PUSH_TRANSPORT_NOT_READY";
+    else try {
+      const row = await env.CONTROL_DB.prepare("SELECT subscription_json,enabled FROM v10_push_subscription WHERE account='ASSTRADES'").first();
+      const sub = row?.enabled === 1 ? JSON.parse(row.subscription_json) : null;
+      if (sub) { const u = new URL(sub.endpoint); if (!sub.keys?.p256dh || !sub.keys?.auth || u.protocol !== "https:" || u.username || u.password || u.port || u.hash || !["fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com"].includes(u.hostname)) throw Error("PUSH_CONFIG_INVALID"); }
+      const result = { subscription: sub };
+      if (!result.subscription) throw Error("PUSH_SUBSCRIPTION_NOT_READY");
+      transport.subscription = result.subscription;
+      transport.sendNotification = sendNotification;
+    } catch {
+      transport.unavailable.push = "PUSH_SUBSCRIPTION_NOT_READY";
+    }
+  }
+  return transport;
+}
+__name(cloudTransport, "cloudTransport");
+
+// src/github/deliverySenders.mjs
+function createDeliverySenders({ botToken, chatId, subscription, sendNotification, renderChart, chart, charts, fetchFn = fetch } = {}) {
+  const senders = {};
+  if (botToken && chatId) {
+    const client = telegramClient({ botToken, chatId, fetchFn, renderChart });
+    senders.telegram = async (event) => {
+      if (event.channel !== "telegram" || !event.id.startsWith("ASSTRADES-V10:BTCUSD:") || !Array.isArray(event.messages) || !event.messages.length) throw Error("INVALID_EVENT");
+      await client.verify();
+      for (const message of event.messages) {
+        if (typeof message !== "string" || !["RESEARCH TEST \u2014 NOT A LIVE SIGNAL", "AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL"].some((prefix) => message.startsWith(prefix)) || message.length > 4096) throw Error("INVALID_MESSAGE");
+        await client.text(message);
+      }
+      if (typeof renderChart === "function") for (const frame of charts ?? (chart ? [chart] : [])) {
+        try {
+          const msg = await client.photo(frame);
+          if (event.receipts) {
+            if (!confirmed(msg, true)) throw Error("PHOTO_UNCONFIRMED");
+            event.receipts.push(msg.message_id);
+          }
+        } catch {
+          if (event.receipts) throw Error("PHOTO_FAILED");
+          console.warn("ASSTRADES_TELEGRAM_PHOTO_FAILED_TEXT_SENT");
+        }
+      }
+    };
+  }
+  if (subscription && typeof sendNotification === "function") {
+    senders.push = async (event) => {
+      if (event.channel !== "push" || !event.id.startsWith("ASSTRADES-V10:BTCUSD:") || !/^(?:ASSTRADES|629) (?:V(?:10|11) TEST|V12 AUTO RESEARCH) \|/.test(event.payload?.title ?? "") || !subscription.endpoint || !subscription.keys?.p256dh || !subscription.keys?.auth) throw Error("INVALID_PUSH_EVENT");
+      await sendNotification(subscription, JSON.stringify(event.payload), { TTL: 120 });
+    };
+  }
+  return senders;
+}
+__name(createDeliverySenders, "createDeliverySenders");
+
+// src/github/manualReports.mjs
+function reportLevels(rows) {
+  const current = rows.at(-1), previous = rows.at(-2);
+  const range = /* @__PURE__ */ __name((window) => ({
+    support: Math.min(...window.map((c) => c.low)),
+    resistance: Math.max(...window.map((c) => c.high))
+  }), "range");
+  const prior = range(rows.slice(-22, -2));
+  const { support, resistance } = range(rows.slice(-21, -1));
+  if (previous.close > prior.resistance && current.low <= prior.resistance && current.close > prior.resistance)
+    return { ...prior, event: "Resistance retested and held" };
+  if (previous.close < prior.support && current.high >= prior.support && current.close < prior.support)
+    return { ...prior, event: "Support retested from below" };
+  return { support, resistance, event: current.close > resistance ? "Breakout above resistance" : current.close < support ? "Breakdown below support" : "Inside range" };
+}
+__name(reportLevels, "reportLevels");
+function makeReport(rows, tf, mode, now) {
+  const state = timeframeStatus(rows, tf, now);
+  if (!state || rows.slice(-22).some((c, i, a) => i && c.ts - a[i - 1].ts !== RESOLUTION_MS[tf]))
+    throw Error("INVALID_OR_STALE_HISTORY");
+  const b = computeIndicatorBundle(rows);
+  const { support, resistance, event } = reportLevels(rows);
+  const end = rows.at(-1);
+  const fmt3 = /* @__PURE__ */ __name((n) => Number.isFinite(n) ? n.toFixed(2) : "N/A", "fmt");
+  const average = b.volSma20.at(-2);
+  const volume = average > 0 ? fmt3(end.volume / average) + "x prior SMA20" : "no baseline";
+  const overlays = Object.fromEntries(Object.entries(hlcOverlays(rows)).filter(([key]) => mode === "master" ? key === "VWAP_STANDARD" || key.endsWith("C") && key !== "VWAPC" : key === mode));
+  const caption = [
+    "629 BTCUSD \xB7 " + tf + " \xB7 " + mode + " \xB7 research only",
+    "Closed " + formatIstTimestamp(end.ts + RESOLUTION_MS[tf]),
+    state.status + " \xB7 Close " + fmt3(end.close),
+    "ATR14 " + fmt3(b.atr14.at(-1)) + " \xB7 RSI14 " + fmt3(b.rsi14.at(-1)) + " \xB7 ADX14 " + fmt3(state.adx),
+    "Volume " + fmt3(end.volume) + " \xB7 " + volume,
+    "S " + fmt3(support) + " \xB7 R " + fmt3(resistance) + " \xB7 " + event,
+    Object.entries(overlays).filter(([k]) => mode !== "master" || k === "VWAP_STANDARD" || k.endsWith("C") && k !== "VWAPC").map(([k, v]) => k + " " + fmt3(v.values.at(-1))).join(" \xB7 ")
+  ].join("\n");
+  return { tf, closedAt: end.ts + RESOLUTION_MS[tf], atr: b.atr14.at(-1), volume: true, candles: rows.slice(-60), overlays, caption, levels: [support, resistance] };
+}
+__name(makeReport, "makeReport");
+async function sendReports(request, env, headers) {
+  const reply = /* @__PURE__ */ __name((body, status = 200) => Response.json({ account: "ASSTRADES", autoOrders: false, ...body }, { headers, status }), "reply");
+  const q = new URL(request.url).searchParams;
+  const frames = q.getAll("tf"), mode = q.get("mode");
+  if (!frames.length || frames.length > STATUS_TFS.length || new Set(frames).size !== frames.length || frames.some((t) => !STATUS_TFS.includes(t)) || !["master", "WMA12C", "WMA144C", "EMA21C", "EMA50C", "EMA200C", "VWAP_STANDARD"].includes(mode))
+    return reply({ ok: false, reason: "INVALID_SETTINGS" }, 400);
+  const receipts = [];
+  try {
+    const now = Date.now();
+    const charts = await Promise.all(frames.map(async (tf) => makeReport(await loadCompletedCandles(tf, { nowMs: now }), tf, mode, now)));
+    const transport = await cloudTransport(env, { telegram: true, mobile: false });
+    const sender = createDeliverySenders({ ...transport, charts }).telegram;
+    if (!sender) throw Error("NOT_CONFIGURED");
+    await sender({
+      channel: "telegram",
+      id: "ASSTRADES-V10:BTCUSD:report",
+      receipts,
+      messages: ["RESEARCH TEST \u2014 NOT A LIVE SIGNAL\n629 BTCUSD \xB7 " + mode + "\n" + charts.map((c, i) => frames[i] + " \xB7 " + c.caption.split("\n")[2]).join("\n")]
+    });
+    if (receipts.length !== frames.length) throw Error("PHOTO_FAILED");
+    return reply({ ok: true, receipts });
+  } catch (e) {
+    return reply({ ok: false, receipts, reason: e.message === "INVALID_OR_STALE_HISTORY" ? "INVALID_OR_STALE_HISTORY" : "REPORT_FAILED" }, 503);
+  }
+}
+__name(sendReports, "sendReports");
+
+// src/github/sharedAlertSnapshot.mjs
+function sharedAlertSnapshot(preview, nowMs = Date.now()) {
+  if (preview?.snapshot?.account !== "ASSTRADES" || preview.liveDelivery !== false || preview.snapshot.autoOrders !== false) throw Error("SAFETY_LOCK");
+  const s = preview.snapshot;
+  if (!Number.isFinite(s.candle?.close) || !Number.isFinite(s.candle?.ts)) throw Error("INVALID_SNAPSHOT");
+  return { version: 1, account: "ASSTRADES", market: s.market, tf: s.tf, candleTs: s.candle.ts, generatedAt: nowMs, price: s.candle.close, marketZone: s.zone, signal: s.signal, finalDecision: preview.finalDecision ?? null, plans: preview.plans ?? [], ranges: preview.ranges ?? [], changes: preview.changes ?? [], summary: preview.text, mtfSummary: preview.mtfText, chart: preview.chart, researchOnly: true, autoOrders: false, liveDelivery: false };
+}
+__name(sharedAlertSnapshot, "sharedAlertSnapshot");
+function snapshotCandleFresh(s, nowMs = Date.now()) {
+  const span = { "5m": 3e5, "15m": 9e5, "30m": 18e5, "1h": 36e5 }[s?.tf];
+  const t = s?.candleTs;
+  return Number.isFinite(span) && Number.isFinite(t) && Number.isFinite(nowMs) && t % span === 0 && t + span <= nowMs && nowMs - (t + span) <= span + 6e4;
+}
+__name(snapshotCandleFresh, "snapshotCandleFresh");
+function validateSharedSnapshot(s, { market, tf, nowMs = Date.now(), maxAgeMs = 9e5 } = {}) {
+  return !!(s?.version === 1 && s.account === "ASSTRADES" && s.researchOnly === true && s.autoOrders === false && s.liveDelivery === false && s.market === market && s.tf === tf && snapshotCandleFresh(s, nowMs) && Number.isFinite(s.price) && Number.isFinite(s.generatedAt) && s.generatedAt <= nowMs && nowMs - s.generatedAt <= maxAgeMs);
+}
+__name(validateSharedSnapshot, "validateSharedSnapshot");
+
+// src/github/cloudScanner.mjs
+async function scanCloud({ env, nowMs = Date.now(), fetchFn = fetch, previewFn = combinedPreview } = {}) {
+  if (!env?.CONTROL_DB) throw Error("DB_UNAVAILABLE");
+  const store = backgroundStore(env.CONTROL_DB);
+  const safe = /* @__PURE__ */ __name((s2) => s2?.account === "ASSTRADES" && s2.mode === "CLOUD_ACTIVE" && s2.researchOnly === true && s2.autoOrders === false && s2.liveDelivery === false && ["5m", "15m"].includes(s2.tf), "safe");
+  const s = await store.read();
+  if (!safe(s)) return { scanned: false, reason: "INACTIVE" };
+  if (!await store.claim("CLOUD", nowMs)) return { scanned: false, reason: "ALREADY_CLAIMED_OR_STOPPED" };
+  const current = await store.read();
+  if (!safe(current) || current.tf !== s.tf) return { scanned: false, reason: "SETTINGS_CHANGED" };
+  let monitorOptions, invalid = false;
+  try {
+    monitorOptions = await readMonitor(env);
+  } catch {
+    invalid = true;
+    console.warn("ASSTRADES_INVALID_ALERT_SETTINGS_TELEGRAM_MUTED");
+    monitorOptions = monitorSettings();
+  }
+  const prior = await env.CONTROL_DB.prepare("SELECT generated_at,payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market='BTCUSD' AND tf=?").bind(s.tf).first();
+  const previous = prior ? JSON.parse(prior.payload) : null;
+  const saved = previous?.fastCloses;
+  const lastCloses = Object.fromEntries(["1m", "3m"].map((frame) => [frame, saved?.[frame] ?? prior?.generated_at ?? nowMs - 3e5]));
+  const preview = await previewFn({ market: "BTCUSD", tf: s.tf, nowMs, fetchFn, monitorOptions, lastCloses, previousPlan: previous?.researchPlan });
+  const snapshot = sharedAlertSnapshot(preview, nowMs);
+  if (preview.monitor) {
+    if (invalid) preview.monitor.muted = true;
+    snapshot.fastCloses = preview.monitor.fastCloses;
+    snapshot.researchPlan = preview.monitor.decision.plan ?? null;
+    const { action, reason } = preview.monitor.decision;
+    snapshot.finalDecision = { ...snapshot.finalDecision, decision: action, candidate: action, reason: reason ?? action };
+    snapshot.signal = { action, reason: reason ?? action };
+    snapshot.summary = preview.monitor.text;
+    snapshot.mtfSummary = "";
+  }
+  if (!validateSharedSnapshot(snapshot, { market: "BTCUSD", tf: s.tf, nowMs: Date.now() })) throw Error("INVALID_SNAPSHOT");
+  const final = await store.read();
+  if (!safe(final) || final.tf !== s.tf) return { scanned: false, reason: "SETTINGS_CHANGED_AFTER_SCAN" };
+  const channels = notificationChannels(final, await store.readNotifications(), "CLOUD");
+  return { scanned: true, snapshot, expectedGeneration: prior?.generated_at ?? null, monitor: preview.monitor, channels, published: false, liveDelivery: false, autoOrders: false };
+}
+__name(scanCloud, "scanCloud");
+
+// src/github/chartUrl.mjs
+function chartUrl(s) {
+  const u = new URL("https://asstrades-ship-it.github.io/629/");
+  for (const [k, v] of Object.entries({ symbol: s.market, tf: s.tf, view: "chart", account: "ASSTRADES" })) u.searchParams.set(k, v);
+  return u.href;
+}
+__name(chartUrl, "chartUrl");
+
+// src/github/mobilePush.mjs
+function mobilePushPayload(s) {
+  if (s?.account !== "ASSTRADES" || s.researchOnly !== true || s.autoOrders !== false || s.liveDelivery !== false || !["5m", "15m"].includes(s.tf) || s.market !== "BTCUSD" || !Number.isFinite(s.candleTs) || !Number.isFinite(s.price)) throw Error("INVALID_SNAPSHOT");
+  const raw = typeof s.signal === "string" ? s.signal : s.signal?.action;
+  const action = ["BUY", "SELL", "WAIT", "SL", "EXIT", "TARGET", "MIXED", "CHOPPY"].includes(raw) ? raw : "WAIT";
+  return { title: "629 V11 TEST | " + s.market + " | " + s.tf + " | " + decisionText(s).decision, body: decisionText(s).text, data: { url: chartUrl(s) }, tag: "ASSTRADES-V10:" + s.market + ":" + s.tf + ":" + s.candleTs + ":" + action };
+}
+__name(mobilePushPayload, "mobilePushPayload");
+
+// src/github/sharedDelivery.mjs
+function planSharedDelivery(snapshot, previous, { monitor, nowMs = Date.now() } = {}) {
+  if (!validateSharedSnapshot(snapshot, { market: "BTCUSD", tf: snapshot?.tf, nowMs }) || !["5m", "15m"].includes(snapshot.tf)) throw Error("INVALID_SNAPSHOT");
+  const push = mobilePushPayload(snapshot);
+  const status = /* @__PURE__ */ __name((s) => JSON.stringify([s?.marketZone, s?.signal?.action ?? s?.signal]), "status");
+  const comparable = previous?.account === "ASSTRADES" && previous.market === snapshot.market && previous.tf === snapshot.tf;
+  if (comparable && previous.candleTs >= snapshot.candleTs) return [];
+  const changed = comparable && status(previous) !== status(snapshot);
+  const events = Array.isArray(snapshot.changes) ? snapshot.changes : [];
+  const pushTriggered = changed || events.length > 0 || !!monitor?.fastSummary || !!monitor?.triggered;
+  const telegramTriggered = monitor ? monitor.triggered : pushTriggered;
+  if (!telegramTriggered && !pushTriggered) return [];
+  const id = push.tag;
+  const summary = [decisionText(snapshot).text, monitor?.text, ...monitor?.details === false || monitor?.text === snapshot.summary ? [] : [snapshot.summary, snapshot.mtfSummary], "Open Chart: " + chartUrl(snapshot)].filter((x) => typeof x === "string").join("\n\n");
+  const chunks = [];
+  let chunk2 = "";
+  for (const line of summary.split("\n")) {
+    for (const part of Array.from(line.matchAll(/.{1,3000}/gu), (m) => m[0])) {
+      if (chunk2.length + part.length + 1 > 3500) {
+        chunks.push(chunk2);
+        chunk2 = "";
+      }
+      chunk2 += (chunk2 ? "\n" : "") + part;
+    }
+  }
+  if (chunk2) chunks.push(chunk2);
+  const final = push.title + "\n" + push.body + "\nOpen Chart: " + chartUrl(snapshot);
+  if (chunks.length && chunks.at(-1).length + final.length + 2 <= 3500) chunks[chunks.length - 1] += "\n\n" + final;
+  else chunks.push(final);
+  if (monitor?.fastSummary) push.body = monitor.fastSummary + "\n" + push.body;
+  const deliveries = [{ channel: "telegram", id: id + ":telegram", messages: chunks.map((x) => "RESEARCH TEST \u2014 NOT A LIVE SIGNAL\n" + x) }, { channel: "push", id: id + ":push", payload: push }];
+  return deliveries.filter((e) => e.channel === "telegram" ? telegramTriggered : pushTriggered);
+}
+__name(planSharedDelivery, "planSharedDelivery");
+
+// src/github/deliveryCoordinator.mjs
+async function coordinateDelivery({ monitor, snapshot, previous, ledger, settings, transport, approved = false, channels, automatic = false, provider = "GITHUB", nowMs = Date.now() } = {}) {
+  if (approved !== true) return { sent: false, reason: "NOT_APPROVED" };
+  if (!["GITHUB", "CLOUD"].includes(provider)) return { sent: false, reason: "INVALID_PROVIDER" };
+  if (settings?.account !== "ASSTRADES" || settings.mode !== provider + "_ACTIVE" || settings.tf !== snapshot?.tf || settings.researchOnly !== true || settings.autoOrders !== false || settings.liveDelivery !== false) return { sent: false, reason: "INACTIVE_OR_UNSAFE" };
+  const events = planSharedDelivery(snapshot, previous, { nowMs, monitor }).filter((e) => !channels || (e.channel === "push" ? channels.mobile === true : channels.telegram === true)).map((e) => automatic ? e.channel === "push" ? { ...e, payload: { ...e.payload, title: e.payload.title.replace(/629 V\d+ TEST/, "629 V12 AUTO RESEARCH") } } : { ...e, messages: e.messages.map((m) => m.replace("RESEARCH TEST \u2014 NOT A LIVE SIGNAL", "AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL").replace(/629 V\d+ TEST/g, "629 V12 AUTO RESEARCH")) } : e);
+  if (!events.length) return { sent: false, reason: "NO_CHANGE" };
+  const senders = createDeliverySenders({ ...transport, charts: monitor?.charts, chart: snapshot.chart });
+  const results = await deliverResearchEvents({ events, tf: snapshot.tf, ledger, senders, approved: true });
+  return { sent: results.some((r) => r.status === "SENT"), results, autoOrders: false, liveDelivery: false };
+}
+__name(coordinateDelivery, "coordinateDelivery");
+
+// src/github/cloudScheduled.mjs
+async function cloudScheduled(controller, env, ctx, { scan = scanCloud, log = console, transportFactory = cloudTransport } = {}) {
+  const task = (async () => {
+    let stage = "SCAN";
+    try {
+      if (env.CLOUD_SCAN_READY !== "true") return { scanned: false, reason: "NOT_READY" };
+      let queued = false, recovery;
+      if (env.CONTROL_DB?.prepare && env.CLOUD_DELIVERY_READY === "true") {
+        queued = await hasOutbox(env.CONTROL_DB);
+        if (queued) {
+          const db = env.CONTROL_DB;
+          const pending = await db.prepare("SELECT id FROM v16_telegram_outbox WHERE state IN ('READY','SENDING') LIMIT 1").first();
+          if (pending) recovery = await drain(db, await transportFactory(env, { telegram: true, mobile: false }), Date.now(), env);
+        }
+      }
+      const result = await scan({ env });
+      if (!result.scanned) {
+        log.log(JSON.stringify({ component: "ASSTRADES_CLOUD_CRON", stage, reason: result.reason }));
+        return result;
+      }
+      stage = "PUBLISH";
+      const store = backgroundStore(env.CONTROL_DB);
+      const settings = await store.read();
+      if (settings.mode !== "CLOUD_ACTIVE" || settings.tf !== result.snapshot.tf) return { scanned: false, reason: "SETTINGS_CHANGED_BEFORE_PUBLISH" };
+      const channels = notificationChannels(settings, await store.readNotifications(), "CLOUD");
+      const muted2 = result.monitor?.muted;
+      const report = queued && channels.telegram && !muted2 ? result.monitor?.report : null;
+      const response = await snapshotApi(new Request("https://delta-monitor-pro-v10.asstrades.workers.dev/background/snapshot", { method: "POST", headers: { Authorization: "Bearer " + env.CONTROL_TOKEN, "Content-Type": "application/json" }, body: JSON.stringify(result.snapshot) }), env, "CLOUD", result.expectedGeneration, report);
+      if (!response.ok) {
+        log.error(JSON.stringify({ component: "ASSTRADES_CLOUD_CRON", stage, status: response.status }));
+        return { scanned: true, published: false, reason: "PUBLISH_REJECTED" };
+      }
+      stage = "DELIVERY";
+      let delivery = { sent: false, reason: "TRANSPORT_NOT_READY" };
+      if (!muted2 && env.CLOUD_DELIVERY_READY === "true" && typeof transportFactory === "function" && (channels.mobile || channels.telegram)) {
+        const transport = await transportFactory(env, channels);
+        const latest = await store.read();
+        const prefs = notificationChannels(latest, await store.readNotifications(), "CLOUD");
+        delivery = await coordinateDelivery({ monitor: result.monitor, snapshot: result.snapshot, settings: latest, channels: { mobile: channels.mobile && prefs.mobile, telegram: !queued && channels.telegram && prefs.telegram }, transport, ledger: deliveryLedger(env.CONTROL_DB, "CLOUD"), approved: true, automatic: true, provider: "CLOUD" });
+        if (report && prefs.telegram && recovery?.status !== "RETRY") {
+          const sent = await drain(env.CONTROL_DB, transport, Date.now(), env);
+          delivery = { ...delivery, sent: delivery.sent || sent.status === "SENT", results: [...delivery.results ?? [], sent], reason: sent.status };
+        }
+      }
+      if (recovery) log.log(JSON.stringify({ component: "ASSTRADES_RECOVERY", status: recovery.status }));
+      log.log(JSON.stringify({ component: "ASSTRADES_CLOUD_CRON", scanned: true, published: true, sent: delivery.sent === true, reason: delivery.reason ?? null, results: (delivery.results ?? []).map((r) => ({ channel: r.channel, status: r.status, errorCode: r.errorCode ?? null })), autoOrders: false }));
+      return { ...result, published: true, delivery };
+    } catch (e) {
+      const msg = String(e?.message ?? "");
+      const reason = /^(UPSTREAM_HTTP_\d{3}|INVALID_OR_STALE_HISTORY|INVALID_SNAPSHOT|DB_UNAVAILABLE|INVALID_SETTINGS|UNSUPPORTED_TF)$/.test(msg) ? msg : "ERROR_" + (e?.name === "TimeoutError" ? "TIMEOUT" : e?.name === "TypeError" ? "TYPE" : "OTHER");
+      log.error(JSON.stringify({ component: "ASSTRADES_CLOUD_CRON_FAILED", stage, reason }));
+      throw Error("CLOUD_SCAN_FAILED");
+    }
+  })();
+  if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(task);
+  return task;
+}
+__name(cloudScheduled, "cloudScheduled");
+
+// src/worker/v13ControlAdapter.mjs
+var paths = /* @__PURE__ */ new Set(["/background/monitor", "/background/settings", "/background/claim", "/background/notifications", "/background/device-session", "/background/cron", "/background/readiness"]);
+var origin = "https://asstrades-ship-it.github.io";
+function withV13Controls(existing) {
+  return { ...existing, async fetch(request, env, ctx) {
+    if (["/background/telegram-test", "/background/telegram-report"].includes(new URL(request.url).pathname)) {
+      const headers2 = { "Access-Control-Allow-Origin": "https://asstrades-ship-it.github.io", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Cache-Control": "no-store" };
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: headers2 });
+      if (request.method !== "POST" || typeof env.CONTROL_TOKEN !== "string" || env.CONTROL_TOKEN.length < 32 || request.headers.get("Authorization") !== "Bearer " + env.CONTROL_TOKEN) return Response.json({ ok: false }, { status: 401, headers: headers2 });
+      if (new URL(request.url).pathname === "/background/telegram-report") return sendReports(request, env, headers2);
+      try {
+        const transport = await cloudTransport(env, { telegram: true, mobile: false });
+        const sender = createDeliverySenders(transport).telegram;
+        if (!sender) throw Error("NOT_CONFIGURED");
+        await sender({ channel: "telegram", id: "ASSTRADES-V10:BTCUSD:manual-test", messages: ["RESEARCH TEST \u2014 NOT A LIVE SIGNAL\n629 common server sender test. No order placed."] });
+        return Response.json({ ok: true, account: "ASSTRADES" }, { headers: headers2 });
+      } catch (e) {
+        return Response.json({ ok: false, account: "ASSTRADES", reason: e?.name === "TypeError" ? "NETWORK_TYPE_ERROR" : e?.name === "TimeoutError" ? "TIMEOUT" : "DELIVERY_FAILED" }, { status: 503, headers: headers2 });
+      }
+    }
+    if (new URL(request.url).pathname === "/background/connectivity") {
+      const reply = /* @__PURE__ */ __name((body, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } }), "reply");
+      if (request.method !== "POST") return reply({ ok: false }, 405);
+      if (typeof env.CONTROL_TOKEN !== "string" || env.CONTROL_TOKEN.length < 32 || request.headers.get("Authorization") !== "Bearer " + env.CONTROL_TOKEN) return reply({ ok: false }, 401);
+      const tf = new URL(request.url).searchParams.get("tf") || "5m";
+      if (!["5m", "15m"].includes(tf)) return reply({ ok: false }, 400);
+      try {
+        const rows = await loadCompletedCandles(tf);
+        return reply({ ok: true, account: "ASSTRADES", market: "BTCUSD", tf, count: rows.length, lastOpen: rows.at(-1).ts, diagnosticOnly: true });
+      } catch (e) {
+        const reason = /^(UPSTREAM_HTTP_\d{3}|INVALID_OR_STALE_HISTORY)$/.test(e.message) ? e.message : "FETCH_FAILED";
+        return reply({ ok: false, tf, reason, diagnosticOnly: true }, 503);
+      }
+    }
+    if (!paths.has(new URL(request.url).pathname)) return existing.fetch(request, env, ctx);
+    const headers = { "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Cache-Control": "no-store", "Vary": "Origin" };
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
+    const r = await backgroundControlApi(request, env);
+    const h = new Headers(r.headers);
+    for (const [k, v] of Object.entries(headers)) h.set(k, v);
+    return new Response(r.body, { status: r.status, headers: h });
+  }, async scheduled(event, env, ctx) {
+    if (env.CLOUD_SCAN_READY !== "true" || env.CLOUD_DELIVERY_READY !== "true" || env.CLOUD_CRON_READY !== "true") return;
+    return cloudScheduled(event, env, ctx);
+  } };
+}
+__name(withV13Controls, "withV13Controls");
+
+// src/worker/production-entry.mjs
+var production_entry_default = withV13Controls(legacy_production_default);
+export {
+  production_entry_default as default
+};
+//# sourceMappingURL=production-entry.js.map
