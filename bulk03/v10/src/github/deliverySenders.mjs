@@ -10,16 +10,15 @@ export function createDeliverySenders({botToken,chatId,subscription,sendNotifica
  await client.verify();
  for(const message of event.messages){
  if(typeof message!=='string'||!['RESEARCH TEST — NOT A LIVE SIGNAL','AUTOMATIC RESEARCH — NOT A LIVE SIGNAL'].some(prefix=>message.startsWith(prefix))||message.length>4096)throw Error('INVALID_MESSAGE');
- await client.text(testing?message.replace(/^AUTOMATIC RESEARCH/,'RESEARCH TEST'):message);
+ const receipt=await client.text(testing?message.replace(/^AUTOMATIC RESEARCH/,'RESEARCH TEST'):message);
+ if(!confirmed(receipt))throw Error('TEXT_UNCONFIRMED');
  }
  let failed=false;
  if(typeof renderChart==='function')for(const frame of charts??(chart?[chart]:[])){
   try{
    const msg=await client.photo(testing?{...frame,caption:('TEST • '+(frame.caption??'')).slice(0,1000)}:frame);
-   if(event.receipts){
-    if(!confirmed(msg,true))throw Error('PHOTO_UNCONFIRMED');
-    event.receipts.push(msg.message_id);
-   }
+   if(!confirmed(msg,true))throw Error('PHOTO_UNCONFIRMED');
+   event.receipts?.push(msg.message_id);
   }catch{if(event.receipts)throw Error('PHOTO_FAILED');failed=true;}
  }
  if(failed)throw Error('PHOTO_FAILED');

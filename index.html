@@ -1163,17 +1163,18 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const r=await fetch('https://api.emailjs.com/api/v1.0/email/send', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({service_id:service,template_id:template,user_id:key,template_params:{to_email:to,subject:'Delta BTCUSD '+type.toUpperCase()+' alert',alert_message:msg,alert_time:new Date().toLocaleString()}})});
     if(!r.ok) throw new Error('EmailJS send failed ('+r.status+')');
   }
-  function sendExternalAlerts(msg, type) {
+  function sendExternalAlerts(msg, type, market) {
     if(localStorage.getItem("asstrades.mobile.enabled")!=="false") sendPhoneNotification(msg,type).catch(e => { document.getElementById('phoneNotifyStatus').textContent = 'Notification error: '+e.message; });
-    if (!(state.symbol==='BTCUSD'&&storageGet('asstrades.settings')) && localStorage.getItem('asstrades.telegram.enabled')!=='false' && storageGet('delta_telegramBotToken') && storageGet('delta_telegramChatId')) sendTelegramAlert(msg).then(()=>{document.getElementById('telegramStatus').textContent='Last alert sent';}).catch(e=>{document.getElementById('telegramStatus').textContent='Send error: '+e.message;});
+    // The Worker owns automatic BTCUSD Telegram delivery across tabs and devices.
+    if (market!=='BTCUSD' && localStorage.getItem('asstrades.telegram.enabled')!=='false' && storageGet('delta_telegramBotToken') && storageGet('delta_telegramChatId')) sendTelegramAlert(msg).then(()=>{document.getElementById('telegramStatus').textContent='Last alert sent';}).catch(e=>{document.getElementById('telegramStatus').textContent='Send error: '+e.message;});
     if (storageGet('delta_emailTo') && storageGet('delta_emailServiceId') && storageGet('delta_emailTemplateId') && storageGet('delta_emailPublicKey')) sendEmailAlert(msg,type).then(()=>{document.getElementById('emailStatus').textContent='Last alert sent';}).catch(e=>{document.getElementById('emailStatus').textContent='Send error: '+e.message;});
   }
-  function triggerAlert(msg, type = 'info') {
+  function triggerAlert(msg, type = 'info', market = null) {
     if (state.alertsPaused||quietTime(savedMonitor(),Date.now())) return;
     showBanner(msg, type);
     addAlertHistory(msg, type);
     playAlertTone(type);
-    sendExternalAlerts(msg, type);
+    sendExternalAlerts(msg, type, market);
   }
 
   function evaluateCrossoversAndSignals(sym, tf, candles, ind, atrInfo, orb) {
@@ -1218,7 +1219,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       const crossedDown = Number.isFinite(c.prevVal) && candles[i - 1].c >= c.prevVal && curr < c.val;
       if (!isBaseline && (crossedUp || crossedDown)) {
         const side = crossedUp ? 'ABOVE' : 'BELOW';
-        triggerAlert(`${sym} (${tf}) candle closed ${side} ${c.label} @ ${formatPrice(curr, sym)}`, crossedUp ? 'bull' : 'bear');
+        triggerAlert(`${sym} (${tf}) candle closed ${side} ${c.label} @ ${formatPrice(curr, sym)}`, crossedUp ? 'bull' : 'bear', sym);
       }
     }
     state.alertBaselineReady[evalKey] = true;
@@ -1248,13 +1249,13 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const lastSig = state.lastSignalState[sigKey] || 'NONE';
     if (!isBaseline && sigType !== 'NONE' && sigType !== lastSig) {
       if (sigType === 'LONG_ENTRY') {
-        triggerAlert(`LONG ENTRY ${sym} (${tf}) @ ${formatPrice(curr, sym)} | RSI ${rsi.toFixed(1)} | ADX ${adx.toFixed(1)} | 15m BULL | SL ${formatPrice(curr - atr * 1.5, sym)} | TP1 ${formatPrice(curr + atr * 1.5, sym)} | TP2 ${formatPrice(curr + atr * 3, sym)} | TP3 ${formatPrice(curr + atr * 4.5, sym)} | Vol ${volRatio.toFixed(2)}x`, 'bull');
+        triggerAlert(`LONG ENTRY ${sym} (${tf}) @ ${formatPrice(curr, sym)} | RSI ${rsi.toFixed(1)} | ADX ${adx.toFixed(1)} | 15m BULL | SL ${formatPrice(curr - atr * 1.5, sym)} | TP1 ${formatPrice(curr + atr * 1.5, sym)} | TP2 ${formatPrice(curr + atr * 3, sym)} | TP3 ${formatPrice(curr + atr * 4.5, sym)} | Vol ${volRatio.toFixed(2)}x`, 'bull', sym);
       } else if (sigType === 'SHORT_ENTRY') {
-        triggerAlert(`SHORT ENTRY ${sym} (${tf}) @ ${formatPrice(curr, sym)} | RSI ${rsi.toFixed(1)} | ADX ${adx.toFixed(1)} | 15m BEAR | SL ${formatPrice(curr + atr * 1.5, sym)} | TP1 ${formatPrice(curr - atr * 1.5, sym)} | TP2 ${formatPrice(curr - atr * 3, sym)} | TP3 ${formatPrice(curr - atr * 4.5, sym)} | Vol ${volRatio.toFixed(2)}x`, 'bear');
+        triggerAlert(`SHORT ENTRY ${sym} (${tf}) @ ${formatPrice(curr, sym)} | RSI ${rsi.toFixed(1)} | ADX ${adx.toFixed(1)} | 15m BEAR | SL ${formatPrice(curr + atr * 1.5, sym)} | TP1 ${formatPrice(curr - atr * 1.5, sym)} | TP2 ${formatPrice(curr - atr * 3, sym)} | TP3 ${formatPrice(curr - atr * 4.5, sym)} | Vol ${volRatio.toFixed(2)}x`, 'bear', sym);
       } else if (sigType === 'LONG_EXIT') {
-        triggerAlert(`EXIT LONG ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed below 21 EMA & VWAP`, 'bear');
+        triggerAlert(`EXIT LONG ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed below 21 EMA & VWAP`, 'bear', sym);
       } else if (sigType === 'SHORT_EXIT') {
-        triggerAlert(`EXIT SHORT ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed above 21 EMA & VWAP`, 'bull');
+        triggerAlert(`EXIT SHORT ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed above 21 EMA & VWAP`, 'bull', sym);
       }
     }
     state.lastSignalState[sigKey] = sigType;
@@ -1955,13 +1956,19 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
           const tMs = rawT > 1e12 ? rawT : rawT * 1000;
           const o = Number(r.open ?? r.o), h = Number(r.high ?? r.h);
           const l = Number(r.low ?? r.l), c = Number(r.close ?? r.c);
-          const v = Number(r.volume ?? r.v ?? 0);
+          const v = Number(r.volume ?? r.v ?? NaN);
           return { t: tMs, o, h, l, c, v };
         }).filter(c => Number.isFinite(c.t) && c.t > 0 &&
           [c.o, c.h, c.l, c.c, c.v].every(Number.isFinite) &&
           c.o > 0 && c.h > 0 && c.l > 0 && c.c > 0 && c.v >= 0 &&
           c.h >= Math.max(c.o, c.c, c.l) && c.l <= Math.min(c.o, c.c, c.h));
         parsed.sort((a, b) => a.t - b.t);
+        // Reject ambiguous closed bars before deduplicating a paginated response.
+        if(parsed.length!==rows.length || parsed.some((bar,i)=>{
+          const prev=parsed[i-1];
+          return (tf!=='1M' && tf!=='1w' && bar.t%(resSec*1000)!==0) ||
+            (prev?.t===bar.t && ['o','h','l','c','v'].some(k=>prev[k]!==bar[k]));
+        }))continue;
         const unique = [...new Map(parsed.map(c=>[c.t,c])).values()].filter(c=>c.t+resSec*1000<=nowSec*1000).slice(-500);
         if(payload.success===false||unique.some((c,i)=>i&&tf!=='1M'&&c.t-unique[i-1].t!==resSec*1000))continue;
         if (unique.length >= 20) {

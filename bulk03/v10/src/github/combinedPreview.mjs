@@ -36,7 +36,43 @@ export async function combinedPreview({market='BTCUSD',tf='15m',chartType='candl
  return {...(monitorOptions?{monitor:telegramMonitor({vwapReference,histories,changes,nowMs,tf,lastCloses,previousPlan,previousDirection,previousMissed,baseDecision,settings:monitorOptions})}:{}),snapshot,plans,changes,ranges,finalDecision:baseDecision,mtfText:['MTF STATUS',...statusLines,'WAIT RANGE DETAILS',...ranges.map(formatWaitRange),'INDEPENDENT ENTRY PLANS',...planLines,'LATEST CANDLE CHANGES',...changes.map(formatMtfEvent)].join('\n'),text:dashboardText(snapshot)+'\nENABLED HLC OVERLAYS\n'+hlcText,chart:{overlays:Object.fromEntries(Object.entries(overlays).map(([k,v])=>[k,{...v,values:v.values.slice(-60)}])),type:chartType,candles:(chartType==='ha'?heikinAshi(candles):candles).slice(-60),series:Object.fromEntries(Object.entries(snapshot.series).map(([k,v])=>[k,v.slice(-60)]))},liveDelivery:false};
 }
 
-export async function loadCompletedCandles(t,{market='BTCUSD',fetchFn=fetch,nowMs=Date.now()}={}){const span=RESOLUTION_MS[t];if(!span)throw Error('UNSUPPORTED_TF');const end=Math.floor(nowMs/span)*span;const u=new URL('https://api.india.delta.exchange/v2/history/candles');for(const [k,v] of Object.entries({symbol:market,resolution:t,start:(end-500*span)/1000,end:end/1000}))u.searchParams.set(k,v);const r=await fetchFn(u.toString(),{headers:{Accept:'application/json','User-Agent':'ASSTRADES-Delta-Monitor/14.0'},signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('UPSTREAM_HTTP_'+r.status);const body=await r.json();if(body.success!==true||!Array.isArray(body.result))throw Error('INVALID_OR_STALE_HISTORY');const rows=[...new Map(body.result.map(c=>({...c,ts:Number(c.time)*1000})).filter(c=>c.ts<end).map(c=>[c.ts,c])).values()].sort((a,b)=>a.ts-b.ts);const d=validateCandles(rows,{timeframe:t,nowMs});if(!d.ok||d.candles.length<200||d.candles.at(-1).ts!==end-span)throw Error('INVALID_OR_STALE_HISTORY');return d.candles;}
+// Delta may repeat a page boundary. Only identical closed observations can coalesce.
+function addCompletedBar(history, candle, end, span) {
+  const numeric = v => (typeof v === 'number' || (typeof v === 'string' && v.trim())) && Number.isFinite(Number(v));
+  const ts = Number(candle?.time) * 1000;
+  if (!numeric(candle?.time) || !Number.isSafeInteger(ts) || ts <= 0 || ts % span || ts > end)
+    throw Error('INVALID_OR_STALE_HISTORY');
+  if (ts === end) return; // current, unfinished bar
+  const fields = ['open','high','low','close','volume'];
+  const prior = history.get(ts);
+  if (candle.synthetic || candle.mock || candle.random || ['mock','synthetic'].includes(candle.source) ||
+      fields.some(k=>!numeric(candle[k]) || (prior && prior[k] !== Number(candle[k]))))
+    throw Error('INVALID_OR_STALE_HISTORY');
+  const row = {ts};
+  for (const key of fields) row[key] = Number(candle[key]);
+  if (row.low <= 0 || row.low > Math.min(row.open,row.close) ||
+      row.high < Math.max(row.open,row.close) || row.volume < 0)
+    throw Error('INVALID_OR_STALE_HISTORY');
+  history.set(ts,row);
+}
+
+export async function loadCompletedCandles(t, { market = "BTCUSD", fetchFn = fetch, nowMs = Date.now() } = {}) {
+  const span = RESOLUTION_MS[t];
+  if (!span) throw Error("UNSUPPORTED_TF");
+  const end = Math.floor(nowMs / span) * span;
+  const u = new URL("https://api.india.delta.exchange/v2/history/candles");
+  for (const [k, v] of Object.entries({ symbol: market, resolution: t, start: (end - 500 * span) / 1e3, end: end / 1e3 })) u.searchParams.set(k, v);
+  const r = await fetchFn(u.toString(), { headers: { Accept: "application/json", "User-Agent": "ASSTRADES-Delta-Monitor/14.0" }, signal: AbortSignal.timeout(12e3) });
+  if (!r.ok) throw Error("UPSTREAM_HTTP_" + r.status);
+  const body = await r.json();
+  if (body.success !== true || !Array.isArray(body.result)) throw Error("INVALID_OR_STALE_HISTORY");
+  const history = new Map();
+  for (const candle of body.result) addCompletedBar(history, candle, end, span);
+  const rows = [...history.values()].sort((a,b)=>a.ts-b.ts);
+  const d = validateCandles(rows, { timeframe: t, nowMs });
+  if (!d.ok || d.candles.length < 200 || d.candles.at(-1).ts !== end - span) throw Error("INVALID_OR_STALE_HISTORY");
+  return d.candles;
+}
 
 export async function loadVwapFiveMinutes({market='BTCUSD',fetchFn=fetch,nowMs=Date.now()}={}){
  const end=Math.floor(nowMs/300000)*300000,start=getDailySessionStartMs(end-1)-86400000;
@@ -48,7 +84,7 @@ export async function loadVwapFiveMinutes({market='BTCUSD',fetchFn=fetch,nowMs=D
   const r=await fetchFn(u.toString(),{signal:AbortSignal.timeout(12000)});
   if(!r.ok)throw Error('VWAP_HISTORY_FAILED');
   const j=await r.json();if(j.success!==true||!Array.isArray(j.result))throw Error('VWAP_HISTORY_FAILED');
-  for(const c of j.result){const ts=Number(c.time)*1000;if(ts>=from&&ts<until)rows.set(ts,{...c,ts});}
+  for(const c of j.result){const ts=Number(c.time)*1000;if(ts>=from&&ts<until)addCompletedBar(rows,c,until,300000);}
  }
  return [...rows.values()].sort((a,b)=>a.ts-b.ts);
 }

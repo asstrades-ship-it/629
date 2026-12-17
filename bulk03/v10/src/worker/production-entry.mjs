@@ -925,52 +925,71 @@ function validateCandles(candles, {
 __name(validateCandles, "validateCandles");
 
 // src/github/reportPlan.mjs
-function reportPlan({ previous, rows, frame, signal, atr, rr }) {
-  const bar = rows?.at(-1);
-  if (!bar) return { action: "WAIT", reason: "WAIT_DATA", plan: previous ?? null };
-  const closed = bar.ts + RESOLUTION_MS[frame];
-  if (previous?.frame === frame) {
-    const long2 = previous.side === "BUY";
-    for (const c of rows) {
-      if (c.ts < previous.closed) continue;
-      if (long2 ? c.low <= previous.stop : c.high >= previous.stop) return { action: "SL", price: previous.stop };
-      if (long2 ? c.high >= previous.target : c.low <= previous.target) return { action: "TARGET", price: previous.target };
-    }
-    if (signal && signal.action !== "WAIT" && signal.action !== previous.side) return { action: "EXIT", price: bar.close };
-    return { action: "WAIT", reason: "HOLD", plan: previous };
+function reportPlan({previous,rows,frame,signal,atr,rr,nowMs=Date.now()}){
+ const bar=rows?.at(-1);
+ if(!bar)return {action:'WAIT',reason:'WAIT_DATA',plan:previous??null};
+ const span=RESOLUTION_MS[frame],closed=bar.ts+span;
+ if(!Number.isFinite(nowMs)||!span||closed>nowMs||
+    rows.some((c,i)=>!Number.isSafeInteger(c.ts)||c.ts%span!==0||(i>0&&c.ts!==rows[i-1].ts+span)))
+  return {action:'WAIT',reason:'WAIT_DATA',plan:previous??null};
+ if(previous?.frame===frame){
+  if(closed<=previous.closed)return {action:'WAIT',reason:'HOLD',plan:previous};
+  const long=previous.side==='BUY';
+  for(const c of rows){
+   if(c.ts<previous.closed)continue;
+   if(long?c.low<=previous.stop:c.high>=previous.stop)return {action:'SL',price:previous.stop,closed:c.ts+RESOLUTION_MS[frame],completedPlan:previous};
+   if(long?c.high>=previous.target:c.low<=previous.target)return {action:'TARGET',price:previous.target,closed:c.ts+RESOLUTION_MS[frame],completedPlan:previous};
   }
-  if (!signal || signal.action === "WAIT" || !(atr > 0)) return { action: "WAIT", reason: signal?.reason ?? "NO_SIGNAL" };
-  const entry = bar.close, long = signal.action === "BUY", stop = Math.round((entry + (long ? -1 : 1) * 1.5 * atr) * 2) / 2;
-  if (stop <= 0) return { action: "WAIT", reason: "INVALID_STOP" };
-  const spec = { lotSize: 1, tickSize: 0.5, contractSizeUsd: 1e-3, marginRate: 0.05, feeRate: 5e-4, slippagePct: 2e-4, fundingRatePer8h: 1e-4 };
-  const sizing = sizeNetTrade({ side: long ? "LONG" : "SHORT", entry, stop, budget: 500, capital: 1e4, spec, fx: 85, rr });
-  if (!sizing) return { action: "WAIT", reason: "RISK_LIMIT" };
-  return { action: signal.action, plan: { side: signal.action, entry, stop, target: sizing.target, rr, frame, closed } };
+  if(signal&&signal.action!=='WAIT'&&signal.action!==previous.side)return {action:'EXIT',price:bar.close,closed,completedPlan:previous};
+  return {action:'WAIT',reason:'HOLD',plan:previous};
+ }
+ if(!signal||signal.action==='WAIT')return {action:'WAIT',reason:signal?.reason??'NO_SIGNAL'};
+ const entry=bar.close,long=signal.action==='BUY',stop=Math.round((entry+(long?-1:1)*1.5*atr)*2)/2;
+ const distance=long?entry-stop:stop-entry;
+ if(!Number.isFinite(atr)||atr<=0||!Number.isFinite(entry)||entry<=0||
+    !Number.isFinite(stop)||stop<=0||!Number.isFinite(distance)||distance<=0)return {action:'WAIT',reason:'INVALID_STOP'};
+ const spec={lotSize:1,tickSize:0.5,contractSizeUsd:0.001,marginRate:0.05,feeRate:0.0005,slippagePct:0.0002,fundingRatePer8h:0.0001};
+ const sizing=sizeNetTrade({side:long?'LONG':'SHORT',entry,stop,budget:500,capital:10000,spec,fx:85,rr});
+ if(!sizing)return {action:'WAIT',reason:'RISK_LIMIT'};
+ return {action:signal.action,plan:{side:signal.action,entry,stop,target:sizing.target,rr,frame,closed}};
 }
-__name(reportPlan, "reportPlan");
-function reportParts({ decision, charts, events, frame, nowMs, details }) {
-  const { action, plan } = decision;
-  const entryEvent = (action === "BUY" || action === "SELL") && plan;
-  const title = "629 BTCUSD • " + frame + " • " + (entryEvent ? (action === "BUY" ? "🔵 BUY / LONG" : "🔴 SELL / SHORT") : action) + " • Research";
-  const context = entryEvent ? ["ENTRY CONFIRMED (RESEARCH)", "Entry: "+Number(plan.entry).toFixed(2), "SL: "+Number(plan.stop).toFixed(2), "Target: "+Number(plan.target).toFixed(2), "Estimated net RR: 1:"+plan.rr, "Candle close: "+formatIstTimestamp(plan.closed), "Auto orders OFF"].join("\n") : plan ? "Entry "+plan.entry+" · SL "+plan.stop+" · Target "+plan.target+" · net 1:"+plan.rr : decision.price ? "Level "+decision.price : decision.reason;
-  events.sort((a, b) => a.close - b.close);
-  const important = events.filter((e) => /BREAK|BROKE|RETEST|TARGET|EXIT|\bSL\b/.test(e.message));
-  const text = [title, formatIstTimestamp(nowMs), context, ...important.map((e) => e.frame + " " + formatIstTimestamp(e.close) + " " + e.message)].filter(Boolean).join("\n");
-  const messages = [];
-  if (action !== "WAIT" || important.some((e) => /\b(?:EXIT|SL|TARGET)\b/.test(e.message)) || !charts.length) {
-    for (const line of text.split("\n")) {
-      if (!messages.length || messages.at(-1).length + line.length > 3500) messages.push("AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL");
-      messages[messages.length - 1] += "\n" + line;
-    }
-  }
-  const updates = events.filter((e) => !important.includes(e)).map((e) => e.frame + " " + formatIstTimestamp(e.close) + " " + e.message).join("\n");
-  return {
-    messages,
-    charts: charts.map((c, i) => ({ ...c, caption: action === "WAIT" && !important.some((e) => /\b(?:EXIT|SL|TARGET)\b/.test(e.message)) ? [title, formatIstTimestamp(nowMs), String(c.caption ?? "").split("\n")[0].slice(0, 100)].filter(Boolean).join("\n") : [title, updates.slice(i * 650, (i + 1) * 650), c.caption].filter(Boolean).join("\n").slice(0, 1e3) })),
-    fallback: ("AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL\n" + text + "\nImage unavailable\n" + details).slice(0, 3900)
-  };
+
+function reportParts({decision,charts,events,frame,nowMs,details,delivery}){
+ const {action}=decision;
+ const plan=decision.completedPlan??decision.plan;
+ const actionable=['BUY','SELL','EXIT','SL','TARGET'].includes(action);
+ const stamp=formatIstTimestamp(decision.closed??(actionable?plan?.closed:null)??nowMs);
+ const side=plan?.side==='BUY'?'🔵 BUY / LONG':plan?.side==='SELL'?'🔴 SELL / SHORT':'';
+ const label=action==='BUY'||action==='SELL'?side:action;
+ const title='629 BTCUSD • '+frame+' • '+label+' • Research';
+ const photos=charts.map(c=>({...c,caption:[title,decision.reason==='INVALID_STOP'?'WAIT — INVALID_STOP':null,stamp,String(c.caption??'').split('\n')[0].slice(0,100)].filter(Boolean).join('\n')}));
+ if(!actionable){
+  const silent=!photos.length||!!delivery&&!delivery.directionChanged&&!delivery.periodicDue;
+  return {messages:[],charts:silent?[]:photos,fallback:'',silent};
+ }
+ const lines=['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL',title,'Candle close: '+stamp];
+ if(decision.completedPlan){
+  lines.push(side+' • '+action+' level: '+decision.price.toFixed(2));
+  lines.push('Entry candle close: '+formatIstTimestamp(plan.closed));
+ }
+ else lines.push('ENTRY CONFIRMED (RESEARCH)');
+ if(plan)lines.push('Entry: '+plan.entry.toFixed(2),'SL: '+plan.stop.toFixed(2),
+  'Target: '+plan.target.toFixed(2),'Estimated net RR: 1:'+plan.rr);
+ lines.push('Auto orders OFF');
+ const updates=[];
+ for(const event of [...events].sort((a,b)=>a.close-b.close)){
+  const target=/BREAK|BROKE|RETEST|TARGET|EXIT|\bSL\b/.test(event.message)?lines:updates;
+  target.push(event.frame+' '+formatIstTimestamp(event.close)+' '+event.message);
+ }
+ // A recovered event belongs to the hit candle, even when this scan ran later.
+ const context=updates.join('\n');
+ const eventClose=decision.closed??plan?.closed;
+ const eventKey=Number.isSafeInteger(eventClose)
+  ? [frame,eventClose-RESOLUTION_MS[frame],...(decision.completedPlan?[action]:[])].join(':')
+  : undefined;
+ return {eventKey,messages:[lines.join('\n').slice(0,3900)],charts:charts.map((c,i)=>({...c,
+  caption:[title,'Event close: '+stamp,context.slice(i*650,(i+1)*650),c.caption].filter(Boolean).join('\n').slice(0,1000)})),fallback:'',silent:false};
 }
-__name(reportParts, "reportParts");
 
 // src/engine/mtfStatus.mjs
 var STATUS_TFS = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "1d"];
@@ -1207,7 +1226,7 @@ function telegramMonitor({ histories, changes, nowMs, tf, settings: s, lastClose
     const resistance = state?.high ?? Math.min(...values.filter((v) => v > c.close));
     if (frame === s.signalTf) {
       const signal = !s.strategies.length && frame === tf && enabled && !s.volumeFilter ? { action: baseDecision?.decision ?? "WAIT", reason: baseDecision?.reason } : selected;
-      decision = reportPlan({ rows, frame, signal: first < rows.length ? signal : null, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr });
+      decision = reportPlan({ rows, frame, nowMs, signal: first < rows.length ? signal : null, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr });
       for (const name of s.images) {
         if (levelImages.includes(name)) {
           const values2 = levelStudy(name, session, { support, resistance });
@@ -1252,7 +1271,7 @@ function telegramMonitor({ histories, changes, nowMs, tf, settings: s, lastClose
       }
     }
     const crossDirection=latestCross.length===0?"N/A":latestCross.every(e=>e.direction==="ABOVE")?"BULL":latestCross.every(e=>e.direction==="BELOW")?"BEAR":"MIXED";
-    if (s.summary) summaryPanels.push({ crossDirection, freshCount:latestCross.filter(e=>e.fresh).length, plan: frame === s.signalTf && ["BUY","SELL"].includes(decision.action) ? decision.plan : null, eventPrice: frame === s.signalTf ? decision.price : null, tf: frame, closedAt: c.ts + span, close: c.close, above: displayAbove, below: displayBelow, total: displayValues.length, direction: displayDirection, signal: frame === s.signalTf ? decision.action : "WATCH", atr: s.atr ? b.atr14.at(-1) : null, phase: s.levels ? state?.phase : null });
+    if (s.summary) summaryPanels.push({ crossDirection, freshCount:latestCross.filter(e=>e.fresh).length, plan: frame === s.signalTf && ["BUY","SELL"].includes(decision.action) ? decision.plan : null, eventPrice: frame === s.signalTf ? decision.price : null, tf: frame, closedAt: frame === s.signalTf ? decision.closed ?? c.ts + span : c.ts + span, close: c.close, above: displayAbove, below: displayBelow, total: displayValues.length, direction: displayDirection, signal: frame === s.signalTf ? decision.action : "WATCH", atr: s.atr ? b.atr14.at(-1) : null, phase: s.levels ? state?.phase : null });
     if (!visible) continue;
     const volume = volumeStrength(rows, { tf: frame, nowMs });
     const baseline = (s.volumeMA === "SMA20" ? b.volSma20 : b.volEma20).at(-2);
@@ -1291,7 +1310,7 @@ function telegramMonitor({ histories, changes, nowMs, tf, settings: s, lastClose
   }
   if (s.charts) for (const group of groups) {
     const selected = group.map((t) => panels.find((p) => p.tf === t)).filter(Boolean);
-    if (selected.some((p) => !p.missing)) charts.push({ panels: selected, compact: s.layout === "grid", caption: selected.map((p) => p.tf).join(" / ") + " \u2022 Closed candles IST\n" + selected.map((p) => p.missing ? p.tf + " WAIT DATA" : p.tf + " \u2022 " + formatIstTimestamp(p.closedAt) + " \u2022 " + fmt(p.close) + " \u2022 MA " + p.above + "/" + p.below + " \u2022 ATR " + fmt(p.atr) + " \u2022 " + (p.phase ?? "MA levels")).join("\n") });
+    if (selected.length) charts.push({ panels: selected, compact: s.layout === "grid", caption: selected.map((p) => p.tf).join(" / ") + " \u2022 Closed candles IST\n" + selected.map((p) => p.missing ? p.tf + " WAIT DATA" : p.tf + " \u2022 " + formatIstTimestamp(p.closedAt) + " \u2022 " + fmt(p.close) + " \u2022 MA " + p.above + "/" + p.below + " \u2022 ATR " + fmt(p.atr) + " \u2022 " + (p.phase ?? "MA levels")).join("\n") });
   }
   const studies = studyText(session);
   if (s.summary) charts.push({ summary: STATUS_TFS.map((tf2) => summaryPanels.find((p) => p.tf === tf2) ?? { tf: tf2, missing: true }), caption: "Master Summary \u2022 Research\n" + studies });
@@ -1416,67 +1435,71 @@ async function monitorApi(request, env) {
 __name(monitorApi, "monitorApi");
 
 // src/github/telegramOutbox.mjs
-var ttl = 30 * 6e4;
-var active = "EXISTS(SELECT 1 FROM v10_background_settings b JOIN v12_notification_settings n ON n.account=b.account WHERE b.account='ASSTRADES' AND b.mode='CLOUD_ACTIVE' AND b.tf=v16_telegram_outbox.tf AND n.automatic=1 AND n.telegram=1)";
-async function hasOutbox(db) {
-  return !!await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='v16_telegram_outbox'").first();
+const ttl=30*60000;
+const active="EXISTS(SELECT 1 FROM v10_background_settings b JOIN v12_notification_settings n ON n.account=b.account WHERE b.account='ASSTRADES' AND b.mode='CLOUD_ACTIVE' AND b.tf=v16_telegram_outbox.tf AND n.automatic=1 AND n.telegram=1)";
+async function hasOutbox(db){
+ return !!await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='v16_telegram_outbox'").first();
 }
-__name(hasOutbox, "hasOutbox");
-function enqueue(db, s, report) {
-  const id = "ASSTRADES-V10:BTCUSD:" + s.tf + ":" + s.candleTs + ":report";
-  return db.prepare(`INSERT INTO v16_telegram_outbox(account,id,tf,created,due,state,payload)
+// Runs inside the same D1 batch as the guarded publication. A rejected
+// publication must never enqueue a report.
+function enqueue(db,s,report){
+ // Preserve scan keys for periodic WAIT reports. A delayed or
+ // cross-frame event needs the original signal identity across recovery scans.
+ const key=report.eventKey??(s.tf+':'+s.candleTs);
+ const id='ASSTRADES-V10:'+s.market+':'+key+':report';
+ return db.prepare(`INSERT INTO v16_telegram_outbox(account,id,tf,created,due,state,payload)
  SELECT 'ASSTRADES',?,?,?,?,'READY',? FROM v10_latest_snapshot
- WHERE account='ASSTRADES' AND market='BTCUSD' AND tf=? AND generated_at=?
- ON CONFLICT(id) DO NOTHING`).bind(id, s.tf, s.generatedAt, s.generatedAt, JSON.stringify(report), s.tf, s.generatedAt);
+ WHERE account='ASSTRADES' AND market=? AND tf=? AND generated_at=?
+ ON CONFLICT(id) DO NOTHING`).bind(id,s.tf,s.generatedAt,s.generatedAt,JSON.stringify(report),s.market,s.tf,s.generatedAt);
 }
-__name(enqueue, "enqueue");
-async function drain(db, transport, now = Date.now(), env = {}) {
-  const run = /* @__PURE__ */ __name((sql, ...args) => db.prepare(sql).bind(...args).run(), "run");
-  const result = /* @__PURE__ */ __name((status) => ({ channel: "telegram", status }), "result");
-  await run("DELETE FROM v16_telegram_outbox WHERE created<?", now - 864e5);
-  await run("UPDATE v16_telegram_outbox SET state='UNCERTAIN',payload='' WHERE state='SENDING' AND due<?", now - 12e4);
-  await run("UPDATE v16_telegram_outbox SET state='FAILED',payload='' WHERE state='READY' AND created<?", now - ttl);
-  const settings = await readMonitor({ ...env, CONTROL_DB: db });
-  if (quietTime(settings, now)) return result("MUTED");
-  const row = await db.prepare(`SELECT * FROM v16_telegram_outbox WHERE state='READY' AND due<=? AND ${active} ORDER BY created LIMIT 1`).bind(now).first();
-  if (!row) return result("EMPTY");
-  const { id } = row;
-  const job = JSON.parse(row.payload), client = telegramClient(transport);
-  const parts = [...job.messages, ...job.charts];
-  let fallback = !!row.fallback, verified = false;
-  for (let i = row.part; i < parts.length || fallback; i++) {
-    const isFallback = i >= parts.length, photo = !isFallback && typeof parts[i] !== "string";
-    const claim = await run(`UPDATE v16_telegram_outbox SET state='SENDING',due=? WHERE id=? AND state='READY' AND part=? AND due<=? AND ${active}`, now, id, i, now);
-    if (!claim.meta.changes) return result("SKIPPED");
-    let state = "READY", next = i + 1, attempts = 0, due = now;
-    try {
-      if (!verified) {
-        await client.verify();
-        verified = true;
-      }
-      const msg = photo ? await client.photo(parts[i]) : await client.text(isFallback ? job.fallback : parts[i]);
-      if (!confirmed(msg, photo)) throw Object.assign(Error("NO_RECEIPT"), { uncertain: true });
-      if (isFallback) fallback = false;
-    } catch (e) {
-      if (e.uncertain) state = "UNCERTAIN";
-      else if (e.retry && (i !== row.part || row.attempts < 2)) {
-        attempts = i === row.part ? row.attempts + 1 : 1;
-        next = i;
-        due = now + Math.max(3e4 * 2 ** attempts, e.delay || 0);
-      } else if (verified && photo && e.message !== "BOT_ISOLATION" && e.message !== "NOT_CONFIGURED") {
-        fallback = job.messages.length === 0;
-      } else state = "FAILED";
-    }
-    if (state === "READY" && next >= parts.length && !fallback) state = "DONE";
-    const saved = await run(`UPDATE v16_telegram_outbox SET state=?,part=?,attempts=?,due=?,fallback=?,payload=CASE WHEN ?='READY' THEN payload ELSE '' END
-   WHERE id=? AND state='SENDING' AND part=?`, state, next, attempts, due, +fallback, state, id, i);
-    if (!saved.meta.changes) return result("UNCERTAIN");
-    if (state !== "READY") return result(state === "DONE" ? "SENT" : state);
-    if (next === i) return result("RETRY");
+
+async function drain(db,transport,now=Date.now(),env={}){
+ const run=(sql,...args)=>db.prepare(sql).bind(...args).run();
+ const result=status=>({channel:'telegram',status});
+ await run("DELETE FROM v16_telegram_outbox WHERE created<?",now-86400000);
+ // A crash in a write leaves its outcome unknowable. Never replay that part.
+ await run("UPDATE v16_telegram_outbox SET state='UNCERTAIN',payload='' WHERE state='SENDING' AND due<?",now-120000);
+ await run("UPDATE v16_telegram_outbox SET state='FAILED',payload='' WHERE state='READY' AND created<?",now-ttl);
+ const settings=await readMonitor({...env,CONTROL_DB:db});
+ if(quietTime(settings,now))return result('MUTED');
+ const row=await db.prepare(`SELECT * FROM v16_telegram_outbox WHERE state='READY' AND due<=? AND ${active} ORDER BY created LIMIT 1`).bind(now).first();
+ if(!row)return result('EMPTY');
+ const {id}=row;
+ const job=JSON.parse(row.payload),client=telegramClient(transport);
+ const parts=[...job.messages,...job.charts];
+ // Legacy text fallbacks must never run after a rejected WAIT photo.
+ if(row.fallback||row.part>=parts.length){
+  await run("UPDATE v16_telegram_outbox SET state='FAILED',payload='' WHERE id=? AND state='READY' AND part=?",id,row.part);
+  return result('FAILED');
+ }
+ let verified=false;
+ for(let i=row.part;i<parts.length;i++){
+  const photo=typeof parts[i]!=='string';
+  const claim=await run(`UPDATE v16_telegram_outbox SET state='SENDING',due=? WHERE id=? AND state='READY' AND part=? AND due<=? AND ${active}`,now,id,i,now);
+  if(!claim.meta.changes)return result('SKIPPED');
+  let state='READY',next=i+1,attempts=0,due=now;
+  try{
+   if(!verified){await client.verify();verified=true;}
+   const msg=photo?await client.photo(parts[i]):await client.text(parts[i]);
+   if(!confirmed(msg,photo))throw Object.assign(Error('NO_RECEIPT'),{uncertain:true});
+  }catch(e){
+   if(e.uncertain)state='UNCERTAIN';
+   else if(e.retry&&(i!==row.part||row.attempts<2)){
+    attempts=i===row.part?row.attempts+1:1;
+    next=i;
+    due=now+Math.max(30000*2**attempts,e.delay||0);
+   }else state='FAILED';
   }
-  return result("EMPTY");
+  if(state==='FAILED'||state==='UNCERTAIN')next=i;
+  if(state==='READY'&&next>=parts.length)state='DONE';
+  const saved=await run(`UPDATE v16_telegram_outbox SET state=?,part=?,attempts=?,due=?,fallback=0,payload=CASE WHEN ?='READY' THEN payload ELSE '' END
+   WHERE id=? AND state='SENDING' AND part=?`,state,next,attempts,due,state,id,i);
+  if(!saved.meta.changes)return result('UNCERTAIN');
+  if(state!=='READY')return result(state==='DONE'?'SENT':state);
+  if(next===i)return result('RETRY');
+ }
+ return result('EMPTY');
 }
-__name(drain, "drain");
 
 // src/github/snapshotApi.mjs
 async function snapshotApi(request, env, provider = "GITHUB", expectedGeneration, report) {
@@ -1937,6 +1960,26 @@ async function combinedPreview({ market = "BTCUSD", tf = "15m", chartType = "can
   return { ...monitorOptions ? { monitor: telegramMonitor({ histories, changes, nowMs, tf, lastCloses, previousPlan, baseDecision, settings: monitorOptions }) } : {}, snapshot, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent)].join("\n"), text: dashboardText(snapshot) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
 }
 __name(combinedPreview, "combinedPreview");
+// Delta may repeat a page boundary. Only identical closed observations can coalesce.
+function addCompletedBar(history, candle, end, span) {
+  const numeric = v => (typeof v === 'number' || (typeof v === 'string' && v.trim())) && Number.isFinite(Number(v));
+  const ts = Number(candle?.time) * 1000;
+  if (!numeric(candle?.time) || !Number.isSafeInteger(ts) || ts <= 0 || ts % span || ts > end)
+    throw Error('INVALID_OR_STALE_HISTORY');
+  if (ts === end) return; // current, unfinished bar
+  const fields = ['open','high','low','close','volume'];
+  const prior = history.get(ts);
+  if (candle.synthetic || candle.mock || candle.random || ['mock','synthetic'].includes(candle.source) ||
+      fields.some(k=>!numeric(candle[k]) || (prior && prior[k] !== Number(candle[k]))))
+    throw Error('INVALID_OR_STALE_HISTORY');
+  const row = {ts};
+  for (const key of fields) row[key] = Number(candle[key]);
+  if (row.low <= 0 || row.low > Math.min(row.open,row.close) ||
+      row.high < Math.max(row.open,row.close) || row.volume < 0)
+    throw Error('INVALID_OR_STALE_HISTORY');
+  history.set(ts,row);
+}
+
 async function loadCompletedCandles(t, { market = "BTCUSD", fetchFn = fetch, nowMs = Date.now() } = {}) {
   const span = RESOLUTION_MS[t];
   if (!span) throw Error("UNSUPPORTED_TF");
@@ -1947,12 +1990,13 @@ async function loadCompletedCandles(t, { market = "BTCUSD", fetchFn = fetch, now
   if (!r.ok) throw Error("UPSTREAM_HTTP_" + r.status);
   const body = await r.json();
   if (body.success !== true || !Array.isArray(body.result)) throw Error("INVALID_OR_STALE_HISTORY");
-  const rows = [...new Map(body.result.map((c) => ({ ...c, ts: Number(c.time) * 1e3 })).filter((c) => c.ts < end).map((c) => [c.ts, c])).values()].sort((a, b) => a.ts - b.ts);
+  const history = new Map();
+  for (const candle of body.result) addCompletedBar(history, candle, end, span);
+  const rows = [...history.values()].sort((a,b)=>a.ts-b.ts);
   const d = validateCandles(rows, { timeframe: t, nowMs });
   if (!d.ok || d.candles.length < 200 || d.candles.at(-1).ts !== end - span) throw Error("INVALID_OR_STALE_HISTORY");
   return d.candles;
 }
-__name(loadCompletedCandles, "loadCompletedCandles");
 
 // src/github/workerChartPng.mjs
 var ist = /* @__PURE__ */ __name((ms) => formatIstTimestamp(ms).slice(5, 16) + " IST", "ist");
@@ -2284,31 +2328,32 @@ async function cloudTransport(env, channels, { sendNotification, fetchFn = fetch
 __name(cloudTransport, "cloudTransport");
 
 // src/github/deliverySenders.mjs
-function createDeliverySenders({ botToken, chatId, subscription, sendNotification, renderChart, chart, charts, fetchFn = fetch } = {}) {
-  const senders = {};
-  if (botToken && chatId) {
-    const client = telegramClient({ botToken, chatId, fetchFn, renderChart });
-    senders.telegram = async (event) => {
-      if (event.channel !== "telegram" || !event.id.startsWith("ASSTRADES-V10:BTCUSD:") || !Array.isArray(event.messages) || !event.messages.length) throw Error("INVALID_EVENT");
-      await client.verify();
-      for (const message of event.messages) {
-        if (typeof message !== "string" || !["RESEARCH TEST \u2014 NOT A LIVE SIGNAL", "AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL"].some((prefix) => message.startsWith(prefix)) || message.length > 4096) throw Error("INVALID_MESSAGE");
-        await client.text(message);
-      }
-      if (typeof renderChart === "function") for (const frame of charts ?? (chart ? [chart] : [])) {
-        try {
-          const msg = await client.photo(frame);
-          if (event.receipts) {
-            if (!confirmed(msg, true)) throw Error("PHOTO_UNCONFIRMED");
-            event.receipts.push(msg.message_id);
-          }
-        } catch {
-          if (event.receipts) throw Error("PHOTO_FAILED");
-          console.warn("ASSTRADES_TELEGRAM_PHOTO_FAILED_TEXT_SENT");
-        }
-      }
-    };
-  }
+function createDeliverySenders({botToken,chatId,subscription,sendNotification,renderChart,chart,charts,testMode=false,fetchFn=fetch}={}){
+ const senders={};
+ if(botToken&&chatId){
+ const client=telegramClient({botToken,chatId,fetchFn,renderChart});
+ senders.telegram=async event=>{
+ if(event.channel!=='telegram'||!event.id.startsWith('ASSTRADES-V10:BTCUSD:')||!Array.isArray(event.messages)||(!event.messages.length&&!charts?.length))throw Error('INVALID_EVENT');
+ const testing=testMode||event.messages.some(m=>typeof m==='string'&&m.startsWith('RESEARCH TEST'));
+ if(charts?.length&&typeof renderChart!=='function')throw Error('INVALID_EVENT');
+ await client.verify();
+ for(const message of event.messages){
+ if(typeof message!=='string'||!['RESEARCH TEST — NOT A LIVE SIGNAL','AUTOMATIC RESEARCH — NOT A LIVE SIGNAL'].some(prefix=>message.startsWith(prefix))||message.length>4096)throw Error('INVALID_MESSAGE');
+ const receipt=await client.text(testing?message.replace(/^AUTOMATIC RESEARCH/,'RESEARCH TEST'):message);
+ if(!confirmed(receipt))throw Error('TEXT_UNCONFIRMED');
+ }
+ let failed=false;
+ if(typeof renderChart==='function')for(const frame of charts??(chart?[chart]:[])){
+  try{
+   const msg=await client.photo(testing?{...frame,caption:('TEST • '+(frame.caption??'')).slice(0,1000)}:frame);
+   if(!confirmed(msg,true))throw Error('PHOTO_UNCONFIRMED');
+   event.receipts?.push(msg.message_id);
+  }catch{if(event.receipts)throw Error('PHOTO_FAILED');failed=true;}
+ }
+ if(failed)throw Error('PHOTO_FAILED');
+ };
+ }
+
   if (subscription && typeof sendNotification === "function") {
     senders.push = async (event) => {
       if (event.channel !== "push" || !event.id.startsWith("ASSTRADES-V10:BTCUSD:") || !/^(?:ASSTRADES|629) (?:V(?:10|11) TEST|V12 AUTO RESEARCH) \|/.test(event.payload?.title ?? "") || !subscription.endpoint || !subscription.keys?.p256dh || !subscription.keys?.auth) throw Error("INVALID_PUSH_EVENT");
@@ -2473,7 +2518,8 @@ function planSharedDelivery(snapshot, previous, { monitor, nowMs = Date.now() } 
   const changed = comparable && status(previous) !== status(snapshot);
   const events = Array.isArray(snapshot.changes) ? snapshot.changes : [];
   const pushTriggered = changed || events.length > 0 || !!monitor?.fastSummary || !!monitor?.triggered;
-  const telegramTriggered = monitor ? monitor.triggered : pushTriggered;
+  const report = monitor?.report;
+  const telegramTriggered = report ? !report.silent : monitor ? monitor.triggered : pushTriggered;
   if (!telegramTriggered && !pushTriggered) return [];
   const id = push.tag;
   const summary = [decisionText(snapshot).text, monitor?.text, ...monitor?.details === false || monitor?.text === snapshot.summary ? [] : [snapshot.summary, snapshot.mtfSummary], "Open Chart: " + chartUrl(snapshot)].filter((x) => typeof x === "string").join("\n\n");
@@ -2493,7 +2539,7 @@ function planSharedDelivery(snapshot, previous, { monitor, nowMs = Date.now() } 
   if (chunks.length && chunks.at(-1).length + final.length + 2 <= 3500) chunks[chunks.length - 1] += "\n\n" + final;
   else chunks.push(final);
   if (monitor?.fastSummary) push.body = monitor.fastSummary + "\n" + push.body;
-  const deliveries = [{ channel: "telegram", id: id + ":telegram", messages: chunks.map((x) => "RESEARCH TEST \u2014 NOT A LIVE SIGNAL\n" + x) }, { channel: "push", id: id + ":push", payload: push }];
+  const deliveries = [{ channel: "telegram", id: report?.eventKey ? "ASSTRADES-V10:BTCUSD:" + report.eventKey + ":telegram" : id + ":telegram", messages: report?.messages ?? chunks.map((x) => "RESEARCH TEST \u2014 NOT A LIVE SIGNAL\n" + x) }, { channel: "push", id: id + ":push", payload: push }];
   return deliveries.filter((e) => e.channel === "telegram" ? telegramTriggered : pushTriggered);
 }
 __name(planSharedDelivery, "planSharedDelivery");
@@ -2505,7 +2551,7 @@ async function coordinateDelivery({ monitor, snapshot, previous, ledger, setting
   if (settings?.account !== "ASSTRADES" || settings.mode !== provider + "_ACTIVE" || settings.tf !== snapshot?.tf || settings.researchOnly !== true || settings.autoOrders !== false || settings.liveDelivery !== false) return { sent: false, reason: "INACTIVE_OR_UNSAFE" };
   const events = planSharedDelivery(snapshot, previous, { nowMs, monitor }).filter((e) => !channels || (e.channel === "push" ? channels.mobile === true : channels.telegram === true)).map((e) => automatic ? e.channel === "push" ? { ...e, payload: { ...e.payload, title: e.payload.title.replace(/629 V\d+ TEST/, "629 V12 AUTO RESEARCH") } } : { ...e, messages: e.messages.map((m) => m.replace("RESEARCH TEST \u2014 NOT A LIVE SIGNAL", "AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL").replace(/629 V\d+ TEST/g, "629 V12 AUTO RESEARCH")) } : e);
   if (!events.length) return { sent: false, reason: "NO_CHANGE" };
-  const senders = createDeliverySenders({ ...transport, charts: monitor?.charts, chart: snapshot.chart });
+  const senders = createDeliverySenders({ ...transport, testMode: !automatic, charts: monitor?.report?.charts ?? monitor?.charts, chart: snapshot.chart });
   const results = await deliverResearchEvents({ events, tf: snapshot.tf, ledger, senders, approved: true });
   return { sent: results.some((r) => r.status === "SENT"), results, autoOrders: false, liveDelivery: false };
 }
@@ -2537,7 +2583,7 @@ async function cloudScheduled(controller, env, ctx, { scan = scanCloud, log = co
       if (settings.mode !== "CLOUD_ACTIVE" || settings.tf !== result.snapshot.tf) return { scanned: false, reason: "SETTINGS_CHANGED_BEFORE_PUBLISH" };
       const channels = notificationChannels(settings, await store.readNotifications(), "CLOUD");
       const muted2 = result.monitor?.muted;
-      const report = queued && channels.telegram && !muted2 ? result.monitor?.report : null;
+      const report = queued && channels.telegram && !muted2 && !result.monitor?.report?.silent ? result.monitor?.report : null;
       const response = await snapshotApi(new Request("https://delta-monitor-pro-v10.asstrades.workers.dev/background/snapshot", { method: "POST", headers: { Authorization: "Bearer " + env.CONTROL_TOKEN, "Content-Type": "application/json" }, body: JSON.stringify(result.snapshot) }), env, "CLOUD", result.expectedGeneration, report);
       if (!response.ok) {
         log.error(JSON.stringify({ component: "ASSTRADES_CLOUD_CRON", stage, status: response.status }));
@@ -2623,4 +2669,3 @@ var production_entry_default = withV13Controls(legacy_production_default);
 export {
   production_entry_default as default
 };
-//# sourceMappingURL=production-entry.js.map

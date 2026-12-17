@@ -228,7 +228,7 @@ export function telegramMonitor({vwapReference,histories,changes,nowMs,tf,settin
    const retest=!previousPlan&&!recovery.gap&&recovery.pending.length&&first<rows.length?retestCandidate(rows,b,direction):null;
    if(retest)lines.push(frame+' RESEARCH RETEST '+retest.action+' '+fmt(retest.zoneLow)+' / '+fmt(retest.zoneHigh));
    const confirmedRetest=s.retestEntry&&allowed(direction)&&!previousPlan&&!s.strategies.length&&!s.volumeFilter&&missedEntry?.frame===frame&&missedEntry.side===direction&&retest?.action===direction&&retest.ts>=missedEntry.closedAt&&recovery.pending.length===1?retest:null;
-   decision=reportPlan({rows,frame,signal:gated??confirmedRetest,previous:previousPlan,atr:b.atr14.at(-1),rr:s.rr});
+   decision=reportPlan({rows,frame,nowMs,signal:gated??confirmedRetest,previous:previousPlan,atr:b.atr14.at(-1),rr:s.rr});
    if(confirmedRetest&&!gated&&decision.plan&&decision.action===confirmedRetest.action){
     decision.reason='RETEST_'+decision.action;
     emit(rows.length-1,decision.reason+' '+fmt(confirmedRetest.zoneLow)+' / '+fmt(confirmedRetest.zoneHigh));
@@ -291,7 +291,7 @@ export function telegramMonitor({vwapReference,histories,changes,nowMs,tf,settin
  }
  if(s.charts)for(const group of groups){
   const selected=group.map(t=>panels.find(p=>p.tf===t)).filter(Boolean);
-  if(selected.some(p=>!p.missing))charts.push({panels:selected,compact:s.layout==='grid',caption:selected.map(p=>p.tf).join(' / ')+' • Closed candles IST\n'+selected.map(p=>p.missing?p.tf+' WAIT DATA':p.tf+' • '+formatIstTimestamp(p.closedAt)+' • '+fmt(p.close)+' • MA '+p.above+'/'+p.below+' • ATR '+fmt(p.atr)+' • '+(p.phase??'MA levels')).join('\n')});
+  if(selected.length)charts.push({panels:selected,compact:s.layout==='grid',caption:selected.map(p=>p.tf).join(' / ')+' • Closed candles IST\n'+selected.map(p=>p.missing?p.tf+' WAIT DATA':p.tf+' • '+formatIstTimestamp(p.closedAt)+' • '+fmt(p.close)+' • MA '+p.above+'/'+p.below+' • ATR '+fmt(p.atr)+' • '+(p.phase??'MA levels')).join('\n')});
  }
  const studies=studyText(session);
  const reference=summaryPanels.find(p=>p.tf===s.signalTf);

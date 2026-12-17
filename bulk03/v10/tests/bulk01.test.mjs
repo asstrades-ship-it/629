@@ -67,7 +67,7 @@ test('manual test labels both text and photos, including photos-only WAIT',async
   renderChart:async()=>new Uint8Array(8),fetchFn:async(url,{body})=>{
    if(url.endsWith('/sendMessage'))seen.push(JSON.parse(body).text);
    if(url.endsWith('/sendPhoto'))seen.push(body.get('caption'));
-   return Response.json({ok:true,result:{username:'asstradesbot'}});
+   return Response.json({ok:true,result:{username:'asstradesbot',message_id:1,photo:[{file_id:'fixture',width:1,height:1}]}});
   }}).telegram;
  for(const messages of [['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL'],[]])
   await sender({channel:'telegram',id:'ASSTRADES-V10:BTCUSD:test',messages});

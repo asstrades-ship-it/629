@@ -37,7 +37,7 @@ export function mountMonitor(call,apply){
   model=data;
   const s=data.settings;
   const frames=['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d'];
-  s.markets??=['BTCUSD'];s.images??=[];s.alertFrames??=frames.slice();
+  s.images??=[];s.alertFrames??=frames.slice();
   function field(name,key,choices,initial){
    const row=document.createElement('label'),control=document.createElement(choices?'select':'input');
    if(choices)for(const v of choices)control.add(new Option(v,v));
@@ -68,10 +68,13 @@ export function mountMonitor(call,apply){
   toggle('Require volume threshold',s.volumeFilter,on=>s.volumeFilter=on);
   field('Volume average','volumeMA',['SMA20','EMA20'],'SMA20');
   field('Volume multiplier','multiplier',[1,1.5,2],1);
-  section('Background markets');
-  for(const market of ['BTCUSD'])option('markets',[market],market);
-  section('Automatic delivery rules');
-  for(const [key,title] of Object.entries({every5mStatus:'Every 5M status',buyEntry:'BUY / LONG',sellEntry:'SELL / SHORT',retestEntry:'Confirmed retest',directionAlerts:'Direction change',candleRecovery:'Candle recovery'}))toggle(title,s[key]??key!=='every5mStatus',on=>s[key]=on);
+  // Never add controls to the saved payload that the connected Worker did not advertise.
+  if(Array.isArray(s.markets)){
+   section('Background markets');
+   option('markets',['BTCUSD'],'BTCUSD');
+  }
+  if(Object.hasOwn(s,'every5mStatus'))section('Automatic delivery rules');
+  for(const [key,title] of Object.entries({every5mStatus:'Every 5M status',buyEntry:'BUY / LONG',sellEntry:'SELL / SHORT',retestEntry:'Confirmed retest',directionAlerts:'Direction change',candleRecovery:'Candle recovery'}))if(Object.hasOwn(s,key))toggle(title,s[key],on=>s[key]=on);
   field('Chart layout','layout',['grid','vertical'],'grid');
   section('Alert timeframes');
   for(const frame of frames)option('alertFrames',[frame],frame);
@@ -98,7 +101,7 @@ export function mountMonitor(call,apply){
   try{
    if(write&&!model.settings.frames.length)throw Error('Select a chart group or switch off candle images while keeping a report group.');
    if(write){
-    const selected=model.settings.indicators=[];
+    const selected=model.settings.indicators=model.settings.indicators.filter(key=>!available.includes(key));
     for(const key of available){
      const box=document.getElementById('hlc-'+chartKey(key));
      if(box.checked)selected.push(key);

@@ -11,7 +11,7 @@ test('approval and STOP prevent all delivery',async()=>{
 test('same snapshot delivers once per channel',async()=>{
  const claimed=new Set(),sent=[];
  const ledger={async claim(e){if(claimed.has(e.id))return false;claimed.add(e.id);return true;},async finish(){}};
- const transport={botToken:'mock',chatId:'mock',subscription:{endpoint:'https://example.com',keys:{p256dh:'mock',auth:'mock'}},async sendNotification(s,p){sent.push(JSON.parse(p));},async fetchFn(url,opts){if(url.endsWith('/getMe'))return Response.json({ok:true,result:{username:'asstradesbot'}});sent.push(JSON.parse(opts.body));return Response.json({ok:true});}};
+ const transport={botToken:'mock',chatId:'mock',subscription:{endpoint:'https://example.com',keys:{p256dh:'mock',auth:'mock'}},async sendNotification(s,p){sent.push(JSON.parse(p));},async fetchFn(url,opts){if(url.endsWith('/getMe'))return Response.json({ok:true,result:{username:'asstradesbot'}});sent.push(JSON.parse(opts.body));return Response.json({ok:true,result:{message_id:1}});}};
  const args={snapshot,settings,ledger,transport,approved:true,nowMs:now};
  assert.equal((await coordinateDelivery(args)).sent,true);
  assert.equal(sent.length,2);

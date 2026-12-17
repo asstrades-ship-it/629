@@ -10,7 +10,10 @@ export async function hasOutbox(db){
 // Runs inside the same D1 batch as the guarded publication. A rejected
 // publication must never enqueue a report.
 export function enqueue(db,s,report){
- const id='ASSTRADES-V10:'+s.market+':'+s.tf+':'+s.candleTs+':report';
+ // Preserve scan keys for periodic WAIT reports. A delayed or
+ // cross-frame event needs the original signal identity across recovery scans.
+ const key=report.eventKey??(s.tf+':'+s.candleTs);
+ const id='ASSTRADES-V10:'+s.market+':'+key+':report';
  return db.prepare(`INSERT INTO v16_telegram_outbox(account,id,tf,created,due,state,payload)
  SELECT 'ASSTRADES',?,?,?,?,'READY',? FROM v10_latest_snapshot
  WHERE account='ASSTRADES' AND market=? AND tf=? AND generated_at=?
@@ -31,31 +34,33 @@ export async function drain(db,transport,now=Date.now(),env={}){
  const {id}=row;
  const job=JSON.parse(row.payload),client=telegramClient(transport);
  const parts=[...job.messages,...job.charts];
- let fallback=!!row.fallback,verified=false;
- for(let i=row.part;i<parts.length||fallback;i++){
-  const isFallback=i>=parts.length,photo=!isFallback&&typeof parts[i]!=='string';
+ // Legacy text fallbacks must never run after a rejected WAIT photo.
+ if(row.fallback||row.part>=parts.length){
+  await run("UPDATE v16_telegram_outbox SET state='FAILED',payload='' WHERE id=? AND state='READY' AND part=?",id,row.part);
+  return result('FAILED');
+ }
+ let verified=false;
+ for(let i=row.part;i<parts.length;i++){
+  const photo=typeof parts[i]!=='string';
   const claim=await run(`UPDATE v16_telegram_outbox SET state='SENDING',due=? WHERE id=? AND state='READY' AND part=? AND due<=? AND ${active}`,now,id,i,now);
   if(!claim.meta.changes)return result('SKIPPED');
   let state='READY',next=i+1,attempts=0,due=now;
   try{
    if(!verified){await client.verify();verified=true;}
-   const msg=photo?await client.photo(parts[i]):await client.text(isFallback?job.fallback:parts[i]);
+   const msg=photo?await client.photo(parts[i]):await client.text(parts[i]);
    if(!confirmed(msg,photo))throw Object.assign(Error('NO_RECEIPT'),{uncertain:true});
-   if(isFallback)fallback=false;
   }catch(e){
    if(e.uncertain)state='UNCERTAIN';
    else if(e.retry&&(i!==row.part||row.attempts<2)){
     attempts=i===row.part?row.attempts+1:1;
     next=i;
     due=now+Math.max(30000*2**attempts,e.delay||0);
-   }else if(verified&&photo&&e.message!=='BOT_ISOLATION'&&e.message!=='NOT_CONFIGURED'){
-    fallback=job.messages.length===0&&typeof job.fallback==='string'&&job.fallback.trim().length>0;
-    if(!fallback)state='FAILED';
    }else state='FAILED';
   }
-  if(state==='READY'&&next>=parts.length&&!fallback)state='DONE';
-  const saved=await run(`UPDATE v16_telegram_outbox SET state=?,part=?,attempts=?,due=?,fallback=?,payload=CASE WHEN ?='READY' THEN payload ELSE '' END
-   WHERE id=? AND state='SENDING' AND part=?`,state,next,attempts,due,+fallback,state,id,i);
+  if(state==='FAILED'||state==='UNCERTAIN')next=i;
+  if(state==='READY'&&next>=parts.length)state='DONE';
+  const saved=await run(`UPDATE v16_telegram_outbox SET state=?,part=?,attempts=?,due=?,fallback=0,payload=CASE WHEN ?='READY' THEN payload ELSE '' END
+   WHERE id=? AND state='SENDING' AND part=?`,state,next,attempts,due,state,id,i);
   if(!saved.meta.changes)return result('UNCERTAIN');
   if(state!=='READY')return result(state==='DONE'?'SENT':state);
   if(next===i)return result('RETRY');

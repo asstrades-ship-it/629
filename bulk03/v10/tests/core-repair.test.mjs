@@ -1,0 +1,159 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {reportPlan,reportParts} from '../src/github/reportPlan.mjs';
+import {loadCompletedCandles} from '../src/github/combinedPreview.mjs';
+const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
+const source=read('../src/worker/production-entry.mjs');
+// Expose private functions only in the in-memory test copy.
+const api=await import('data:text/javascript;base64,'+Buffer.from(source+
+ '\nexport {reportPlan,reportParts,monitorSettings,telegramMonitor,loadCompletedCandles,STRATEGIES_26,strategyDecision,createDeliverySenders};').toString('base64'));
+const nowMs=Date.UTC(2026,11,15,12),span=300000,frame='5m';
+const charts=[{caption:'fast'},{caption:'slow'},{caption:'Master Summary'}];
+const row=(offset,close=90000)=>({ts:nowMs-offset*span,open:close,high:close+10,low:close-10,close,volume:10});
+const plan=(side,atr,close)=>({frame,rows:[row(1,close)],signal:{action:side},atr,rr:3,nowMs});
+const parts=decision=>api.reportParts({decision,charts,events:[],frame,nowMs});
+
+test('production renderer and WMA12C selection are identical to the live baseline',()=>{
+ for(const [from,to,expected] of [
+  ['workerChartPng','workerWebPush','7e408d9a6e7a7a0c68558b9f6a764b65c91d7386f6288af9f51249216ce2b9e9'],
+  ['strategyDecision','combinedPreview','57edc56289628abe1b084548c54152b2838b287bc07a13f3f9729c75cd0ee054']
+ ]){
+  const at=name=>source.indexOf('// src/github/'+name+'.mjs');
+  assert.equal(createHash('sha256').update(source.slice(at(from),at(to))).digest('hex'),expected);
+ }
+ assert.deepEqual(api.monitorSettings().strategies,[]);
+ assert.equal(api.STRATEGIES_26.length,26);
+ for(const {id} of api.STRATEGIES_26)assert.deepEqual(api.monitorSettings(JSON.stringify({strategies:[id]})).strategies,[id]);
+ assert.equal(api.strategyDecision([{strategy:'WMA12C',side:'BUY',status:'RESEARCH_CANDIDATE'}],'BULLISH').decision,'BUY');
+});
+test('production alert, history and outbox functions match reviewed modular sources',()=>{
+ for(const fn of [reportPlan,reportParts,loadCompletedCandles])assert.ok(source.includes(fn.toString()),fn.name);
+ for(const [name,start,end] of [
+  ['telegramOutbox','const ttl=',null],['combinedPreview','function addCompletedBar','export async function loadCompletedCandles'],
+  ['deliverySenders','export function createDeliverySenders',' if(subscription&&']
+ ]){
+  const text=read('../src/github/'+name+'.mjs');
+  const block=text.slice(text.indexOf(start),end?text.indexOf(end):undefined).replaceAll('export ','').trim();
+  assert.ok(source.includes(block),name);
+ }
+});
+for(const side of ['BUY','SELL']){
+ test(side+' rejects zero, wrong-side and nonfinite risk after tick rounding',()=>{
+  for(const atr of [0,-1,null,NaN,Infinity,0.01]){
+   assert.deepEqual(api.reportPlan(plan(side,atr)),{action:'WAIT',reason:'INVALID_STOP'});
+  }
+  const wrong=api.reportPlan(plan(side,0.01,side==='BUY'?89999.95:90000.05));
+  assert.equal(wrong.reason,'INVALID_STOP');
+  const report=parts(wrong);
+  assert.equal(report.messages.length,0);
+  assert.equal(report.charts.length,3);
+  assert.ok(report.charts.every(c=>c.caption.includes('WAIT — INVALID_STOP')));
+  const valid=api.reportPlan(plan(side,200));
+  assert.equal(valid.action,side);
+  assert.ok(side==='BUY'?valid.plan.stop<valid.plan.entry:valid.plan.stop>valid.plan.entry);
+ });
+ for(const event of ['SL','TARGET','EXIT'])test(side+' '+event+' preserves original plan, event close and stable identity',()=>{
+  const previous={...api.reportPlan(plan(side,200)).plan,closed:nowMs-3*span};
+  const hit=row(2);
+  if(event!=='EXIT')hit[(event==='SL')===(side==='BUY')?'low':'high']=event==='SL'?previous.stop:previous.target;
+  const signal={action:side==='BUY'?'SELL':'BUY'};
+  const decision=api.reportPlan({previous,frame,rows:[row(3),hit,row(1)],signal,nowMs});
+  assert.equal(decision.action,event);
+  assert.equal(decision.plan,undefined);
+  assert.deepEqual(decision.completedPlan,previous);
+  assert.equal(decision.closed,event==='EXIT'?nowMs:nowMs-span);
+  const report=parts(decision),message=report.messages[0];
+  assert.equal(report.messages.length,1);
+  assert.equal(report.charts.length,3);
+  assert.ok(message.includes(side==='BUY'?'BUY / LONG':'SELL / SHORT'));
+  for(const key of ['entry','stop','target'])assert.ok(message.includes(previous[key].toFixed(2)));
+  assert.ok(message.includes('Estimated net RR: 1:3'));
+  assert.ok(message.includes('Entry candle close: 2026-12-15 17:15:00 IST'));
+  const time=event==='EXIT'?'17:30:00 IST':'17:25:00 IST';
+  assert.ok(message.includes('Candle close: 2026-12-15 '+time));
+  assert.ok(report.charts.every(c=>c.caption.includes(time)));
+  assert.equal(report.eventKey,api.reportParts({decision,charts,events:[],frame,nowMs:nowMs+span}).eventKey);
+ });
+}
+test('WAIT stays photo-only under noisy events and no-photo configuration stays silent',()=>{
+ const input={decision:{action:'WAIT'},events:[{frame,close:nowMs,message:'TARGET'}],frame,nowMs};
+ const report=api.reportParts({...input,charts});
+ assert.deepEqual(report.messages,[]);
+ assert.equal(report.fallback,'');
+ assert.equal(report.charts.length,3);
+ assert.equal(api.reportParts({...input,charts:[]}).silent,true);
+});
+test('missing secondary group still yields three images with WAIT DATA placeholders',()=>{
+ const histories={'5m':Array.from({length:250},(_,i)=>row(250-i))};
+ const {report}=api.telegramMonitor({histories,settings:api.monitorSettings(),tf:frame,nowMs,changes:[]});
+ assert.equal(report.charts.length,3);
+ assert.ok(report.charts[1].panels.every(p=>p.missing));
+});
+test('completed history accepts identical duplicates, ignores current bar, rejects conflicts and malformed series',async()=>{
+ const bars=Array.from({length:220},(_,i)=>({...row(220-i),time:row(220-i).ts/1000}));
+ const last=bars.at(-1);
+ const load=result=>api.loadCompletedCandles(frame,{nowMs,fetchFn:async()=>Response.json({success:true,result})});
+ assert.equal((await load([...bars,{...last,close:'90000'},{...last,time:nowMs/1000,close:1e9}])).length,220);
+ for(const bad of [{close:90001},{time:last.time+1},{time:last.time+600},{volume:null},{volume:-1},{high:89000},{time:'invalid'},{mock:true}])
+  await assert.rejects(load([...bars,{...last,...bad}]),/INVALID_OR_STALE_HISTORY/);
+ for(const bad of [bars.slice(0,-1),bars.filter((_,i)=>i!==120),bars.slice(-199)])
+  await assert.rejects(load(bad),/INVALID_OR_STALE_HISTORY/);
+});
+test('open or noncontiguous rows cannot start or close a plan',()=>{
+ const previous=api.reportPlan(plan('BUY',200)).plan;
+ for(const rows of [[row(0,80000)],[row(3),row(1)],[row(1),row(1)]]){
+  for(const active of [previous,null]){
+   const d=api.reportPlan({...plan('SELL',200),rows,previous:active});
+   assert.equal(d.action,'WAIT');
+   assert.equal(d.plan,active);
+  }
+ }
+});
+test('unconfirmed direct text or photo is never reported as success',async()=>{
+ for(const messages of [[],['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL']]){
+  const send=api.createDeliverySenders({botToken:'test',chatId:'test',charts,renderChart:async()=>new Uint8Array(1),
+   fetchFn:async()=>Response.json({ok:true,result:{username:'ASSTRADESbot'}})}).telegram;
+  await assert.rejects(send({id:'ASSTRADES-V10:BTCUSD:test',channel:'telegram',messages}),/TEXT_UNCONFIRMED|PHOTO_FAILED/);
+ }
+});
+
+test('dashboard round trip sends only supported production settings and keeps AVWAP30M',async t=>{
+ const {mountMonitor}=await import('../../../v10-assets/dashboard.mjs');
+ const elements={};
+ const element=()=>({append(){},add(){},replaceChildren(){},querySelector(id){return elements[id]??={};}});
+ const panel=element();
+ elements.fieldset=element();
+ const document={createElement:element,getElementById:id=>id==='monitorSettings'?panel:
+  {checked:true,parentNode:{querySelector:()=>({value:'3'})}}};
+ const previous=Object.getOwnPropertyDescriptors(globalThis);
+ globalThis.document=document;
+ globalThis.Option=class {};
+ t.after(()=>{for(const key of ['document','Option']){
+  if(previous[key])Object.defineProperty(globalThis,key,previous[key]);else delete globalThis[key];
+ }});
+ let saved;
+ mountMonitor(async(path,body)=>{
+  const settings=body?api.monitorSettings(JSON.stringify(body.settings)):api.monitorSettings();
+  if(body)saved=settings;
+  return {settings,interval:'5m',mobile:true,telegram:true};
+ },()=>{});
+ await elements.button.onclick();
+ await elements['#saveMonitor'].onclick();
+ assert.ok(saved?.indicators.includes('AVWAP30M'),elements.output.textContent);
+ assert.deepEqual(saved.strategies,[]);
+ assert.equal(saved.signalTf,'5m');
+});
+
+test('automatic BTCUSD alerts cannot send a second copy from a browser watching another market',async()=>{
+ const html=read('../../../index.html');
+ const body=html.slice(html.indexOf('function sendExternalAlerts('),html.indexOf('function triggerAlert('));
+ const sent=[];
+ const deliver=Function('localStorage','storageGet','sendTelegramAlert','document',body+';return sendExternalAlerts')(
+  {getItem:key=>key.includes('mobile')?'false':'true'},key=>key.includes('telegram')?'fixture':null,
+  async text=>sent.push(text),{getElementById:()=>({})});
+ deliver('TEST BTCUSD','bull','BTCUSD');
+ deliver('TEST ETHUSD','bull','ETHUSD');
+ assert.deepEqual(sent,['TEST ETHUSD']);
+});

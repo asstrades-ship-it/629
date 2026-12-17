@@ -11,7 +11,7 @@ export function planSharedDelivery(snapshot,previous,{monitor,nowMs=Date.now()}=
  if(monitor?.report?.silent===false||monitor?.report?.messages?.length&&['BUY','SELL','EXIT','SL','TARGET'].includes(monitor?.decision?.action)){
   const report=monitor.report,id=push.tag;
   return [
-   ...(report.messages.length||report.charts.length?[{channel:'telegram',id:id+':telegram',messages:report.messages}]:[]),
+   ...(report.messages.length||report.charts.length?[{channel:'telegram',id:report.eventKey?'ASSTRADES-V10:'+snapshot.market+':'+report.eventKey+':telegram':id+':telegram',messages:report.messages}]:[]),
    {channel:'push',id:id+':push',payload:push}
   ];
  }

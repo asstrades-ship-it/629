@@ -3,11 +3,15 @@ import {formatIstTimestamp} from '../core/istTime.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 
 // Research scenarios only. A stop wins when both barriers occur in one bar.
-export function reportPlan({previous,rows,frame,signal,atr,rr}){
+export function reportPlan({previous,rows,frame,signal,atr,rr,nowMs=Date.now()}){
  const bar=rows?.at(-1);
  if(!bar)return {action:'WAIT',reason:'WAIT_DATA',plan:previous??null};
- const closed=bar.ts+RESOLUTION_MS[frame];
+ const span=RESOLUTION_MS[frame],closed=bar.ts+span;
+ if(!Number.isFinite(nowMs)||!span||closed>nowMs||
+    rows.some((c,i)=>!Number.isSafeInteger(c.ts)||c.ts%span!==0||(i>0&&c.ts!==rows[i-1].ts+span)))
+  return {action:'WAIT',reason:'WAIT_DATA',plan:previous??null};
  if(previous?.frame===frame){
+  if(closed<=previous.closed)return {action:'WAIT',reason:'HOLD',plan:previous};
   const long=previous.side==='BUY';
   for(const c of rows){
    if(c.ts<previous.closed)continue;
@@ -17,9 +21,11 @@ export function reportPlan({previous,rows,frame,signal,atr,rr}){
   if(signal&&signal.action!=='WAIT'&&signal.action!==previous.side)return {action:'EXIT',price:bar.close,closed,completedPlan:previous};
   return {action:'WAIT',reason:'HOLD',plan:previous};
  }
- if(!signal||signal.action==='WAIT'||!(atr>0))return {action:'WAIT',reason:signal?.reason??'NO_SIGNAL'};
+ if(!signal||signal.action==='WAIT')return {action:'WAIT',reason:signal?.reason??'NO_SIGNAL'};
  const entry=bar.close,long=signal.action==='BUY',stop=Math.round((entry+(long?-1:1)*1.5*atr)*2)/2;
- if(stop<=0)return {action:'WAIT',reason:'INVALID_STOP'};
+ const distance=long?entry-stop:stop-entry;
+ if(!Number.isFinite(atr)||atr<=0||!Number.isFinite(entry)||entry<=0||
+    !Number.isFinite(stop)||stop<=0||!Number.isFinite(distance)||distance<=0)return {action:'WAIT',reason:'INVALID_STOP'};
  const spec={lotSize:1,tickSize:0.5,contractSizeUsd:0.001,marginRate:0.05,feeRate:0.0005,slippagePct:0.0002,fundingRatePer8h:0.0001};
  const sizing=sizeNetTrade({side:long?'LONG':'SHORT',entry,stop,budget:500,capital:10000,spec,fx:85,rr});
  if(!sizing)return {action:'WAIT',reason:'RISK_LIMIT'};
@@ -34,21 +40,31 @@ export function reportParts({decision,charts,events,frame,nowMs,details,delivery
  const side=plan?.side==='BUY'?'🔵 BUY / LONG':plan?.side==='SELL'?'🔴 SELL / SHORT':'';
  const label=action==='BUY'||action==='SELL'?side:action;
  const title='629 BTCUSD • '+frame+' • '+label+' • Research';
- const photos=charts.map(c=>({...c,caption:[title,stamp,String(c.caption??'').split('\n')[0].slice(0,100)].join('\n')}));
+ const photos=charts.map(c=>({...c,caption:[title,decision.reason==='INVALID_STOP'?'WAIT — INVALID_STOP':null,stamp,String(c.caption??'').split('\n')[0].slice(0,100)].filter(Boolean).join('\n')}));
  if(!actionable){
   const silent=!photos.length||!!delivery&&!delivery.directionChanged&&!delivery.periodicDue;
   return {messages:[],charts:silent?[]:photos,fallback:'',silent};
  }
  const lines=['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL',title,'Candle close: '+stamp];
- if(decision.completedPlan)lines.push(side+' • '+action+' level: '+decision.price.toFixed(2));
+ if(decision.completedPlan){
+  lines.push(side+' • '+action+' level: '+decision.price.toFixed(2));
+  lines.push('Entry candle close: '+formatIstTimestamp(plan.closed));
+ }
  else lines.push('ENTRY CONFIRMED (RESEARCH)');
  if(plan)lines.push('Entry: '+plan.entry.toFixed(2),'SL: '+plan.stop.toFixed(2),
   'Target: '+plan.target.toFixed(2),'Estimated net RR: 1:'+plan.rr);
  lines.push('Auto orders OFF');
+ const updates=[];
  for(const event of [...events].sort((a,b)=>a.close-b.close)){
-  if(/BREAK|BROKE|RETEST|TARGET|EXIT|\bSL\b/.test(event.message))
-   lines.push(event.frame+' '+formatIstTimestamp(event.close)+' '+event.message);
+  const target=/BREAK|BROKE|RETEST|TARGET|EXIT|\bSL\b/.test(event.message)?lines:updates;
+  target.push(event.frame+' '+formatIstTimestamp(event.close)+' '+event.message);
  }
- return {messages:[lines.join('\n').slice(0,3900)],charts:charts.map(c=>({...c,
-  caption:[title,stamp,c.caption].filter(Boolean).join('\n').slice(0,1000)})),fallback:'',silent:false};
+ // A recovered event belongs to the hit candle, even when this scan ran later.
+ const context=updates.join('\n');
+ const eventClose=decision.closed??plan?.closed;
+ const eventKey=Number.isSafeInteger(eventClose)
+  ? [frame,eventClose-RESOLUTION_MS[frame],...(decision.completedPlan?[action]:[])].join(':')
+  : undefined;
+ return {eventKey,messages:[lines.join('\n').slice(0,3900)],charts:charts.map((c,i)=>({...c,
+  caption:[title,'Event close: '+stamp,context.slice(i*650,(i+1)*650),c.caption].filter(Boolean).join('\n').slice(0,1000)})),fallback:'',silent:false};
 }
