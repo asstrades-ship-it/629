@@ -31,7 +31,7 @@ const fetchFn=async(url,opts={})=>{
    const bytes=new Uint8Array(await opts.body.get('photo').arrayBuffer());
    assert.deepEqual([...bytes.slice(0,4)],[137,80,78,71]);photos++;
   }else{assert(path.endsWith('/sendMessage'));texts++}
-  return Response.json({ok:true,result:{message_id:photos+texts,chat:{id:42}}});
+  return Response.json({ok:true,result:{message_id:photos+texts,chat:{id:42},photo:[{file_id:String(photos),width:640,height:640}]}});
  }
  if(u.hostname==='fcm.googleapis.com'){push++;return new Response(null,{status:201})}
  assert.equal(u.origin,'https://629.asstrades.workers.dev');
@@ -56,7 +56,7 @@ const run=()=>scheduledResearch(bindings,{fetchFn});
 const [a,b]=await Promise.all([run(),run()]);
 assert.equal(b.reason,'ALREADY_CLAIMED_OR_STOPPED');
 assert.equal(a.autoOrders,false);
-assert(a.results.every(r=>r.status==="SENT"));
+assert(a.results.every(r=>r.status==="SENT"),JSON.stringify(a));
 assert.deepEqual([frames.size,published,photos,texts,push,events.size],[10,1,3,1,1,2],JSON.stringify(a));
 const usage=process.cpuUsage(cpu);
 console.log({slot,startLagMs:start-slot,cpuMs:(usage.user+usage.system)/1000,elapsedMs:Date.now()-start,photos,texts,push,duplicate:b.reason});
