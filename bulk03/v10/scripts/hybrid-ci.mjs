@@ -42,7 +42,11 @@ const fetchFn=async(url,opts={})=>{
  case '/background/monitor':return ok({settings:monitorSettings()});
  case '/background/snapshot':
   if(opts.method!=='POST')return new Response(null,{status:404});
-  assert.equal(JSON.parse(opts.body).signal.action,'SELL');published++;return ok();
+  const snapshot=JSON.parse(opts.body);
+  assert.equal(snapshot.signal.action,'SELL');
+  assert.equal(snapshot.candleTs+300000,slot);
+  assert.equal(snapshot.researchPlan.closed,slot,'Reject recovered or stale SELL entry');
+  published++;return ok();
  case '/background/notifications':return ok({preferences:{account:'ASSTRADES',automatic:true,mobile:true,telegram:true}});
  case '/background/push-subscription/transport':return ok({account:'ASSTRADES',enabled:true,subscription:sub});
  case '/background/delivery/claim':{
