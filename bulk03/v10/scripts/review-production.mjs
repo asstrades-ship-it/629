@@ -24,8 +24,8 @@ for(const [from,to] of [
  ['// src/github/backgroundSettings.mjs','async function monitorApi('],
  ['// src/github/cloudReadiness.mjs','// src/worker/legacy-production.mjs'],
  ['// src/github/strategyDecision.mjs','async function combinedPreview('],
- ['var ink = [23, 41, 72]','  function label('],
- ['  if (summary) {\n    const bg=[23,37,84]', '  const compressed = new Uint8Array('],
+ ['var ink = [23, 41, 72]','async function workerChartPng('],
+ ['  if (summary) {\n    const bg=[23,37,84]', '    const e=summary.find(p=>p.plan'],
  ['  return join(new Uint8Array([137, 80, 78, 71', '// src/github/workerWebPush.mjs'],
  ['// src/github/remotePushSubscription.mjs','// src/github/deliverySenders.mjs'],
  ['  if (subscription && typeof sendNotification','// src/github/sharedAlertSnapshot.mjs'],
@@ -37,12 +37,12 @@ for(const [from,to] of [
  assert.ok(candidate.includes(old),'Unexpected production change in '+from);
 }
 // Pin the complete reviewed candidate too, including changed transport and safety code.
-assert.equal(hash(candidate),'7a9d3c5f22f0da72c008e2c922186b3870943f955592410d19509499f74733ef','Unreviewed Worker changes');
+assert.equal(hash(candidate),'e3a5a709a5cedd0fd3244eda7c5cd7509232c7b41449b5ed264302b540f99373','Unreviewed Worker changes');
 const pins={
   "async function monitorApi(": "ae5cf64ada2a791d6d545d6230d2d5e2cbca52863aaba21c163a1ea001925e99",
   "async function combinedPreview(": "71eaa6f57ea9598b216b49680d4ab6ec3ddc29fb7b9a6294d0f58ce8b8791f44",
   "function maCrossovers(": "3ffdc7f23665a394b5cf83752d25959d6158a8f4806d7bd769fa23b070283628",
-  "// src/engine/commonVwap.mjs": "9314ecb26f03d5c9ca17ed5df88799a429e415a25198346c355cd587f416f4ea",
+  "// src/engine/commonVwap.mjs": "1ae3ed6b557c40a48a5edf170f21a8381e9655e3db8be517800d617f6f604796",
   "// src/github/reportPlan.mjs": "704f79b0fa01d5bb8f7e15514aaeca3b6038385a4825d1f6bf531479e606f8fe"
 };
 // The indicator and settings integration points changed in Repair 02.

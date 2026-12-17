@@ -1325,7 +1325,7 @@ function telegramMonitor({ histories, changes, nowMs, bundles, vwapReference = c
       volumeStrength: volume.status === "OK" ? volume.strength : null,
       volumeRatio: volume.status === "OK" ? volume.ratio : null,
       levels: s.levels ? [support, resistance].filter(Number.isFinite) : [],
-      overlays: Object.fromEntries(Object.keys(o).filter(k=>/^(WMA12|WMA144|EMA21|EMA50|EMA200)[HCL]$/.test(k)||k==="VWAP_STANDARD").filter(k=>s.layout==="grid"||Number.isFinite(displayPrice(k))).map((k) => [k, { enabled: true, color: o[k].color, style: o[k].style, width: s.widths[k] ?? 3, values: (displaySeries[k] ?? o[k].values).slice(-60) }]))
+      overlays: Object.fromEntries(s.indicators.map((k) => [k, { enabled: true, color: o[k].color, style: o[k].style, width: s.widths[k] ?? 3, values: (displaySeries[k] ?? o[k].values).slice(-60) }]))
     });
   }
   if (s.charts) for (const group of groups) {
@@ -2228,6 +2228,12 @@ var grid = [222, 230, 241];
 var blue = [0, 0, 255];
 var red = [255, 0, 0];
 var fmt2 = /* @__PURE__ */ __name((v) => Number.isFinite(v) ? v.toFixed(2) : "-", "fmt");
+// Session identity comes from the source candle, including on sub-five-minute panels.
+function samePlotWindow(name,from,to){
+ const period={VWAP_STANDARD:86400000,VWAPH:86400000,VWAPL:86400000,VWAPC:86400000,
+  AVWAP15M:900000,AVWAP30M:1800000,AVWAP1H:3600000,AVWAP4H:14400000}[name];
+ return !period || (Number.isFinite(from)&&Number.isFinite(to)&&Math.floor(from/period)===Math.floor(to/period));
+}
 async function workerChartPng(chart) {
   const panels = chart?.panels ?? [chart], summary = chart?.summary;
   if (!panels.length || panels.length > 4 || summary?.length > 10) throw Error("INVALID_CHART");
@@ -2258,8 +2264,13 @@ async function workerChartPng(chart) {
     label(20,393,"RANGE: "+(m?.phase??"WAIT DATA").replaceAll("_"," "),white,2);
     const stamp=m?.closedAt?ist(m.closedAt):"WAIT DATA"; label(w-12-stamp.length*12,428,stamp,soft,2);
     label(20,450,"X: LATEST HISTORICAL CROSSES / AUTO ORDERS OFF",soft,2);
+    if(chart.historicalTest){
+      label(475,10,"TEST",amber,2);
+      rect(530,16,28,2,amber);
+      label(475,30,"NOT LIVE ENTRY",white,2);
+    }
     const e=summary.find(p=>p.plan || Number.isFinite(p.eventPrice));
-    if(e){const c=e.signal==="BUY"?green:e.signal==="TARGET"?[22,163,74]:bear;rect(10,474,700,126,tile);rect(10,474,700,30,c);label(20,480,e.tf+" "+({BUY:"BUY / LONG - ENTRY CONFIRMED",SELL:"SELL / SHORT - ENTRY CONFIRMED",TARGET:"TARGET HIT",SL:"STOP LOSS HIT",EXIT:"EXIT"}[e.signal]??e.signal),[15,23,42],2);if(e.plan){label(20,515,"ENTRY "+fmt2(e.plan.entry),white,3);label(20,542,"SL "+fmt2(e.plan.stop),white,3);label(20,569,"TARGET "+fmt2(e.plan.target)+" NET 1:"+e.plan.rr,white,2);}else label(20,525,"LEVEL "+fmt2(e.eventPrice),white,3);}
+    if(e){const c=e.signal==="BUY"?green:e.signal==="TARGET"?[22,163,74]:bear;rect(10,474,700,126,tile);rect(10,474,700,30,c);label(20,480,e.tf+" "+(chart.historicalTest?e.signal+" / HISTORICAL TEST":({BUY:"BUY / LONG - ENTRY CONFIRMED",SELL:"SELL / SHORT - ENTRY CONFIRMED",TARGET:"TARGET HIT",SL:"STOP LOSS HIT",EXIT:"EXIT"}[e.signal]??e.signal)),[15,23,42],2);if(e.plan){label(20,515,"ENTRY "+fmt2(e.plan.entry),white,3);label(20,542,"SL "+fmt2(e.plan.stop),white,3);label(20,569,"TARGET "+fmt2(e.plan.target)+" NET 1:"+e.plan.rr,white,2);}else label(20,525,"LEVEL "+fmt2(e.eventPrice),white,3);}
   } else panels.forEach((p, index) => {
     offsetX = compact ? index % 2 * 720 : 0;
     const top = (compact ? Math.floor(index / 2) : index) * (compact ? 660 : 540);
@@ -2306,9 +2317,9 @@ async function workerChartPng(chart) {
       label(16, top + 366, p.study + "  " + fmt2(values2.at(-1)));
       return;
     }
-    const lines = Object.values(p.overlays ?? {}).filter((o) => o.enabled !== false && Array.isArray(o.values));
+    const lines = Object.entries(p.overlays ?? {}).filter(([,o]) => o.enabled !== false && Array.isArray(o.values));
     const levels = (p.levels ?? []).filter(Number.isFinite);
-    const values = [...rows.flatMap((c) => [c.high, c.low]), ...lines.flatMap((o) => o.values.slice(-rows.length).filter(Number.isFinite)), ...p.study ? levels : []];
+    const values = [...rows.flatMap((c) => [c.high, c.low]), ...lines.flatMap(([,o]) => o.values.slice(-rows.length).filter(Number.isFinite)), ...p.study ? levels : []];
     const min = Math.min(...values), max = Math.max(...values), pad = (max - min || 1) * 0.04;
     const lo = min - pad, hi = max + pad, span = hi - lo;
     const height = compact ? (p.volume ? 440 : 550) : (p.volume ? 260 : 324);
@@ -2321,12 +2332,31 @@ async function workerChartPng(chart) {
     }
     for (const level of levels.filter((v) => v >= lo && v <= hi)) for (let x = 10; x < plotWidth + 8; x += 12) rect(x, Y(level), 7, 2, muted);
     const peak = Math.max(1, ...rows.map((c) => c.volume ?? 0), ...(p.volumeLine ?? []).filter(Number.isFinite));
+    for (const [name,o] of lines) {
+      const a = o.values.slice(-rows.length), offset = rows.length - a.length;
+      const color = /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((v) => parseInt(v, 16)) : ink;
+      const width = Number.isInteger(o.width) && o.width >= 1 && o.width <= 6 ? o.width : 3;
+      for (let i = 1; i < a.length; i++) {
+        if (!Number.isFinite(a[i - 1]) || !Number.isFinite(a[i])) continue;
+        if (!samePlotWindow(name,rows[i-1+offset].ts,rows[i+offset].ts)) continue;
+        const x = X(i - 1 + offset), y = Y(a[i - 1]), dx = X(i + offset) - x, dy = Y(a[i]) - y, n = Math.max(dx, Math.abs(dy));
+        for (let j = 0; j < n; j++) {
+          const pos = x + j * dx / n;
+          if (o.style === "dashed" && pos % 12 >= 8 || o.style === "dotted" && pos % 8 >= 2) continue;
+          rect(pos - Math.floor(width / 2), y + j * dy / n - Math.floor(width / 2), width, width, color);
+        }
+      }
+    }
     rows.forEach((c, i) => {
-      const x = X(i), color = c.close >= c.open ? blue : red;
-      rect(x, Y(c.high), 1, Y(c.low) - Y(c.high) + 1, color);
-      rect(x - 3, Y(Math.max(c.open, c.close)), 7, Math.max(2, Math.abs(Y(c.close) - Y(c.open))), color);
+      // Paint bodies last so moving averages cannot obscure the price action.
+      const x=X(i),color=c.close>=c.open?[21,128,61]:red;
+      const bodyTop=Y(Math.max(c.open,c.close)),bodyBottom=Y(Math.min(c.open,c.close));
+      const wickTop=c.high>Math.max(c.open,c.close)?Math.min(Y(c.high),bodyTop-1):bodyTop;
+      const wickBottom=c.low<Math.min(c.open,c.close)?Math.max(Y(c.low),bodyBottom+1):bodyBottom;
+      rect(x-.5,wickTop,1,wickBottom-wickTop+1,color);
+      rect(x-2.5,bodyTop,5,Math.max(1,bodyBottom-bodyTop+1),color);
       const vol = Math.round((compact ? 110 : 57) * c.volume / peak);
-      if (p.volume && vol > 0) rect(x - 3, top + (compact ? 620 : 398) - vol, 7, vol, color);
+      if (p.volume && vol > 0) rect(x - 3, top + (compact ? 620 : 398) - vol, 7, vol, c.close>=c.open?blue:red);
     });
     if (p.volume) {
       label(compact ? 569 : 604, top + (compact ? 520 : 374), p.volumeMA ?? "VOL", muted);
@@ -2351,9 +2381,29 @@ async function workerChartPng(chart) {
     if (compact) {
       const ladder = [{ name: "CLOSE", value: end.close, color: blue }, ...Object.entries(p.overlays ?? {}).filter(([, o]) => o.enabled !== false && Array.isArray(o.values)).map(([name, o]) => ({ name, value: o.values.at(-1), color: /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((v) => parseInt(v, 16)) : ink }))].filter((o) => Number.isFinite(o.value)).sort((a, b) => b.value - a.value);
       rect(539, top + 48, 181, 450, [245, 248, 252]);
-      label(545, top + 54, "PRICE / DIFF", ink, 2);
-      const shown=ladder.slice(0,18); const ladderValue=o=>(/^(WMA12|WMA144|EMA21|EMA50|EMA200)[HCL]$/.test(o.name)?o.name.slice(-1)+" ":"")+fmt2(o.value); const maxPrice=Math.max(0,...shown.map(o=>ladderValue(o).length)); const maxDiff=Math.max(5,...shown.map(o=>((o.value>end.close?"+":"")+fmt2(o.value-end.close)).length)); const font=(maxPrice+maxDiff)*9<=160?1.5:1; const gap=23, lower=top+58+height-16, upper=top+78; const ys=shown.map(o=>Math.max(upper,Math.min(lower,Y(o.value)-7))); for(let i=1;i<ys.length;i++)ys[i]=Math.max(ys[i],ys[i-1]+gap); if(ys.length&&ys.at(-1)>lower){ys[ys.length-1]=lower;for(let i=ys.length-2;i>=0;i--)ys[i]=Math.min(ys[i],ys[i+1]-gap);} shown.forEach((o,i)=>{const y=ys[i]; const isClose=o.name==='CLOSE', d=o.value-end.close, val=ladderValue(o), diff=isClose?'CLOSE':(d>0?'+':'')+fmt2(d);const light=o.color[0]*.299+o.color[1]*.587+o.color[2]*.114>140;rect(539,y-2,177,21,isClose?[23,37,84]:[255,255,255]);if(!isClose){rect(541,y,5,14,o.color);if(light)rect(548,y-2,85,21,[30,41,59]);}const vs=font,ds=font;label(550,y,val,isClose?[255,255,255]:o.color,vs);label(714-diff.length*6*ds,y,diff,isClose?[255,255,255]:d>0?[185,28,28]:d<0?[21,128,61]:ink,ds);
+      label(546,top+54,"PRICE / DIFF",ink,2);
+      const pitch=Math.min(38,Math.floor(420/ladder.length));
+      ladder.forEach((o,i)=>{
+        const y=top+76+i*pitch,close=o.name==="CLOSE",d=o.value-end.close;
+        const name=o.name.replace("VWAP_STANDARD","DAILY VWAP");
+        const price=fmt2(o.value),diff=close?"":(d>0?"+":"")+fmt2(d);
+        const fg=close?[255,255,255]:ink;
+        rect(540,y,177,pitch-2,close?[23,37,84]:[255,255,255]);
+        if(!close)rect(541,y,5,pitch-2,o.color);
+        const big=pitch>=30;
+        const size=big?1.45:1;
+        label(550,y+2,name,fg,Math.min(size,160/(name.length*6)));
+        const priceSize=Math.min(big?1.7:1,157/(6*(price.length+diff.length+1)));
+        const baseline=y+(big?16:Math.floor(pitch/2));
+        label(550,baseline,price,fg,priceSize);
+        label(712-diff.length*6*priceSize,baseline,diff,d>0?[185,28,28]:d<0?[21,128,61]:ink,priceSize);
       });
+      if(chart.historicalTest){
+        rect(539,top+563,178,53,[23,37,84]);
+        label(554,top+570,"TEST", [253,224,71],2);
+        rect(608,top+576,28,2,[253,224,71]);
+        label(548,top+592,"NOT LIVE ENTRY",[255,255,255],1.85);
+      }
     }
     if (compact) {
       for (const i of [0, Math.floor((rows.length - 1) / 2), rows.length - 1]) {
@@ -2363,20 +2413,6 @@ async function workerChartPng(chart) {
 
     }
     if (levels.length) label(10, top + (compact ? 650 : 510), "LEVELS " + levels.slice(0, 4).map(fmt2).join(" / "), muted, 1);
-    for (const o of lines) {
-      const a = o.values.slice(-rows.length), offset = rows.length - a.length;
-      const color = /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((v) => parseInt(v, 16)) : ink;
-      const width = Number.isInteger(o.width) && o.width >= 1 && o.width <= 6 ? o.width : 3;
-      for (let i = 1; i < a.length; i++) {
-        if (!Number.isFinite(a[i - 1]) || !Number.isFinite(a[i])) continue;
-        const x = X(i - 1 + offset), y = Y(a[i - 1]), dx = X(i + offset) - x, dy = Y(a[i]) - y, n = Math.max(dx, Math.abs(dy));
-        for (let j = 0; j < n; j++) {
-          const pos = x + j * dx / n;
-          if (o.style === "dashed" && pos % 12 >= 8 || o.style === "dotted" && pos % 8 >= 2) continue;
-          rect(pos - Math.floor(width / 2), y + j * dy / n - Math.floor(width / 2), width, width, color);
-        }
-      }
-    }
   });
   const compressed = new Uint8Array(await new Response(new ReadableStream({start(c){c.enqueue(raw);c.close();}}).pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
   return join(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", join(u32(pw), u32(ph), new Uint8Array([8, 2, 0, 0, 0]))), chunk("IDAT", compressed), chunk("IEND", new Uint8Array()));

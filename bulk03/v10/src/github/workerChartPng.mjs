@@ -16,6 +16,12 @@ function chunk(name,data){
 }
 const ink=[23,41,72],muted=[84,103,128],grid=[222,230,241],blue=[0,0,255],red=[255,0,0];
 const fmt=v=>Number.isFinite(v)?v.toFixed(2):'-';
+// Session identity comes from the source candle, including on sub-five-minute panels.
+function samePlotWindow(name,from,to){
+ const period={VWAP_STANDARD:86400000,VWAPH:86400000,VWAPL:86400000,VWAPC:86400000,
+  AVWAP15M:900000,AVWAP30M:1800000,AVWAP1H:3600000,AVWAP4H:14400000}[name];
+ return !period || (Number.isFinite(from)&&Number.isFinite(to)&&Math.floor(from/period)===Math.floor(to/period));
+}
 export async function workerChartPng(chart){
  const panels=chart?.panels??[chart],summary=chart?.summary;
  if(!panels.length||panels.length>4||summary?.length>10)throw Error('INVALID_CHART');
@@ -107,9 +113,9 @@ export async function workerChartPng(chart){
    label(16,top+366,p.study+'  '+fmt(values.at(-1)));
    return;
   }
-  const lines=Object.values(p.overlays??{}).filter(o=>o.enabled!==false&&Array.isArray(o.values));
+  const lines=Object.entries(p.overlays??{}).filter(([,o])=>o.enabled!==false&&Array.isArray(o.values));
   const levels=(p.levels??[]).filter(Number.isFinite);
-  const values=[...rows.flatMap(c=>[c.high,c.low]),...lines.flatMap(o=>o.values.slice(-rows.length).filter(Number.isFinite)),...(p.study?levels:[])];
+  const values=[...rows.flatMap(c=>[c.high,c.low]),...lines.flatMap(([,o])=>o.values.slice(-rows.length).filter(Number.isFinite)),...(p.study?levels:[])];
   const min=Math.min(...values),max=Math.max(...values),pad=(max-min||1)*0.04; const lo=min-pad,hi=max+pad,span=hi-lo;
   const height=p.volume?260:324; const plotWidth=compact?475:582;
   const X=i=>Math.round(10+(i+.5)*plotWidth/rows.length),Y=v=>top+58+Math.round((hi-v)*height/span);
@@ -119,12 +125,27 @@ export async function workerChartPng(chart){
   }
   for(const level of levels.filter(v=>v>=lo&&v<=hi))for(let x=10;x<plotWidth+8;x+=12)rect(x,Y(level),7,2,muted);
   const peak=Math.max(1,...rows.map(c=>c.volume??0),...(p.volumeLine??[]).filter(Number.isFinite));
+    for (const [name,o] of lines) {
+      const a = o.values.slice(-rows.length), offset = rows.length - a.length;
+      const color = /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((v) => parseInt(v, 16)) : ink;
+      const width = Number.isInteger(o.width) && o.width >= 1 && o.width <= 6 ? o.width : 3;
+      for (let i = 1; i < a.length; i++) {
+        if (!Number.isFinite(a[i - 1]) || !Number.isFinite(a[i])) continue;
+        if (!samePlotWindow(name,rows[i-1+offset].ts,rows[i+offset].ts)) continue;
+        const x = X(i - 1 + offset), y = Y(a[i - 1]), dx = X(i + offset) - x, dy = Y(a[i]) - y, n = Math.max(dx, Math.abs(dy));
+        for (let j = 0; j < n; j++) {
+          const pos = x + j * dx / n;
+          if (o.style === "dashed" && pos % 12 >= 8 || o.style === "dotted" && pos % 8 >= 2) continue;
+          rect(pos - Math.floor(width / 2), y + j * dy / n - Math.floor(width / 2), width, width, color);
+        }
+      }
+    }
   rows.forEach((c,i)=>{
-   const x=X(i),color=c.close>=c.open?blue:red;
+   const x=X(i),color=c.close>=c.open?[21,128,61]:red;
    rect(x,Y(c.high),1,Y(c.low)-Y(c.high)+1,color);
    rect(x-3,Y(Math.max(c.open,c.close)),7,Math.max(2,Math.abs(Y(c.close)-Y(c.open))),color);
    const vol=Math.round(57*c.volume/peak);
-   if(p.volume&&vol>0)rect(x-3,top+398-vol,7,vol,color);
+   if(p.volume&&vol>0)rect(x-3,top+398-vol,7,vol,c.close>=c.open?blue:red);
   });
   if(p.volume){
    label(compact?494:604,top+374,p.volumeMA??'VOL',muted);
@@ -154,20 +175,6 @@ export async function workerChartPng(chart){
    });
   }
   if(levels.length)label(10,top+(compact?532:510),'LEVELS '+levels.slice(0,4).map(fmt).join(' / '),muted,1);
-  for(const o of lines){
-   const a=o.values.slice(-rows.length),offset=rows.length-a.length;
-   const color=/^#[0-9a-f]{6}$/i.test(o.color)?o.color.slice(1).match(/../g).map(v=>parseInt(v,16)):ink;
-   const width=Number.isInteger(o.width)&&o.width>=1&&o.width<=6?o.width:3;
-   for(let i=1;i<a.length;i++){
-    if(!Number.isFinite(a[i-1])||!Number.isFinite(a[i]))continue;
-    const x=X(i-1+offset),y=Y(a[i-1]),dx=X(i+offset)-x,dy=Y(a[i])-y,n=Math.max(dx,Math.abs(dy));
-    for(let j=0;j<n;j++){
-     const pos=x+j*dx/n;
-     if(o.style==='dashed'&&pos%12>=8||o.style==='dotted'&&pos%8>=2)continue;
-     rect(pos-Math.floor(width/2),y+j*dy/n-Math.floor(width/2),width,width,color);
-    }
-   }
-  }
  });
  const compressed=new Uint8Array(await new Response(new ReadableStream({start(c){c.enqueue(raw);c.close();}}).pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
  return join(new Uint8Array([137,80,78,71,13,10,26,10]),chunk('IHDR',join(u32(w),u32(h),new Uint8Array([8,2,0,0,0]))),chunk('IDAT',compressed),chunk('IEND',new Uint8Array()));
