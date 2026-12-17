@@ -141,11 +141,11 @@ export async function workerChartPng(chart){
       }
     }
   rows.forEach((c,i)=>{
-   const x=X(i),color=c.close>=c.open?[21,128,61]:red;
+   const x=X(i),color=c.close>=c.open?blue:red;
    rect(x,Y(c.high),1,Y(c.low)-Y(c.high)+1,color);
    rect(x-3,Y(Math.max(c.open,c.close)),7,Math.max(2,Math.abs(Y(c.close)-Y(c.open))),color);
    const vol=Math.round(57*c.volume/peak);
-   if(p.volume&&vol>0)rect(x-3,top+398-vol,7,vol,c.close>=c.open?blue:red);
+   if(p.volume&&vol>0)rect(x-3,top+398-vol,7,vol,color);
   });
   if(p.volume){
    label(compact?494:604,top+374,p.volumeMA??'VOL',muted);

@@ -37,7 +37,7 @@ for(const [from,to] of [
  assert.ok(candidate.includes(old),'Unexpected production change in '+from);
 }
 // Pin the complete reviewed candidate too, including changed transport and safety code.
-assert.equal(hash(candidate),'e3a5a709a5cedd0fd3244eda7c5cd7509232c7b41449b5ed264302b540f99373','Unreviewed Worker changes');
+assert.equal(hash(candidate),'949e81c33782edcf50add112bdc709665e1360bde775374979b25b794062bb20','Unreviewed Worker changes');
 const pins={
   "async function monitorApi(": "ae5cf64ada2a791d6d545d6230d2d5e2cbca52863aaba21c163a1ea001925e99",
   "async function combinedPreview(": "71eaa6f57ea9598b216b49680d4ab6ec3ddc29fb7b9a6294d0f58ce8b8791f44",

@@ -1585,7 +1585,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       const v = slice[i].v || 0;
       const vh = maxVolScale > 0 ? (v / maxVolScale) * volPlotH : 0;
       const x = padLeft + i * stepX + (stepX - barW) / 2;
-      ctx.fillStyle = bar.c >= bar.o ? 'rgba(0, 0, 255, 0.28)' : 'rgba(255, 0, 0, 0.28)';
+      ctx.fillStyle = bar.c >= bar.o ? '#0000FF' : '#FF0000';
       ctx.fillRect(x, volTop + (volPlotH - vh), barW, vh);
     }
     // SMA20 overlay in amber so it remains distinguishable from volume bars.

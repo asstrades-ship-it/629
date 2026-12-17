@@ -62,13 +62,19 @@ function checkCandles(p,i,image){
  const prices=[...p.candles.flatMap(c=>[c.high,c.low]),...Object.values(p.overlays).flatMap(o=>o.values.filter(Number.isFinite))];
  const min=Math.min(...prices),max=Math.max(...prices),range=max-min;
  const y=v=>2*(Math.floor(i/2)*660+58+Math.round(440*((max-v)/range+.04)/1.08));
- const colors=new Set(),wicks=new Set();
+ const colors=new Set(),wicks=new Set(),volumes=new Set();
  for(const [j,c] of p.candles.entries()){
   const x=2*(720*(i%2)+Math.round(10+(j+.5)*520/60));
-  const color=c.close>=c.open?0x15803d:0xff0000;
+  const color=c.close>=c.open?0x0000ff:0xff0000;
   const top=Math.min(y(c.open),y(c.close)),bottom=Math.max(y(c.open),y(c.close));
   assert.equal(image.at(x+3,top),color,p.tf+' body '+j);
   colors.add(color);
+  const base=2*(Math.floor(i/2)*660+620);
+  const pixel=image.at(x,base-1);
+  if(pixel===0x0000ff||pixel===0xff0000){
+   assert.equal(pixel,color,p.tf+' volume '+j);
+   volumes.add(pixel);
+  }
   if(c.high>Math.max(c.open,c.close)){
    assert.equal(image.at(x,top-1),color,p.tf+' high wick');wicks.add(color);
   }
@@ -76,7 +82,7 @@ function checkCandles(p,i,image){
    assert.equal(image.at(x,bottom+2),color,p.tf+' low wick');wicks.add(color);
   }
  }
- assert.equal(colors.size,2);assert.equal(wicks.size,2);
+ assert.equal(colors.size,2);assert.equal(wicks.size,2);assert.equal(volumes.size,2);
 }
 for(const [action,fixture] of Object.entries(examples)){
  test(action+' public Delta historical calculations and three PNGs',async()=>{
@@ -112,4 +118,14 @@ test('VWAP resets at 05:30 IST with a visible break, while MAs remain continuous
  const hits=(img,x)=>Array.from({length:700},(_,y)=>img.at(x,y)).includes(0x6a6aff);
  assert.ok(hits(v,300)&&hits(v,920)&&!hits(v,600)&&hits(ma,600));
  for(const key of ['VWAPH','VWAPL','VWAPC','AVWAP15M','AVWAP30M','AVWAP1H','AVWAP4H'])assert.equal(api.samePlotWindow(key,midnight-bar,midnight),false);
+});
+
+test('dashboard candles and volumes use opaque blue and red',()=>{
+ for(const path of ['../../index.html','../../pro-hlc-review.html']){
+  const page=read(path).toString();
+  assert.ok(page.includes("ctx.fillStyle = bar.c >= bar.o ? '#0000FF' : '#FF0000'"));
+  assert.ok(page.includes("const color = isUp ? '#0000FF' : '#FF0000'"));
+ }
+ for(const path of ['dashboard/market.html','../../v10-hlc-preview.html'])
+  assert.ok(read(path).toString().toUpperCase().includes("C.C>=C.O?'#0000FF':'#FF0000'"));
 });

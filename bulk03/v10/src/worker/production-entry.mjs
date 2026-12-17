@@ -2349,14 +2349,14 @@ async function workerChartPng(chart) {
     }
     rows.forEach((c, i) => {
       // Paint bodies last so moving averages cannot obscure the price action.
-      const x=X(i),color=c.close>=c.open?[21,128,61]:red;
+      const x=X(i),color=c.close>=c.open?blue:red;
       const bodyTop=Y(Math.max(c.open,c.close)),bodyBottom=Y(Math.min(c.open,c.close));
       const wickTop=c.high>Math.max(c.open,c.close)?Math.min(Y(c.high),bodyTop-1):bodyTop;
       const wickBottom=c.low<Math.min(c.open,c.close)?Math.max(Y(c.low),bodyBottom+1):bodyBottom;
       rect(x-.5,wickTop,1,wickBottom-wickTop+1,color);
       rect(x-2.5,bodyTop,5,Math.max(1,bodyBottom-bodyTop+1),color);
       const vol = Math.round((compact ? 110 : 57) * c.volume / peak);
-      if (p.volume && vol > 0) rect(x - 3, top + (compact ? 620 : 398) - vol, 7, vol, c.close>=c.open?blue:red);
+      if (p.volume && vol > 0) rect(x - 3, top + (compact ? 620 : 398) - vol, 7, vol, color);
     });
     if (p.volume) {
       label(compact ? 569 : 604, top + (compact ? 520 : 374), p.volumeMA ?? "VOL", muted);
