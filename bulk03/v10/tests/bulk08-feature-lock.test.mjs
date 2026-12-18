@@ -37,6 +37,7 @@ test('manual image selection: all seven combinations, default, invalid and auth'
   selected.forEach((id,i)=>{
    const {caption,png}=sent[i+1];
    assert.match(caption,/^TEST — NOT LIVE ENTRY/);
+   assert.equal((caption.match(/TEST — NOT LIVE ENTRY/g)??[]).length,1);
    if(id==='1')assert.ok(caption.includes('1m / 3m / 5m / 15m'));
    if(id==='2')assert.ok(caption.includes('30m / 1h / 2h / 4h'));
    assert.equal(png.readUInt32BE(16),id==='3'?1440:2880);

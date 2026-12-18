@@ -7,7 +7,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#070b14">
-<title>DELTA MONITOR PRO V12 — ASSTRADES</title>
+<title>629 — ASSTRADES</title>
 <style>
   :root {
     --bg: #070b14;
@@ -418,7 +418,7 @@
   <div class="card">
     <div class="top-bar">
       <div class="title-wrap">
-        <h1>DELTA MONITOR PRO V12</h1><small>Build V12 · ASSTRADES · 2026-12-14</small>
+        <h1>629</h1><small>Build V12 · ASSTRADES · 2026-12-14</small>
         <p>12/144 WMA · 21/50/200 EMA · VWAP · RSI 14 · ADX 14 · 15m Trend · Wilder ATR · Volume SMA 20</p>
       </div>
       <div class="actions-row">
@@ -1140,7 +1140,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const registration = await navigator.serviceWorker.register('./sw.js', { scope: './' });
     await navigator.serviceWorker.ready;
     if (typeof registration.showNotification !== 'function') throw new Error('Service Worker notification API unavailable');
-    await registration.showNotification('Delta Exchange alert', {
+    await registration.showNotification('629', {
       body: msg, icon: './icon-192.png', badge: './icon-192.png',
       tag: 'delta-'+type+'-'+Date.now(), data: { url: './' }
     });
