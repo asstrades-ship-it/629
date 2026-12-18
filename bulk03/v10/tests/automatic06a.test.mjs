@@ -141,5 +141,5 @@ test('dashboard local preview cannot send externally and Telegram test uses curr
  const local=html.split("getElementById('testAlertBtn').addEventListener")[1].split('});')[0];
  assert.match(local,/showBanner/);
  assert.doesNotMatch(local,/triggerAlert|sendExternalAlerts|fetch\(|sendTelegramAlert/);
- assert.match(html,/testTelegramBtn'.*fetch\(base\+'current-status'/);
+ assert.match(html,/testTelegramBtn'.*fetch\(base\+'current-status\?images='/);
 });
