@@ -34,6 +34,6 @@ if(path.startsWith('/background/')){const origin=request.headers.get('Origin');c
   }
  if(path!=='/research/scan'||request.method!=='POST')return new Response('Not found',{status:404});
  if(!env.CONTROL_TOKEN||env.CONTROL_TOKEN.length<32||request.headers.get('Authorization')!=='Bearer '+env.CONTROL_TOKEN)return new Response('Unauthorized',{status:401});
- const r=await executePortableScanner({env:{REQUESTED_MODE:'GITHUB_ACTIVE',DRY_RUN:'false',INDEPENDENT_RESEARCH:'true',ACCOUNT_ISOLATION_ID:'ASSTRADES',TELEGRAM_LIVE:'false',AUTO_ORDERS:'false',SCAN_MARKETS:'BTCUSD',SCAN_TIMEFRAMES:'15m',SCAN_STRATEGIES:'S01'}});
+ const r=await executePortableScanner({env:{REQUESTED_MODE:'GITHUB_ACTIVE',DRY_RUN:'false',INDEPENDENT_RESEARCH:'true',ACCOUNT_ISOLATION_ID:'ASSTRADES',TELEGRAM_LIVE:'false',AUTO_ORDERS:'false',SCAN_MARKETS:'BTCUSD,ETHUSD',SCAN_TIMEFRAMES:'15m',SCAN_STRATEGIES:'S01'}});
  return Response.json(r,{status:r.ok?200:503,headers:{'Cache-Control':'no-store'}});
 }};

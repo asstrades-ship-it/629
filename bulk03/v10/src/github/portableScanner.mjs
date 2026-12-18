@@ -10,7 +10,7 @@ export async function executePortableScanner({env={},fetchFn=fetch,nowMs=Date.no
   if(env.TELEGRAM_LIVE!=='false'||env.AUTO_ORDERS!=='false') return stopped('SAFETY_LOCK');
   const select=(key,allowed,fallback)=>{const a=env[key]?env[key].split(',').map(x=>x.trim()):fallback;if(!a.length||a.some(x=>!allowed.includes(x)))throw Error('INVALID_'+key);return [...new Set(a)];};
   try {
-    const markets=select('SCAN_MARKETS',MARKETS,['BTCUSD']), tfs=select('SCAN_TIMEFRAMES',BACKGROUND_TIMEFRAMES,['15m']), strategies=select('SCAN_STRATEGIES',STRATEGIES_26.map(x=>x.id),['S01']);
+    const markets=select('SCAN_MARKETS',MARKETS,['BTCUSD','ETHUSD']), tfs=select('SCAN_TIMEFRAMES',BACKGROUND_TIMEFRAMES,['15m']), strategies=select('SCAN_STRATEGIES',STRATEGIES_26.map(x=>x.id),['S01']);
     const events=new Map(), results=[];
     for(const market of markets) for(const tf of tfs){
       try {

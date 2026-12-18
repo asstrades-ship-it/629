@@ -52,10 +52,10 @@ async function deliveryApi(request, env) {
     const raw = await request.text();
     if (raw.length > 2048) return reply({ ok: false }, 413);
     const b = JSON.parse(raw), match = typeof b.id === "string" && b.id.match(/^ASSTRADES-V10:(BTCUSD|ETHUSD):(5m|15m):(\d+):(BUY|SELL|WAIT|MIXED|CHOPPY|EXIT|TARGET|SL):(telegram|push)$/);
-    if (!match || match[4] !== b.channel) return reply({ ok: false }, 400);
+    if (!match || match[5] !== b.channel) return reply({ ok: false }, 400);
     const event = { id: b.id, channel: b.channel }, ledger = deliveryLedger(env.CONTROL_DB), path = new URL(request.url).pathname;
     if (path.endsWith("/claim")) {
-      if (b.tf !== match[1] || Math.abs(Date.now() - Number(match[2])) > 36e5) return reply({ ok: false }, 400);
+      if (b.tf !== match[2] || Math.abs(Date.now() - Number(match[3])) > 36e5) return reply({ ok: false }, 400);
       return reply({ ok: true, claimed: await ledger.claim(event, b.tf) });
     }
     if (path.endsWith("/finish") && typeof b.success === "boolean") return reply({ ok: true, finished: await ledger.finish(event, b.success) });
@@ -1602,19 +1602,24 @@ function backgroundStore(db) {
       return s;
     },
     async read() {
-      const r = await db.prepare("SELECT mode,tf FROM v10_background_settings WHERE account='ASSTRADES'").first();
-      return normalizeBackgroundSettings(r ?? {});
+      let r;
+      try{r=await db.prepare("SELECT mode,tf,markets_json FROM v10_background_settings WHERE account='ASSTRADES'").first();}
+      catch(e){if(!/no such column: markets_json/i.test(String(e.message)))throw e;r=await db.prepare("SELECT mode,tf FROM v10_background_settings WHERE account='ASSTRADES'").first();}
+      const base=normalizeBackgroundSettings(r ?? {});
+      let markets=["BTCUSD","ETHUSD"];
+      if(typeof r?.markets_json==="string")try{const parsed=JSON.parse(r.markets_json);if(Array.isArray(parsed)){const allowed=[...new Set(parsed)].filter(x=>["BTCUSD","ETHUSD"].includes(x));if(allowed.length)markets=allowed;}}catch{}
+      return {...base,markets};
     },
     async readControls() {
       const s = await this.read(), p = await this.readNotifications();
-      return normalizeBulk10C2Settings({cloudflare:s.mode==="CLOUD_ACTIVE",github:s.mode==="GITHUB_ACTIVE",mobilePush:p.mobile,telegram:p.telegram,markets:["BTCUSD","ETHUSD"]});
+      return normalizeBulk10C2Settings({cloudflare:s.mode==="CLOUD_ACTIVE",github:s.mode==="GITHUB_ACTIVE",mobilePush:p.mobile,telegram:p.telegram,markets:s.markets});
     },
     async saveControls(input, now = Date.now()) {
       const existing = await this.readControls(), s = normalizeBulk10C2Settings(input, existing);
       let mode = "STOP";
       if(s.cloudflare)mode="CLOUD_ACTIVE";
       if(s.github)mode="GITHUB_ACTIVE";
-      await db.prepare("UPDATE v10_background_settings SET mode=?,updated_at=? WHERE account='ASSTRADES'").bind(mode,now).run();
+      await db.prepare("UPDATE v10_background_settings SET mode=?,markets_json=?,updated_at=? WHERE account='ASSTRADES'").bind(mode,JSON.stringify(s.markets),now).run();
       try{await db.prepare("INSERT INTO v12_notification_settings(account,automatic,mobile,telegram) VALUES('ASSTRADES',0,?,?) ON CONFLICT(account) DO UPDATE SET mobile=excluded.mobile,telegram=excluded.telegram").bind(+s.mobilePush,+s.telegram).run();}catch(e){if(!/no such table/i.test(String(e.message)))throw e;}
       return s;
     },
@@ -1761,11 +1766,12 @@ async function snapshotApi(request, env, provider = "GITHUB", expectedGeneration
   const db = env.CONTROL_DB;
   try {
     if (request.method === "GET") {
-      const tf = url.searchParams.get("tf");
+      const tf = url.searchParams.get("tf"), market=url.searchParams.get("market")??"BTCUSD";
+      if(!["BTCUSD","ETHUSD"].includes(market))return json({ok:false},400);
       if (!["5m", "15m"].includes(tf)) return json({ ok: false }, 400);
-      const row = await db.prepare("SELECT payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market='BTCUSD' AND tf=? AND generated_at>=?").bind(tf, Date.now() - 9e5).first();
+      const row = await db.prepare("SELECT payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market=? AND tf=? AND generated_at>=?").bind(market,tf, Date.now() - 9e5).first();
       const stored=row?JSON.parse(row.payload):null;
-      if(stored?.account!=='ASSTRADES'||stored.market!=="BTCUSD"||stored.tf!==tf||
+      if(stored?.account!=='ASSTRADES'||stored.market!==market||stored.tf!==tf||
          stored.autoOrders!==false||stored.researchOnly!==true||stored.liveDelivery!==false)
         return json({ok:false,error:'WAIT_DATA'},404);
       return json(stored);
@@ -1778,10 +1784,10 @@ async function snapshotApi(request, env, provider = "GITHUB", expectedGeneration
     if (s.version !== 1 || s.account !== "ASSTRADES" || !["BTCUSD","ETHUSD"].includes(s.market) || !span || s.researchOnly !== true || s.autoOrders !== false || s.liveDelivery !== false || !Number.isFinite(s.price) || !Number.isInteger(s.candleTs) || s.candleTs % span !== 0 || s.candleTs + span > now || now - s.candleTs > span * 3 || !Number.isInteger(s.generatedAt) || s.generatedAt > now || now - s.generatedAt > 9e5) return json({ ok: false, error: "INVALID_SNAPSHOT" }, 400);
     const fields = ["version", "account", "market", "tf", "candleTs", "generatedAt", "price", "marketZone", "signal", "plans", "ranges", "changes", "summary", "mtfSummary", "chart", "researchOnly", "autoOrders", "liveDelivery"];
     if (s.fastCloses) fields.push("fastCloses", "alertState", "researchPlan", "finalDecision");
-    const guard = expectedGeneration === void 0 ? "" : ` AND (SELECT generated_at FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market='BTCUSD' AND tf=?) IS ?`;
-    const args = expectedGeneration === void 0 ? [] : [s.tf, expectedGeneration];
+    const guard = expectedGeneration === void 0 ? "" : ` AND (SELECT generated_at FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market=? AND tf=?) IS ?`;
+    const args = expectedGeneration === void 0 ? [] : [s.market,s.tf, expectedGeneration];
     const payload = JSON.stringify(Object.fromEntries(fields.filter((k) => Object.hasOwn(s, k)).map((k) => [k, s[k]])));
-    const publish = db.prepare("INSERT INTO v10_latest_snapshot(account,market,tf,candle_ts,generated_at,payload) SELECT 'ASSTRADES','BTCUSD',?,?,?,? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?" + guard + " ON CONFLICT(account,market,tf) DO UPDATE SET candle_ts=excluded.candle_ts,generated_at=excluded.generated_at,payload=excluded.payload WHERE excluded.candle_ts>v10_latest_snapshot.candle_ts OR (excluded.candle_ts=v10_latest_snapshot.candle_ts AND excluded.generated_at>v10_latest_snapshot.generated_at)").bind(s.tf, s.candleTs, s.generatedAt, payload, provider + "_ACTIVE", s.tf, ...args);
+    const publish=db.prepare("INSERT INTO v10_latest_snapshot(account,market,tf,candle_ts,generated_at,payload) SELECT 'ASSTRADES',?,?,?,?,? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?"+guard+" ON CONFLICT(account,market,tf) DO UPDATE SET candle_ts=excluded.candle_ts,generated_at=excluded.generated_at,payload=excluded.payload WHERE excluded.candle_ts>v10_latest_snapshot.candle_ts OR (excluded.candle_ts=v10_latest_snapshot.candle_ts AND excluded.generated_at>v10_latest_snapshot.generated_at)").bind(s.market,s.tf,s.candleTs,s.generatedAt,payload,provider+"_ACTIVE",s.tf,...args);
     const r = report && provider === "CLOUD" ? (await db.batch([publish, enqueue(db, s, report)]))[0] : await publish.run();
     return r.meta?.changes === 1 ? json({ ok: true }) : json({ ok: false, error: "STOPPED_OR_STALE" }, 409);
   } catch {
@@ -1948,9 +1954,7 @@ async function deviceAuthorization(request, env, path) {
     if(!/^device_[a-f0-9]{64}$/.test(refreshToken)||!bearer.startsWith("Bearer "))return {allowed:false};
     const refreshDigest=await hash(refreshToken),refreshRow=await db.prepare("SELECT expires_at FROM v12_device_sessions WHERE token_hash=? AND expires_at>?").bind(refreshDigest,now).first();
     if(!refreshRow)return {allowed:false};
-    const expires=now+24*60*60*1000;
-    await db.prepare("UPDATE v12_device_sessions SET expires_at=? WHERE token_hash=?").bind(expires,refreshDigest).run();
-    return {response:reply({ok:true,token:refreshToken,expires,refreshed:true})};
+    return {response:reply({ok:true,token:refreshToken,expires:refreshRow.expires_at,refreshed:true})};
   }
   if (master && path !== "/background/device-session") {
     if(path === "/background/lock" && ["POST","DELETE"].includes(request.method))await db.prepare("DELETE FROM v12_device_sessions").run();
@@ -2022,7 +2026,7 @@ async function executePortableScanner({ env = {}, fetchFn = fetch, nowMs = Date.
     return [...new Set(a)];
   }, "select");
   try {
-    const markets = select("SCAN_MARKETS", MARKETS, ["BTCUSD"]), tfs = select("SCAN_TIMEFRAMES", BACKGROUND_TIMEFRAMES, ["15m"]), strategies = select("SCAN_STRATEGIES", STRATEGIES_26.map((x) => x.id), ["S01"]);
+    const markets = select("SCAN_MARKETS", MARKETS, ["BTCUSD","ETHUSD"]), tfs = select("SCAN_TIMEFRAMES", BACKGROUND_TIMEFRAMES, ["15m"]), strategies = select("SCAN_STRATEGIES", STRATEGIES_26.map((x) => x.id), ["S01"]);
     const events = /* @__PURE__ */ new Map(), results = [];
     for (const market of markets) for (const tf of tfs) {
       try {
@@ -3027,13 +3031,14 @@ function validateSharedSnapshot(s, { market, tf, nowMs = Date.now(), maxAgeMs = 
 __name(validateSharedSnapshot, "validateSharedSnapshot");
 
 // src/github/cloudScanner.mjs
-async function scanCloud({ env, nowMs = Date.now(), fetchFn = fetch, previewFn = combinedPreview } = {}) {
+async function scanCloud({ env, nowMs = Date.now(), fetchFn = fetch, previewFn = combinedPreview, market="BTCUSD", claimed=false } = {}) {
   if (!env?.CONTROL_DB) throw Error("DB_UNAVAILABLE");
   const store = backgroundStore(env.CONTROL_DB);
   const safe = /* @__PURE__ */ __name((s2) => s2?.account === "ASSTRADES" && s2.mode === "CLOUD_ACTIVE" && s2.researchOnly === true && s2.autoOrders === false && s2.liveDelivery === false && ["5m", "15m"].includes(s2.tf), "safe");
   const s = await store.read();
   if (!safe(s)) return { scanned: false, reason: "INACTIVE" };
-  if (!await store.claim("CLOUD", nowMs)) return { scanned: false, reason: "ALREADY_CLAIMED_OR_STOPPED" };
+  if(!["BTCUSD","ETHUSD"].includes(market)||!(await store.readControls()).markets.includes(market))return {scanned:false,reason:"MARKET_NOT_SELECTED"};
+  if (!claimed && !await store.claim("CLOUD", nowMs)) return { scanned: false, reason: "ALREADY_CLAIMED_OR_STOPPED" };
   const current = await store.read();
   if (!safe(current) || current.tf !== s.tf) return { scanned: false, reason: "SETTINGS_CHANGED" };
   let monitorOptions, invalid = false;
@@ -3044,13 +3049,13 @@ async function scanCloud({ env, nowMs = Date.now(), fetchFn = fetch, previewFn =
     console.warn("ASSTRADES_INVALID_ALERT_SETTINGS_TELEGRAM_MUTED");
     monitorOptions = monitorSettings();
   }
-  const prior = await env.CONTROL_DB.prepare("SELECT generated_at,payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market='BTCUSD' AND tf=?").bind(s.tf).first();
+  const prior = await env.CONTROL_DB.prepare("SELECT generated_at,payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market=? AND tf=?").bind(market,s.tf).first();
   const previous = prior ? JSON.parse(prior.payload) : null;
-  if(previous&&(previous.account!=="ASSTRADES"||previous.market!=="BTCUSD"||previous.tf!==s.tf||
+  if(previous&&(previous.account!=="ASSTRADES"||previous.market!==market||previous.tf!==s.tf||
      previous.autoOrders!==false||previous.researchOnly!==true||previous.liveDelivery!==false))throw Error("INVALID_SNAPSHOT");
   const saved = previous?.fastCloses;
   const lastCloses = Object.fromEntries(["1m", "3m"].map((frame) => [frame, saved?.[frame] ?? prior?.generated_at ?? nowMs - 3e5]));
-  const preview = await previewFn({ automatic:true, market: "BTCUSD", tf: s.tf, nowMs, fetchFn, monitorOptions, lastCloses, previousAlert:previous?.alertState, previousPlan: previous?.researchPlan });
+  const preview = await previewFn({ automatic:true, market, tf: s.tf, nowMs, fetchFn, monitorOptions, lastCloses, previousAlert:previous?.alertState, previousPlan: previous?.researchPlan });
   const snapshot = sharedAlertSnapshot(preview, nowMs);
   if (preview.monitor) {
     if (invalid) preview.monitor.muted = true;
@@ -3063,7 +3068,7 @@ async function scanCloud({ env, nowMs = Date.now(), fetchFn = fetch, previewFn =
     snapshot.summary = preview.monitor.text;
     snapshot.mtfSummary = "";
   }
-  if (!validateSharedSnapshot(snapshot, { market: "BTCUSD", tf: s.tf, nowMs: Date.now() })) throw Error("INVALID_SNAPSHOT");
+  if (!["BTCUSD","ETHUSD"].includes(snapshot?.market) || !validateSharedSnapshot(snapshot, { market: snapshot.market, tf: s.tf, nowMs: Date.now() })) throw Error("INVALID_SNAPSHOT");
   const final = await store.read();
   if (!safe(final) || final.tf !== s.tf) return { scanned: false, reason: "SETTINGS_CHANGED_AFTER_SCAN" };
   const channels = notificationChannels(final, await store.readNotifications(), "CLOUD");
@@ -3090,7 +3095,7 @@ __name(mobilePushPayload, "mobilePushPayload");
 
 // src/github/sharedDelivery.mjs
 function planSharedDelivery(snapshot, previous, { monitor, nowMs = Date.now() } = {}) {
-  if (!validateSharedSnapshot(snapshot, { market: "BTCUSD", tf: snapshot?.tf, nowMs }) || !["5m", "15m"].includes(snapshot.tf)) throw Error("INVALID_SNAPSHOT");
+  if (!["BTCUSD","ETHUSD"].includes(snapshot?.market) || !validateSharedSnapshot(snapshot, { market: snapshot.market, tf: snapshot?.tf, nowMs }) || !["5m", "15m"].includes(snapshot.tf)) throw Error("INVALID_SNAPSHOT");
   const push = mobilePushPayload(snapshot);
   const status = /* @__PURE__ */ __name((s) => JSON.stringify([s?.marketZone, s?.signal?.action ?? s?.signal]), "status");
   const comparable = previous?.account === "ASSTRADES" && previous.market === snapshot.market && previous.tf === snapshot.tf;
@@ -3098,12 +3103,12 @@ function planSharedDelivery(snapshot, previous, { monitor, nowMs = Date.now() } 
   const scheduled=monitor?.report;
   if(scheduled?.eventOnly){
     if(scheduled.silent)return [];
-    const tag='ASSTRADES-V10:BTCUSD:'+scheduled.eventKey;
+    const tag='ASSTRADES-V10:'+snapshot.market+':'+scheduled.eventKey;
     const deliveries=[];
     if(scheduled.messages.length||scheduled.charts.length)
       deliveries.push({channel:'telegram',id:tag+':telegram',messages:scheduled.messages});
     deliveries.push({channel:'push',id:tag+':push',payload:{...push,tag,
-      title:'629 V11 TEST | BTCUSD | '+scheduled.headline,body:scheduled.body}});
+      title:'629 V11 TEST | '+snapshot.market+' | '+scheduled.headline,body:scheduled.body}});
     return deliveries;
   }
   const changed = comparable && status(previous) !== status(snapshot);
@@ -3113,8 +3118,8 @@ function planSharedDelivery(snapshot, previous, { monitor, nowMs = Date.now() } 
   const telegramTriggered = report ? !report.silent : monitor ? monitor.triggered : pushTriggered;
   if (!telegramTriggered && !pushTriggered) return [];
   if(report?.eventKey){
-    push.tag='ASSTRADES-V10:BTCUSD:'+report.eventKey;
-    push.title='629 V11 TEST | BTCUSD | '+(monitor.decision?.completedPlan?.frame??monitor.decision?.plan?.frame??snapshot.tf)+' | '+(monitor.decision?.action??snapshot.signal?.action??"WAIT");
+    push.tag='ASSTRADES-V10:'+snapshot.market+':'+report.eventKey;
+    push.title='629 V11 TEST | '+snapshot.market+' | '+(monitor.decision?.completedPlan?.frame??monitor.decision?.plan?.frame??snapshot.tf)+' | '+(monitor.decision?.action??snapshot.signal?.action??"WAIT");
     push.body=report.messages[0]?.split('\n').slice(1,11).join('\n')||push.body;
   }
   const id = push.tag;
@@ -3135,7 +3140,7 @@ function planSharedDelivery(snapshot, previous, { monitor, nowMs = Date.now() } 
   if (chunks.length && chunks.at(-1).length + final.length + 2 <= 3500) chunks[chunks.length - 1] += "\n\n" + final;
   else chunks.push(final);
   if (monitor?.fastSummary) push.body = monitor.fastSummary + "\n" + push.body;
-  const deliveries = [{ channel: "telegram", id: report?.eventKey ? "ASSTRADES-V10:BTCUSD:" + report.eventKey + ":telegram" : id + ":telegram", messages: report?.messages ?? chunks.map((x) => "RESEARCH TEST \u2014 NOT A LIVE SIGNAL\n" + x) }, { channel: "push", id: id + ":push", payload: push }];
+  const deliveries=[{channel:"telegram",id:report?.eventKey?"ASSTRADES-V10:"+snapshot.market+":"+report.eventKey+":telegram":id+":telegram",messages:report?.messages??chunks.map((x)=>"RESEARCH TEST — NOT A LIVE SIGNAL\n"+x)},{channel:"push",id:id+":push",payload:push}];
   return deliveries.filter((e) => e.channel === "telegram" ? telegramTriggered : pushTriggered);
 }
 __name(planSharedDelivery, "planSharedDelivery");
@@ -3168,15 +3173,17 @@ async function cloudScheduled(controller, env, ctx, { scan = scanCloud, log = co
           if (pending) recovery = await drain(db, await transportFactory(env, { telegram: true, mobile: false }), Date.now(), env);
         }
       }
-      const result = await scan({ env });
-      if (!result.scanned) {
-        log.log(JSON.stringify({ component: "ASSTRADES_CLOUD_CRON", stage, reason: result.reason }));
-        return result;
-      }
+      const store=backgroundStore(env.CONTROL_DB);
+      const controls=await store.readControls();
+      const markets=controls.markets;
+      const outcomes=[];
+      if(!await store.claim("CLOUD",Date.now()))return {scanned:false,reason:"ALREADY_CLAIMED_OR_STOPPED"};
+      for(const market of markets){
+      const result = await scan({ env,market,claimed:true });
+      if (!result.scanned) {log.log(JSON.stringify({ component:"ASSTRADES_CLOUD_CRON",stage,reason:result.reason,market }));outcomes.push({...result,market});continue;}
       stage = "PUBLISH";
-      const store = backgroundStore(env.CONTROL_DB);
       const settings = await store.read();
-      if (settings.mode !== "CLOUD_ACTIVE" || settings.tf !== result.snapshot.tf) return { scanned: false, reason: "SETTINGS_CHANGED_BEFORE_PUBLISH" };
+      if (settings.mode !== "CLOUD_ACTIVE" || settings.tf !== result.snapshot.tf) {outcomes.push({market,scanned:false,reason:"SETTINGS_CHANGED_BEFORE_PUBLISH"});continue;}
       const channels = notificationChannels(settings, await store.readNotifications(), "CLOUD");
       const muted2 = result.monitor?.muted;
       const planned=result.monitor?.report;
@@ -3185,7 +3192,7 @@ async function cloudScheduled(controller, env, ctx, { scan = scanCloud, log = co
       const response = await snapshotApi(new Request("https://629.asstrades.workers.dev/background/snapshot", { method: "POST", headers: { Authorization: "Bearer " + env.CONTROL_TOKEN, "Content-Type": "application/json" }, body: JSON.stringify(result.snapshot) }), env, "CLOUD", result.expectedGeneration, report);
       if (!response.ok) {
         log.error(JSON.stringify({ component: "ASSTRADES_CLOUD_CRON", stage, status: response.status }));
-        return { scanned: true, published: false, reason: "PUBLISH_REJECTED" };
+        outcomes.push({market,scanned:true,published:false,reason:"PUBLISH_REJECTED"});continue;
       }
       stage = "DELIVERY";
       let delivery = { sent: false, reason: planned?.eventOnly&&planned.silent ? "NO_CHANGE" : "TRANSPORT_NOT_READY" };
@@ -3201,7 +3208,9 @@ async function cloudScheduled(controller, env, ctx, { scan = scanCloud, log = co
       }
       if (recovery) log.log(JSON.stringify({ component: "ASSTRADES_RECOVERY", status: recovery.status }));
       log.log(JSON.stringify({ component: "ASSTRADES_CLOUD_CRON", scanned: true, published: true, sent: delivery.sent === true, reason: delivery.reason ?? null, results: (delivery.results ?? []).map((r) => ({ channel: r.channel, status: r.status, errorCode: r.errorCode ?? null })), autoOrders: false }));
-      return { ...result, published: true, delivery };
+      outcomes.push({...result,market,published:true,delivery});
+      }
+      return outcomes.length===1?outcomes[0]:{scanned:outcomes.some(x=>x.scanned),markets:outcomes};
     } catch (e) {
       const msg = String(e?.message ?? "");
       const reason = /^(UPSTREAM_HTTP_\d{3}|INVALID_OR_STALE_HISTORY|INVALID_SNAPSHOT|DB_UNAVAILABLE|INVALID_SETTINGS|UNSUPPORTED_TF)$/.test(msg) ? msg : "ERROR_" + (e?.name === "TimeoutError" ? "TIMEOUT" : e?.name === "TypeError" ? "TYPE" : "OTHER");

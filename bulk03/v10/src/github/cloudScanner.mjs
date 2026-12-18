@@ -12,6 +12,7 @@ export async function scanCloud({env,nowMs=Date.now(),fetchFn=fetch,previewFn=co
  const safe=s=>s?.account==='ASSTRADES'&&s.mode==='CLOUD_ACTIVE'&&s.researchOnly===true&&s.autoOrders===false&&s.liveDelivery===false&&['5m','15m'].includes(s.tf);
  const s=await store.read();
  if(!safe(s))return {scanned:false,reason:'INACTIVE'};
+ if(!['BTCUSD','ETHUSD'].includes(market)||!(await store.readControls()).markets.includes(market))return {scanned:false,reason:'MARKET_NOT_SELECTED'};
  if(!claimed&&!await store.claim('CLOUD',nowMs))return {scanned:false,reason:'ALREADY_CLAIMED_OR_STOPPED'};
  const current=await store.read();
  if(!safe(current)||current.tf!==s.tf)return {scanned:false,reason:'SETTINGS_CHANGED'};

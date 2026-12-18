@@ -16,9 +16,7 @@ export async function deviceAuthorization(request,env,path){
   if(!/^device_[a-f0-9]{64}$/.test(token)||!bearer.startsWith('Bearer '))return {allowed:false};
   const digest=await hash(token),row=await db.prepare('SELECT expires_at FROM v12_device_sessions WHERE token_hash=? AND expires_at>?').bind(digest,now).first();
   if(!row)return {allowed:false};
-  const expires=now+24*60*60*1000;
-  await db.prepare('UPDATE v12_device_sessions SET expires_at=? WHERE token_hash=?').bind(expires,digest).run();
-  return {response:reply({ok:true,token,expires,refreshed:true})};
+   return {response:reply({ok:true,token,expires:row.expires_at,refreshed:true})};
  }
  if(master&&path!=='/background/device-session'){
   if(path==='/background/lock'&&['POST','DELETE'].includes(request.method)){
