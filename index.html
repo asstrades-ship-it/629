@@ -411,7 +411,7 @@
 .group-range{width:100%;border-collapse:separate;border-spacing:0 4px;font-size:clamp(10px,2.8vw,14px);font-variant-numeric:tabular-nums}
 .group-range th,.group-range td{text-align:right;padding:5px 4px;white-space:nowrap}.group-range th:first-child{text-align:left}.group-range tbody tr{background:#131f30}.group-range thead{color:#94a3b8}.group-range td.bear-text{color:#f87171}.group-range td.bull-text{color:#4ade80}
 @media(max-width:600px){.grid-metrics,.range-card-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.metric{min-width:0;padding:8px;overflow-wrap:anywhere}.metric .value{font-size:.95rem}.metric .sub{font-size:.72rem}}
-</style></head>
+</style><style>#bulk10c2Controls{box-sizing:border-box;min-width:0;max-width:100%;flex-basis:100%}#bulk10c2Controls label{min-width:0;display:flex;align-items:center;gap:5px;flex-wrap:wrap}#bulk10c2Controls select,#bulk10c2Controls button{min-width:0;max-width:100%;box-sizing:border-box}@media(max-width:640px){#bulk10c2Controls{grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr))!important;padding:0}#bulk10c2Controls label{display:flex;flex-direction:column;align-items:stretch}#bulk10c2Controls select,#bulk10c2Controls button{width:100%}#masterStatus{grid-column:1/-1;overflow-wrap:anywhere}}</style></head>
 <body>
 <div class="app">
   <!-- Top Controls -->
@@ -439,7 +439,7 @@
         </select>
         <button type="button" id="monitorAllBtn" class="active">Select monitor symbols</button>
         <input id="masterToken" type="password" autocomplete="current-password" placeholder="Control password" aria-label="Control password"><button type="button" id="pauseAlertsBtn">Unlock alerts</button><span id="masterStatus" role="status"></span>
-        <div id="bulk10c2Controls" style="display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:8px;width:100%;margin-top:8px;">
+        <div id="bulk10c2Controls" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;width:100%;margin-top:8px;">
           <label>Cloudflare<select id="cloudflareControl" class="compact-select"><option value="OFF">OFF</option><option value="ON">ON</option></select></label>
           <label>GitHub<select id="githubControl" class="compact-select"><option value="OFF">OFF</option><option value="ON">ON</option></select></label>
           <label>Mobile Push<select id="mobilePushControl" class="compact-select"><option value="OFF">OFF</option><option value="ON">ON</option></select></label>
