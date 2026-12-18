@@ -67,7 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: b6c5ceb6b18ae34cf3852e3bd18548a052320ff4
+          ref: c073524e4376f265aafb83aff0b759bea40a3486
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -103,6 +103,41 @@ jobs:
           const allowed=notificationChannels(settings,preferences,'CLOUD');
           const id='ASSTRADES-V10:BTCUSD:TEST:'+env.GITHUB_RUN_ID;
           const label='TEST — NOT LIVE ENTRY | ASSTRADES 629';
+          const {gunzipSync}=await import('node:zlib');
+          const {default:assert}=await import('node:assert/strict');
+          const src=readFileSync('src/worker/production-entry.mjs','utf8');
+          const api=await import('data:text/javascript;base64,'+Buffer.from(src+'\nexport {combinedPreview,monitorSettings,workerChartPng,scheduledReport629,alertPage629,reportPlan}').toString('base64'));
+          const fixture=JSON.parse(gunzipSync(readFileSync('previews06/delta.json.gz')));
+          const settings629=api.monitorSettings(),messages=[],charts=[];
+          for(const action of ['BUY','SELL','WAIT']){
+           const {nowMs,data}=fixture[action];
+           const fetchFn=async url=>{
+            const q=new URL(url).searchParams,tf=q.get('resolution');
+            return Response.json({success:true,result:data[tf].filter(c=>c.time>=+q.get('start')&&c.time<+q.get('end'))});
+           };
+           const p=await api.combinedPreview({tf:'5m',automatic:true,nowMs,fetchFn,monitorOptions:settings629});
+           const {decision,report,alertState}=p.monitor;
+           assert.equal(p.snapshot.autoOrders,false);
+           assert.equal(decision.action,action);
+           if(action==='WAIT'){assert.equal(report.silent,true);continue}
+           assert.equal(report.charts.length,1);
+           assert.equal(report.charts[0].summary.length,10);
+           assert.ok(report.headline==='FRESH '+action);
+           messages.push(report.messages[0]);
+           charts.push({...report.charts[0],historicalTest:true,caption:label+' | Historical replay\n'+report.charts[0].caption});
+           if(action==='SELL'){
+            const plan=decision.plan,bar={ts:plan.closed,open:plan.entry,low:plan.entry,high:plan.stop,close:plan.stop,volume:0};
+            const clock=bar.ts+300000;
+            const stop=api.reportPlan({previous:plan,rows:[bar],frame:'5m',nowMs:clock});
+            assert.equal(stop.action,'SL');
+            const page=api.alertPage629(stop,{rows:[bar],bar,closed:clock},alertState,settings629);
+            const sl=api.scheduledReport629({page,decision:stop,previousAlert:alertState,charts:[],events:[],settings:settings629,tf:'5m',nowMs:clock});
+            assert.equal(sl.headline,'STOP LOSS HIT');
+            messages.push(sl.messages[0]);
+           }
+          }
+          const testText=messages.map((m,i)=>m.replace('AUTOMATIC RESEARCH — NOT A LIVE SIGNAL','RESEARCH TEST — NOT A LIVE SIGNAL\n'+label+(i===2?' | Simulated stop':' | Historical replay')));
+          assert.equal(testText.length,3);
           for(const channel of ['telegram','push']){
             const tg=channel==='telegram';
             if((tg?env.APPROVED_TEST:env.APPROVED_PUSH)!=='true')continue;
@@ -110,14 +145,12 @@ jobs:
             try{
               if(!(tg?allowed.telegram:allowed.mobile))throw Error('DISABLED');
               const transport=await cloudTransport(env,{telegram:tg,mobile:!tg});
-              const charts=tg?[1,2,3].map(n=>({caption:label+' | Historical BTCUSD WAIT '+n+'/3',
-                png:readFileSync('previews06/WAIT-'+n+'.png')})):[];
-              const sender=createDeliverySenders({...transport,charts,testMode:true,renderChart:c=>c.png})[channel];
+              const sender=createDeliverySenders({...transport,charts:tg?[charts[0]]:[],testMode:true,renderChart:api.workerChartPng})[channel];
               if(!sender)throw Error(transport.unavailable[channel]||'NOT_CONFIGURED');
               if(tg){
-                await sender({id,channel,receipts,messages:[]});
-                if(new Set(receipts).size!==3)throw Error('UNCONFIRMED');
-                console.log('TEST Telegram confirmed three distinct photo receipts');
+                await sender({id,channel,receipts,messages:testText});
+                if(new Set(receipts).size!==1)throw Error('UNCONFIRMED');
+                console.log('TEST Telegram confirmed BUY SELL SL text and one Image 3 receipt');
               }else{
                 await sender({id,channel,payload:{title:'ASSTRADES V11 TEST | 629',body:label,
                   tag:id,data:{url:'https://asstrades-ship-it.github.io/629/'}}});
