@@ -94,7 +94,7 @@ for(const [action,fixture] of Object.entries(examples)){
   assert.equal(charts[2].summary.length,10);
   for(const [idx,chart] of charts.entries()){
    const image=pixels(Buffer.from(await api.workerChartPng({...chart,historicalTest:true})));
-   assert.deepEqual([image.w,image.h],idx<2?[2880,2640]:[1440,1760]);
+   assert.deepEqual([image.w,image.h],idx<2?[2880,2640]:[1440,2180]);
    assert.ok(image.raw.equals(pixels(read(idx<2?'previews06/'+action+'-'+(idx+1)+'.png':'previews-bulk06/'+action+'.png')).raw),'historical PNG changed');
    for(const [i,p] of (chart.panels??[]).entries()){
     checkPanel(p,fixture.data,fixture.nowMs);

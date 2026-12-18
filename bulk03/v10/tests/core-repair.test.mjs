@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {reportPlan,reportParts} from '../src/github/reportPlan.mjs';
 import {loadCompletedCandles} from '../src/github/combinedPreview.mjs';
-const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
+const read=path=>readFileSync(new URL(path,import.meta.url),'utf8').replace(/\r\n/g,'\n');
 const source=read('../src/worker/production-entry.mjs');
 // Expose private functions only in the in-memory test copy.
 const api=await import('data:text/javascript;base64,'+Buffer.from(source+
@@ -17,7 +17,7 @@ const parts=decision=>api.reportParts({decision,charts,events:[],frame,nowMs});
 
 test('reviewed interpolated renderer and original WMA12C selection are pinned',()=>{
  for(const [from,to,expected] of [
-  ['workerChartPng','workerWebPush','3851cf816d4df260fceddce5b13864b53075bebcf58bb5349401c8133325933a'],
+  ['workerChartPng','workerWebPush','983015ac1e6e6410807b0eab569adab0b4b1ac2d7678842f322eb4ac282dfdcf'],
   ['strategyDecision','combinedPreview','57edc56289628abe1b084548c54152b2838b287bc07a13f3f9729c75cd0ee054']
  ]){
   const at=name=>source.indexOf('// src/github/'+name+'.mjs');
@@ -29,7 +29,7 @@ test('reviewed interpolated renderer and original WMA12C selection are pinned',(
  assert.equal(api.strategyDecision([{strategy:'WMA12C',side:'BUY',status:'RESEARCH_CANDIDATE'}],'BULLISH').decision,'BUY');
 });
 test('production alert, history and outbox functions match reviewed modular sources',()=>{
- for(const fn of [reportPlan,reportParts,loadCompletedCandles])assert.ok(source.includes(fn.toString()),fn.name);
+ for(const fn of [reportPlan,reportParts,loadCompletedCandles])assert.ok(source.includes(fn.toString().replace(/\r\n/g,'\n')),fn.name);
  for(const [name,start,end] of [
   ['telegramOutbox','const ttl=',null],['combinedPreview','function addCompletedBar','export async function loadCompletedCandles'],
   ['deliverySenders','export function createDeliverySenders',' if(subscription&&']

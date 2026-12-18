@@ -1348,7 +1348,7 @@ function scheduledReport629({page,decision,previousAlert,charts,events,settings,
  const body=lines.join('\n');
  const caption='629 BTCUSD • '+frame+'\n'+body+'\n'+page.strategy;
  const summary=charts.find(c=>Array.isArray(c.summary));
- if(summary)photos.push({...summary,caption:caption.slice(0,1024)});
+ if(summary)photos.push({...summary,page:{...summary.page,retestInfo:[...retests].map(([k,v])=>k+" "+[...v].join("/"))},caption:caption.slice(0,1024)});
  if(entry||(terminal&&action==='SL')){
   const p=completedPlan??plan;
   messages.push(['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL','629 BTCUSD • '+frame,lines[0],
@@ -1484,7 +1484,7 @@ function telegramMonitor({ automatic=false, alertLevels=[], previousAlert, histo
     const crossDirection=directionOf(latestCross);
     const freshDirection=directionOf(latestCross.filter(e=>e.fresh));
     const historicalDirection=directionOf(latestCross.filter(e=>!e.fresh));
-    if (s.summary) summaryPanels.push({ freshDirection, historicalDirection, crossDirection, freshCount:latestCross.filter(e=>e.fresh).length, plan: frame === s.signalTf ? decision.completedPlan ?? (["BUY","SELL"].includes(decision.action) ? decision.plan : null) : null, eventPrice: frame === s.signalTf ? decision.price : null, tf: frame, closedAt: frame === s.signalTf ? decision.closed ?? c.ts + span : c.ts + span, close: c.close, above: displayAbove, below: displayBelow, total: displayValues.length, direction: displayDirection, signal: frame === s.signalTf ? decision.action : "WATCH", atr: s.atr ? b.atr14.at(-1) : null, phase: s.levels ? state?.phase : null });
+    if (s.summary) summaryPanels.push({ candleDisplay: candleDisplay629(c, volumeStrength(rows, {tf:frame,nowMs})), freshDirection, historicalDirection, crossDirection, freshCount:latestCross.filter(e=>e.fresh).length, plan: frame === s.signalTf ? decision.completedPlan ?? (["BUY","SELL"].includes(decision.action) ? decision.plan : null) : null, eventPrice: frame === s.signalTf ? decision.price : null, tf: frame, closedAt: frame === s.signalTf ? decision.closed ?? c.ts + span : c.ts + span, close: c.close, above: displayAbove, below: displayBelow, total: displayValues.length, direction: displayDirection, signal: frame === s.signalTf ? decision.action : "WATCH", atr: s.atr ? b.atr14.at(-1) : null, phase: s.levels ? state?.phase : null });
     if (!visible) continue;
     const volume = volumeStrength(rows, { tf: frame, nowMs });
     const baseline = (s.volumeMA === "SMA20" ? b.volSma20 : b.volEma20).at(-2);
@@ -2429,8 +2429,21 @@ function samePlotWindow(name,from,to){
   AVWAP15M:900000,AVWAP30M:1800000,AVWAP1H:3600000,AVWAP4H:14400000}[name];
  return !period || (Number.isFinite(from)&&Number.isFinite(to)&&Math.floor(from/period)===Math.floor(to/period));
 }
+// Display only: never feeds strategy or delivery decisions.
+function candleDisplay629(c,v){
+ const {open:o,high:h,low:l,close:k}=c??{};
+ if(![o,h,l,k].every(Number.isFinite)||h<Math.max(o,k)||l>Math.min(o,k))return null;
+ const range=h-l, upper=range?(h-Math.max(o,k))/range:0, body=range?Math.abs(k-o)/range:0;
+ const lower=range?(Math.min(o,k)-l)/range:0;
+ const ratio=v?.status==='OK'&&Number.isFinite(v.ratio)?v.ratio:null;
+ return {range,upper,body,lower,direction:k>o?'POSITIVE':k<o?'NEGATIVE':'WAIT',ratio,
+ strength:ratio===null?'WAIT DATA':ratio<.5?'VERY WEAK':ratio<.8?'WEAK':ratio<1.2?'NORMAL':ratio<1.5?'STRONG':ratio<2?'V. STRONG':'EXTREME'};
+}
 function drawAlert629(page,label,rect){
  const {trade:t,active,current,action}=page;
+ const originalLabel=label,originalRect=rect;
+ label=(x,y,...args)=>originalLabel(x,y+210,...args);
+ rect=(x,y,...args)=>originalRect(x,y+210,...args);
  const white=[248,250,255],soft=[185,207,237],blue=[125,211,252],red=[253,153,160],gold=[253,219,121],card=[30,52,102];
  const num=n=>Number.isFinite(n)?n.toFixed(2):'--';
  const time=n=>Number.isFinite(n)?formatIstTimestamp(n):'WAIT DATA';
@@ -2480,7 +2493,7 @@ async function workerChartPng(chart) {
   const panels = chart?.panels ?? [chart], summary = chart?.summary;
   if (!panels.length || panels.length > 4 || summary?.length > 10) throw Error("INVALID_CHART");
   const compact = !!chart?.compact && !summary;
-  const w = compact ? 1440 : 720, h = summary ? chart.page ? 880 : (summary.some(p=>p.plan || Number.isFinite(p.eventPrice)) ? 610 : 470) : (compact ? 660 : 540) * (compact ? Math.ceil(panels.length / 2) : panels.length), scale = 2, pw = w * scale, ph = h * scale, stride = pw * 3 + 1;
+  const w = compact ? 1440 : 720, h = summary ? chart.page ? 1090 : (summary.some(p=>p.plan || Number.isFinite(p.eventPrice)) ? 610 : 470) : (compact ? 660 : 540) * (compact ? Math.ceil(panels.length / 2) : panels.length), scale = 2, pw = w * scale, ph = h * scale, stride = pw * 3 + 1;
   let offsetX = 0;
   const raw = new Uint8Array(stride * ph).fill(255);
   for (let i = 0; i < ph; i++) raw[i * stride] = 0;
@@ -2496,8 +2509,33 @@ async function workerChartPng(chart) {
   if (summary) {
     const bg=[23,37,84], tile=[23,37,84], white=[255,255,255], soft=[203,213,225], green=[147,197,253], bear=[248,113,113], amber=[253,224,71];
     rect(0,0,w,h,bg); label(16,13,"629 / BTCUSD - MTF TREND",white,3);
-    summary.forEach((p,i)=>{const x=10+(i%5)*142,y=58+Math.floor(i/5)*121; const d=p.missing?"WAIT DATA":p.direction??"MIXED"; const c=d==="LONG"?green:d==="SHORT"?bear:amber; rect(x,y,132,111,c); rect(x+2,y+2,128,107,tile); label(x+8,y+7,p.tf,white,3); if(!p.missing)label(x+8,y+33,"A:"+p.above+" B:"+p.below,white,2); label(x+8,y+60,d,c,2); const xd=p.crossDirection??"N/A"; label(x+8,y+80,"X:"+xd,xd==="BEAR"?bear:xd==="BULL"?green:xd==="MIXED"?amber:soft,2); label(x+8,y+98,"NEW:"+(p.freshCount??0),soft,1); });
-    if(chart.page)drawAlert629(chart.page,label,rect);
+    if(!chart.page)summary.forEach((p,i)=>{const x=10+(i%5)*142,y=58+Math.floor(i/5)*121; const d=p.missing?"WAIT DATA":p.direction??"MIXED"; const c=d==="LONG"?green:d==="SHORT"?bear:amber; rect(x,y,132,111,c); rect(x+2,y+2,128,107,tile); label(x+8,y+7,p.tf,white,3); if(!p.missing)label(x+8,y+33,"A:"+p.above+" B:"+p.below,white,2); label(x+8,y+60,d,c,2); const xd=p.crossDirection??"N/A"; label(x+8,y+80,"X:"+xd,xd==="BEAR"?bear:xd==="BULL"?green:xd==="MIXED"?amber:soft,2); label(x+8,y+98,"NEW:"+(p.freshCount??0),soft,1); });
+    if(chart.page){
+      const p=chart.page, status=p.action==='WAIT'?(p.active?'WAIT / POSITION OPEN':'WAIT - NO ENTRY'):p.fresh?'FRESH '+p.action:p.action;
+      rect(10,48,700,83,[30,52,102]);
+      label(20,55,status,p.action==='WAIT'?amber:p.action==='SELL'?bear:green,3);
+      label(20,81,'CURRENT '+fmt2(p.current),white,2);
+      const info=(p.retestInfo??[]).join(' / ');
+      if(info)label(20,105,('RETEST CONFIRMED / INFO ONLY '+info).slice(0,55),amber,2);
+      else label(20,105,(p.reasons?.[0]??p.confirmation??'').replaceAll('_',' ').slice(0,55),amber,2);
+      summary.forEach((q,i)=>{
+        const x=10+i%5*142,y=140+Math.floor(i/5)*180,d=q.missing?'WAIT DATA':q.direction??'MIXED',col=d==='LONG'?green:d==='SHORT'?bear:amber;
+        rect(x,y,132,174,col);rect(x+2,y+2,128,170,tile);
+        label(x+6,y+5,q.tf+' '+d,col,1.6);
+        label(x+6,y+23,'A:'+ (q.above??'-')+' B:'+(q.below??'-'),white,1.6);
+        label(x+6,y+40,'X:'+(q.crossDirection??'N/A')+' N:'+(q.freshCount??0),soft,1.3);
+        const c=q.candleDisplay;
+        if(!c){label(x+6,y+85,'WAIT DATA',amber,1.6);return;}
+        const cc=c.direction==='POSITIVE'?[74,222,128]:c.direction==='NEGATIVE'?bear:amber;
+        const top=y+58, height=55, by=top+c.upper*height;
+        rect(x+22,top,2,c.range?height:1,cc);rect(x+12,by,22,Math.max(1,c.body*height),cc);
+        [ ['U',c.upper],['B',c.body],['L',c.lower] ].forEach(([n,v],j)=>label(x+43,top+j*18,n+' '+(c.range?(v*100).toFixed(1):'--')+' PCT',white,1.25));
+        label(x+6,y+118,fmt2(c.range)+' PTS',white,1.5);
+        label(x+6,y+135,c.direction,cc,1.5);
+        label(x+6,y+151,(c.ratio===null?'--':fmt2(c.ratio)+'X')+' '+c.strength,soft,1.25);
+      });
+      drawAlert629(p,label,rect);
+    }
     else {
     const m=summary.find(p=>String(p.tf).toLowerCase()==="5m");
     rect(10,304,700,114,tile);
