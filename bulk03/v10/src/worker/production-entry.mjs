@@ -1968,7 +1968,7 @@ async function deviceAuthorization(request, env, path) {
     return { response: reply({ ok: true }) };
   }
   if((path === "/background/device-session"||path === "/background/lock") && ["POST","DELETE"].includes(request.method)){await db.prepare("DELETE FROM v12_device_sessions WHERE token_hash=?").bind(digest).run();return {response:reply({ok:true,locked:true})};}
-  if (!["/background/monitor", "/background/settings", "/background/notifications","/background/controls","/background/lock"].includes(path)) return { allowed: false };
+  if (!["/background/monitor", "/background/settings", "/background/notifications","/background/controls","/background/lock","/background/mobile-test","/background/telegram-test","/background/telegram-report","/background/current-status"].includes(path)) return { allowed: false };
   const row = await db.prepare("SELECT expires_at FROM v12_device_sessions WHERE token_hash=? AND expires_at>?").bind(digest, now).first();
   return { allowed: !!row };
 }
@@ -3233,7 +3233,7 @@ function withV13Controls(existing) {
       const reply=(body,status=200)=>Response.json(body,{status,headers});
       if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
       if(request.method!=="POST")return reply({ok:false},405);
-      if(typeof env.CONTROL_TOKEN!=="string"||env.CONTROL_TOKEN.length<32||request.headers.get("Authorization")!=="Bearer "+env.CONTROL_TOKEN)return reply({ok:false},401);
+      if(!(await deviceAuthorization(request,env,new URL(request.url).pathname)).allowed)return reply({ok:false},401);
       try {
         const transport=await cloudTransport(env,{mobile:true,telegram:false});
         if(!transport.subscription||!transport.sendNotification)return reply({ok:false,reason:transport.unavailable.push??"PUSH_NOT_READY"},503);
@@ -3244,7 +3244,7 @@ function withV13Controls(existing) {
     if (["/background/telegram-test", "/background/telegram-report", "/background/current-status"].includes(new URL(request.url).pathname)) {
       const headers2 = { "Access-Control-Allow-Origin": "https://asstrades-ship-it.github.io", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Cache-Control": "no-store" };
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: headers2 });
-      if (request.method !== "POST" || typeof env.CONTROL_TOKEN !== "string" || env.CONTROL_TOKEN.length < 32 || request.headers.get("Authorization") !== "Bearer " + env.CONTROL_TOKEN) return Response.json({ ok: false }, { status: 401, headers: headers2 });
+      if (request.method !== "POST" || !(await deviceAuthorization(request,env,new URL(request.url).pathname)).allowed) return Response.json({ ok: false }, { status: 401, headers: headers2 });
       if (new URL(request.url).pathname === "/background/telegram-report") return sendReports(request, env, headers2);
       return sendCurrentStatus(request,env,headers2);
     }
