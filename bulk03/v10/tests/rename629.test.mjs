@@ -169,14 +169,14 @@ test('dashboard current-status route requires master auth and marks every manual
   const result=Array.from({length:300},(_,i)=>({time:(end-(300-i)*span)/1000,open:92000,high:92100,low:91900,close:92000,volume:5}));
   return Response.json({success:true,result});
  };
- const env={CONTROL_DB:{prepare:()=>({first:()=>null})},CONTROL_TOKEN:token,TELEGRAM_BOT_TOKEN:'fixture',TELEGRAM_CHAT_ID:'42'};
+ const env={CONTROL_DB:{prepare:sql=>({bind(){return this},first:()=>sql.includes('v15_monitor_settings')?{payload:JSON.stringify({strategies:['S05'],signalTf:'5m'})}:null})},CONTROL_TOKEN:token,TELEGRAM_BOT_TOKEN:'fixture',TELEGRAM_CHAT_ID:'42'};
  const call=key=>worker.fetch(new Request(base+'/background/current-status',{method:'POST',headers:{Authorization:'Bearer '+key}}),env);
  assert.equal((await call('bad')).status,401);
  assert.equal(sent.length,0);
  const reply=await (await call(token)).json();
  assert.equal(reply.ok,true,JSON.stringify(reply));
  assert.equal(reply.autoOrders,false);
- assert.equal(reply.results[0].receipts.length,4);
- assert.equal(sent.length,4);
- for(const part of sent)assert.match(part,/^TEST/);
+ assert.equal(reply.results[0].receipts.length,2);
+ assert.equal(sent.length,2);
+ for(const part of sent)assert.match(part,/^TEST — NOT LIVE ENTRY.*WMA12 Breakout and Retest.*5m/s);
 });

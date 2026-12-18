@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../src/worker/production-entry.mjs',import.meta.url),'utf8');
 const api=await import('data:text/javascript;base64,'+Buffer.from(source+
- '\nexport {telegramMonitor,alertPage629,reportPlan,monitorSettings,scheduledReport629,planSharedDelivery,coordinateDelivery};').toString('base64'));
+ '\nexport {statusAt,strategyDecision,telegramMonitor,alertPage629,reportPlan,monitorSettings,scheduledReport629,planSharedDelivery,coordinateDelivery};').toString('base64'));
 const settings=api.monitorSettings(),frame='5m',step=300000,nowMs=Math.floor(Date.now()/step)*step;
 const bar=(ts,high=90000,low=90000)=>({ts,open:90000,close:90000,high,low,volume:100});
 const snapshot={account:'ASSTRADES',market:'BTCUSD',version:1,tf:frame,price:90000,candleTs:nowMs-step,
@@ -38,6 +38,9 @@ for(const side of ['BUY','SELL']){
    const {report}=run(fresh,rows,prior,[retest]);
    assert.equal(report.messages.length,1);
    assert.ok(report.messages[0].includes((prior?'CONFIRMED RE-ENTRY ':'FRESH ')+side));
+   assert.ok(report.messages[0].includes('Entry: '+fresh.plan.entry));
+   assert.ok(report.messages[0].includes('Original SL: '+fresh.plan.stop));
+   for(const t of report.charts[0].page.trade.targets)assert.ok(report.messages[0].includes('T'+t.rr+': '+t.price));
    assert.match(report.body,/CONFIRMED RETEST/);
    assert.equal(report.eventKey,'5m:'+(nowMs-step));
   }
@@ -116,4 +119,25 @@ test('scheduled scanner confirms a completed range retest without an entry or pa
  assert.equal(result.charts.length,1);
  assert.equal(result.charts[0].summary.length,10);
  assert.ok(scan(['break']).report.silent);
+});
+test('default WMA12C keeps same-frame ADX gate without an RSI or 15m trend dependency',()=>{
+ assert.equal(settings.signalTf,'5m');
+ assert.deepEqual(settings.strategies,[]);
+ const plans=[{strategy:'WMA12C',side:'BUY',status:'RESEARCH_CANDIDATE'}];
+ const decide=(adx,rsi)=>{
+  const values=v=>Array(200).fill(v);
+  const status=api.statusAt(values({ts:nowMs-step,close:100}),'5m',
+   {wma12:values(99),ema21:values(98),adx14:values(adx),rsi14:values(rsi)},199);
+  return api.strategyDecision(plans,status.status).decision;
+ };
+ assert.equal(decide(19,55),'WAIT');
+ assert.equal(decide(20,1),'BUY');
+ assert.equal(decide(20,99),'BUY');
+});
+test('dashboard local preview cannot send externally and Telegram test uses current status',()=>{
+ const html=readFileSync(new URL('../../../index.html',import.meta.url),'utf8');
+ const local=html.split("getElementById('testAlertBtn').addEventListener")[1].split('});')[0];
+ assert.match(local,/showBanner/);
+ assert.doesNotMatch(local,/triggerAlert|sendExternalAlerts|fetch\(|sendTelegramAlert/);
+ assert.match(html,/testTelegramBtn'.*fetch\(base\+'current-status'/);
 });

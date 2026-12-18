@@ -440,7 +440,7 @@
         <button type="button" id="monitorAllBtn" class="active">Select monitor symbols</button>
         <input id="masterToken" type="password" autocomplete="current-password" placeholder="Control password" aria-label="Control password"><button type="button" id="pauseAlertsBtn">Unlock alerts</button><span id="masterStatus" role="status"></span>
         <button type="button" id="testSoundBtn">Test sound</button>
-        <button type="button" id="testAlertBtn">Test EMA alert</button>
+        <button type="button" id="testAlertBtn">Preview alert locally</button>
         <button type="button" id="copyLinkBtn">Copy App Link</button>
         <button type="button" id="browserGuideBtn">Phone &amp; Browsers</button>
       </div>
@@ -487,7 +487,7 @@
           <input id="telegramBotToken" type="password" autocomplete="off" placeholder="Bot token from @BotFather" style="width:100%;margin-top:8px;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);">
           <input id="telegramChatId" type="text" inputmode="numeric" placeholder="Your Telegram chat ID" style="width:100%;margin-top:7px;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);">
           <button type="button" id="localTelegram">Use for local non-BTC alerts on this page</button>
-          <button type="button" id="testTelegramBtn" style="margin-top:8px;">Send Current Status + Charts</button>
+          <button type="button" id="testTelegramBtn" style="margin-top:8px;">Test Telegram · Image 3</button>
           <div id="telegramStatus" style="font-size:.75rem;color:var(--muted);margin-top:7px;">Not configured</div>
         </div>
         <div id="legacyEmailSettings" hidden inert style="display:none!important" aria-hidden="true">
@@ -2240,7 +2240,8 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
 
   document.getElementById('testSoundBtn').addEventListener('click', () => playAlertTone('bull'));
   document.getElementById('testAlertBtn').addEventListener('click', () => {
-    triggerAlert(`TEST ALERT: ${state.symbol} (${state.tf}) RSI/ADX + 15m trend filters active`, 'bull');
+    showBanner(`Local preview only · ${state.symbol} (${state.tf})`, 'info');
+    playAlertTone('bull');
   });
 
   document.getElementById('enablePhoneNotifyBtn').addEventListener('click', async () => {

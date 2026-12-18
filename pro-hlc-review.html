@@ -435,7 +435,7 @@
         <button type="button" id="monitorAllBtn" class="active">Monitor all 4 symbols</button>
         <button type="button" id="pauseAlertsBtn">Stop alerts</button>
         <button type="button" id="testSoundBtn">Test sound</button>
-        <button type="button" id="testAlertBtn">Test EMA alert</button>
+        <button type="button" id="testAlertBtn">Preview alert locally</button>
         <button type="button" id="copyLinkBtn">Copy App Link</button>
         <button type="button" id="browserGuideBtn">Phone &amp; Browsers</button>
       </div>
@@ -2168,7 +2168,8 @@
 
   document.getElementById('testSoundBtn').addEventListener('click', () => playAlertTone('bull'));
   document.getElementById('testAlertBtn').addEventListener('click', () => {
-    triggerAlert(`TEST ALERT: ${state.symbol} (${state.tf}) RSI/ADX + 15m trend filters active`, 'bull');
+    showBanner(`Local preview only · ${state.symbol} (${state.tf})`, 'info');
+    playAlertTone('bull');
   });
 
   document.getElementById('enablePhoneNotifyBtn').addEventListener('click', async () => {

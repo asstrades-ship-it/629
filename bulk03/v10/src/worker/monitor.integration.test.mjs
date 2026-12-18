@@ -176,16 +176,27 @@ test('photo rejection retains text and attempts remaining panels',async()=>{
 test('manual production test route requires credentials and uses encoded common transport',async t=>{
  const env={CONTROL_TOKEN:'t'.repeat(36),TELEGRAM_BOT_TOKEN:' 123:abc ',TELEGRAM_CHAT_ID:'fixture'};
  const calls=[];
+ if(isProduction){
+  env.CONTROL_DB=database();
+  t.after(()=>env.CONTROL_DB.db.close());
+ }
  t.mock.method(globalThis,'fetch',async(url,options)=>{
+  const u=new URL(url);
+  if(u.hostname==='api.india.delta.exchange'){
+   const end=Number(u.searchParams.get('end')),step=RESOLUTION_MS[u.searchParams.get('resolution')]/1000;
+   return Response.json({success:true,result:Array.from({length:500},(_,i)=>({
+    time:end-(500-i)*step,open:100,high:101,low:99,close:100,volume:5}))});
+  }
   assert.equal(options.redirect,'manual');
   assert.ok(url.startsWith('https://api.telegram.org/bot123%3Aabc/'));
   calls.push(url.split('/').pop());
-  return Response.json({ok:true,result:{username:'ASSTRADESbot',message_id:1}});
+  return Response.json({ok:true,result:{username:'ASSTRADESbot',message_id:calls.length,photo:[{file_id:'fixture',width:1440,height:1760}]}});
  });
  const call=token=>worker.fetch(new Request('https://example.com/background/telegram-test',{method:'POST',headers:{Authorization:'Bearer '+token}}),env);
  assert.equal((await call('bad')).status,401);
  assert.equal((await call(env.CONTROL_TOKEN)).status,200);
- assert.deepEqual(calls,['getMe','sendMessage']);
+ assert.deepEqual(calls,isProduction?['getMe','sendMessage','sendPhoto']:['getMe','sendMessage']);
+ if(isProduction)assert.equal(env.CONTROL_DB.db.prepare('SELECT COUNT(*) n FROM v10_latest_snapshot').get().n,0);
 });
 
 test('manual report verifies photo receipts and rejects incomplete responses',async t=>{

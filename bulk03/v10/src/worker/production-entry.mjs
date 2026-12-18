@@ -1298,6 +1298,11 @@ function alertPage629(decision,ctx,saved,settings){
   support:Number.isFinite(ctx?.support)?ctx.support:null,resistance:Number.isFinite(ctx?.resistance)?ctx.resistance:null};
 }
 
+function entryPrices629(trade){
+ return ['Entry: '+trade.entry+' • '+formatIstTimestamp(trade.closed),'Original SL: '+trade.stop,
+  ...trade.targets.map(t=>'T'+t.rr+': '+(Number.isFinite(t.price)?t.price:'N/A'))];
+}
+
 // Scheduled delivery only. Manual chart previews remain independent.
 function scheduledReport629({page,decision,previousAlert,charts,events,settings,tf,nowMs}){
  const {frame,trade}=page;
@@ -1347,8 +1352,8 @@ function scheduledReport629({page,decision,previousAlert,charts,events,settings,
  if(entry||(terminal&&action==='SL')){
   const p=completedPlan??plan;
   messages.push(['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL','629 BTCUSD • '+frame,lines[0],
-   p.side==='BUY'?'BUY / LONG':'SELL / SHORT',page.strategy,'Entry: '+p.entry+' • '+formatIstTimestamp(p.closed),
-   'SL: '+p.stop,'Target: '+p.target,'Estimated net RR: 1:'+p.rr,'Auto orders OFF'].join('\n'));
+   p.side==='BUY'?'BUY / LONG':'SELL / SHORT',page.strategy,...entryPrices629(trade),
+   'Exit target: T'+p.rr+' • Estimated net RR: 1:'+p.rr,'Auto orders OFF'].join('\n'));
  }
  const eventKey=entry||terminal?[frame,eventClose-RESOLUTION_MS[frame],...(terminal?[action]:[])].join(':'):
   [tf,slot-span,'UPDATE'].join(':');
@@ -2879,18 +2884,26 @@ async function sendCurrentStatus(request,env,headers){
   for(const market of settings.markets??['BTCUSD']){
    const receipts=[];
    try{
-    const preview=await combinedPreview({market,tf:'5m',monitorOptions:settings,nowMs:Date.now()});
-    const monitor=preview.monitor;
-    if(!monitor?.charts?.length)throw Error('NO_CHARTS');
-    const message='TEST • ASSTRADES '+market+' CURRENT STATUS — RESEARCH ONLY — NOT A NEW ENTRY\n'+String(monitor.text??preview.text??'WAIT DATA').slice(0,3500);
-    const msg=await client.text(message);
+    const {tf}=await backgroundStore(env.CONTROL_DB).read();
+    const row=await env.CONTROL_DB.prepare("SELECT payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market=? AND tf=?").bind(market,tf).first();
+    const saved=row?JSON.parse(row.payload):null;
+    if(saved&&(saved.account!=='ASSTRADES'||saved.market!==market||saved.tf!==tf||
+       saved.autoOrders!==false||saved.liveDelivery!==false||saved.researchOnly!==true))throw Error('INVALID_SNAPSHOT');
+    // Explicit preview only. Do not claim a slot, enqueue an alert or save trade progress.
+    const {monitor}=await combinedPreview({market,tf,automatic:true,monitorOptions:{...settings,summary:true},
+      previousPlan:saved?.researchPlan,previousAlert:saved?.alertState,nowMs:Date.now()});
+    const chart=monitor.charts.find(c=>c.page&&c.summary?.length===10);
+    if(!chart)throw Error('NO_SUMMARY');
+    const page=chart.page;
+    const caption=['TEST — NOT LIVE ENTRY • '+market,page.strategy+' • '+page.frame,
+     page.opportunity,...page.reasons,'Auto orders OFF'].join('\n');
+    const message=[caption,...(page.active&&page.trade?entryPrices629(page.trade):[])].join('\n');
+    const msg=await client.text(message.slice(0,4096));
     if(!confirmed(msg))throw Error('NO_RECEIPT');
     receipts.push(msg.message_id);
-    for(const chart of (monitor.report?.charts?.length?monitor.report.charts:monitor.charts).slice(0,3)){
-     const photo=await client.photo({...chart,caption:'TEST • '+market+' CURRENT STATUS\n'+String(chart.caption??'').slice(0,980)});
-     if(!confirmed(photo,true))throw Error('NO_RECEIPT');
-     receipts.push(photo.message_id);
-    }
+    const photo=await client.photo({...chart,historicalTest:true,caption:caption.slice(0,1024)});
+    if(!confirmed(photo,true))throw Error('NO_RECEIPT');
+    receipts.push(photo.message_id);
     results.push({market,ok:true,receipts});
    }catch{results.push({market,ok:false,receipts});}
   }
@@ -3114,17 +3127,8 @@ function withV13Controls(existing) {
       const headers2 = { "Access-Control-Allow-Origin": "https://asstrades-ship-it.github.io", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Cache-Control": "no-store" };
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: headers2 });
       if (request.method !== "POST" || typeof env.CONTROL_TOKEN !== "string" || env.CONTROL_TOKEN.length < 32 || request.headers.get("Authorization") !== "Bearer " + env.CONTROL_TOKEN) return Response.json({ ok: false }, { status: 401, headers: headers2 });
-      if (new URL(request.url).pathname === "/background/current-status") return sendCurrentStatus(request,env,headers2);
       if (new URL(request.url).pathname === "/background/telegram-report") return sendReports(request, env, headers2);
-      try {
-        const transport = await cloudTransport(env, { telegram: true, mobile: false });
-        const sender = createDeliverySenders(transport).telegram;
-        if (!sender) throw Error("NOT_CONFIGURED");
-        await sender({ channel: "telegram", id: "ASSTRADES-V10:BTCUSD:manual-test", messages: ["RESEARCH TEST \u2014 NOT A LIVE SIGNAL\n629 common server sender test. No order placed."] });
-        return Response.json({ ok: true, account: "ASSTRADES" }, { headers: headers2 });
-      } catch (e) {
-        return Response.json({ ok: false, account: "ASSTRADES", reason: e?.name === "TypeError" ? "NETWORK_TYPE_ERROR" : e?.name === "TimeoutError" ? "TIMEOUT" : "DELIVERY_FAILED" }, { status: 503, headers: headers2 });
-      }
+      return sendCurrentStatus(request,env,headers2);
     }
     if (new URL(request.url).pathname === "/background/connectivity") {
       const reply = /* @__PURE__ */ __name((body, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } }), "reply");
