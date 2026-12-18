@@ -13,7 +13,7 @@ const api=file?await import('data:text/javascript;base64,'+Buffer.from(readFileS
  '\nexport {telegramMonitor,monitorSettings,reportPlan,reportParts,workerChartPng,createDeliverySenders};').toString('base64')):
  {...monitor,...plans,...renderer,...transport};
 const nowMs=Date.UTC(2026,11,15,12);
-const settings=api.monitorSettings();
+const settings=api.monitorSettings(file?undefined:JSON.stringify({every5mStatus:true}));
 function scan(action,previousPlan){
  const histories=Object.fromEntries(settings.alertFrames.map(tf=>{
   const span=RESOLUTION_MS[tf],end=Math.floor(nowMs/span)*span;

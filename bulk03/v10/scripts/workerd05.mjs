@@ -11,6 +11,7 @@ const key=()=>{const k=createECDH('prime256v1');k.generateKeys();return k};
 const vapid=key(),CONTROL_TOKEN=randomBytes(32).toString('hex');
 const bindings={CONTROL_TOKEN,CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true',TELEGRAM_BOT_TOKEN:'123:fixture',TELEGRAM_CHAT_ID:'42',VAPID_PUBLIC_KEY:vapid.getPublicKey('base64url'),VAPID_PRIVATE_KEY:Buffer.from(vapid.getPrivateKey().toString('hex').padStart(64,'0'),'hex').toString('base64url')};
 const sub={endpoint:'https://fcm.googleapis.com/fake',keys:{auth:randomBytes(16).toString('base64url'),p256dh:key().getPublicKey('base64url')}};
+const expected=process.env.SIGNAL?1:0;
 let images=[],calls=[],frames=[],push=0;
 const outboundService=async req=>{
  const u=new URL(req.url);
@@ -61,11 +62,11 @@ try{
  images=[];calls=[];frames=[];push=0;
  const start=cpu(); const r=await worker.scheduled({cron:'2-59/5 * * * *'});
  console.log('scheduled',i,r.outcome,cpu()-start,images,frames.length,push,calls);
- assert.equal(images.length,3);assert.equal(new Set(frames).size,10);
- assert.equal(push,1);
+ assert.equal(images.length,expected);assert.equal(new Set(frames).size,10);
+ assert.equal(push,expected);
  assert.equal(calls.filter(c=>c==='sendMessage').length,process.env.SIGNAL?1:0);
- assert.equal((await db.prepare("SELECT COUNT(*) n FROM v10_delivery_ledger WHERE channel='push' AND state='SENT'").first()).n,1);
+ assert.equal((await db.prepare("SELECT COUNT(*) n FROM v10_delivery_ledger WHERE channel='push' AND state='SENT'").first()).n,expected);
  assert.equal((await db.prepare("SELECT COUNT(*) n FROM v16_telegram_outbox WHERE state='UNCERTAIN' AND attempts=0").first()).n,6);
- await worker.scheduled({cron:'2-59/5 * * * *'});assert.equal(images.length,3);assert.equal(push,1);
+ await worker.scheduled({cron:'2-59/5 * * * *'});assert.equal(images.length,expected);assert.equal(push,expected);
  }
 }finally{await mf.dispose()}

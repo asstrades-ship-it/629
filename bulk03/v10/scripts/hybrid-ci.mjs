@@ -61,6 +61,6 @@ const [a,b]=await Promise.all([run(),run()]);
 assert.equal(b.reason,'ALREADY_CLAIMED_OR_STOPPED');
 assert.equal(a.autoOrders,false);
 assert(a.results.every(r=>r.status==="SENT"),JSON.stringify(a));
-assert.deepEqual([frames.size,published,photos,texts,push,events.size],[10,1,3,1,1,2],JSON.stringify(a));
+assert.deepEqual([frames.size,published,photos,texts,push,events.size],[10,1,1,1,1,2],JSON.stringify(a));
 const usage=process.cpuUsage(cpu);
 console.log({slot,startLagMs:start-slot,cpuMs:(usage.user+usage.system)/1000,elapsedMs:Date.now()-start,photos,texts,push,duplicate:b.reason});

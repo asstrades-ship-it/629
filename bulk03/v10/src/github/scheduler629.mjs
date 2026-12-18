@@ -42,7 +42,7 @@ export async function scheduledResearch(env,{fetchFn=fetch,previewFn=combinedPre
   if(previous&&(previous.account!=='ASSTRADES'||previous.market!==market||previous.tf!==tf||
      previous.researchOnly!==true||previous.autoOrders!==false||previous.liveDelivery!==false))throw Error('INVALID_PRIOR');
   const nowMs=Date.now();
-  const preview=await previewFn({market,tf,nowMs,fetchFn,monitorOptions:settings,
+  const preview=await previewFn({automatic:true,market,tf,nowMs,fetchFn,monitorOptions:settings,
    previousPlan:previous?.researchPlan,previousAlert:previous?.alertState,lastCloses:previous?.fastCloses??{'1m':nowMs-300000,'3m':nowMs-300000}});
   monitor=preview.monitor;
   const s=sharedAlertSnapshot(preview,nowMs);
@@ -64,7 +64,7 @@ export async function scheduledResearch(env,{fetchFn=fetch,previewFn=combinedPre
  transport.renderChart=workerChartPng;
  const remote=remoteDeliveryLedger({baseUrl,token,fetchFn});
  // Remote claims use the published scan frame, even for a faster signal frame.
- const eventClose=monitor.decision.closed??monitor.decision.plan?.closed;
+ const eventClose=monitor.report.eventClose??monitor.decision.closed??monitor.decision.plan?.closed;
  const slot=monitor.report.eventKey&&Number.isSafeInteger(eventClose)
   ?eventClose-(snapshot.tf==='5m'?300000:900000):snapshot.candleTs;
  const ledgerEvent=e=>({...e,id:['ASSTRADES-V10',snapshot.market,snapshot.tf,slot,snapshot.signal.action,e.channel].join(':')});

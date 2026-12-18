@@ -28,15 +28,24 @@ function database(){
  }};
 }
 
-test('scheduled Worker publishes once, authenticates bot and uploads distinct candle PNGs',async t=>{
+test('scheduled Worker publishes once, authenticates bot and uploads only enabled PNGs',async t=>{
  const CONTROL_DB=database();
  const env={CONTROL_DB,CONTROL_TOKEN:'x'.repeat(32),CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true',TELEGRAM_BOT_TOKEN:' 123:fixture ',TELEGRAM_CHAT_ID:'42'};
+ if(isProduction)CONTROL_DB.db.exec("UPDATE v10_background_settings SET tf='5m'");
+ else{
+  CONTROL_DB.db.exec(readFileSync(new URL('../../migrations/0015_monitor.sql',import.meta.url),'utf8'));
+  CONTROL_DB.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(JSON.stringify({every5mStatus:true}));
+ }
  const photos=[],messages=[],calls=[];
  t.mock.method(globalThis,'fetch',async (url,opts)=>{
   const u=new URL(url);
   if(u.hostname==='api.india.delta.exchange'){
    const frame=u.searchParams.get('resolution'),end=Number(u.searchParams.get('end')),step=RESOLUTION_MS[frame]/1000;
    const result=Array.from({length:500},(_,i)=>{
+    if(isProduction){
+     const close=90000-((frame==='1d'?10000:frame==='5m'?0:-1000)+10*i-(i===498?80:0));
+     return {time:end-(500-i)*step,open:close+1,high:close+3,low:close-3,close,volume:100+i};
+    }
     const open=1000+step+i,close=i===499?open-300:open+1;
     return {time:end-(500-i)*step,open,close,high:open+2,low:close-2,volume:100+i};
    });
@@ -60,6 +69,15 @@ test('scheduled Worker publishes once, authenticates bot and uploads distinct ca
  assert.equal(calls[0],'getMe');
  assert.equal(messages.length,result.monitor.decision.action==='WAIT'?0:1);
  assert.ok(messages.every(m=>m.length<=4096));
+ if(isProduction){
+  assert.deepEqual(calls,['getMe','sendMessage','sendPhoto']);
+  assert.match(messages[0],/FRESH SELL/);
+  assert.match(photos[0][0],/FRESH SELL/);
+  assert.equal(photos[0][1].readUInt32BE(16),1440);
+  assert.equal(photos[0][1].readUInt32BE(20),1760);
+  assert.equal(result.monitor.charts.length,1);
+  assert.equal(result.monitor.charts[0].summary.length,10);
+ }else{
  assert.equal(photos.length,3);
  for(const [i,frame] of ['1m / 3m / 5m / 15m','30m / 1h / 2h / 4h'].entries()){
   assert.ok(photos[i][0].includes(frame+' •'));
@@ -70,8 +88,9 @@ test('scheduled Worker publishes once, authenticates bot and uploads distinct ca
  assert.match(photos[2][0],/Master Summary/);
  assert.match(photos[0][0],/ IST/);
  assert.notDeepEqual(photos[0][1],photos[1][1]);
+ }
  assert.equal((await worker.scheduled({},env)).scanned,false);
- assert.equal(photos.length,3);
+ assert.equal(photos.length,isProduction?1:3);
  assert.equal(CONTROL_DB.db.prepare('SELECT state FROM v10_delivery_ledger').get().state,'SENT');
  CONTROL_DB.db.close();
 });
@@ -376,7 +395,7 @@ test('WAIT sends only images, never sends fallback text after definite rejection
  f.db.db.close();
 });
 
-test('scheduled publication and outbox commit together and send on a quiet five-minute bar',async t=>{
+test('quiet five-minute bar publishes without outbox or transport activity',async t=>{
  const db=database();
  db.db.exec("UPDATE v10_background_settings SET tf='5m'");
  db.db.exec(readFileSync(new URL('../../migrations/0016_telegram_outbox.sql',import.meta.url),'utf8'));
@@ -393,11 +412,11 @@ test('scheduled publication and outbox commit together and send on a quiet five-
  });
  const result=await worker.scheduled({},env);
  assert.equal(result.published,true);
- assert.equal(result.delivery.sent,true);
- assert.deepEqual(calls,['getMe','sendPhoto','sendPhoto','sendPhoto']);
- assert.equal(db.db.prepare('SELECT state FROM v16_telegram_outbox').get().state,'DONE');
- await worker.scheduled({},env);
- assert.equal(calls.length,4);
+ assert.equal(result.delivery.sent,false);
+ assert.equal(db.db.prepare('SELECT COUNT(*) n FROM v10_latest_snapshot').get().n,1);
+ assert.equal(db.db.prepare('SELECT COUNT(*) n FROM v16_telegram_outbox').get().n,0);
+ assert.equal((await worker.scheduled({},env)).scanned,false);
+ assert.deepEqual(calls,[]);
  db.db.close();
 });
 
