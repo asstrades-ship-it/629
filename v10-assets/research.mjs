@@ -1,3 +1,4 @@
+import {auditDataset} from './engine/datasetQuality.mjs';
 import {INDICATORS,MODES,normalizeModes,validateModes} from './engine/indicatorModes.mjs';
 import {savePreset,archivePreset,setPrimary} from './engine/savedPresets.mjs';
 import {applyCommonVwap} from './engine/commonVwap.mjs';
@@ -57,6 +58,20 @@ export function mountBacktest(symbol,preferences){
  }
  const readModes=()=>Object.fromEntries(INDICATORS.map(id=>[id,modeInputs[id].value]));
  const applyModes=modes=>{const normalized=normalizeModes(modes);for(const id of INDICATORS)modeInputs[id].value=normalized[id];};
+ const datasetPanel=el('details','');
+ const datasetTitle=document.createElement('summary');datasetTitle.textContent='Dataset Manager — local historical data';datasetPanel.append(datasetTitle);
+ const datasetMarket=document.createElement('select');for(const id of Object.keys(terms))datasetMarket.add(new Option(id,id));datasetMarket.value=symbol();datasetPanel.append(datasetMarket);
+ const datasetFile=document.createElement('input');datasetFile.type='file';datasetFile.accept='.json,application/json';datasetPanel.append(datasetFile);
+ const datasetStatus=document.createElement('pre');datasetStatus.textContent='Select existing candle JSON. Confirm its market before importing.';datasetPanel.append(datasetStatus);
+ let imported=null,importGeneration=0;
+ datasetMarket.onchange=()=>{importGeneration++;imported=null;datasetFile.value='';datasetStatus.textContent='Select file for the chosen market.';};
+ datasetFile.onchange=async()=>{const generation=++importGeneration;imported=null;const file=datasetFile.files?.[0],market=datasetMarket.value;if(!file)return;
+ try{if(file.size>100*1024*1024)throw Error('File exceeds 100 MiB local import limit');
+ const raw=JSON.parse(await file.text());const declared=raw?.market??raw?.symbol;if(declared&&declared!==market)throw Error('MARKET_MISMATCH');
+ const result=auditDataset(raw);if(generation!==importGeneration)return;
+ datasetStatus.textContent=JSON.stringify(result.report,null,2);
+ if(result.report.ready)imported={market,candles:result.candles};
+ }catch(e){if(generation===importGeneration)datasetStatus.textContent=e.message;}};
  const presetKey='629.research.presets.v1';
  let presets=[];
  try{const raw=localStorage.getItem(presetKey);if(raw){presets=JSON.parse(raw);if(!Array.isArray(presets))throw Error('Invalid preset storage');}}catch(e){el('p','Saved strategy storage unavailable: '+e.message);return;}
@@ -94,7 +109,13 @@ export function mountBacktest(symbol,preferences){
   download.hidden=true;
   job=new AbortController();run.textContent='Cancel';output.textContent='Loading '+market;
   try{
-   const candles5m=await history(market,timeframe,options.period,referenceMs,n=>output.textContent='Checking candles · '+n+'%',job.signal);
+   const range=getCalendarPeriodRange(options.period,referenceMs,-1),step=300000;
+   const start=range.startMs-250*step*({'5m':1,'15m':3,'30m':6,'1h':12}[timeframe]);
+   let candles5m;
+   if(imported?.market===market){
+    candles5m=imported.candles.filter(c=>c.ts>=start&&c.ts<range.endMs);
+    if(candles5m.length!==(range.endMs-start)/step||candles5m[0]?.ts!==start||candles5m.at(-1)?.ts!==range.endMs-step)throw Error('Imported dataset does not cover requested period and warmup; missing-range repair pending');
+   }else candles5m=await history(market,timeframe,options.period,referenceMs,n=>output.textContent='Checking candles · '+n+'%',job.signal);
    const r=runBacktest({...options,candles5m});
    output.textContent=[market+' · '+timeframe+' · '+r.strategyId,formatIstTimestamp(r.periodStartMs)+' to '+formatIstTimestamp(r.periodEndMs),
     r.totalTrades+' closed · '+r.openPositions+' open · '+r.winRate.toFixed(1)+'% wins',
