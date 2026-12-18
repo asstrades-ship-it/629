@@ -3,6 +3,7 @@
   "name": "Delta BTC Monitor",
   "short_name": "BTC Monitor",
   "description": "Delta Exchange BTC Market Monitor and Alerts",
+  "version": "BULK10C2-2026.12",
   "start_url": "/delta-btc-monitor/",
   "scope": "/delta-btc-monitor/",
   "display": "standalone",

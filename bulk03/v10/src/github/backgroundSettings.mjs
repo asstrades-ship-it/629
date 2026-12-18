@@ -23,3 +23,26 @@ export function notificationChannels(settings,preferences,provider='GITHUB'){
  const active=settings?.account==='ASSTRADES'&&settings.mode===provider+'_ACTIVE'&&settings.autoOrders===false&&settings.researchOnly===true&&settings.liveDelivery===false&&p.automatic;
  return {mobile:!!(active&&p.mobile),telegram:!!(active&&p.telegram)};
 }
+
+export const BULK10C2_BUILD='BULK10C2-2026.12';
+
+export function normalizeBulk10C2Settings(input={},existing={}){
+ const cloudflare=input.cloudflare===undefined?(existing.cloudflare===true):(input.cloudflare===true);
+ const github=input.github===undefined?(existing.github===true):(input.github===true);
+ if(cloudflare&&github)throw Error('INVALID_SCANNER_OWNERSHIP');
+ for(const key of ['mobilePush','telegram'])if(input[key]!==undefined&&typeof input[key]!=='boolean')throw Error('INVALID_BULK10C2_SETTING');
+ const markets=Array.isArray(input.markets)?[...new Set(input.markets)].filter(x=>['BTCUSD','ETHUSD'].includes(x)):(
+  Array.isArray(existing.markets)&&existing.markets.length?[...new Set(existing.markets)].filter(x=>['BTCUSD','ETHUSD'].includes(x)):['BTCUSD','ETHUSD']
+ );
+ if(!markets.length)throw Error('INVALID_MARKETS');
+ return {
+  account:'ASSTRADES',
+  cloudflare,
+  github,
+  mobilePush:input.mobilePush===undefined?(existing.mobilePush===true):(input.mobilePush===true),
+  telegram:input.telegram===undefined?(existing.telegram===true):(input.telegram===true),
+  markets,
+  build:BULK10C2_BUILD,
+  locked:input.locked===true||(existing.locked===true)
+ };
+}

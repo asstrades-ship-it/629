@@ -21,7 +21,7 @@ const groups=[['1m','3m','5m','15m'],['30m','1h','2h','4h'],['6h','1d']];
 const allLines=['AVWAP30M',...Object.keys(extraLines),...keys,...['WMA12','WMA144','EMA21','EMA50','EMA200','VWAP'].flatMap(k=>[k+'H',k+'L']),'VWAPC'];
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'—';
 export function monitorSettings(raw){
- const defaults={markets:['BTCUSD'],every5mStatus:false,buyEntry:true,sellEntry:true,retestEntry:true,directionAlerts:true,candleRecovery:true,directionInterval:15,imageMode:'change',rangeMode:'AUTO_ATR',rangeAtr:3,rangePercent:1,rangePoints:1000,masterTheme:'light',layout:'grid',signalTf:'5m',night:false,nightStart:'22:00',nightEnd:'06:00',rr:3,volumeFilter:false,volumeMA:'SMA20',multiplier:1,images:[],strategies:[],details:true,alertFrames:STATUS_TFS,frames:groups.slice(0,2).flat(),summary:true,widths:{},indicators:[...keys,'AVWAP15M','AVWAP30M','AVWAP1H','AVWAP4H'],alerts:['status','cross','break','retest'],charts:true,master:true,volume:true,atr:true,levels:true};
+ const defaults={markets:['BTCUSD','ETHUSD'],every5mStatus:false,buyEntry:true,sellEntry:true,retestEntry:true,directionAlerts:true,candleRecovery:true,directionInterval:15,imageMode:'change',rangeMode:'AUTO_ATR',rangeAtr:3,rangePercent:1,rangePoints:1000,masterTheme:'light',layout:'grid',signalTf:'5m',night:false,nightStart:'22:00',nightEnd:'06:00',rr:3,volumeFilter:false,volumeMA:'SMA20',multiplier:1,images:[],strategies:[],details:true,alertFrames:STATUS_TFS,frames:groups.slice(0,2).flat(),summary:true,widths:{},indicators:[...keys,'AVWAP15M','AVWAP30M','AVWAP1H','AVWAP4H'],alerts:['status','cross','break','retest'],charts:true,master:true,volume:true,atr:true,levels:true};
  const input=raw===undefined?{}:JSON.parse(raw);
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('INVALID_SETTINGS');
  for(const [key,value] of Object.entries(input)){
@@ -43,7 +43,7 @@ export function monitorSettings(raw){
    if(!value||typeof value!=='object'||Array.isArray(value)||Object.entries(value).some(([name,n])=>!allLines.includes(name)||!Number.isInteger(n)||n<1||n>6))throw Error('INVALID_SETTINGS');
    continue;
   }
-  const choices=key==='markets'?['BTCUSD']:key==='images'?[...allLines,...levelImages,'RSI14','ADX14','ATR14','VOLUME']:key==='indicators'?allLines:key==='strategies'?STRATEGIES_26.map(s=>s.id):key==='frames'?STATUS_TFS:defaults[key];
+  const choices=key==='markets'?['BTCUSD','ETHUSD']:key==='images'?[...allLines,...levelImages,'RSI14','ADX14','ATR14','VOLUME']:key==='indicators'?allLines:key==='strategies'?STRATEGIES_26.map(s=>s.id):key==='frames'?STATUS_TFS:defaults[key];
   if(Array.isArray(choices)){
    if(!Array.isArray(value)||new Set(value).size!==value.length||value.some(v=>!choices.includes(v))||
       (key==='frames'&&(!value.length||value.length>10)))throw Error('INVALID_SETTINGS');

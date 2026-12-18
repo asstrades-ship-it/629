@@ -4,7 +4,7 @@ import {createDeliverySenders} from "../github/deliverySenders.mjs";
 import {loadCompletedCandles} from '../github/combinedPreview.mjs';
 import {backgroundControlApi} from '../github/backgroundControlApi.mjs';
 import {cloudScheduled} from '../github/cloudScheduled.mjs';
-const paths=new Set(['/background/monitor','/background/settings','/background/claim','/background/notifications','/background/device-session','/background/cron','/background/readiness']);
+const paths=new Set(['/background/monitor','/background/settings','/background/claim','/background/notifications','/background/device-session','/background/controls','/background/lock','/background/cron','/background/readiness']);
 const origin='https://asstrades-ship-it.github.io';
 export function withV13Controls(existing){
  return {...existing,async fetch(request,env,ctx){

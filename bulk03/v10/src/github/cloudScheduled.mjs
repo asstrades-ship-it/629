@@ -23,7 +23,7 @@ export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=cons
      if(pending)recovery=await drain(db,await transportFactory(env,{telegram:true,mobile:false}),Date.now(),env);
     }
    }
-   const markets=scan===scanCloud?(await readMonitor(env)).markets.filter(m=>m==='BTCUSD'):['BTCUSD'];
+   const markets=scan===scanCloud?(await readMonitor(env)).markets.filter(m=>['BTCUSD','ETHUSD'].includes(m)):['BTCUSD','ETHUSD'];
    const outcomes=[];
    if(scan===scanCloud){const store=backgroundStore(env.CONTROL_DB);if(!await store.claim('CLOUD',Date.now()))return {scanned:false,reason:'ALREADY_CLAIMED_OR_STOPPED'};}
    for(const market of markets){

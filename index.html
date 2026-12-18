@@ -2205,6 +2205,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   document.getElementById('enablePhoneNotifyBtn').addEventListener('click', async () => {
     const status = document.getElementById('phoneNotifyStatus');
     try {
+      if (!/Android/i.test(navigator.userAgent)) throw new Error('Mobile Push is Android-only');
       if (!window.isSecureContext) throw new Error('Secure HTTPS context required');
       if (!('Notification' in window)) throw new Error('Browser Notification API unavailable');
       const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();

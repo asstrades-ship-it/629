@@ -146,7 +146,7 @@ export async function handleWorkerRequest(request, env = {}, ctx = null, fetchFn
   return jsonResponse({ error: "NOT_FOUND", path: url.pathname }, 404);
 }
 
-const defaults = {account:"ASSTRADES",executionMode:"STOP_ALL",scannerEnabled:false,liveTelegram:false,autoOrders:false,capitalInr:10000,riskPercent:5,usdInr:85,netRr:3,compounding:false,indicatorToggles:DEFAULT_INDICATOR_TOGGLES,markets:["BTCUSD"],timeframes:["15m"],strategies:["S01"],volumeFilter:normalizeVolumeFilter()};
+const defaults = {account:"ASSTRADES",executionMode:"STOP_ALL",scannerEnabled:false,liveTelegram:false,autoOrders:false,capitalInr:10000,riskPercent:5,usdInr:85,netRr:3,compounding:false,indicatorToggles:DEFAULT_INDICATOR_TOGGLES,markets:["BTCUSD","ETHUSD"],timeframes:["15m"],strategies:["S01"],volumeFilter:normalizeVolumeFilter()};
 async function readSettings(db) {
   await db.prepare("INSERT OR IGNORE INTO bulk03_control(id,settings_json) VALUES(1,?)").bind(JSON.stringify(defaults)).run();
   const row=await db.prepare("SELECT settings_json FROM bulk03_control WHERE id=1").first();
