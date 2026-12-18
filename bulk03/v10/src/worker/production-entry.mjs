@@ -1524,7 +1524,7 @@ function telegramMonitor({ manualGroups=null, automatic=false, alertLevels=[], p
   }
   if ((!automatic||manualGroups)&&s.charts) for (const group of manualGroups??groups) {
     const selected = group.map((t) => panels.find((p) => p.tf === t)).filter(Boolean);
-    if (selected.length) charts.push({ panels: selected, compact: s.layout === "grid", caption: selected.map((p) => p.tf).join(" / ") + " \u2022 Closed candles IST\n" + selected.map((p) => p.missing ? p.tf + " WAIT DATA" : p.tf + " \u2022 " + formatIstTimestamp(p.closedAt) + " \u2022 " + fmt(p.close) + " \u2022 MA " + p.above + "/" + p.below + " \u2022 ATR " + fmt(p.atr) + " \u2022 " + (p.phase ?? "MA levels")).join("\n") });
+    if (selected.length) charts.push({ panels: selected, compact: manualGroups ? true : s.layout === "grid", caption: selected.map((p) => p.tf).join(" / ") + " \u2022 Closed candles IST\n" + selected.map((p) => p.missing ? p.tf + " WAIT DATA" : p.tf + " \u2022 " + formatIstTimestamp(p.closedAt) + " \u2022 " + fmt(p.close) + " \u2022 MA " + p.above + "/" + p.below + " \u2022 ATR " + fmt(p.atr) + " \u2022 " + (p.phase ?? "MA levels")).join("\n") });
   }
   const studies = studyText(session);
   const page=alertPage629(decision,pageContext,previousAlert,s);
@@ -2920,7 +2920,7 @@ async function sendCurrentStatus(request,env,headers){
  const raw=new URL(request.url).searchParams.get('images');
  const ids=raw===null?['3']:raw.split(',');
  if(!ids.length||new Set(ids).size!==ids.length||ids.some(x=>!['1','2','3'].includes(x)))return reply({ok:false,reason:'INVALID_IMAGES',results},400);
- const manualGroups=[...(ids.includes('1')?[['1m','3m','5m']]:[]),...(ids.includes('2')?[['15m','30m','1h']]:[])];
+ const manualGroups=[...(ids.includes('1')?[groups[0]]:[]),...(ids.includes('2')?[groups[1]]:[])];
  try{
   const settings=await readMonitor(env);
   const client=telegramClient(await cloudTransport(env,{telegram:true,mobile:false}));
