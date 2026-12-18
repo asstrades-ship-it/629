@@ -2,13 +2,12 @@
 <html lang="en">
 <head>
 <link rel="manifest" href="./manifest.json">
-<link rel="icon" type="image/svg+xml" href="./icon-629.svg">
-<link rel="apple-touch-icon" href="./icon-629.svg">
+<link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
+<link rel="apple-touch-icon" href="./icon-192.png">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#070b14">
-<title>629</title>
-<meta name="apple-mobile-web-app-title" content="629">
+<title>DELTA MONITOR PRO V12 — ASSTRADES</title>
 <style>
   :root {
     --bg: #070b14;
@@ -419,7 +418,7 @@
   <div class="card">
     <div class="top-bar">
       <div class="title-wrap">
-        <h1>629</h1><small>Build V12 · 629</small>
+        <h1>DELTA MONITOR PRO V12</h1><small>Build V12 · ASSTRADES · 2026-12-14</small>
         <p>12/144 WMA · 21/50/200 EMA · VWAP · RSI 14 · ADX 14 · 15m Trend · Wilder ATR · Volume SMA 20</p>
       </div>
       <div class="actions-row">
@@ -441,7 +440,7 @@
         <button type="button" id="monitorAllBtn" class="active">Select monitor symbols</button>
         <input id="masterToken" type="password" autocomplete="current-password" placeholder="Control password" aria-label="Control password"><button type="button" id="pauseAlertsBtn">Unlock alerts</button><span id="masterStatus" role="status"></span>
         <button type="button" id="testSoundBtn">Test sound</button>
-        <button type="button" id="testAlertBtn">Test EMA alert</button>
+        <button type="button" id="testAlertBtn">Preview alert locally</button>
         <button type="button" id="copyLinkBtn">Copy App Link</button>
         <button type="button" id="browserGuideBtn">Phone &amp; Browsers</button>
       </div>
@@ -472,7 +471,7 @@
         <strong>Alert delivery — Phone + Telegram + Email</strong>
         <span class="pill">Alerts only · No auto trading</span>
       </div>
-      <p style="color:var(--muted);font-size:.82rem;margin:7px 0 12px;">Configure each service below. Credentials are saved only in this browser on this device. Do not share this HTML file after entering your Telegram bot token.</p>
+      <p style="color:var(--muted);font-size:.82rem;margin:7px 0 12px;">Configure each service below. Local delivery credentials last only for this page. Background Telegram uses the Worker destination.</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">
         <div style="background:var(--panel-2);padding:12px;border-radius:10px;">
           <strong>Phone notification</strong>
@@ -485,9 +484,7 @@
         </div>
         <div style="background:var(--panel-2);padding:12px;border-radius:10px;">
           <strong>Telegram</strong>
-          <input id="telegramBotToken" type="password" autocomplete="off" placeholder="Bot token from @BotFather" style="width:100%;margin-top:8px;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);">
-          <input id="telegramChatId" type="text" inputmode="numeric" placeholder="Your Telegram chat ID" style="width:100%;margin-top:7px;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);">
-          <button type="button" id="testTelegramBtn" style="margin-top:8px;">Test Cloudflare Telegram</button>
+          <button type="button" id="testTelegramBtn" style="margin-top:8px;">Test Telegram · Image 3</button>
           <div id="telegramStatus" style="font-size:.75rem;color:var(--muted);margin-top:7px;">Not configured</div>
         </div>
         <div id="legacyEmailSettings" hidden inert style="display:none!important" aria-hidden="true">
@@ -692,8 +689,8 @@
       <div class="chart-controls">
         <button type="button" id="modeCandleBtn" class="active">Candle</button>
         <button type="button" id="modeHaBtn">Heikin Ashi</button>
-        
-        
+
+
       </div>
     </div>
 
@@ -707,7 +704,29 @@
       <button type="button" class="ind-pill active" data-ind="orb1h"><span class="swatch" style="background:#f97316;"></span>ORB 1h (H/M/L)</button>
     </div>
 
-    <details id="hlcPanel"><!-- collapsed by default --><summary>HLC ON/OFF · Line width · Style</summary><div id="hlcOptions"></div></details><div class="chart-box" id="expandedChart"><div style="display:flex;align-items:center;gap:6px;padding:4px 8px;color:#172033"><button type="button" id="zoomInBtn" aria-label="Zoom chart in" style="color:#172033;background:#e2e8f0">+</button><button type="button" id="zoomOutBtn" aria-label="Zoom chart out" style="color:#172033;background:#e2e8f0">−</button><span id="chartZoomCount" style="font-size:11px"></span><button type="button" id="chartFullToggle" style="margin:4px 8px;font-size:12px">⛶ Full Screen Chart</button></div>
+    <style>
+.researchPanel{margin:10px 0;border:1px solid #475569;border-radius:12px;padding:14px}
+.researchPanel summary,#monitorSettings summary{font-weight:650;cursor:pointer}
+.researchPanel pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font:13px/1.7 system-ui}
+.researchPanel label{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:center;margin:8px 0}
+.researchPanel :is(input,select){min-width:0;width:100%;height:40px}
+.researchPanel select[multiple]{height:144px}
+#monitorSettings input[type=time]{width:112px;margin-left:auto}
+#monitorSettings{padding:12px;border:1px solid #475569;border-radius:12px;margin:12px 0}
+#monitorSettings fieldset{border:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:6px}
+#monitorSettings label{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 8px;background:#1e293b;color:white;border-radius:8px}
+#monitorSettings select{margin-left:auto;width:auto}
+#monitorSettings input{width:20px;height:20px;accent-color:#38bdf8}
+#monitorSettings h4{grid-column:1/-1;margin:12px 0 4px}
+#monitorSettings output{display:block;margin:8px 0}
+</style>
+<details class="researchPanel"><summary>Session levels · 05:30 IST</summary><pre id="sessionStudies"></pre></details>
+<details class="researchPanel" id="research"><summary>Backtest strategies</summary></details>
+<details id="monitorSettings"><summary>Telegram charts and alert settings</summary>
+<p>Unlock alerts with the control password, then load settings. Saving also applies indicator widths and visibility to this chart.</p>
+<button type="button">Load settings</button><output role="status"></output><fieldset disabled></fieldset>
+<button type="button" id="saveMonitor" disabled>Save and apply</button></details>
+<details id="hlcPanel"><!-- collapsed by default --><summary>HLC ON/OFF · Line width · Style</summary><div id="hlcOptions"></div></details><div class="chart-box" id="expandedChart"><div style="display:flex;align-items:center;gap:6px;padding:4px 8px;color:#172033"><button type="button" id="zoomInBtn" aria-label="Zoom chart in" style="color:#172033;background:#e2e8f0">+</button><button type="button" id="zoomOutBtn" aria-label="Zoom chart out" style="color:#172033;background:#e2e8f0">−</button><span id="chartZoomCount" style="font-size:11px"></span><button type="button" id="chartFullToggle" style="margin:4px 8px;font-size:12px">⛶ Full Screen Chart</button></div>
       <div class="chart-readout" id="chartReadout">Hover or touch chart to inspect OHLC, Volume &amp; Indicators</div>
       <canvas id="priceCanvas"></canvas>
     </div>
@@ -767,7 +786,12 @@
 
 <audio id="alertAudioFallback" preload="none"></audio>
 
-<script>
+<script type="module">
+import {annualHistory,quietTime,sessionStudies,studyText} from './v10-assets/engine/studies.mjs';
+import {mountBacktest,chartPlan} from './v10-assets/research.mjs';
+import {calcAtr} from './v10-assets/engine/indicators.mjs';
+import {commonVwap} from './v10-assets/engine/commonVwap.mjs';
+import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
 (function () {
   'use strict';
 
@@ -780,16 +804,16 @@
     '30m': { label: '30m',   ms: 30 * 60 * 1000,         scale: 0.95 },
     '1h':  { label: '1h',    ms: 60 * 60 * 1000,         scale: 1.00 },
     '2h':  { label: '2h',    ms: 2 * 60 * 60 * 1000,     scale: 1.38 },
-    '6h':  { label: '6h', ms: 21600000, scale: 2.4 },
     '3h':  { label: '3h',    ms: 3 * 60 * 60 * 1000,     scale: 1.68 },
     '4h':  { label: '4h',    ms: 4 * 60 * 60 * 1000,     scale: 1.95 },
+    '6h': {label:'6h',ms:21600000,scale:2},
     '1d':  { label: 'Day',   ms: 24 * 60 * 60 * 1000,    scale: 3.80 },
     '1w':  { label: 'Week',  ms: 7 * 24 * 60 * 60 * 1000,scale: 7.50 },
     '1M':  { label: 'Month', ms: 30 * 24 * 60 * 60 * 1000,scale: 14.0 }
   };
 
   const LINE_COLORS = {
- avwap15m:'#FFD700',avwap30m:'#14B8A6',avwap1h:'#FFA500',avwap4h:'#800080',
+    avwap15m:'#FFD700',avwap30m:'#14B8A6',avwap1h:'#FFA500',avwap4h:'#800080',
     wma12:  '#000000',
     wma144: '#00FFFF',
     ema21:  '#00FF00',
@@ -799,7 +823,14 @@
   };
 
   const memoryStore = new Map();
+  // Never restore delivery destinations or credentials from shared origin storage.
+  const privateDeliveryKeys=new Set(['delta_telegramBotToken','delta_telegramChatId','delta_emailTo',
+    'delta_emailServiceId','delta_emailTemplateId','delta_emailPublicKey']);
+  for(const key of privateDeliveryKeys){
+    try{window.localStorage.removeItem(key);}catch{}
+  }
   function storageGet(key) {
+    if(privateDeliveryKeys.has(key))return memoryStore.get(key)??null;
     try {
       if (window.localStorage) {
         const v = window.localStorage.getItem(key);
@@ -809,6 +840,10 @@
     return memoryStore.has(key) ? memoryStore.get(key) : null;
   }
   function storageSet(key, val) {
+    if(privateDeliveryKeys.has(key)){
+      memoryStore.set(key,String(val));
+      return;
+    }
     try {
       if (window.localStorage) window.localStorage.setItem(key, String(val));
     } catch (_) {}
@@ -950,29 +985,13 @@
     return Array.from(buckets.values()).sort((a, b) => a.t - b.t);
   }
 
-  function calcATR(candles, period = 14) {
-    if (!Array.isArray(candles) || candles.length <= period) return 0;
-    let atr = 0;
-    for (let i = 1; i <= period; i++) {
-      const c = candles[i], prevC = candles[i - 1].c;
-      atr += Math.max(c.h - c.l, Math.abs(c.h - prevC), Math.abs(c.l - prevC));
-    }
-    atr /= period;
-    // Wilder's smoothing, the standard ATR calculation.
-    for (let i = period + 1; i < candles.length; i++) {
-      const c = candles[i], prevC = candles[i - 1].c;
-      const tr = Math.max(c.h - c.l, Math.abs(c.h - prevC), Math.abs(c.l - prevC));
-      atr = ((atr * (period - 1)) + tr) / period;
-    }
-    return Number.isFinite(atr) ? atr : 0;
-  }
-
   function getAnchorATRs(sym, activeTf, activeCandles) {
     const byTf = {};
-    for (const tf of ['1m','3m','5m','15m','30m','1h','4h','1d',activeTf]) {
+    for (const tf of ['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d',activeTf]) {
       const series = tf === activeTf ? activeCandles :
         (state.deltaCandleKeys[getSeriesKey(sym, tf)] === true ? ensureSeries(sym, tf) : []);
-      byTf[tf] = series.length >= 15 ? calcATR(series, 14) : 0;
+      const closed=series.filter(c=>c.t+TF_CONFIG[tf].ms<=Date.now()).slice(-500);
+      byTf[tf]=calcAtr(closed.map(c=>({high:c.h,low:c.l,close:c.c}))).at(-1)??null;
     }
     return {tfAtr: byTf[activeTf], atr1h: byTf['1h'], atr4h: byTf['4h'], byTf};
   }
@@ -991,145 +1010,25 @@
     return ha;
   }
 
-  function calcWMA(values, period) {
-    const out = new Array(values.length).fill(null);
-    if (values.length < period) return out;
-    const denom = (period * (period + 1)) / 2;
-    for (let i = period - 1; i < values.length; i++) {
-      let weightedSum = 0;
-      for (let k = 0; k < period; k++) {
-        weightedSum += values[i - k] * (period - k);
-      }
-      out[i] = weightedSum / denom;
-    }
-    return out;
+  const hlcPrefs=(()=>{try{const p=JSON.parse(localStorage.getItem('ASSTRADES_PRO_HLC')||'{}')||{};for(const s of ['','h','l']){if(p['ema20'+s]&&!p['ema21'+s])p['ema21'+s]=p['ema20'+s];delete p['ema20'+s];}if(p.ema21c){p.ema21=p.ema21c;delete p.ema21c;}return p;}catch{return {}}})();
+  function fiveMinuteReference(sym,now=Date.now()){
+    const source=state.deltaCandleKeys[getSeriesKey(sym,'5m')]===true?ensureSeries(sym,'5m'):[];
+    return commonVwap(source.map(c=>({ts:c.t,high:c.h,low:c.l,close:c.c,volume:c.v})),now);
   }
-
-  function calcEMA(values, period) {
-    const out = new Array(values.length).fill(null);
-    if (values.length < period) return out;
-    const mult = 2 / (period + 1);
-    let sum = 0;
-    for (let i = 0; i < period; i++) sum += values[i];
-    let ema = sum / period;
-    out[period - 1] = ema;
-    for (let i = period; i < values.length; i++) {
-      ema = (values[i] - ema) * mult + ema;
-      out[i] = ema;
-    }
-    return out;
-  }
-
-  function calcVWAP(candles) {
-    const out = new Array(candles.length).fill(null);
-    let cumPV = 0;
-    let cumV = 0;
-    let currentDay = null;
-
-    for (let i = 0; i < candles.length; i++) {
-      const d = new Date(candles[i].t);
-      const dayKey = `${d.getUTCFullYear()}-${d.getUTCMonth()}-${d.getUTCDate()}`;
-      if (dayKey !== currentDay) {
-        currentDay = dayKey;
-        cumPV = 0;
-        cumV = 0;
-      }
-      const typical = (candles[i].h + candles[i].l + candles[i].c) / 3;
-      const vol = Math.max(0, candles[i].v || 0);
-      cumPV += typical * vol;
-      cumV += vol;
-      out[i] = cumV > 0 ? cumPV / cumV : typical;
-    }
-    return out;
-  }
-
-  function calcRSI(values, period = 14) {
-    const out = new Array(values.length).fill(null);
-    if (values.length <= period) return out;
-    let gain = 0, loss = 0;
-    for (let i = 1; i <= period; i++) {
-      const change = values[i] - values[i - 1];
-      if (change > 0) gain += change; else loss -= change;
-    }
-    let avgGain = gain / period;
-    let avgLoss = loss / period;
-    const value = () => avgLoss === 0 ? (avgGain === 0 ? 50 : 100) : 100 - (100 / (1 + avgGain / avgLoss));
-    out[period] = value();
-    for (let i = period + 1; i < values.length; i++) {
-      const change = values[i] - values[i - 1];
-      avgGain = (avgGain * (period - 1) + Math.max(change, 0)) / period;
-      avgLoss = (avgLoss * (period - 1) + Math.max(-change, 0)) / period;
-      out[i] = value();
-    }
-    return out;
-  }
-
-  function calcADX(candles, period = 14) {
-    const n = candles.length;
-    const adx = new Array(n).fill(null);
-    const plusDI = new Array(n).fill(null);
-    const minusDI = new Array(n).fill(null);
-    if (n <= period * 2) return { adx, plusDI, minusDI };
-    const tr = new Array(n).fill(0), plusDM = new Array(n).fill(0), minusDM = new Array(n).fill(0);
-    for (let i = 1; i < n; i++) {
-      const up = candles[i].h - candles[i - 1].h;
-      const down = candles[i - 1].l - candles[i].l;
-      tr[i] = Math.max(candles[i].h - candles[i].l, Math.abs(candles[i].h - candles[i - 1].c), Math.abs(candles[i].l - candles[i - 1].c));
-      plusDM[i] = up > down && up > 0 ? up : 0;
-      minusDM[i] = down > up && down > 0 ? down : 0;
-    }
-    let trSum = 0, plusSum = 0, minusSum = 0;
-    for (let i = 1; i <= period; i++) { trSum += tr[i]; plusSum += plusDM[i]; minusSum += minusDM[i]; }
-    const dx = new Array(n).fill(null);
-    for (let i = period; i < n; i++) {
-      if (i > period) {
-        trSum = trSum - trSum / period + tr[i];
-        plusSum = plusSum - plusSum / period + plusDM[i];
-        minusSum = minusSum - minusSum / period + minusDM[i];
-      }
-      const p = trSum > 0 ? 100 * plusSum / trSum : 0;
-      const m = trSum > 0 ? 100 * minusSum / trSum : 0;
-      plusDI[i] = p; minusDI[i] = m;
-      dx[i] = (p + m) > 0 ? 100 * Math.abs(p - m) / (p + m) : 0;
-    }
-    const firstAdxIndex = period * 2 - 1;
-    let dxSum = 0;
-    for (let i = period; i <= firstAdxIndex; i++) dxSum += dx[i] || 0;
-    adx[firstAdxIndex] = dxSum / period;
-    for (let i = firstAdxIndex + 1; i < n; i++) adx[i] = ((adx[i - 1] * (period - 1)) + (dx[i] || 0)) / period;
-    return { adx, plusDI, minusDI };
-  }
-
-  const hlcPrefs=(()=>{try{const p=JSON.parse(localStorage.getItem('ASSTRADES_PRO_HLC')||'{}')||{};for(const s of ['','h','l']){if(p['ema20'+s]&&!p['ema21'+s])p['ema21'+s]=p['ema20'+s];delete p['ema20'+s];}if(p.ema21c){p.ema21=p.ema21c;delete p.ema21c;}if(p.vwapc){if(!p.vwap||(!p.vwap.enabled&&p.vwapc.enabled))p.vwap={...p.vwapc};delete p.vwapc;try{localStorage.setItem('ASSTRADES_PRO_HLC',JSON.stringify(p))}catch{}}return p;}catch{return {}}})();
-  function hlcExtra(candles){const out={};for(const [key,n,fn] of [['wma12',12,calcWMA],['wma144',144,calcWMA],['ema21',21,calcEMA],['ema50',50,calcEMA],['ema200',200,calcEMA],['vwap',0,null]])for(const src of ['h','c','l']){if(src==='c')continue;out[key+src]=fn?fn(candles.map(c=>c[src]),n):calcVWAP(candles.map(c=>({...c,h:c[src],l:c[src],c:c[src]})));}return out;}
-  function computeIndicators(candles) {
-    const closes = candles.map(c => c.c);
-    const dmi = calcADX(candles, 14);
-    return {
-      ...hlcExtra(candles),
-      wma12:  calcWMA(closes, 12),
-      wma144: calcWMA(closes, 144),
-      ema21:  calcEMA(closes, 21),
-      ema50:  calcEMA(closes, 50),
-      ema200: calcEMA(closes, 200),
-      vwap:   calcVWAP(candles),
-      rsi14:  calcRSI(closes, 14),
-      adx14:  dmi.adx,
-      plusDI14: dmi.plusDI,
-      minusDI14: dmi.minusDI
-    };
+  function computeIndicators(candles,tf=state.tf,sym=state.symbol,now=Date.now()) {
+    return completedIndicators(candles,TF_CONFIG[tf].ms,now,fiveMinuteReference(sym,now));
   }
 
   function getClosed15mTrend(sym) {
     const key = getSeriesKey(sym, '15m');
     const candles = ensureSeries(sym, '15m');
-    if (state.deltaCandleKeys[key] !== true || candles.length < 55) return { direction: 'UNAVAILABLE', label: '15m data unavailable' };
+    if (state.deltaCandleKeys[key] !== true || !candleFeedFresh(candles,'15m') || candles.length < 200) return { direction: 'UNAVAILABLE', label: '15m data unavailable' };
     const tfMs = TF_CONFIG['15m'].ms;
     let i = candles.length - 1;
     while (i >= 0 && candles[i].t + tfMs > Date.now()) i--;
     if (i < 50) return { direction: 'UNAVAILABLE', label: 'Waiting for closed 15m candle' };
     const closed = candles.slice(0, i + 1);
-    const mtf = computeIndicators(closed);
+    const mtf = computeIndicators(closed,'15m',sym);
     const price = closed[i].c, e21 = mtf.ema21[i], e50 = mtf.ema50[i];
     if (![e21, e50].every(Number.isFinite)) return { direction: 'UNAVAILABLE', label: '15m EMA warming up' };
     if (price > e21 && e21 > e50) return { direction: 'BULLISH', label: 'Bullish · 15m 21 EMA > 50 EMA', price, e21, e50 };
@@ -1144,33 +1043,12 @@
     const source = activeTf === '1h' ? activeCandles : ensureSeries(sym, '1h');
     if (!Array.isArray(source) || source.length === 0) return null;
 
-    const latest = source[source.length - 1];
-    const d = new Date(latest.t);
-    const dayStartUtc = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 0, 0, 0);
-
-    // The opening range is valid only after the first UTC hourly candle has closed.
-    const orbBar = source.find(c => c.t >= dayStartUtc && c.t < dayStartUtc + 3600 * 1000 && c.t + 3600 * 1000 <= Date.now());
-    if (!orbBar) return null;
-
-    let high = Number(orbBar.h);
-    let low = Number(orbBar.l);
-
-    if (Array.isArray(activeCandles) && activeCandles.length > 0 && Number.isFinite(orbBar.t)) {
-      const winStart = orbBar.t;
-      const winEnd = winStart + 3600 * 1000;
-      const subBars = activeCandles.filter(c => c.t >= winStart && c.t < winEnd);
-      for (const sb of subBars) {
-        if (Number.isFinite(sb.h) && sb.h > high) high = sb.h;
-        if (Number.isFinite(sb.l) && sb.l < low) low = sb.l;
-      }
-    }
-
-    if (!Number.isFinite(high) || !Number.isFinite(low)) return null;
-    if (high <= low) {
-      const pad = Math.max(high * 0.001, 1e-6);
-      high += pad;
-      low -= pad;
-    }
+    if(!candleFeedFresh(source,'1h'))return null;
+    const dayStartUtc=Math.floor(Date.now()/86400000)*86400000;
+    const orbBar=source.find(c=>c.t===dayStartUtc&&c.t+3600000<=Date.now());
+    if(!orbBar)return null;
+    const high=Number(orbBar.h),low=Number(orbBar.l);
+    if(!Number.isFinite(high)||!Number.isFinite(low)||high<=low)return null;
 
     const mid = (high + low) / 2;
     const width = high - low;
@@ -1235,15 +1113,15 @@
     });
   }
 
-  const deliveryKeys = ['telegramBotToken','telegramChatId','emailTo','emailServiceId','emailTemplateId','emailPublicKey'];
+  const deliveryKeys = ['emailTo','emailServiceId','emailTemplateId','emailPublicKey'];
   function loadDeliverySettings() {
     deliveryKeys.forEach(id => { const el=document.getElementById(id); if(el) el.value=storageGet('delta_'+id)||''; });
     updatePhoneNotifyStatus();
-    document.getElementById('telegramStatus').textContent = storageGet('delta_telegramBotToken') && storageGet('delta_telegramChatId') ? 'Saved in this browser' : 'Not configured';
-    document.getElementById('emailStatus').textContent = storageGet('delta_emailTo') && storageGet('delta_emailServiceId') && storageGet('delta_emailTemplateId') && storageGet('delta_emailPublicKey') ? 'Saved in this browser' : 'Not configured';
+    document.getElementById('telegramStatus').textContent = 'Worker delivery · Unlock alerts to test';
+    document.getElementById('emailStatus').textContent = storageGet('delta_emailTo') && storageGet('delta_emailServiceId') && storageGet('delta_emailTemplateId') && storageGet('delta_emailPublicKey') ? 'Configured for this page' : 'Not configured';
   }
   function saveDeliverySettings() {
-    deliveryKeys.forEach(id => storageSet('delta_'+id, document.getElementById(id).value.trim()));
+    deliveryKeys.filter(id=>id.startsWith('email')).forEach(id => storageSet('delta_'+id, document.getElementById(id).value.trim()));
   }
   function updatePhoneNotifyStatus() {
     const el=document.getElementById('phoneNotifyStatus');
@@ -1257,58 +1135,27 @@
     const registration = await navigator.serviceWorker.register('./sw.js', { scope: './' });
     await navigator.serviceWorker.ready;
     if (typeof registration.showNotification !== 'function') throw new Error('Service Worker notification API unavailable');
-    await registration.showNotification('629 Alert', {
-      body: msg, icon: './icon-629.svg', badge: './icon-629.svg',
+    await registration.showNotification('Delta Exchange alert', {
+      body: msg, icon: './icon-192.png', badge: './icon-192.png',
       tag: 'delta-'+type+'-'+Date.now(), data: { url: './' }
     });
-  }
-  async function dashboardAlertPicture(msg){
-    const match=String(msg).match(/^([A-Z0-9]+) \(([^)]+)\)/);
-    if(!match || match[1]!==state.symbol || match[2]!==state.tf) throw Error('Alert context differs from dashboard');
-    const sections=[['TRADE PLAN',document.getElementById('planSignalBadge')?.closest('.card')],['MASTER MA — COMPLETED CANDLES',document.getElementById('masterMA')],['ATR & PRICE RANGE',document.getElementById('rangeTfLabel')?.closest('.card')],['LIVE MARKET / ORB',document.getElementById('mRsi14')?.closest('.card')],['MA VALUES',document.getElementById('mWma12')?.closest('.card')]];
-    const rows=sections.map(([name,el])=>({name,items:Array.from(el?.querySelectorAll('.metric')||[]).map(m=>({label:m.querySelector('.label')?.textContent.trim()||'',value:m.querySelector('.value')?.textContent.trim()||'—',sub:m.querySelector('.sub')?.textContent.trim()||''})),table:Array.from(el?.querySelectorAll('table tr')||[]).map(tr=>Array.from(tr.cells).map(td=>td.textContent.trim()))}));
-    const canvas=document.createElement('canvas');canvas.width=1080;
-    canvas.height=200+rows.reduce((n,r)=>n+60+Math.ceil(r.items.length/2)*112+r.table.length*44,0)+60;
-    const c=canvas.getContext('2d');c.fillStyle='#0b1220';c.fillRect(0,0,canvas.width,canvas.height);
-    function line(t,x,y,size=22,color='#e2e8f0',max=1030){c.font=size+'px sans-serif';c.fillStyle=color;c.fillText(String(t),x,y,max);}
-    line('629 | '+match[1]+' | '+match[2],24,42,32);
-    line(new Date().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST | Foreground live snapshot',24,80,23);
-    line('Dashboard may include open candle | Alerts only | No orders',24,115,22,'#fbbf24');
-    line(String(msg),24,152,24);
-    let y=185;
-    for(const r of rows){
-      c.fillStyle='#20354a';c.fillRect(20,y,1040,38);line(r.name,32,y+27,23);y+=48;
-      for(let i=0;i<r.items.length;i++){const m=r.items[i],x=20+(i%2)*525,yy=y+Math.floor(i/2)*112;c.fillStyle='#172337';c.fillRect(x,yy,515,104);line(m.label,x+12,yy+24,20,'#94a3b8',490);line(m.value,x+12,yy+57,28,'#f1f5f9',490);line(m.sub,x+12,yy+87,19,/^ABOVE/i.test(m.sub)?'#4ade80':/^BELOW/i.test(m.sub)?'#f87171':'#94a3b8',490);}
-      y+=Math.ceil(r.items.length/2)*112;
-      for(let i=0;i<r.table.length;i++){const cells=r.table[i];const widths=cells.length===8?[90,115,115,115,115,115,115,240]:[160,250,315,315];let x=30;c.fillStyle=i===0?'#20354a':'#132033';c.fillRect(20,y,1040,40);cells.forEach((t,j)=>{const color=i>0&&cells.length===4&&j===2?'#f87171':i>0&&cells.length===4&&j===3?'#4ade80':'#e2e8f0';if(t==='🟢'||t==='🔴'||t==='⚪'){c.fillStyle=t==='🟢'?'#4ade80':t==='🔴'?'#f87171':'#94a3b8';c.beginPath();c.arc(x+20,y+20,9,0,Math.PI*2);c.fill();}else line(t,x,y+28,22,color,(widths[j]||100)-12);x+=widths[j]||100;});y+=44;}
-      y+=12;
-    }
-    return await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Image unavailable')),'image/png'));
-  }
-  async function sendTelegramAlert(msg) {
-    const token=storageGet('delta_telegramBotToken'), chat=storageGet('delta_telegramChatId');
-    if (!token || !chat) return;
-    if(!String(msg).startsWith('TEST ALERT')){try{const photo=await dashboardAlertPicture(msg);const form=new FormData();form.append('chat_id',chat);form.append('photo',photo,'asstrades-dashboard.png');form.append('caption',('629 • Dashboard snapshot\n'+String(msg).replace(/ \| /g,'\n')).slice(0,850)+'\nhttps://asstrades-ship-it.github.io/629/');const response=await fetch('https://api.telegram.org/bot'+encodeURIComponent(token)+'/sendPhoto',{method:'POST',body:form});const result=await response.json();if(response.ok&&result.ok)return;}catch{}}
-    const r=await fetch('https://api.telegram.org/bot'+encodeURIComponent(token)+'/sendMessage', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chat,text:'📊 629 Alert\n'+msg+'\n'+new Date().toLocaleString()})});
-    const j=await r.json(); if(!r.ok || !j.ok) throw new Error(j.description || 'Telegram send failed');
   }
   async function sendEmailAlert(msg, type) {
     const to=storageGet('delta_emailTo'), service=storageGet('delta_emailServiceId'), template=storageGet('delta_emailTemplateId'), key=storageGet('delta_emailPublicKey');
     if (!to || !service || !template || !key) return;
-    const r=await fetch('https://api.emailjs.com/api/v1.0/email/send', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({service_id:service,template_id:template,user_id:key,template_params:{to_email:to,subject:'Delta BTCUSD '+type.toUpperCase()+' alert',alert_message:msg,alert_time:new Date().toLocaleString()}})});
+    const r=await fetch('https://api.emailjs.com/api/v1.0/email/send', {redirect:'error',method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({service_id:service,template_id:template,user_id:key,template_params:{to_email:to,subject:'Delta BTCUSD '+type.toUpperCase()+' alert',alert_message:msg,alert_time:new Date().toLocaleString()}})});
     if(!r.ok) throw new Error('EmailJS send failed ('+r.status+')');
   }
-  function sendExternalAlerts(msg, type) {
+  function sendExternalAlerts(msg, type, market) {
     if(localStorage.getItem("asstrades.mobile.enabled")!=="false") sendPhoneNotification(msg,type).catch(e => { document.getElementById('phoneNotifyStatus').textContent = 'Notification error: '+e.message; });
-    if (localStorage.getItem('asstrades.telegram.enabled')!=='false' && storageGet('delta_telegramBotToken') && storageGet('delta_telegramChatId')) sendTelegramAlert(msg).then(()=>{document.getElementById('telegramStatus').textContent='Last alert sent';}).catch(e=>{document.getElementById('telegramStatus').textContent='Send error: '+e.message;});
     if (storageGet('delta_emailTo') && storageGet('delta_emailServiceId') && storageGet('delta_emailTemplateId') && storageGet('delta_emailPublicKey')) sendEmailAlert(msg,type).then(()=>{document.getElementById('emailStatus').textContent='Last alert sent';}).catch(e=>{document.getElementById('emailStatus').textContent='Send error: '+e.message;});
   }
-  function triggerAlert(msg, type = 'info') {
-    if (state.alertsPaused) return;
+  function triggerAlert(msg, type = 'info', market = null) {
+    if (state.alertsPaused||quietTime(savedMonitor(),Date.now())) return;
     showBanner(msg, type);
     addAlertHistory(msg, type);
     playAlertTone(type);
-    sendExternalAlerts(msg, type);
+    sendExternalAlerts(msg, type, market);
   }
 
   function evaluateCrossoversAndSignals(sym, tf, candles, ind, atrInfo, orb) {
@@ -1316,7 +1163,7 @@
     const key = getSeriesKey(sym, tf);
     // Never generate trading alerts from seed data, Binance fallback, or a spot price
     // grafted onto another venue's candles. Delta candles are required.
-    if (!state.deltaCandleKeys[key] || !Array.isArray(candles) || candles.length < 3) return;
+    if (!state.deltaCandleKeys[key] || !Array.isArray(candles) || candles.length < 200 || !candleFeedFresh(candles,tf)) return;
     const tfMs = (TF_CONFIG[tf] || TF_CONFIG['5m']).ms;
     const now = Date.now();
     let i = candles.length - 1;
@@ -1353,7 +1200,7 @@
       const crossedDown = Number.isFinite(c.prevVal) && candles[i - 1].c >= c.prevVal && curr < c.val;
       if (!isBaseline && (crossedUp || crossedDown)) {
         const side = crossedUp ? 'ABOVE' : 'BELOW';
-        triggerAlert(`${sym} (${tf}) candle closed ${side} ${c.label} @ ${formatPrice(curr, sym)}`, crossedUp ? 'bull' : 'bear');
+        triggerAlert(`${sym} (${tf}) candle closed ${side} ${c.label} @ ${formatPrice(curr, sym)}`, crossedUp ? 'bull' : 'bear', sym);
       }
     }
     state.alertBaselineReady[evalKey] = true;
@@ -1363,10 +1210,12 @@
     const rsi = ind.rsi14[i], adx = ind.adx14[i];
     if (![e21, e50, vw].every(Number.isFinite)) return;
     const recentVols = candles.slice(Math.max(0, i - 20), i).map(x => x.v || 0);
-    const avgVol = recentVols.length ? recentVols.reduce((a, b) => a + b, 0) / recentVols.length : 0;
+    const avgVol=recentVols.length===20?recentVols.reduce((a,b)=>a+b,0)/20:0;
     const volRatio = avgVol > 0 ? (candles[i].v || 0) / avgVol : 0;
-    const atr = atrInfo.tfAtr || atrInfo.atr1h || Math.abs(curr - e50);
+    const atr = atrInfo.tfAtr;
+    if (!(atr > 0)) return;
     const mtfTrend = getClosed15mTrend(sym);
+    if(savedMonitor().strategies?.length)return;
     const bullTrend = curr > e21 && e21 > e50 && (!Number.isFinite(e200) || e50 >= e200) && curr > vw;
     const bearTrend = curr < e21 && e21 < e50 && (!Number.isFinite(e200) || e50 <= e200) && curr < vw;
     const trendStrengthOk = Number.isFinite(adx) && adx >= 20;
@@ -1382,13 +1231,13 @@
     const lastSig = state.lastSignalState[sigKey] || 'NONE';
     if (!isBaseline && sigType !== 'NONE' && sigType !== lastSig) {
       if (sigType === 'LONG_ENTRY') {
-        triggerAlert(`LONG ENTRY ${sym} (${tf}) @ ${formatPrice(curr, sym)} | RSI ${rsi.toFixed(1)} | ADX ${adx.toFixed(1)} | 15m BULL | SL ${formatPrice(curr - atr * 1.5, sym)} | TP1 ${formatPrice(curr + atr * 1.5, sym)} | TP2 ${formatPrice(curr + atr * 3, sym)} | TP3 ${formatPrice(curr + atr * 4.5, sym)} | Vol ${volRatio.toFixed(2)}x`, 'bull');
+        triggerAlert(`LONG ENTRY ${sym} (${tf}) @ ${formatPrice(curr, sym)} | RSI ${rsi.toFixed(1)} | ADX ${adx.toFixed(1)} | 15m BULL | SL ${formatPrice(curr - atr * 1.5, sym)} | TP1 ${formatPrice(curr + atr * 1.5, sym)} | TP2 ${formatPrice(curr + atr * 3, sym)} | TP3 ${formatPrice(curr + atr * 4.5, sym)} | Vol ${volRatio.toFixed(2)}x`, 'bull', sym);
       } else if (sigType === 'SHORT_ENTRY') {
-        triggerAlert(`SHORT ENTRY ${sym} (${tf}) @ ${formatPrice(curr, sym)} | RSI ${rsi.toFixed(1)} | ADX ${adx.toFixed(1)} | 15m BEAR | SL ${formatPrice(curr + atr * 1.5, sym)} | TP1 ${formatPrice(curr - atr * 1.5, sym)} | TP2 ${formatPrice(curr - atr * 3, sym)} | TP3 ${formatPrice(curr - atr * 4.5, sym)} | Vol ${volRatio.toFixed(2)}x`, 'bear');
+        triggerAlert(`SHORT ENTRY ${sym} (${tf}) @ ${formatPrice(curr, sym)} | RSI ${rsi.toFixed(1)} | ADX ${adx.toFixed(1)} | 15m BEAR | SL ${formatPrice(curr + atr * 1.5, sym)} | TP1 ${formatPrice(curr - atr * 1.5, sym)} | TP2 ${formatPrice(curr - atr * 3, sym)} | TP3 ${formatPrice(curr - atr * 4.5, sym)} | Vol ${volRatio.toFixed(2)}x`, 'bear', sym);
       } else if (sigType === 'LONG_EXIT') {
-        triggerAlert(`EXIT LONG ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed below 21 EMA & VWAP`, 'bear');
+        triggerAlert(`EXIT LONG ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed below 21 EMA & VWAP`, 'bear', sym);
       } else if (sigType === 'SHORT_EXIT') {
-        triggerAlert(`EXIT SHORT ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed above 21 EMA & VWAP`, 'bull');
+        triggerAlert(`EXIT SHORT ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed above 21 EMA & VWAP`, 'bull', sym);
       }
     }
     state.lastSignalState[sigKey] = sigType;
@@ -1404,10 +1253,10 @@
     const w12 = ind.wma12[i];
     const rsi = ind.rsi14[i];
     const adx = ind.adx14[i];
-    const atr = atrInfo.tfAtr || atrInfo.atr1h || 0;
+    const atr = atrInfo.tfAtr;
 
     const recentVols = candles.slice(-21, -1).map(x => x.v || 0);
-    const avgVol = recentVols.length ? recentVols.reduce((a, b) => a + b, 0) / recentVols.length : 1;
+    const avgVol=recentVols.length===20?recentVols.reduce((a,b)=>a+b,0)/20:0;
     const volRatio = avgVol > 0 ? (candles[i].v || 0) / avgVol : 1;
 
     const badge = document.getElementById('planSignalBadge');
@@ -1534,22 +1383,7 @@
     }
   }
 
-  function chartVwap(candles,tf=state.tf){
- const step=300000,now=Date.now(),end=Math.floor(now/step)*step;
- const source=state.deltaCandleKeys[getSeriesKey(state.symbol,'5m')]===true?ensureSeries(state.symbol,'5m'):[];
- const periods={vwaph:86400000,vwapl:86400000,vwap:86400000,avwap15m:900000,avwap30m:1800000,avwap1h:3600000,avwap4h:14400000};
- const out={},states={},ref=new Map();
- for(const c of source.filter(c=>c.t+step<=end).sort((a,b)=>a.t-b.t)){
- const values={};for(const [k,p] of Object.entries(periods)){
- const a=Math.floor(c.t/p)*p;let s=states[k];if(!s||s.a!==a)s=states[k]={a,next:a,pv:0,v:0,ok:true};
- if(s.next!==c.t||![c.h,c.l,c.c,c.v].every(Number.isFinite)||c.v<0)s.ok=false;
- s.next=c.t+step;s.pv+=(k==='vwaph'?c.h:k==='vwapl'?c.l:(c.h+c.l+c.c)/3)*c.v;s.v+=c.v;values[k]=s.ok&&s.v>0?s.pv/s.v:null;
- }ref.set(c.t+step,values);}
- for(const k of Object.keys(periods))out[k]=candles.map(c=>ref.get(Math.floor(Math.min(c.t+TF_CONFIG[tf].ms,end)/step)*step)?.[k]??null);
- return out;
- }
- function renderChart(candles, ind, orb) {
-    ind={...ind,...chartVwap(candles)};
+  function renderChart(candles, ind, orb) {
     const canvas = document.getElementById('priceCanvas');
     if (!canvas || !Array.isArray(candles) || candles.length === 0) return;
     const ctx = canvas.getContext('2d');
@@ -1570,10 +1404,10 @@
     ctx.fillRect(0, 0, width, height);
 
     const padLeft = 10;
-    const padRight = Math.min(190,Math.max(120,Math.round(width*0.32)));
+    const padRight = 76;
     const padTop = 14+legendSpace;
     const padBottom = 28;
-    const volHeight = Math.round((height - padTop - padBottom) * 0.20);
+    const volHeight = 52;
     const plotW = width - padLeft - padRight;
     const plotH = height - padTop - padBottom - volHeight;
 
@@ -1596,21 +1430,21 @@
       maxV = Math.max(maxV, slice[i].v || 0);
     }
 
-    const candleMin=minP,candleMax=maxP,candleSpan=Math.max(1,candleMax-candleMin);
     const lineKeys = [...new Set(['wma12', 'wma144', 'ema21', 'ema50', 'ema200', 'vwap',...Object.keys(hlcPrefs).filter(k=>hlcPrefs[k].enabled)])];
     for (const k of lineKeys) {
       if (!(hlcPrefs[k]?.enabled ?? state.showInd[k]) || !ind[k]) continue;
       for (let i = startIdx; i < endIdx; i++) {
         const val = ind[k][i];
-        if (Number.isFinite(val) && (state.autoFitMode==='all' || (val>=candleMin-candleSpan*0.15 && val<=candleMax+candleSpan*0.15))) {
+        if (Number.isFinite(val)) {
           minP = Math.min(minP, val);
           maxP = Math.max(maxP, val);
         }
       }
     }
 
-    if (state.autoFitMode==='all' && state.showInd.orb1h && orb) {
-      if (Number.isFinite(orb.high) && Number.isFinite(orb.low)) {
+    if (state.showInd.orb1h && orb) {
+      const span = Math.max(1e-6, maxP - minP);
+      if (orb.high <= maxP + span * 2.5 && orb.low >= minP - span * 2.5) {
         minP = Math.min(minP, orb.low);
         maxP = Math.max(maxP, orb.high);
       }
@@ -1627,7 +1461,6 @@
 
     const scale=state.priceScale||1,shift=state.priceShift||0,baseSpan=maxP-minP,center=(Number.isFinite(state.priceFocus)?state.priceFocus:(maxP+minP)/2)+shift*baseSpan;
     minP=center-baseSpan/(2*scale);maxP=center+baseSpan/(2*scale);
-    const latest=displayBars[displayBars.length-1];if(offset===0&&(latest.l<minP||latest.h>maxP)){const margin=baseSpan*0.03;minP=Math.min(minP,...displayBars.map(b=>b.l))-margin;maxP=Math.max(maxP,...displayBars.map(b=>b.h))+margin;}
     const priceToY = (p) => padTop + ((maxP - p) / (maxP - minP)) * plotH;
 
     // Grid & Price Axis
@@ -1646,7 +1479,7 @@
       ctx.moveTo(padLeft, y);
       ctx.lineTo(width - padRight, y);
       ctx.stroke();
-      // Axis labels replaced by the price ladder.
+      ctx.fillText(formatPrice(pVal, state.symbol), width - padRight + 6, y + 4);
     }
 
     ctx.save();ctx.beginPath();ctx.rect(padLeft,padTop,plotW,plotH+volHeight);ctx.clip();
@@ -1684,9 +1517,10 @@
     // The MA uses the actual candle volumes, not spot-price or fallback data.
     const stepX = plotW / count;
     const barW = Math.max(2, stepX * 0.64);
-    const volTop = padTop + plotH + 22;
-    const volPlotH = Math.max(1,volHeight - 24);
-    const volumeSma20 = slice.map((_, i) => {
+    const volTop = padTop + plotH + 6;
+    const volPlotH = volHeight - 8;
+    const useEMA=savedMonitor().volumeMA==='EMA20';
+    const volumeSma20 = useEMA?ind.volEma20.slice(startIdx,endIdx):slice.map((_, i) => {
       const end = startIdx + i;
       if (end < 19) return null;
       let sum = 0;
@@ -1705,7 +1539,7 @@
     // SMA20 overlay in amber so it remains distinguishable from volume bars.
     ctx.save();
     ctx.strokeStyle = '#f59e0b';
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
     let started = false;
     for (let i = 0; i < count; i++) {
@@ -1720,10 +1554,7 @@
     ctx.fillStyle = '#b45309';
     ctx.font = '10px Inter, sans-serif';
     ctx.textAlign = 'left';
-    const volumeBase = volumeSma20[count-1];
-    const volumeRatio = volumeBase > 0 ? Number(slice[count-1].v)/volumeBase : null;
-    ctx.font = 'bold 11px Inter, sans-serif';
-    ctx.fillText('VOL · SMA 20' + (Number.isFinite(volumeRatio) ? ' · '+volumeRatio.toFixed(2)+'x' : ''), padLeft + 4, volTop - 8);
+    ctx.fillText(useEMA?'VOL · EMA 20':'VOL · SMA 20', padLeft + 4, volTop + 10);
     ctx.restore();
 
     ctx.restore();ctx.save();ctx.beginPath();ctx.rect(padLeft,padTop,plotW,plotH);ctx.clip();
@@ -1779,7 +1610,7 @@
       let lastY = null;
       for (let i = 0; i < count; i++) {
         const val = ind[m.key][startIdx + i];
-        if (!Number.isFinite(val)) {started=false;continue;}
+        if (!Number.isFinite(val)) continue;
         const x = padLeft + i * stepX + stepX / 2;
         const y = priceToY(val);
         if (!started) {
@@ -1800,14 +1631,17 @@
     ctx.setLineDash([]);
     ctx.setLineDash([]);
     ctx.restore();
-    // Price ladder follows the selected timeframe and visible candle endpoint.
-    const close = slice[count-1].c;
-    const ladder = [{v:close,color:'#172554',close:true},...lineMeta.filter(m=>(hlcPrefs[m.key]?.enabled ?? state.showInd[m.key]) && ind[m.key] && !/^avwap/i.test(m.key)).map(m=>({v:ind[m.key][endIdx-1],color:m.color})).filter(m=>Number.isFinite(m.v))].sort((a,b)=>b.v-a.v);
-    const lx=width-padRight+2, lw=padRight-4;
-    ctx.save();ctx.fillStyle='#f8fafc';ctx.fillRect(lx,padTop,lw,plotH);
-    ctx.font='bold 11px sans-serif';ctx.fillStyle='#172554';ctx.textAlign='center';ctx.fillText('PRICE / DIFF · Y',lx+lw/2,padTop+12);
-    const rh=Math.min(23,(plotH-20)/Math.max(1,ladder.length));
-    const visible=ladder.map(m=>({...m,anchor:priceToY(m.v)})).filter(m=>m.anchor>=padTop&&m.anchor<=padTop+plotH).sort((a,b)=>a.anchor-b.anchor);const lo=padTop+19+rh/2,hi=padTop+plotH-rh/2;const blocks=[];visible.forEach((m,i)=>{blocks.push({start:i,end:i,sum:m.anchor-i*rh,n:1});while(blocks.length>1){const q=blocks.at(-1),p=blocks.at(-2);if(p.sum/p.n<=q.sum/q.n)break;blocks.pop();blocks.pop();blocks.push({start:p.start,end:q.end,sum:p.sum+q.sum,n:p.n+q.n});}});const maxBase=Math.max(lo,hi-(visible.length-1)*rh);for(const b of blocks){const base=Math.max(lo,Math.min(maxBase,b.sum/b.n));for(let i=b.start;i<=b.end;i++)visible[i].center=base+i*rh;}visible.forEach(m=>{const y=m.center-rh/2;ctx.strokeStyle=m.color;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(width-padRight-5,m.anchor);ctx.lineTo(lx+5,m.center);ctx.stroke();const d=m.v-close;const p=formatPrice(m.v,state.symbol);const diff=m.close?'CLOSE':(d>0?'+':'')+d.toFixed(2);ctx.fillStyle=m.close?'#172554':'#ffffff';ctx.fillRect(lx,y,lw,rh-1);ctx.fillStyle=m.color;ctx.fillRect(lx+1,y+3,3,Math.max(2,rh-7));ctx.font='bold '+Math.max(8,Math.min(12,rh-3))+'px sans-serif';ctx.textBaseline='middle';ctx.textAlign='left';if(!m.close&&['#00FFFF','#00FF00','#EAB308'].includes(m.color.toUpperCase())){ctx.fillStyle='#334155';ctx.fillRect(lx+5,y+1,lw*.51-6,rh-3);}ctx.fillStyle=m.close?'#ffffff':m.color;ctx.fillText(p,lx+6,y+rh/2,lw*.51-7);ctx.textAlign='right';ctx.fillStyle=m.close?'#ffffff':d>0?'#b91c1c':d<0?'#15803d':'#475569';ctx.fillText(diff,lx+lw-3,y+rh/2,lw*.49-4);});
+    // Right-side MA labels: visible-window endpoint, collision avoidance.
+    const tagIdx=Math.min(endIdx-1,candles.findLastIndex(c=>c.t+TF_CONFIG[state.tf].ms<=Date.now()));
+    const tags=lineKeys.filter(k=>(hlcPrefs[k]?.enabled??state.showInd[k])&&Number.isFinite(ind[k]?.[tagIdx])).map(k=>{const v=ind[k][tagIdx];const color=LINE_COLORS[k]??(k.startsWith('wma12')&&!k.startsWith('wma144')?'#000000':k.startsWith('wma144')?'#00FFFF':k.startsWith('ema21')?'#00FF00':k.startsWith('ema50')?'#006400':k.startsWith('ema200')?'#FF00FF':'#6A6AFF');return {v,color,y:priceToY(v)};});
+    tags.push({v:slice[count-1].c,color:'#dc2626',y:priceToY(slice[count-1].c)});
+    for(let i=tags.length-1;i>=0;i--)if(tags[i].y<padTop||tags[i].y>padTop+plotH)tags.splice(i,1);
+    tags.sort((a,b)=>a.y-b.y);
+    const tagH=Math.min(14,Math.floor(plotH/Math.max(1,tags.length))),top=padTop+tagH/2,bottom=padTop+plotH-tagH/2;
+    tags.forEach((t,i)=>{t.pos=Math.max(top,t.y,i?tags[i-1].pos+tagH:top);});
+    for(let i=tags.length-1;i>=0;i--)tags[i].pos=Math.min(tags[i].pos,i===tags.length-1?bottom:tags[i+1].pos-tagH);
+    ctx.save();ctx.font='10px Inter, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+    for(const t of tags){const x=width-padRight+2;ctx.fillStyle=t.color;ctx.fillRect(x,t.pos-tagH/2,padRight-3,tagH-1);ctx.fillStyle=['#00FFFF','#00FF00'].includes(t.color)?'#111827':'#ffffff';ctx.fillText(formatPrice(t.v,state.symbol),x+(padRight-3)/2,t.pos);}
     ctx.restore();
     // Bottom candle time axis (IST), using the visible candle window.
     ctx.save();ctx.font='10px Inter, sans-serif';ctx.fillStyle='#475569';ctx.textAlign='center';
@@ -1832,7 +1666,7 @@
     }
     {
       const idx=inspectIndex,globalIdx=inspectGlobal,bar=displayBars[idx];
-      const dt = new Date(slice[idx].t).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hour12:false})+' IST';
+      const dt = new Date(slice[idx].t+TF_CONFIG[state.tf].ms).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hour12:false})+' IST';
       const readoutEl = document.getElementById('chartReadout');
       if (readoutEl) {
         readoutEl.textContent =
@@ -1844,7 +1678,7 @@
 
   function candleFeedFresh(candles,tf,now=Date.now()){
     const t=candles?.at(-1)?.t,ms=TF_CONFIG[tf]?.ms;
-    return Number.isFinite(t)&&Number.isFinite(ms)&&t<=now&&now-t<=2*ms+60000;
+    return Number.isFinite(t)&&Number.isFinite(ms)&&t+ms<=now&&t===Math.floor(now/ms)*ms-ms;
   }
   function renderMasterMA() {
     const root = document.getElementById('masterMA');
@@ -1857,7 +1691,7 @@
       const closed = all.filter(c=>c.t+TF_CONFIG[tf].ms<=now);
       let values = keys.map(()=>null);
       if(state.deltaCandleKeys[key]===true && candleFeedFresh(all,tf,now) && closed.length>=200 && now-(closed.at(-1).t+TF_CONFIG[tf].ms)<=TF_CONFIG[tf].ms+60000){
-        const ind={...computeIndicators(closed),...chartVwap(closed,tf)}, i=closed.length-1;
+        const ind=computeIndicators(closed,tf,state.symbol,now), i=closed.length-1;
         values=keys.map(k=>Number.isFinite(ind[k]?.[i]) && ind[k][i]>0 ? Math.sign(closed[i].c-ind[k][i]):null);
       }
       const status=values.some(v=>v===null)?'WAIT DATA':values.every(v=>v===1)?'BULLISH':values.every(v=>v===-1)?'BEARISH':'MIXED';
@@ -1865,7 +1699,25 @@
     });
     const count=k=>rows.filter(r=>r.status===k).length;
     const cell=v=>v===1?'🟢':v===-1?'🔴':v===0?'＝':'⚪';
-    root.innerHTML='<strong>Master MA direction · '+state.symbol+'</strong><p>Completed candles · 8 levels · warning only</p><div style="overflow-x:auto"><table style="width:100%;text-align:center;font-size:12px"><thead><tr><th>TF</th><th>W12</th><th>W144</th><th>E21</th><th>E50</th><th>E200</th><th>VWAP</th><th>AV1H</th><th>AV4H</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>'<tr><th>'+r.tf+'</th>'+r.values.map(v=>'<td>'+cell(v)+'</td>').join('')+'<td>'+r.status+'</td></tr>').join('')+'</tbody></table></div><p>Master: '+(rows.some(r=>r.status==='WAIT DATA')?'WAIT DATA':rows.every(r=>r.status==='BULLISH')?'BULLISH':rows.every(r=>r.status==='BEARISH')?'BEARISH':'MIXED — WAIT')+'</p><p>Bullish '+count('BULLISH')+' | Mixed '+count('MIXED')+' | Bearish '+count('BEARISH')+' | Missing '+count('WAIT DATA')+'</p>';
+    root.innerHTML='<strong>Master MA direction · '+state.symbol+'</strong><p>Completed candles · warning only</p><div style="overflow-x:auto"><table style="width:100%;text-align:center;font-size:12px"><thead><tr><th>TF</th><th>W12</th><th>W144</th><th>E21</th><th>E50</th><th>E200</th><th>VWAP</th><th>A1h</th><th>A4h</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>'<tr><th>'+r.tf+'</th>'+r.values.map(v=>'<td>'+cell(v)+'</td>').join('')+'<td>'+r.status+'</td></tr>').join('')+'</tbody></table></div><p>Master: '+(rows.some(r=>r.status==='WAIT DATA')?'WAIT DATA':rows.every(r=>r.status==='BULLISH')?'BULLISH':rows.every(r=>r.status==='BEARISH')?'BEARISH':'MIXED — WAIT')+'</p><p>Bullish '+count('BULLISH')+' | Mixed '+count('MIXED')+' | Bearish '+count('BEARISH')+' | Missing '+count('WAIT DATA')+'</p>';
+  }
+  const savedMonitor=()=>{try{return JSON.parse(storageGet('asstrades.settings')||'{}');}catch{return {};}};
+  const yearly=new Map();
+  function showStudies(){
+    const histories={},now=Date.now(),sym=state.symbol;
+    for(const tf of ['1d','4h','1h']){
+      const key=getSeriesKey(sym,tf),series=state.candlesByKey[key];
+      if(state.deltaCandleKeys[key]&&candleFeedFresh(series,tf,now))histories[tf]=series.map(({t,o,h,l,c,v})=>({ts:t,open:o,high:h,low:l,close:c,volume:v}));
+    }
+    if(histories['1d']){
+      const id=sym+histories['1d'].at(-1).ts;
+      if(!yearly.has(id)){
+        yearly.set(id,histories['1d']);
+        annualHistory(histories['1d'],sym,now).then(rows=>{yearly.set(id,rows);showStudies();}).catch(()=>{});
+      }
+      histories['1d']=yearly.get(id);
+    }
+    document.getElementById('sessionStudies').textContent=studyText(sessionStudies(histories,now));
   }
   function renderAll() {
     renderMasterMA();
@@ -1875,7 +1727,9 @@
     const mtfTrend = getClosed15mTrend(state.symbol);
     const orb = calc1hORB(state.symbol, state.tf, candles);
 
-    const i = candles.length - 1;
+    const i=candles.findLastIndex(c=>c.t+TF_CONFIG[state.tf].ms<=Date.now());
+    if(i<0)return;
+    const closed=candles.slice(0,i+1);
     const last = candles[i];
     const prev = candles[Math.max(0, i - 1)];
     const price = last.c;
@@ -1911,7 +1765,7 @@
       biasEl.className = 'warn-text';
     }
 
-    document.getElementById('mPrice').textContent = formatPrice(price, state.symbol);
+    document.getElementById('mPrice').textContent = formatPrice(candles.at(-1).c, state.symbol);
     const mChgEl = document.getElementById('mChange');
     mChgEl.textContent = `${chg >= 0 ? '+' : ''}${formatPrice(chg, state.symbol)} (${chgPct >= 0 ? '+' : ''}${chgPct.toFixed(2)}%)`;
     mChgEl.className = `sub ${chg >= 0 ? 'bull-text' : 'bear-text'}`;
@@ -1921,11 +1775,11 @@
     document.getElementById('mAtr4h').textContent = (atrInfo.atr4h > 0 ? formatPrice(atrInfo.atr4h, state.symbol) : '—');
     document.getElementById('mAtr4hPct').textContent = `${price > 0 ? ((atrInfo.atr4h / price) * 100).toFixed(2) : '0.00'}% of price`;
 
-    const recentVols = candles.slice(-21, -1).map(x => x.v || 0);
-    const avgVol = recentVols.length ? recentVols.reduce((a, b) => a + b, 0) / recentVols.length : 1;
+    const recentVols = closed.slice(-21, -1).map(x => x.v || 0);
+    const avgVol=recentVols.length===20?recentVols.reduce((a,b)=>a+b,0)/20:0;
     const volRatio = avgVol > 0 ? (last.v || 0) / avgVol : 1;
     document.getElementById('mVolume').textContent = formatVol(last.v);
-    document.getElementById('mVolumeAvg').textContent = `SMA 20: ${formatVol(avgVol)} · ${volRatio.toFixed(2)}x average`;
+    document.getElementById('mVolumeAvg').textContent = `SMA 20: ${formatVol(avgVol)} · ${volRatio.toFixed(2)}x · ${!avgVol?'WAIT DATA':volRatio<.8?'Weak':volRatio<1.2?'Normal':volRatio<1.5?'Strong':'Very Strong'} · EMA20 ${formatVol(ind.volEma20[i-1])}`;
 
     const rsiNow = ind.rsi14[i], adxNow = ind.adx14[i];
     const rsiEl = document.getElementById('mRsi14');
@@ -1994,7 +1848,7 @@
 
     // Approximate Price Range Card
     document.getElementById('rangeTfLabel').textContent = TF_CONFIG[state.tf].label;
-    document.getElementById('rangeAtrTf').textContent = `TF ATR(14): ${formatPrice(atrInfo.tfAtr, state.symbol)}`;
+    document.getElementById('rangeAtrTf').textContent = `TF ATR(14): ${Number.isFinite(atrInfo.tfAtr)?formatPrice(atrInfo.tfAtr, state.symbol):'—'}`;
     document.getElementById('rangeAtr1h').textContent = `1h ATR(14): ${(atrInfo.atr1h > 0 ? formatPrice(atrInfo.atr1h, state.symbol) : '—')}`;
     document.getElementById('rangeAtr4h').textContent = `4h ATR(14): ${(atrInfo.atr4h > 0 ? formatPrice(atrInfo.atr4h, state.symbol) : '—')}`;
 
@@ -2016,7 +1870,35 @@
     }).join('') + '</tbody></table>';
 
     renderOrbMetrics(candles, orb);
-    updateTradePlan(candles, ind, atrInfo, mtfTrend);
+    const prefs=savedMonitor(),selected=prefs.strategies?.length;
+    const planField=(key,value)=>document.getElementById('plan'+key).textContent=value;
+    for(const n of [1,2])document.getElementById('planTp'+n+'Price').previousElementSibling.textContent=
+      selected?'Net target 1:'+(n===1?3:5):'Target '+n+' ('+n+'R)';
+    if(isDeltaLive&&selected){
+      const p=chartPlan(closed,state.symbol,prefs,fiveMinuteReference(state.symbol),TF_CONFIG[state.tf].ms);
+      const priceText=n=>Number.isFinite(n)?formatPrice(n,state.symbol):'—';
+      planField('ContextText','Chart · '+state.tf+' · Background BTCUSD '+prefs.signalTf+' · '+prefs.strategies.join(' + ')+' · research only');
+      planField('SignalBadge',p.action);
+      document.getElementById('planSignalBadge').className='plan-badge '+({BUY:'long',SELL:'short'}[p.action]??'wait');
+      planField('EntryPrice',priceText(p.entry));
+      planField('EntrySub',p.reason);
+      planField('StopPrice',priceText(p.stop));
+      planField('StopPts',p.stop?'1.5 × ATR14':'—');
+      planField('Tp1Price',priceText(p.targets?.[0]));
+      planField('Tp1Pts','Estimated costs included');
+      planField('Tp2Price',priceText(p.targets?.[1]));
+      planField('ExitRule','Exit on stop, net 1:'+(prefs.rr??3)+' or reversal');
+    }else if(isDeltaLive){
+      planField('ContextText','Background WMA12C · Local EMA + VWAP + RSI/ADX + 15m trend + volume confirmation');
+      updateTradePlan(closed, ind, atrInfo, mtfTrend);
+    }
+    else {
+      const badge=document.getElementById('planSignalBadge');
+      badge.textContent='WAIT DATA';
+      badge.className='plan-badge wait';
+      for(const id of ['planEntryPrice','planEntrySub','planStopPrice','planStopPts','planTp1Price','planTp1Pts','planTp2Price','planExitRule'])document.getElementById(id).textContent='—';
+    }
+    showStudies();
     renderChart(candles, ind, orb);
     evaluateCrossoversAndSignals(state.symbol, state.tf, candles, ind, atrInfo, orb);
   }
@@ -2024,13 +1906,13 @@
   async function fetchLiveCandles(sym, tf) {
     const tfSecMap = {
       '1m': 60, '3m': 180, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600,
-      '2h': 7200, '3h': 10800, '4h': 14400, '6h': 21600, '1d': 86400,
+      '2h': 7200, '3h': 10800, '4h': 14400, '6h':21600, '1d': 86400,
       '1w': 604800, '1M': 2592000
     };
     const key = getSeriesKey(sym, tf);
     const resSec = tfSecMap[tf] || 300;
     const nowSec = Math.floor(Date.now() / 1000);
-    const startSec = nowSec - resSec * (tf==='5m'?500:245);
+    const startSec = nowSec - resSec * 500 - nowSec % resSec;
     const deltaEndpoints = [
       `https://api.india.delta.exchange/v2/history/candles?symbol=${sym}&resolution=${tf}&start=${startSec}&end=${nowSec}`,
       `https://api.delta.exchange/v2/history/candles?symbol=${sym}&resolution=${tf}&start=${startSec}&end=${nowSec}`,
@@ -2051,17 +1933,24 @@
           const tMs = rawT > 1e12 ? rawT : rawT * 1000;
           const o = Number(r.open ?? r.o), h = Number(r.high ?? r.h);
           const l = Number(r.low ?? r.l), c = Number(r.close ?? r.c);
-          const v = Number(r.volume ?? r.v ?? 0);
+          const v = Number(r.volume ?? r.v ?? NaN);
           return { t: tMs, o, h, l, c, v };
         }).filter(c => Number.isFinite(c.t) && c.t > 0 &&
           [c.o, c.h, c.l, c.c, c.v].every(Number.isFinite) &&
           c.o > 0 && c.h > 0 && c.l > 0 && c.c > 0 && c.v >= 0 &&
           c.h >= Math.max(c.o, c.c, c.l) && c.l <= Math.min(c.o, c.c, c.h));
         parsed.sort((a, b) => a.t - b.t);
-        const unique = parsed.filter((c, i) => i === 0 || c.t !== parsed[i - 1].t);
+        // Reject ambiguous closed bars before deduplicating a paginated response.
+        if(parsed.length!==rows.length || parsed.some((bar,i)=>{
+          const prev=parsed[i-1];
+          return (tf!=='1M' && tf!=='1w' && bar.t%(resSec*1000)!==0) ||
+            (prev?.t===bar.t && ['o','h','l','c','v'].some(k=>prev[k]!==bar[k]));
+        }))continue;
+        const unique = [...new Map(parsed.map(c=>[c.t,c])).values()].filter(c=>c.t+resSec*1000<=nowSec*1000).slice(-500);
+        if(payload.success===false||unique.some((c,i)=>i&&tf!=='1M'&&c.t-unique[i-1].t!==resSec*1000))continue;
         if (unique.length >= 20) {
           state.candlesByKey[key] = unique;
-          state.deltaCandleKeys[key] = true;
+          state.deltaCandleKeys[key] = url.startsWith('https://api.india.delta.exchange/') && unique.length>=200;
           state.lastDataSuccess[key] = Date.now();
           state.lastDataSource = url.includes('api.india.delta.exchange') ? 'Delta Exchange India' : 'Delta Exchange';
           if (sym === state.symbol) renderAll();
@@ -2137,12 +2026,13 @@
       const targets = selectedMonitorSymbols();
       for (const sym of targets) {
         await fetchLiveCandles(sym, state.tf);
+        if (state.tf !== '5m' && sym!==state.symbol) await fetchLiveCandles(sym,'5m');
         if (state.tf !== '1h') await fetchLiveCandles(sym, '1h');
         if (state.tf !== '4h') await fetchLiveCandles(sym, '4h');
         if (state.tf !== '15m') await fetchLiveCandles(sym, '15m');
         // Refresh additional ATR anchors for the visible market only.
         if (sym === state.symbol) {
-          for (const tf of ['1m','3m','5m','30m','2h','6h','1d']) {
+          for (const tf of ['1m','3m','5m','30m','1d','2h','6h']) {
             if (tf === state.tf) continue;
             const key = getSeriesKey(sym, tf);
             if (state.deltaCandleKeys[key] !== true || Date.now() - (state.lastDataSuccess[key] || 0) >= 60000) {
@@ -2155,7 +2045,7 @@
         const key = getSeriesKey(sym, state.tf);
         const candles = ensureSeries(sym, state.tf);
         if (state.deltaCandleKeys[key] !== true || !candleFeedFresh(candles,state.tf)) continue;
-        const ind = computeIndicators(candles);
+        const ind = computeIndicators(candles,state.tf,sym);
         const atrInfo = getAnchorATRs(sym, state.tf, candles);
         const orb = calc1hORB(sym, state.tf, candles);
         evaluateCrossoversAndSignals(sym, state.tf, candles, ind, atrInfo, orb);
@@ -2276,11 +2166,30 @@
   monitorPanel.addEventListener('click',e=>{if(e.target.dataset.action==='all')saveMonitor(SYMBOLS.slice());if(e.target.dataset.action==='none')saveMonitor([]);});
   syncMonitor();
 
-  (()=>{const btn=document.getElementById('pauseAlertsBtn'),input=document.getElementById('masterToken'),status=document.getElementById('masterStatus');let token='',current=null;const base='https://delta-monitor-pro-v10.asstrades.workers.dev/background/';async function call(path,body){const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('HTTP '+r.status);const j=await r.json();if(j.ok!==true)throw Error('Rejected');return j;}async function read(){const [a,b]=await Promise.all([call('settings'),call('notifications')]);if(a.settings?.account!=='ASSTRADES'||b.preferences?.account!=='ASSTRADES')throw Error('Account mismatch');current={settings:a.settings,prefs:b.preferences};state.alertsPaused=!(a.settings.mode!=='STOP'&&b.preferences.automatic);btn.textContent=state.alertsPaused?'Alerts OFF — Turn ON':'Alerts ON — Turn OFF';status.textContent='Verified · '+a.settings.mode+' · '+a.settings.tf;input.hidden=true;}btn.onclick=async()=>{btn.disabled=true;try{if(!current){token=input.value.trim();input.value='';if(token.length<32)throw Error('Enter control password');await read();return;}const enable=state.alertsPaused;const p=current.prefs;if(enable&&!(p.telegram||p.mobile))throw Error('No delivery channel enabled');if(enable&&current.settings.mode==='STOP')await call('settings',{mode:'CLOUD_ACTIVE',tf:'5m'});await call('notifications',{automatic:enable,telegram:p.telegram,mobile:p.mobile});await read();if(state.alertsPaused===enable)throw Error('Readback mismatch');}catch(e){current=null;token='';input.hidden=false;btn.textContent='Unlock alerts';status.textContent='Not verified: '+e.message;}finally{btn.disabled=false;}};})();
+  (()=>{const btn=document.getElementById('pauseAlertsBtn'),input=document.getElementById('masterToken'),status=document.getElementById('masterStatus');let token='',current=null;const base='https://629.asstrades.workers.dev/background/';async function call(path,body){const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('HTTP '+r.status);const j=await r.json();if(j.ok!==true)throw Error('Rejected');return j;}async function read(){const [a,b]=await Promise.all([call('settings'),call('notifications')]);if(a.settings?.account!=='ASSTRADES'||b.preferences?.account!=='ASSTRADES')throw Error('Account mismatch');current={settings:a.settings,prefs:b.preferences};state.alertsPaused=!(a.settings.mode!=='STOP'&&b.preferences.automatic);btn.textContent=state.alertsPaused?'Alerts OFF — Turn ON':'Alerts ON — Turn OFF';status.textContent='Verified · '+a.settings.mode+' · '+a.settings.tf;input.hidden=true;}const loadMonitor=mountMonitor(call,data=>{
+      if(current){if(data.interval)current.settings.tf=data.interval;current.prefs.telegram=data.telegram;current.prefs.mobile=data.mobile;}
+      storageSet('asstrades.settings',JSON.stringify(data.settings));
+      storageSet('asstrades.mobile.enabled',String(data.mobile));
+      for(const key of ['avwap15m','avwap30m','avwap1h','avwap4h'])hlcPrefs[key]??={style:'solid',width:3};
+      localStorage.setItem('asstrades.telegram.enabled',String(data.telegram));
+      for(const [name,pref] of Object.entries(hlcPrefs)){
+        const key=name==='vwap'?'VWAP_STANDARD':name.startsWith('avwap')?name.toUpperCase():name.toUpperCase()+(/\d$/.test(name)?'C':'');
+        pref.enabled=data.settings.indicators.includes(key);
+        pref.width=data.settings.widths[key]??3;
+        const box=document.getElementById('hlc-'+name);
+        if(box){box.checked=pref.enabled;box.parentNode.querySelector('select').value=pref.width;}
+        state.showInd[name]=pref.enabled;
+        document.querySelector('.ind-pill[data-ind="'+name+'"]')?.classList.toggle('active',pref.enabled);
+      }
+      storageSet('ASSTRADES_PRO_HLC',JSON.stringify(hlcPrefs));
+      renderAll();
+    });
+    document.getElementById('testTelegramBtn').onclick=async()=>{const button=document.getElementById('testTelegramBtn'),out=document.getElementById('telegramStatus');if(!current){out.textContent='Unlock alerts first';return;}button.disabled=true;out.textContent='Testing saved strategy and timeframe...';try{const response=await fetch(base+'current-status',{method:'POST',headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(120000)});const data=await response.json();out.textContent=(data.results??[]).map(x=>x.market+': '+(x.ok?'Sent':'Incomplete')+' ('+x.receipts.length+' receipts)').join(' · ')||'Status delivery failed';}catch(e){out.textContent='Delivery not verified: '+e.message;}finally{button.disabled=false;}};btn.onclick=async()=>{btn.disabled=true;try{if(!current){token=input.value.trim();input.value='';if(token.length<32)throw Error('Enter control password');await read();await loadMonitor();return;}const enable=state.alertsPaused;const p=current.prefs;if(enable&&!(p.telegram||p.mobile))throw Error('No delivery channel enabled');if(enable&&current.settings.mode==='STOP')await call('settings',{mode:'CLOUD_ACTIVE',tf:current.settings.tf??'5m'});await call('notifications',{automatic:enable,telegram:p.telegram,mobile:p.mobile});await read();if(state.alertsPaused===enable)throw Error('Readback mismatch');}catch(e){current=null;token='';input.hidden=false;btn.textContent='Unlock alerts';status.textContent='Not verified: '+e.message;}finally{btn.disabled=false;}};})();
 
   document.getElementById('testSoundBtn').addEventListener('click', () => playAlertTone('bull'));
   document.getElementById('testAlertBtn').addEventListener('click', () => {
-    triggerAlert(`TEST ALERT: ${state.symbol} (${state.tf}) RSI/ADX + 15m trend filters active`, 'bull');
+    showBanner(`Local preview only · ${state.symbol} (${state.tf})`, 'info');
+    playAlertTone('bull');
   });
 
   document.getElementById('enablePhoneNotifyBtn').addEventListener('click', async () => {
@@ -2301,23 +2210,9 @@
   document.getElementById('testPhoneNotifyBtn').addEventListener('click', async () => {
     const status = document.getElementById('phoneNotifyStatus');
     try {
-      await sendPhoneNotification('629 test notification — no trade placed.', 'test');
+      await sendPhoneNotification('BTC Monitor test notification — no trade placed.', 'test');
       status.textContent = 'Test notification sent to Android successfully';
     } catch (e) { status.textContent = 'Notification error: '+e.message; }
-  });
-  document.getElementById('testTelegramBtn').addEventListener('click', async () => {
-    const status=document.getElementById('telegramStatus');
-    const token=document.getElementById('masterToken')?.value?.trim();
-    if(!token){status.textContent='Enter Master control password first';return;}
-    const btn=document.getElementById('testTelegramBtn');btn.disabled=true;
-    status.textContent='Testing Cloudflare common sender...';
-    try {
-      const r=await fetch('https://delta-monitor-pro-v10.asstrades.workers.dev/background/telegram-test',{method:'POST',headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(45000)});
-      const d=await r.json();
-      if(!r.ok||d.ok!==true||d.account!=='ASSTRADES')throw Error(d.reason||'HTTP '+r.status);
-      status.textContent='Cloudflare common sender test successful';
-    }catch(e){status.textContent='Cloudflare test failed: '+e.message;}
-    finally{btn.disabled=false;}
   });
   document.getElementById('testEmailBtn').addEventListener('click', async () => {
     saveDeliverySettings();
@@ -2353,12 +2248,12 @@
   // Canvas Hover / Touch Inspection
   const canvasEl = document.getElementById('priceCanvas');
   canvasEl.style.touchAction='none';
-  const liveButton=document.createElement('button');liveButton.type='button';liveButton.textContent='Latest';liveButton.onclick=()=>{state.chartOffset=0;state.priceScale=1;state.priceShift=0;state.priceFocus=null;updateYStatus();state.hoverIndex=null;redrawTouch();};document.getElementById('chartZoomCount').after(liveButton);const yControls=document.createElement('div');yControls.style.cssText='display:flex;flex-wrap:wrap;gap:6px;padding:4px 8px;align-items:center;color:#172033';const yStatus=document.createElement('span');yStatus.style.fontSize='11px';function updateYStatus(){yStatus.textContent=(state.autoFitMode==='all'?'ALL':'CANDLE')+' · Y scale '+Math.round((state.priceScale||1)*100)+'%';}for(const [label,factor] of [['Y+',1.4],['Y−',1/1.4],['AUTO CANDLE',0],['AUTO ALL',0]]){const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='background:#e2e8f0;color:#172033;padding:5px 10px';b.onclick=()=>{if(!factor)state.autoFitMode=label==='AUTO ALL'?'all':'candle';state.priceScale=factor?Math.max(.35,Math.min(12,(state.priceScale||1)*factor)):1;if(!factor)state.priceShift=0;else {const candles=ensureSeries(state.symbol,state.tf);if(candles.length){state.priceFocus=candles[Math.max(0,candles.length-1-(state.chartOffset||0))].c;}}if(!factor)state.priceFocus=null;updateYStatus();redrawTouch();};yControls.append(b);}yControls.append(yStatus);document.getElementById('chartZoomCount').parentElement.after(yControls);updateYStatus();
+  const liveButton=document.createElement('button');liveButton.type='button';liveButton.textContent='Latest';liveButton.onclick=()=>{state.chartOffset=0;state.priceScale=1;state.priceShift=0;state.priceFocus=null;updateYStatus();state.hoverIndex=null;redrawTouch();};document.getElementById('chartZoomCount').after(liveButton);const yControls=document.createElement('div');yControls.style.cssText='display:flex;gap:6px;padding:4px 8px;align-items:center;color:#172033';const yStatus=document.createElement('span');yStatus.style.fontSize='11px';function updateYStatus(){yStatus.textContent='Y scale '+Math.round((state.priceScale||1)*100)+'%';}for(const [label,factor] of [['Y+',1.4],['Y−',1/1.4],['AUTO',0]]){const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='background:#e2e8f0;color:#172033;padding:5px 10px';b.onclick=()=>{state.priceScale=factor?Math.max(.35,Math.min(12,(state.priceScale||1)*factor)):1;if(!factor)state.priceShift=0;else {const candles=ensureSeries(state.symbol,state.tf);if(candles.length){state.priceFocus=candles[Math.max(0,candles.length-1-(state.chartOffset||0))].c;}}if(!factor)state.priceFocus=null;updateYStatus();redrawTouch();};yControls.append(b);}yControls.append(yStatus);document.getElementById('chartZoomCount').parentElement.after(yControls);updateYStatus();
   const fullBox=document.getElementById('expandedChart'),fullToggle=document.getElementById('chartFullToggle');function toggleFull(force){const on=typeof force==='boolean'?force:!fullBox.classList.contains('chart-expanded');fullBox.classList.toggle('chart-expanded',on);document.body.classList.toggle('chart-expanded-body',on);fullToggle.textContent=on?'✕ Exit Full Screen':'⛶ Full Screen Chart';requestAnimationFrame(()=>window.dispatchEvent(new Event('resize')));}fullToggle.onclick=()=>toggleFull();document.addEventListener('keydown',e=>{if(e.key==='Escape')toggleFull(false);});
   function handlePointerChart(clientX) {
     const rect = canvasEl.getBoundingClientRect();
     const padLeft = 10;
-    const padRight = Math.min(190,Math.max(120,Math.round(Math.max(280,Math.floor(rect.width))*0.32)));
+    const padRight = 76;
     const plotW = Math.max(1, rect.width - padLeft - padRight);
     const relX = clientX - rect.left - padLeft;
     const candles = ensureSeries(state.symbol, state.tf);
@@ -2372,7 +2267,7 @@
   let gesture=null;
   function redrawTouch(){updateYStatus();const candles=ensureSeries(state.symbol,state.tf);renderChart(candles,computeIndicators(candles),calc1hORB(state.symbol,state.tf,candles));}
   const distance=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
-  canvasEl.addEventListener('touchstart',e=>{if(!e.touches.length)return;gesture={y:e.touches[0].clientY,scale:state.priceScale||1,shift:state.priceShift||0,axis:e.touches[0].clientX>canvasEl.getBoundingClientRect().right-Math.min(190,Math.max(120,Math.round(Math.max(280,Math.floor(canvasEl.getBoundingClientRect().width))*0.32))),x:e.touches[0].clientX,offset:state.chartOffset||0,count:state.visibleCandles,dist:e.touches.length===2?distance(e.touches):0,moved:false};},{passive:true});
+  canvasEl.addEventListener('touchstart',e=>{if(!e.touches.length)return;gesture={y:e.touches[0].clientY,scale:state.priceScale||1,shift:state.priceShift||0,axis:e.touches[0].clientX>canvasEl.getBoundingClientRect().right-76,x:e.touches[0].clientX,offset:state.chartOffset||0,count:state.visibleCandles,dist:e.touches.length===2?distance(e.touches):0,moved:false};},{passive:true});
   canvasEl.addEventListener('touchmove',e=>{if(!gesture)return;e.preventDefault();const t=e.touches;if(t.length===2){if(!gesture.dist){gesture.dist=distance(t);gesture.count=state.visibleCandles;}state.visibleCandles=Math.max(20,Math.min(ensureSeries(state.symbol,state.tf).length,Math.round(gesture.count*gesture.dist/Math.max(1,distance(t)))));gesture.moved=true;}else if(t.length===1&&!gesture.dist){const dx=t[0].clientX-gesture.x,dy=t[0].clientY-gesture.y;if(gesture.axis||Math.abs(dy)>Math.abs(dx)&&!gesture.moved||gesture.vertical){gesture.vertical=true;gesture.moved=true;if(gesture.axis)state.priceScale=Math.max(.35,Math.min(12,gesture.scale*Math.exp(-dy/150)));else state.priceShift=gesture.shift+dy/Math.max(100,canvasEl.clientHeight-80)/(state.priceScale||1);state.hoverIndex=null;redrawTouch();return;}if(Math.abs(dx)<5&&!gesture.moved)return;gesture.moved=true;const n=ensureSeries(state.symbol,state.tf).length;const step=Math.max(1,(canvasEl.clientWidth-86)/Math.min(n,state.visibleCandles));state.chartOffset=Math.max(0,Math.min(Math.max(0,n-state.visibleCandles),gesture.offset+Math.round(dx/step)));}state.hoverIndex=null;redrawTouch();},{passive:false});
   canvasEl.addEventListener('touchend',e=>{if(e.touches.length)return;if(gesture&&!gesture.moved&&e.changedTouches.length)handlePointerChart(e.changedTouches[0].clientX);else storageSet('delta_mon_vcandles',state.visibleCandles);gesture=null;},{passive:true});
   canvasEl.addEventListener('touchcancel',()=>{gesture=null;},{passive:true});
@@ -2403,8 +2298,11 @@
     document.getElementById('installPwaBtn').style.display = 'none';
   });
 
-;(()=>{const root=document.getElementById('hlcOptions');if(!root)return;const actions=document.createElement('div'),status=document.createElement('p'),save=document.createElement('button'),reset=document.createElement('button');status.setAttribute('role','status');status.textContent='Indicator settings: Auto Save enabled';save.type=reset.type='button';save.textContent='SAVE & APPLY';reset.textContent='Reset Default';function persist(){try{const value=JSON.stringify(hlcPrefs);localStorage.setItem('ASSTRADES_PRO_HLC',value);if(localStorage.getItem('ASSTRADES_PRO_HLC')!==value)throw Error('Verification failed');status.textContent='✓ All indicator settings saved · '+new Date().toLocaleTimeString();}catch{status.textContent='Save failed — settings not confirmed';}renderAll();window.dispatchEvent(new Event('resize'));}save.onclick=persist;reset.onclick=()=>{if(!confirm('Reset all indicator visibility, width and style to defaults?'))return;for(const fn of resets)fn();persist();};const resets=[];actions.append(save,reset,status);root.closest('details').open=false;root.closest('details').after(actions);actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0';status.style.cssText='flex-basis:100%;font-size:12px;margin:0';for(const [base] of [['wma12',12,calcWMA],['wma144',144,calcWMA],['ema21',21,calcEMA],['ema50',50,calcEMA],['ema200',200,calcEMA],['vwap',0,null],['avwap15m'],['avwap30m'],['avwap1h'],['avwap4h']])for(const src of (base.startsWith('avwap')?['']:base==='vwap'?['','h','l']:['h','c','l'])){const key=src==='c'&&base!=='vwap'?base:base+src,p=hlcPrefs[key]??={enabled:(src==='h'||src==='l')?false:((src==='c'&&base!=='vwap')||base==='vwap'),width:3,style:src==='h'?'dashed':src==='l'?'dotted':'solid'};if((src==='h'||src==='l')&&!localStorage.getItem('629_hl_off_v1'))p.enabled=false;if(base.startsWith('avwap')&&!localStorage.getItem('629_avwap_off_v1'))p.enabled=false;const row=document.createElement('div'),check=document.createElement('input'),w=document.createElement('select'),s=document.createElement('select');check.type='checkbox';check.id='hlc-'+key;check.checked=p.enabled;const pill=document.querySelector('.ind-pill[data-ind="'+key+'"]');if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}for(let i=1;i<=6;i++)w.add(new Option(i+'px',i));for(const v of ['solid','dashed','dotted'])s.add(new Option(v,v));w.value=p.width;s.value=p.style;row.append(check,({vwap:'VWAP Original',vwaph:'VWAP High',vwapl:'VWAP Low'}[key]||key.toUpperCase())+' ',w,s);root.append(row);check.onchange=w.onchange=s.onchange=()=>{Object.assign(p,{enabled:check.checked,width:Number(w.value),style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}persist();};resets.push(()=>{check.checked=(src==='h'||src==='l')?false:((src==='c'&&base!=='vwap')||base==='vwap');w.value=3;s.value=src==='h'?'dashed':src==='l'?'dotted':'solid';Object.assign(p,{enabled:check.checked,width:3,style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}});}try{localStorage.setItem('ASSTRADES_PRO_HLC',JSON.stringify(hlcPrefs));localStorage.setItem('629_hl_off_v1','1');localStorage.setItem('629_avwap_off_v1','1')}catch{}})();
+;(()=>{const root=document.getElementById('hlcOptions');if(!root)return;const actions=document.createElement('div'),status=document.createElement('p'),save=document.createElement('button'),reset=document.createElement('button');status.setAttribute('role','status');status.textContent='Indicator settings: Auto Save enabled';save.type=reset.type='button';save.textContent='SAVE & APPLY';reset.textContent='Reset Default';function persist(){try{const value=JSON.stringify(hlcPrefs);localStorage.setItem('ASSTRADES_PRO_HLC',value);if(localStorage.getItem('ASSTRADES_PRO_HLC')!==value)throw Error('Verification failed');status.textContent='✓ All indicator settings saved · '+new Date().toLocaleTimeString();}catch{status.textContent='Save failed — settings not confirmed';}renderAll();window.dispatchEvent(new Event('resize'));}save.onclick=persist;reset.onclick=()=>{if(!confirm('Reset all indicator visibility, width and style to defaults?'))return;for(const fn of resets)fn();persist();};const resets=[];actions.append(save,reset,status);root.closest('details').open=false;root.closest('details').append(actions);actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0';status.style.cssText='flex-basis:100%;font-size:12px;margin:0';for(const base of ['wma12','wma144','ema21','ema50','ema200','vwap','avwap15m','avwap30m','avwap1h','avwap4h'])for(const src of (base.startsWith('avwap')?['']:base==='vwap'?['','h','c','l']:['h','c','l'])){const key=src==='c'&&base!=='vwap'?base:base+src,p=hlcPrefs[key]??={enabled:(src===''&&(base==='vwap'||base.startsWith('avwap'))||src==='c'&&base!=='vwap'),width:3,style:src==='h'?'dashed':src==='l'?'dotted':'solid'};const row=document.createElement('div'),check=document.createElement('input'),w=document.createElement('select'),s=document.createElement('select');check.type='checkbox';check.id='hlc-'+key;check.checked=p.enabled;const pill=document.querySelector('.ind-pill[data-ind="'+key+'"]');if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}for(let i=1;i<=6;i++)w.add(new Option(i+'px',i));for(const v of ['solid','dashed','dotted'])s.add(new Option(v,v));w.value=p.width;s.value=p.style;const display=key==='vwap'?'Daily VWAP':key.startsWith('avwap')?key.toUpperCase():key.toUpperCase()+(/\d$/.test(key)?'C':'');
+check.setAttribute('aria-label',display);w.setAttribute('aria-label',display+' width');s.setAttribute('aria-label',display+' chart style');
+row.append(check,display+' ',w,s);root.append(row);check.onchange=w.onchange=s.onchange=()=>{Object.assign(p,{enabled:check.checked,width:Number(w.value),style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}persist();};resets.push(()=>{check.checked=(src===''&&(base==='vwap'||base.startsWith('avwap'))||src==='c'&&base!=='vwap');w.value=3;s.value=src==='h'?'dashed':src==='l'?'dotted':'solid';Object.assign(p,{enabled:check.checked,width:3,style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}});}})();
 
+  mountBacktest(()=>state.symbol,savedMonitor);
   // Bootstrap all series & start live polling
   SYMBOLS.forEach(s => {
     ensureSeries(s, state.tf);
@@ -2416,8 +2314,8 @@
   setInterval(refreshAllLiveData, 30000);
 })();
 </script>
-<section id="v12Panel" style="margin:12px"><details><summary>Notification history and device settings</summary><label><input type="checkbox" id="v12OpenChart" checked> Touch notification opens chart</label><details><summary>Advanced settings</summary><p><a href="./push-setup-v10.html">Repair Mobile Push</a></p><p><a href="https://delta-monitor-pro-v10.asstrades.workers.dev/background/control">Secure scanner control</a></p></details><h4>Notification history <span id="v12Unread"></span></h4><button id="v12Read">Mark all read</button><div id="v12History"></div><p id="v12Status"></p></details></section><script src="./v12-alert-store.js"></script><script src="./v12-alert-ui.js"></script><section id="sharedAlertPanel" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px">
-<h3>629 | Telegram alert snapshot</h3>
+<section id="v12Panel" style="margin:12px"><details><summary>Notification history and device settings</summary><label><input type="checkbox" id="v12OpenChart" checked> Touch notification opens chart</label><details><summary>Advanced settings</summary><p><a href="./push-setup-v10.html">Repair Mobile Push</a></p><p><a href="https://629.asstrades.workers.dev/background/control">Secure scanner control</a></p></details><h4>Notification history <span id="v12Unread"></span></h4><button id="v12Read">Mark all read</button><div id="v12History"></div><p id="v12Status"></p></details></section><script src="./v12-alert-store.js"></script><script src="./v12-alert-ui.js"></script><section id="sharedAlertPanel" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px">
+<h3>ASSTRADES | Telegram alert snapshot</h3>
 <select id="sharedMarket"><option>BTCUSD</option><option>ETHUSD</option><option>SOLUSD</option><option>XRPUSD</option><option>XAUTUSD</option><option>SLVONUSD</option><option>OILUSD</option></select>
 <select id="sharedTf"><option>5m</option><option selected>15m</option><option>30m</option><option>1h</option></select>
 <button id="sharedRefresh">Refresh alert</button>
@@ -2428,7 +2326,7 @@
 (()=>{const get=id=>document.getElementById(id);let seq=0;
 async function refresh(){const n=++seq,market=get('sharedMarket').value,tf=get('sharedTf').value;
 get('sharedStatus').textContent='Loading research snapshot';get('sharedText').textContent='';
-try{if(market!=='BTCUSD'||!['5m','15m'].includes(tf))throw Error('Background snapshot currently BTCUSD 5m/15m only');const res=await fetch('https://delta-monitor-pro-v10.asstrades.workers.dev/background/snapshot?tf='+encodeURIComponent(tf),{cache:'no-store'});if(!res.ok)throw Error('HTTP_'+res.status);const s=await res.json();if(n!==seq)return;
+try{if(market!=='BTCUSD'||!['5m','15m'].includes(tf))throw Error('Background snapshot currently BTCUSD 5m/15m only');const res=await fetch('https://629.asstrades.workers.dev/background/snapshot?tf='+encodeURIComponent(tf),{cache:'no-store'});if(!res.ok)throw Error('HTTP_'+res.status);const s=await res.json();if(n!==seq)return;
 const now=Date.now(),span=tf==='5m'?300000:900000;if(!Number.isFinite(s.candleTs)||s.candleTs%span!==0||s.candleTs+span>now||now-(s.candleTs+span)>span+60000)throw Error('CANDLE_STALE');
 if(s.version!==1||s.account!=='ASSTRADES'||s.market!==market||s.tf!==tf||s.researchOnly!==true||s.autoOrders!==false||s.liveDelivery!==false||!Number.isFinite(s.generatedAt)||s.generatedAt>Date.now()||Date.now()-s.generatedAt>900000)throw Error('Invalid or stale');
 get('sharedStatus').textContent='Research snapshot | '+new Date(s.generatedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST';

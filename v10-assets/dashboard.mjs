@@ -1,0 +1,125 @@
+import {applyCommonVwap} from './engine/commonVwap.mjs';
+import {levelImages,studyLines} from './engine/studies.mjs';
+import {STRATEGIES_26} from './core/constants.mjs';
+import {hlcOverlays} from './engine/hlc.mjs';
+import {computeIndicatorBundle} from './engine/indicators.mjs';
+
+export function chartKey(key){
+ return key==='VWAP_STANDARD'?'vwap':(key==='VWAPC'?key:key.replace(/C$/,'')).toLowerCase();
+}
+
+export function completedIndicators(candles,span,now=Date.now(),reference){
+ const rows=candles.filter(c=>c.t+span<=now).slice(-500)
+  .map(({t,o,h,l,c,v})=>({ts:t,open:o,high:h,low:l,close:c,volume:v}));
+ if(!rows.length)return {};
+ const b=computeIndicatorBundle(rows);
+ if(reference)applyCommonVwap(b,reference,rows,span,now);
+ const series={avwap30m:b.avwap30m,volSma20:b.volSma20,volEma20:b.volEma20,rsi14:b.rsi14,adx14:b.adx14,atr14:b.atr14};
+ for(const [name,line] of Object.entries({...hlcOverlays(rows,b),...studyLines(b)}))series[chartKey(name)]=line.values;
+ const offset=candles.findIndex(c=>c.t===rows[0].ts);
+ for(const key in series)series[key]=Array(offset).fill(null).concat(series[key],Array(candles.length-offset-rows.length).fill(null));
+ return series;
+}
+
+export function mountMonitor(call,apply){
+ const panel=document.getElementById('monitorSettings');
+ const status=panel.querySelector('output'),fields=panel.querySelector('fieldset');
+ const load=panel.querySelector('button'),save=panel.querySelector('#saveMonitor');
+ const linePanel=document.getElementById('hlcPanel');
+ const available=['AVWAP15M','AVWAP1H','AVWAP4H','VWAP_STANDARD',...['WMA12','WMA144','EMA21','EMA50','EMA200','VWAP'].flatMap(k=>['C','H','L'].map(suffix=>k+suffix))];let model;
+ function section(title){
+  const h=document.createElement('h4');h.textContent=title;fields.append(h);
+ }
+ function toggle(title,checked,update){
+  const row=document.createElement('label'),box=document.createElement('input');
+  box.type='checkbox';box.checked=checked;box.onchange=()=>update(box.checked);
+  row.append(box,title);fields.append(row);return row;
+ }
+ function draw(data){
+  model=data;
+  const s=data.settings;
+  const frames=['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d'];
+  s.strategies??=[];s.images??=[];s.alertFrames??=frames.slice();
+  function field(name,key,choices,initial){
+   const row=document.createElement('label'),control=document.createElement(choices?'select':'input');
+   if(choices)for(const v of choices)control.add(new Option(v,v));
+   else control.type='time';
+   control.value=s[key]??initial;
+   control.onchange=()=>s[key]=typeof initial==='number'?Number(control.value):control.value;
+   row.append(name,control);fields.append(row);
+  }
+  fields.replaceChildren();
+  function option(key,items,title){
+   return toggle(title,items.every(item=>s[key].includes(item)),on=>{
+    s[key]=s[key].filter(k=>!items.includes(k));
+    if(on)s[key].push(...items);
+   });
+  }
+  toggle('Telegram delivery',data.telegram,on=>model.telegram=on);
+  toggle('Mobile push',data.mobile,on=>model.mobile=on);
+  toggle('Night mode · silence alerts in IST',s.night,on=>s.night=on);
+  field('Start IST','nightStart',null,'22:00');
+  field('End IST','nightEnd',null,'06:00');
+  const interval=document.createElement('select'),label=document.createElement('label');
+  for(const value of ['5m','15m'])interval.add(new Option(value,value));
+  interval.value=data.interval??'5m';
+  interval.onchange=()=>model.newInterval=interval.value;
+  label.append('Report interval',interval);fields.append(label);
+  field('Background decision','signalTf',frames,'5m');
+  field('Net reward per risk','rr',[3,5],3);
+  toggle('Require volume threshold',s.volumeFilter,on=>s.volumeFilter=on);
+  field('Volume average','volumeMA',['SMA20','EMA20'],'SMA20');
+  field('Volume multiplier','multiplier',[1,1.5,2],1);
+  // Never add controls to the saved payload that the connected Worker did not advertise.
+  if(Array.isArray(s.markets)){
+   section('Background markets');
+   option('markets',['BTCUSD'],'BTCUSD');
+  }
+  if(Object.hasOwn(s,'every5mStatus'))section('Automatic delivery rules');
+  for(const [key,title] of Object.entries({every5mStatus:'Every 5M status',buyEntry:'BUY / LONG',sellEntry:'SELL / SHORT',retestEntry:'Confirmed retest',directionAlerts:'Direction change',candleRecovery:'Candle recovery'}))if(Object.hasOwn(s,key))toggle(title,s[key],on=>s[key]=on);
+  field('Chart layout','layout',['grid','vertical'],'grid');
+  section('Alert timeframes');
+  for(const frame of frames)option('alertFrames',[frame],frame);
+  section('Images and report content');
+  for(const [key,title] of Object.entries({charts:'Candle images',summary:'Master Summary image',master:'Master MA counts',volume:'Volume',atr:'ATR14',levels:'Support and resistance',details:'Full dashboard appendix'}))
+   toggle(title,s[key],on=>s[key]=on);
+  section('Chart groups');
+  for(const group of [['1m','3m','5m','15m'],['30m','1h','2h','4h'],['6h','1d']])option('frames',group,group.join(' / '));
+  section('Alert types');
+  for(const name of ['status','cross','break','retest'])option('alerts',[name],name);
+  section('Strategy manager · select one or combine');
+  const note=document.createElement('p');
+  note.textContent='Leave all 26 off for WMA12C. Opposing active signals resolve to WAIT. Save to apply the selection to research reports.';
+  fields.append(note);
+  for(const {id,name} of STRATEGIES_26)option('strategies',[id],id+' '+name);
+  section('Indicators and line widths');
+  fields.append(linePanel);
+  section('Separate images · decision timeframe');
+  for(const name of [...available,...levelImages,'RSI14','ADX14','ATR14','VOLUME'])option('images',[name],'Photo · '+name);
+ }
+ async function sync(write){
+  fields.disabled=save.disabled=load.disabled=true;
+  status.textContent=write?'Saving…':'Loading…';
+  try{
+   if(write&&!model.settings.frames.length)throw Error('Select a chart group or switch off candle images while keeping a report group.');
+   if(write){
+    const selected=model.settings.indicators=model.settings.indicators.filter(key=>!available.includes(key));
+    for(const key of available){
+     const box=document.getElementById('hlc-'+chartKey(key));
+     if(box.checked)selected.push(key);
+     model.settings.widths[key]=Number(box.parentNode.querySelector('select').value);
+    }
+   }
+   const data=await call('monitor',write?{interval:model.newInterval,telegram:model.telegram,mobile:model.mobile,settings:model.settings}:undefined);
+   if(write&&JSON.stringify(model.settings.strategies)!==JSON.stringify(data.settings.strategies))
+    throw Error('Strategy save could not be verified. Reload settings.');
+   draw(data);
+   apply(data);
+   status.textContent=(write?'Saved and applied':'Loaded from Worker')+' · '+(data.settings.strategies.join(' + ')||'WMA12C');
+  }catch(e){status.textContent=e.message==='HTTP 401'?'Unlock alerts first':e.message;}
+  finally{load.disabled=false;save.disabled=fields.disabled=!model;}
+ }
+ load.onclick=()=>sync(false);
+ save.onclick=()=>sync(true);
+ return load.onclick;
+}

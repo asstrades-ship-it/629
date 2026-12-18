@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ASSTRADES Push Setup</title><style>body{font:16px system-ui;max-width:480px;margin:24px auto;padding:16px;background:#111827;color:#fff}input,button{box-sizing:border-box;width:100%;padding:14px;margin:8px 0;border-radius:8px}button{font-weight:bold}pre{white-space:pre-wrap}</style><h2>ASSTRADES Mobile Push</h2><p>Register this device for research notifications. Automatic research delivery is controlled in the main app. No orders are placed.</p><p id="keyStatus">Checking existing browser subscription…</p><label>VAPID public key<input id="key" autocomplete="off"></label><label>Control token<input id="token" type="password" autocomplete="off"></label><button id="enable">Enable notification permission &amp; register</button><button id="repair">Repair &amp; Enable Mobile Push</button><button id="start">START research push</button><button id="read">Read push status</button><button id="stop">Stop push delivery</button><pre id="status" role="status"></pre><a href="./" style="color:#93c5fd">Return to Delta Monitor</a><script type="module">
 import {registerMobilePush} from './bulk03/v10/src/github/pushSubscription.mjs';
 const $=id=>document.getElementById(id);
-const api='https://delta-monitor-pro-v10.asstrades.workers.dev/background/push-subscription';
+const api='https://629.asstrades.workers.dev/background/push-subscription';
 async function existingKey(){
  try{
  const reg=await navigator.serviceWorker.getRegistration('./');
