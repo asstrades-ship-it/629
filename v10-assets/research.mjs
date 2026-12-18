@@ -1,3 +1,4 @@
+import {savePreset,archivePreset,setPrimary} from './engine/savedPresets.mjs';
 import {applyCommonVwap} from './engine/commonVwap.mjs';
 import {strategyEvents} from './engine/selection.mjs';
 import {computeIndicatorBundle} from './engine/indicators.mjs';
@@ -44,6 +45,23 @@ export function mountBacktest(symbol,preferences){
  const period=field('Previous period',[['D','Day'],['W','Week'],['M','Month'],['Y','Year']],'D');
  const rr=field('Net reward',[[3,'1:3'],[5,'1:5']],3);
  const capital=field('Capital INR',null,10000),risk=field('Risk %',null,5),fx=field('USD / INR',null,85);
+ const presetKey='629.research.presets.v1';
+ let presets=[];
+ try{const raw=localStorage.getItem(presetKey);if(raw){presets=JSON.parse(raw);if(!Array.isArray(presets))throw Error('Invalid preset storage');}}catch(e){el('p','Saved strategy storage unavailable: '+e.message);return;}
+ const saved=field('Saved strategy',[],'');
+ const nameRow=el('label','Strategy name'),name=document.createElement('input');name.type='text';nameRow.append(name);
+ const notice=el('p','Saved strategies are local to this browser; live alerts remain unchanged.');
+ const refresh=()=>{saved.replaceChildren(new Option('Custom / active combination',''));for(const p of presets.filter(p=>!p.archived))saved.add(new Option((p.primary?'★ ':'')+p.name,p.id));};
+ const persist=next=>{localStorage.setItem(presetKey,JSON.stringify(next));presets=next;refresh();};
+ const save=el('button','Save named strategy'),archive=el('button','Archive selected'),primary=el('button','Toggle main strategy');
+ let loaded=null;
+ saved.onchange=()=>{loaded=presets.find(p=>p.id===saved.value)??null;if(!loaded)return;const s=loaded.settings;name.value=loaded.name;strategy.value=s.strategyChoice;tf.value=s.timeframe;period.value=s.period;rr.value=s.rr;capital.value=s.capital;risk.value=s.risk;fx.value=s.fx;notice.textContent='Loaded original strategy and volume settings.';};
+ strategy.addEventListener('change',()=>{loaded=null;saved.value='';});
+ const currentSettings=()=>{const s=preferences();return {strategyChoice:strategy.value,strategyId:strategy.value==='combined'?(loaded?.settings.strategyId??s.strategies):strategy.value,timeframe:tf.value,period:period.value,rr:+rr.value,capital:+capital.value,risk:+risk.value,fx:+fx.value,volumeFilter:loaded?.settings.volumeFilter??{enabled:!!s.volumeFilter,maType:s.volumeMA??'SMA20',multiplier:s.multiplier??1}};};
+ save.onclick=()=>{try{const result=savePreset(presets,{name:name.value,settings:currentSettings(),source:'629'});persist(result.records);saved.value=result.id;saved.onchange();notice.textContent=result.duplicate?'Identical configuration already saved.':'Saved locally.';}catch(e){notice.textContent=e.message;}};
+ archive.onclick=()=>{try{persist(archivePreset(presets,saved.value));loaded=null;notice.textContent='Archived locally.';}catch(e){notice.textContent=e.message;}};
+ primary.onclick=()=>{try{const id=saved.value;persist(setPrimary(presets,id,!presets.find(p=>p.id===id)?.primary));saved.value=id;notice.textContent='Main strategy selection saved.';}catch(e){notice.textContent=e.message;}};
+ refresh();
  const run=el('button','Run backtest'),output=el('pre','No simulation yet'),download=el('a','Download trades CSV');
  download.hidden=true;
  let job;
@@ -52,9 +70,9 @@ export function mountBacktest(symbol,preferences){
   const market=symbol(),settings=preferences(),timeframe=tf.value,referenceMs=Date.now();
   const [contractSizeUsd,tickSize,feeRate,marginRate]=terms[market];
   const options={market,timeframe,period:period.value,periodOffset:-1,referenceMs,
-   strategyId:strategy.value==='combined'?settings.strategies:strategy.value,
+   strategyId:currentSettings().strategyId,
    initialCapitalInr:+capital.value,riskPercent:+risk.value,usdInr:+fx.value,netRr:+rr.value,
-   volumeFilter:{enabled:!!settings.volumeFilter,maType:settings.volumeMA??'SMA20',multiplier:settings.multiplier??1},
+   volumeFilter:currentSettings().volumeFilter,
    contractSpec:{contractSizeUsd,tickSize,feeRate,marginRate,lotSize:1,slippagePct:.0002,fundingRatePer8h:.0001}};
   if(!options.strategyId?.length){output.textContent='Select and save one or more strategies first.';return;}
   if(download.href)URL.revokeObjectURL(download.href);
