@@ -28,7 +28,7 @@ export async function deviceAuthorization(request,env,path){
  if(!/^device_[a-f0-9]{64}$/.test(token)||!bearer.startsWith('Bearer '))return {allowed:false};
  const digest=await hash(token);
  if((path==='/background/device-session'||path==='/background/lock')&&['POST','DELETE'].includes(request.method)){await db.prepare('DELETE FROM v12_device_sessions WHERE token_hash=?').bind(digest).run();return {response:reply({ok:true,locked:true})};}
- if(!['/background/monitor','/background/settings','/background/notifications','/background/controls','/background/lock'].includes(path))return {allowed:false};
+ if(!['/background/monitor','/background/settings','/background/notifications','/background/controls','/background/lock',"/background/mobile-test","/background/telegram-test","/background/telegram-report","/background/current-status"].includes(path))return {allowed:false};
  const row=await db.prepare('SELECT expires_at FROM v12_device_sessions WHERE token_hash=? AND expires_at>?').bind(digest,now).first();
  return {allowed:!!row};
 }
