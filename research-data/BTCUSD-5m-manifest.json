@@ -1,0 +1,17 @@
+{
+  "filename": "629-BTCUSD-1YEAR-5m.json",
+  "market": "BTCUSD",
+  "resolution": "5m",
+  "timestampUnit": "seconds",
+  "rows": 107136,
+  "firstOpenIst": "2025-12-10T19:10:00+05:30",
+  "lastOpenIst": "2026-12-17T19:05:00+05:30",
+  "duplicates": 0,
+  "missingWithinRange": 0,
+  "invalidOHLCV": 0,
+  "unaligned": 0,
+  "ordered": true,
+  "sha256": "f0c21595c0d23ce1444f29445c743ab3b5717f9ac38e0b37c8b3c6be761d797a",
+  "rawFileUploaded": false,
+  "source": "Recovered existing conversation dataset; exchange provenance not independently reverified"
+}
