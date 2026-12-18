@@ -21,7 +21,17 @@ function run(decision,rows,previousAlert,events=[],summary=true){
   assert.equal(report.charts.length,1);
   assert.equal(report.charts[0].summary.length,10);
   assert.ok(report.charts[0].caption.length<=1024);
-  assert.ok(report.charts[0].caption.includes(report.body));
+  if(report.body.startsWith('CONFIRMED RETEST IST') && !report.body.includes('\n')){
+   const caption=report.charts[0].caption;
+   assert.match(caption,/RETEST CONFIRMED/);
+   assert.match(caption,/INFORMATION ONLY — NOT ENTRY/);
+   assert.doesNotMatch(caption,/CONFIRMED RETEST IST/);
+   assert.match(caption,/Candle close: /);
+   assert.deepEqual(report.messages,[]);
+   for(const event of events.filter(e=>e.close===nowMs && /RETEST_(BUY|SELL)/.test(e.message))){
+    assert.ok(caption.includes(event.frame+' — '+event.message.match(/RETEST_(BUY|SELL)/)[1]+' RETEST CONFIRMED'));
+   }
+  }else assert.ok(report.charts[0].caption.includes(report.body));
  }
  return {report,trade:page.trade,deliveries};
 }
@@ -117,7 +127,11 @@ test('scheduled scanner confirms a completed range retest without an entry or pa
  const result=scan(['retest']);
  assert.equal(result.decision.action,'WAIT');
  assert.deepEqual(result.report.messages,[]);
- assert.match(result.report.charts[0].caption,/CONFIRMED RETEST/);
+ assert.match(result.report.charts[0].caption,/5m — BUY RETEST CONFIRMED/);
+ assert.match(result.report.charts[0].caption,/WAIT \/ NO ENTRY/);
+ assert.match(result.report.charts[0].caption,/WAIT REASON: No signal/);
+ assert.match(result.report.charts[0].caption,/Signal 5m close: 106.00/);
+ assert.doesNotMatch(result.report.charts[0].caption,/CONFIRMED RETEST IST/);
  assert.equal(result.charts.length,1);
  assert.equal(result.charts[0].summary.length,10);
  assert.ok(scan(['break']).report.silent);

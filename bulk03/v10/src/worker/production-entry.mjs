@@ -1350,7 +1350,9 @@ function scheduledReport629({page,decision,previousAlert,charts,events,settings,
  const caption=retestOnly?['629 BTCUSD | '+page.strategy,
   ...[...retests].map(([k,v])=>{const [eventFrame,time]=k.split(' ');return [...v].map(side=>(side==='SELL'?'🔴 ':side==='BUY'?'🟢 ':'')+eventFrame+' — '+side+' RETEST CONFIRMED').join(' / ')+'\n🕒 Candle close: '+time+' IST';}),
   page.active?'🟡 '+frame+' — HOLD / NO NEW ENTRY':'🟡 '+frame+' — WAIT / NO ENTRY',
-  'INFORMATION ONLY — NOT ENTRY',body].join('\n'):'629 BTCUSD • '+frame+'\n'+body+'\n'+page.strategy;
+  ...(Number.isFinite(page.current)?['Signal '+frame+' close: '+page.current.toFixed(2)]:[]),
+  ...(!page.active?['WAIT REASON: '+((page.reasons??[]).filter(x=>! /^(?:\d+[mhd])\s.*\s(?:Support|Resistance)\s[\d.]+$/.test(x)).join(' / ')||'Reason unavailable').slice(0,350)]:[]),
+  'INFORMATION ONLY — NOT ENTRY'].join('\n'):'629 BTCUSD • '+frame+'\n'+body+'\n'+page.strategy;
  const summary=charts.find(c=>Array.isArray(c.summary));
  if(summary)photos.push({...summary,page:{...summary.page,retestInfo:[...retests].map(([k,v])=>k+" "+[...v].join("/"))},caption:caption.slice(0,1024)});
  if(entry||(terminal&&action==='SL')){
