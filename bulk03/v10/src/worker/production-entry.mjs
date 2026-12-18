@@ -3177,6 +3177,19 @@ var paths = /* @__PURE__ */ new Set(["/background/monitor", "/background/setting
 var origin = "https://asstrades-ship-it.github.io";
 function withV13Controls(existing) {
   return { ...existing, async fetch(request, env, ctx) {
+    if (new URL(request.url).pathname === "/background/mobile-test") {
+      const headers = {"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"Authorization, Content-Type","Cache-Control":"no-store"};
+      const reply=(body,status=200)=>Response.json(body,{status,headers});
+      if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
+      if(request.method!=="POST")return reply({ok:false},405);
+      if(typeof env.CONTROL_TOKEN!=="string"||env.CONTROL_TOKEN.length<32||request.headers.get("Authorization")!=="Bearer "+env.CONTROL_TOKEN)return reply({ok:false},401);
+      try {
+        const transport=await cloudTransport(env,{mobile:true,telegram:false});
+        if(!transport.subscription||!transport.sendNotification)return reply({ok:false,reason:transport.unavailable.push??"PUSH_NOT_READY"},503);
+        await transport.sendNotification(transport.subscription,JSON.stringify({title:"629 | MOBILE PUSH TEST",body:"Cloudflare background push test — NOT ENTRY",tag:"629-mobile-test",url:"https://asstrades-ship-it.github.io/629/"}),{TTL:120});
+        return reply({ok:true,providerAccepted:true,deviceReceiptVerified:false});
+      }catch(e){const reason=String(e.message);return reply({ok:false,reason:/^(PUSH_[A-Z0-9_]+|INVALID_PUSH_[A-Z_]+|VAPID_PAIR_INVALID)$/.test(reason)?reason:"PUSH_FAILED"},502);}
+    }
     if (["/background/telegram-test", "/background/telegram-report", "/background/current-status"].includes(new URL(request.url).pathname)) {
       const headers2 = { "Access-Control-Allow-Origin": "https://asstrades-ship-it.github.io", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Cache-Control": "no-store" };
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: headers2 });
