@@ -3,50 +3,85 @@ import {formatIstTimestamp} from '../core/istTime.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 
 // Research scenarios only. A stop wins when both barriers occur in one bar.
-export function reportPlan({previous,rows,frame,signal,atr,rr}){
+function alertSizing(side,entry,stop,rr){
+ const long=side==='BUY';
+ const spec={lotSize:1,tickSize:0.5,contractSizeUsd:0.001,marginRate:0.05,feeRate:0.0005,slippagePct:0.0002,fundingRatePer8h:0.0001};
+ return sizeNetTrade({side:long?'LONG':'SHORT',entry,stop,budget:500,capital:10000,spec,fx:85,rr});
+}
+export function reportPlan({previous,rows,frame,signal,atr,rr,nowMs=Date.now()}){
  const bar=rows?.at(-1);
  if(!bar)return {action:'WAIT',reason:'WAIT_DATA',plan:previous??null};
- const closed=bar.ts+RESOLUTION_MS[frame];
+ const span=RESOLUTION_MS[frame],closed=bar.ts+span;
+ if(!Number.isFinite(nowMs)||!span||closed>nowMs||
+    rows.some((c,i)=>!Number.isSafeInteger(c.ts)||c.ts%span!==0||(i>0&&c.ts!==rows[i-1].ts+span)))
+  return {action:'WAIT',reason:'WAIT_DATA',plan:previous??null};
  if(previous?.frame===frame){
+  if(closed<=previous.closed)return {action:'WAIT',reason:'HOLD',plan:previous};
   const long=previous.side==='BUY';
   for(const c of rows){
    if(c.ts<previous.closed)continue;
-   if(long?c.low<=previous.stop:c.high>=previous.stop)return {action:'SL',price:previous.stop};
-   if(long?c.high>=previous.target:c.low<=previous.target)return {action:'TARGET',price:previous.target};
+   if(long?c.low<=previous.stop:c.high>=previous.stop)return {action:'SL',price:previous.stop,closed:c.ts+RESOLUTION_MS[frame],completedPlan:previous};
+   if(long?c.high>=previous.target:c.low<=previous.target)return {action:'TARGET',price:previous.target,closed:c.ts+RESOLUTION_MS[frame],completedPlan:previous};
   }
-  if(signal&&signal.action!=='WAIT'&&signal.action!==previous.side)return {action:'EXIT',price:bar.close};
+  if(signal&&signal.action!=='WAIT'&&signal.action!==previous.side)return {action:'EXIT',price:bar.close,closed,completedPlan:previous};
   return {action:'WAIT',reason:'HOLD',plan:previous};
  }
- if(!signal||signal.action==='WAIT'||!(atr>0))return {action:'WAIT',reason:signal?.reason??'NO_SIGNAL'};
+ if(!signal||signal.action==='WAIT')return {action:'WAIT',reason:signal?.reason??'NO_SIGNAL'};
  const entry=bar.close,long=signal.action==='BUY',stop=Math.round((entry+(long?-1:1)*1.5*atr)*2)/2;
- if(stop<=0)return {action:'WAIT',reason:'INVALID_STOP'};
- const spec={lotSize:1,tickSize:0.5,contractSizeUsd:0.001,marginRate:0.05,feeRate:0.0005,slippagePct:0.0002,fundingRatePer8h:0.0001};
- const sizing=sizeNetTrade({side:long?'LONG':'SHORT',entry,stop,budget:500,capital:10000,spec,fx:85,rr});
+ const distance=long?entry-stop:stop-entry;
+ if(!Number.isFinite(atr)||atr<=0||!Number.isFinite(entry)||entry<=0||
+    !Number.isFinite(stop)||stop<=0||!Number.isFinite(distance)||distance<=0)return {action:'WAIT',reason:'INVALID_STOP'};
+ const sizing=alertSizing(signal.action,entry,stop,rr);
  if(!sizing)return {action:'WAIT',reason:'RISK_LIMIT'};
  return {action:signal.action,plan:{side:signal.action,entry,stop,target:sizing.target,rr,frame,closed}};
 }
 
-export function reportParts({decision,charts,events,frame,nowMs,details,delivery}){
- const {action,plan}=decision;
- const title='ASSTRADES BTCUSD • '+frame+' • '+action+' • Research';
- const context=plan?'Entry '+plan.entry+' · SL '+plan.stop+' · Target '+plan.target+' · net 1:'+plan.rr:
-  decision.price?'Level '+decision.price:decision.reason;
- events.sort((a,b)=>a.close-b.close);
- const important=events.filter(e=>/BREAK|BROKE|RETEST|TARGET|EXIT|\bSL\b/.test(e.message));
- const text=[title,formatIstTimestamp(nowMs),context,...important.map(e=>e.frame+' '+formatIstTimestamp(e.close)+' '+e.message)].filter(Boolean).join('\n');
- const messages=[];
- if(delivery){
-  const actionable=['BUY','SELL','EXIT','SL','TARGET'].includes(action);
-  if(!actionable&&!delivery.directionChanged&&!delivery.periodicDue)return {messages:[],charts:[],fallback:'',silent:true};
-  if(!actionable)return {messages:[],charts:charts.map(c=>({...c,caption:c.caption?.slice(0,1000)})),fallback:'',silent:false};
- }
- if(action!=='WAIT'||(!delivery&&(important.length||!charts.length))){
-  for(const line of text.split('\n')){
-   if(!messages.length||messages.at(-1).length+line.length>3500)messages.push('AUTOMATIC RESEARCH — NOT A LIVE SIGNAL');
-   messages[messages.length-1]+='\n'+line;
+export function reportParts({strategies,decision,charts,events,frame,nowMs,details,delivery,page}){
+ const {action}=decision;
+ const plan=decision.completedPlan??decision.plan;
+ const actionable=['BUY','SELL','EXIT','SL','TARGET'].includes(action);
+ const stamp=formatIstTimestamp(decision.closed??(actionable?plan?.closed:null)??nowMs);
+ const side=plan?.side==='BUY'?'🔵 BUY / LONG':plan?.side==='SELL'?'🔴 SELL / SHORT':'';
+ const label=action==='BUY'||action==='SELL'?side:action;
+ const ids=strategies?.join('+')||'WMA12C';
+ const names=page?.strategy??'';
+ const title='629 BTCUSD • '+frame+' • '+label+' • '+ids+(names&&names.length<=160?' / '+names:'');
+ const photos=charts.map(c=>{
+  const heading=String(c.caption??'').split('\n')[0].replace(' • Research','').slice(0,100);
+  let caption=[title,stamp,heading].filter(Boolean).join('\n');
+  const reasons=page?.reasons??[decision.reason];
+  const unique=[...new Set(reasons.filter(Boolean))];
+  for(const [i,reason] of unique.entries()){
+   const line=(i?'\n• ':'\nWAIT — ')+reason;
+   if(caption.length+line.length>970){caption+='\n+'+(unique.length-i)+' more';break;}
+   caption+=line;
   }
+  return {...c,caption};
+ });
+ if(!actionable){
+  const silent=!photos.length||!!delivery&&!delivery.directionChanged&&!delivery.periodicDue;
+  return {messages:[],charts:silent?[]:photos,fallback:'',silent};
  }
- const updates=events.filter(e=>!important.includes(e)).map(e=>e.frame+' '+formatIstTimestamp(e.close)+' '+e.message).join('\n');
- return {messages,charts:charts.map((c,i)=>({...c,caption:[title,updates.slice(i*650,(i+1)*650),c.caption].filter(Boolean).join('\n').slice(0,1000)})),
-  fallback:('AUTOMATIC RESEARCH — NOT A LIVE SIGNAL\n'+text+'\nImage unavailable\n'+details).slice(0,3900)};
+ const lines=['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL',title,'Candle close: '+stamp];
+ if(decision.completedPlan){
+  lines.push(side+' • '+action+' level: '+decision.price.toFixed(2));
+  lines.push('Entry candle close: '+formatIstTimestamp(plan.closed));
+ }
+ else lines.push('ENTRY CONFIRMED');
+ if(plan)lines.push('Entry: '+plan.entry.toFixed(2),'SL: '+plan.stop.toFixed(2),
+  'Target: '+plan.target.toFixed(2),'Estimated net RR: 1:'+plan.rr);
+ lines.push('Auto orders OFF');
+ const updates=[];
+ for(const event of [...events].sort((a,b)=>a.close-b.close)){
+  const target=/BREAK|BROKE|RETEST|TARGET|EXIT|\bSL\b/.test(event.message)?lines:updates;
+  target.push(event.frame+' '+formatIstTimestamp(event.close)+' '+event.message);
+ }
+ // A recovered event belongs to the hit candle, even when this scan ran later.
+ const context=updates.join('\n');
+ const eventClose=decision.closed??plan?.closed;
+ const eventKey=Number.isSafeInteger(eventClose)
+  ? [frame,eventClose-RESOLUTION_MS[frame],...(decision.completedPlan?[action]:[])].join(':')
+  : undefined;
+ return {eventKey,messages:[lines.join('\n').slice(0,3900)],charts:charts.map((c,i)=>({...c,
+  caption:[title,'Event close: '+stamp,context.slice(i*650,(i+1)*650),c.caption].filter(Boolean).join('\n').slice(0,1000)})),fallback:'',silent:false};
 }

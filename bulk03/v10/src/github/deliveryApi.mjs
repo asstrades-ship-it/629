@@ -6,7 +6,7 @@ export async function deliveryApi(request,env){
  if(!env.CONTROL_DB)return reply({ok:false},503);
  try{
  const raw=await request.text();if(raw.length>2048)return reply({ok:false},413);
- const b=JSON.parse(raw),match=typeof b.id==='string'&&b.id.match(/^ASSTRADES-V10:BTCUSD:(5m|15m):(\d+):(BUY|SELL|WAIT|MIXED|CHOPPY):(telegram|push)$/);
+ const b=JSON.parse(raw),match=typeof b.id==='string'&&b.id.match(/^ASSTRADES-V10:BTCUSD:(5m|15m):(\d+):(BUY|SELL|WAIT|MIXED|CHOPPY|EXIT|TARGET|SL):(telegram|push)$/);
  if(!match||match[4]!==b.channel)return reply({ok:false},400);
  const event={id:b.id,channel:b.channel},ledger=deliveryLedger(env.CONTROL_DB),path=new URL(request.url).pathname;
  if(path.endsWith('/claim')){

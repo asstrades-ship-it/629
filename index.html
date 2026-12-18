@@ -471,7 +471,7 @@
         <strong>Alert delivery — Phone + Telegram + Email</strong>
         <span class="pill">Alerts only · No auto trading</span>
       </div>
-      <p style="color:var(--muted);font-size:.82rem;margin:7px 0 12px;">Configure each service below. Credentials are saved only in this browser on this device. Do not share this HTML file after entering your Telegram bot token.</p>
+      <p style="color:var(--muted);font-size:.82rem;margin:7px 0 12px;">Configure each service below. Local delivery credentials last only for this page. Background Telegram uses the Worker destination.</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">
         <div style="background:var(--panel-2);padding:12px;border-radius:10px;">
           <strong>Phone notification</strong>
@@ -486,6 +486,7 @@
           <strong>Telegram</strong>
           <input id="telegramBotToken" type="password" autocomplete="off" placeholder="Bot token from @BotFather" style="width:100%;margin-top:8px;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);">
           <input id="telegramChatId" type="text" inputmode="numeric" placeholder="Your Telegram chat ID" style="width:100%;margin-top:7px;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);">
+          <button type="button" id="localTelegram">Use for local non-BTC alerts on this page</button>
           <button type="button" id="testTelegramBtn" style="margin-top:8px;">Send Current Status + Charts</button>
           <div id="telegramStatus" style="font-size:.75rem;color:var(--muted);margin-top:7px;">Not configured</div>
         </div>
@@ -792,7 +793,7 @@
 import {annualHistory,quietTime,sessionStudies,studyText} from './v10-assets/engine/studies.mjs';
 import {mountBacktest,chartPlan} from './v10-assets/research.mjs';
 import {calcAtr} from './v10-assets/engine/indicators.mjs';
-import {commonVwap,projectCommonVwap} from './v10-assets/engine/commonVwap.mjs';
+import {commonVwap} from './v10-assets/engine/commonVwap.mjs';
 import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
 (function () {
   'use strict';
@@ -825,7 +826,14 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   };
 
   const memoryStore = new Map();
+  // Never restore delivery destinations or credentials from shared origin storage.
+  const privateDeliveryKeys=new Set(['delta_telegramBotToken','delta_telegramChatId','delta_emailTo',
+    'delta_emailServiceId','delta_emailTemplateId','delta_emailPublicKey']);
+  for(const key of privateDeliveryKeys){
+    try{window.localStorage.removeItem(key);}catch{}
+  }
   function storageGet(key) {
+    if(privateDeliveryKeys.has(key))return memoryStore.get(key)??null;
     try {
       if (window.localStorage) {
         const v = window.localStorage.getItem(key);
@@ -835,6 +843,10 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     return memoryStore.has(key) ? memoryStore.get(key) : null;
   }
   function storageSet(key, val) {
+    if(privateDeliveryKeys.has(key)){
+      memoryStore.set(key,String(val));
+      return;
+    }
     try {
       if (window.localStorage) window.localStorage.setItem(key, String(val));
     } catch (_) {}
@@ -978,11 +990,11 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
 
   function getAnchorATRs(sym, activeTf, activeCandles) {
     const byTf = {};
-    for (const tf of ['1m','3m','5m','15m','30m','1h','4h','1d',activeTf]) {
+    for (const tf of ['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d',activeTf]) {
       const series = tf === activeTf ? activeCandles :
         (state.deltaCandleKeys[getSeriesKey(sym, tf)] === true ? ensureSeries(sym, tf) : []);
       const closed=series.filter(c=>c.t+TF_CONFIG[tf].ms<=Date.now()).slice(-500);
-      byTf[tf]=calcAtr(closed.map(c=>({high:c.h,low:c.l,close:c.c}))).at(-1)??0;
+      byTf[tf]=calcAtr(closed.map(c=>({high:c.h,low:c.l,close:c.c}))).at(-1)??null;
     }
     return {tfAtr: byTf[activeTf], atr1h: byTf['1h'], atr4h: byTf['4h'], byTf};
   }
@@ -1002,8 +1014,12 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   }
 
   const hlcPrefs=(()=>{try{const p=JSON.parse(localStorage.getItem('ASSTRADES_PRO_HLC')||'{}')||{};for(const s of ['','h','l']){if(p['ema20'+s]&&!p['ema21'+s])p['ema21'+s]=p['ema20'+s];delete p['ema20'+s];}if(p.ema21c){p.ema21=p.ema21c;delete p.ema21c;}return p;}catch{return {}}})();
-  function computeIndicators(candles,tf=state.tf) {
-    return completedIndicators(candles,TF_CONFIG[tf].ms);
+  function fiveMinuteReference(sym,now=Date.now()){
+    const source=state.deltaCandleKeys[getSeriesKey(sym,'5m')]===true?ensureSeries(sym,'5m'):[];
+    return commonVwap(source.map(c=>({ts:c.t,high:c.h,low:c.l,close:c.c,volume:c.v})),now);
+  }
+  function computeIndicators(candles,tf=state.tf,sym=state.symbol,now=Date.now()) {
+    return completedIndicators(candles,TF_CONFIG[tf].ms,now,fiveMinuteReference(sym,now));
   }
 
   function getClosed15mTrend(sym) {
@@ -1015,7 +1031,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     while (i >= 0 && candles[i].t + tfMs > Date.now()) i--;
     if (i < 50) return { direction: 'UNAVAILABLE', label: 'Waiting for closed 15m candle' };
     const closed = candles.slice(0, i + 1);
-    const mtf = computeIndicators(closed,'15m');
+    const mtf = computeIndicators(closed,'15m',sym);
     const price = closed[i].c, e21 = mtf.ema21[i], e50 = mtf.ema50[i];
     if (![e21, e50].every(Number.isFinite)) return { direction: 'UNAVAILABLE', label: '15m EMA warming up' };
     if (price > e21 && e21 > e50) return { direction: 'BULLISH', label: 'Bullish · 15m 21 EMA > 50 EMA', price, e21, e50 };
@@ -1104,11 +1120,23 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   function loadDeliverySettings() {
     deliveryKeys.forEach(id => { const el=document.getElementById(id); if(el) el.value=storageGet('delta_'+id)||''; });
     updatePhoneNotifyStatus();
-    document.getElementById('telegramStatus').textContent = storageGet('delta_telegramBotToken') && storageGet('delta_telegramChatId') ? 'Saved in this browser' : 'Not configured';
-    document.getElementById('emailStatus').textContent = storageGet('delta_emailTo') && storageGet('delta_emailServiceId') && storageGet('delta_emailTemplateId') && storageGet('delta_emailPublicKey') ? 'Saved in this browser' : 'Not configured';
+    document.getElementById('telegramStatus').textContent = storageGet('delta_telegramBotToken') && storageGet('delta_telegramChatId') ? 'Configured for this page' : 'Not configured';
+    document.getElementById('emailStatus').textContent = storageGet('delta_emailTo') && storageGet('delta_emailServiceId') && storageGet('delta_emailTemplateId') && storageGet('delta_emailPublicKey') ? 'Configured for this page' : 'Not configured';
   }
+  // Local non-BTC delivery only. Never let an email test change Telegram settings.
+  const localIds=['telegramBotToken','telegramChatId'];
+  for(const id of localIds)document.getElementById(id).addEventListener('input',()=>{
+    for(const field of localIds)storageSet('delta_'+field,'');
+    document.getElementById('telegramStatus').textContent='Local alerts disconnected';
+  });
+  document.getElementById('localTelegram').onclick=()=>{
+    const [token,chat]=localIds.map(id=>document.getElementById(id).value.trim());
+    const valid=!!token&&/^-?[1-9]\d*$/.test(chat);
+    if(valid)for(const id of localIds)storageSet('delta_'+id,document.getElementById(id).value.trim());
+    document.getElementById('telegramStatus').textContent=valid?'Configured for this page':'Enter a bot token and numeric chat ID';
+  };
   function saveDeliverySettings() {
-    deliveryKeys.forEach(id => storageSet('delta_'+id, document.getElementById(id).value.trim()));
+    deliveryKeys.filter(id=>id.startsWith('email')).forEach(id => storageSet('delta_'+id, document.getElementById(id).value.trim()));
   }
   function updatePhoneNotifyStatus() {
     const el=document.getElementById('phoneNotifyStatus');
@@ -1153,27 +1181,33 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   async function sendTelegramAlert(msg) {
     const token=storageGet('delta_telegramBotToken'), chat=storageGet('delta_telegramChatId');
     if (!token || !chat) return;
-    if(!String(msg).startsWith('TEST ALERT')){try{const photo=await dashboardAlertPicture(msg);const form=new FormData();form.append('chat_id',chat);form.append('photo',photo,'asstrades-dashboard.png');form.append('caption',('ASSTRADES PRO • Dashboard snapshot\n'+String(msg).replace(/ \| /g,'\n')).slice(0,850)+'\nhttps://asstrades-ship-it.github.io/delta-btc-monitor/');const response=await fetch('https://api.telegram.org/bot'+encodeURIComponent(token.trim())+'/sendPhoto',{redirect:'manual',method:'POST',body:form});const result=await response.json();if(response.ok&&result.ok)return;}catch{}}
+    if(!/^-?[1-9]\d*$/.test(chat))throw Error('Invalid Telegram destination');
+    const identity=await fetch('https://api.telegram.org/bot'+encodeURIComponent(token.trim())+'/getMe',
+      {method:'POST',redirect:'error',cache:'no-store'});
+    const bot=await identity.json();
+    if(!identity.ok||!bot.ok||bot.result?.username?.toLowerCase()!=='asstradesbot')throw Error('Telegram bot mismatch');
+    if(!String(msg).startsWith('TEST ALERT')){try{const photo=await dashboardAlertPicture(msg);const form=new FormData();form.append('chat_id',chat);form.append('photo',photo,'asstrades-dashboard.png');form.append('caption',('ASSTRADES PRO • Dashboard snapshot\n'+String(msg).replace(/ \| /g,'\n')).slice(0,850)+'\nhttps://asstrades-ship-it.github.io/629/');const response=await fetch('https://api.telegram.org/bot'+encodeURIComponent(token.trim())+'/sendPhoto',{redirect:'manual',method:'POST',body:form});const result=await response.json();if(response.ok&&result.ok)return;}catch{}}
     const r=await fetch('https://api.telegram.org/bot'+encodeURIComponent(token.trim())+'/sendMessage', {redirect:'manual',method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chat,text:'📊 Delta Exchange alert\n'+msg+'\n'+new Date().toLocaleString()})});
-    const j=await r.json(); if(!r.ok || !j.ok) throw new Error(j.description || 'Telegram send failed');
+    const j=await r.json(); if(!r.ok || !j.ok) throw new Error('Telegram send failed');
   }
   async function sendEmailAlert(msg, type) {
     const to=storageGet('delta_emailTo'), service=storageGet('delta_emailServiceId'), template=storageGet('delta_emailTemplateId'), key=storageGet('delta_emailPublicKey');
     if (!to || !service || !template || !key) return;
-    const r=await fetch('https://api.emailjs.com/api/v1.0/email/send', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({service_id:service,template_id:template,user_id:key,template_params:{to_email:to,subject:'Delta BTCUSD '+type.toUpperCase()+' alert',alert_message:msg,alert_time:new Date().toLocaleString()}})});
+    const r=await fetch('https://api.emailjs.com/api/v1.0/email/send', {redirect:'error',method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({service_id:service,template_id:template,user_id:key,template_params:{to_email:to,subject:'Delta BTCUSD '+type.toUpperCase()+' alert',alert_message:msg,alert_time:new Date().toLocaleString()}})});
     if(!r.ok) throw new Error('EmailJS send failed ('+r.status+')');
   }
-  function sendExternalAlerts(msg, type) {
+  function sendExternalAlerts(msg, type, market) {
     if(localStorage.getItem("asstrades.mobile.enabled")!=="false") sendPhoneNotification(msg,type).catch(e => { document.getElementById('phoneNotifyStatus').textContent = 'Notification error: '+e.message; });
-    if (!(state.symbol==='BTCUSD'&&storageGet('asstrades.settings')) && localStorage.getItem('asstrades.telegram.enabled')!=='false' && storageGet('delta_telegramBotToken') && storageGet('delta_telegramChatId')) sendTelegramAlert(msg).then(()=>{document.getElementById('telegramStatus').textContent='Last alert sent';}).catch(e=>{document.getElementById('telegramStatus').textContent='Send error: '+e.message;});
+    // The Worker owns automatic BTCUSD Telegram delivery across tabs and devices.
+    if (market!=='BTCUSD' && localStorage.getItem('asstrades.telegram.enabled')!=='false' && storageGet('delta_telegramBotToken') && storageGet('delta_telegramChatId')) sendTelegramAlert(msg).then(()=>{document.getElementById('telegramStatus').textContent='Last alert sent';}).catch(e=>{document.getElementById('telegramStatus').textContent='Send error: '+e.message;});
     if (storageGet('delta_emailTo') && storageGet('delta_emailServiceId') && storageGet('delta_emailTemplateId') && storageGet('delta_emailPublicKey')) sendEmailAlert(msg,type).then(()=>{document.getElementById('emailStatus').textContent='Last alert sent';}).catch(e=>{document.getElementById('emailStatus').textContent='Send error: '+e.message;});
   }
-  function triggerAlert(msg, type = 'info') {
+  function triggerAlert(msg, type = 'info', market = null) {
     if (state.alertsPaused||quietTime(savedMonitor(),Date.now())) return;
     showBanner(msg, type);
     addAlertHistory(msg, type);
     playAlertTone(type);
-    sendExternalAlerts(msg, type);
+    sendExternalAlerts(msg, type, market);
   }
 
   function evaluateCrossoversAndSignals(sym, tf, candles, ind, atrInfo, orb) {
@@ -1218,7 +1252,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       const crossedDown = Number.isFinite(c.prevVal) && candles[i - 1].c >= c.prevVal && curr < c.val;
       if (!isBaseline && (crossedUp || crossedDown)) {
         const side = crossedUp ? 'ABOVE' : 'BELOW';
-        triggerAlert(`${sym} (${tf}) candle closed ${side} ${c.label} @ ${formatPrice(curr, sym)}`, crossedUp ? 'bull' : 'bear');
+        triggerAlert(`${sym} (${tf}) candle closed ${side} ${c.label} @ ${formatPrice(curr, sym)}`, crossedUp ? 'bull' : 'bear', sym);
       }
     }
     state.alertBaselineReady[evalKey] = true;
@@ -1230,7 +1264,8 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const recentVols = candles.slice(Math.max(0, i - 20), i).map(x => x.v || 0);
     const avgVol=recentVols.length===20?recentVols.reduce((a,b)=>a+b,0)/20:0;
     const volRatio = avgVol > 0 ? (candles[i].v || 0) / avgVol : 0;
-    const atr = atrInfo.tfAtr || atrInfo.atr1h || Math.abs(curr - e50);
+    const atr = atrInfo.tfAtr;
+    if (!(atr > 0)) return;
     const mtfTrend = getClosed15mTrend(sym);
     if(savedMonitor().strategies?.length)return;
     const bullTrend = curr > e21 && e21 > e50 && (!Number.isFinite(e200) || e50 >= e200) && curr > vw;
@@ -1248,13 +1283,13 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const lastSig = state.lastSignalState[sigKey] || 'NONE';
     if (!isBaseline && sigType !== 'NONE' && sigType !== lastSig) {
       if (sigType === 'LONG_ENTRY') {
-        triggerAlert(`LONG ENTRY ${sym} (${tf}) @ ${formatPrice(curr, sym)} | RSI ${rsi.toFixed(1)} | ADX ${adx.toFixed(1)} | 15m BULL | SL ${formatPrice(curr - atr * 1.5, sym)} | TP1 ${formatPrice(curr + atr * 1.5, sym)} | TP2 ${formatPrice(curr + atr * 3, sym)} | TP3 ${formatPrice(curr + atr * 4.5, sym)} | Vol ${volRatio.toFixed(2)}x`, 'bull');
+        triggerAlert(`LONG ENTRY ${sym} (${tf}) @ ${formatPrice(curr, sym)} | RSI ${rsi.toFixed(1)} | ADX ${adx.toFixed(1)} | 15m BULL | SL ${formatPrice(curr - atr * 1.5, sym)} | TP1 ${formatPrice(curr + atr * 1.5, sym)} | TP2 ${formatPrice(curr + atr * 3, sym)} | TP3 ${formatPrice(curr + atr * 4.5, sym)} | Vol ${volRatio.toFixed(2)}x`, 'bull', sym);
       } else if (sigType === 'SHORT_ENTRY') {
-        triggerAlert(`SHORT ENTRY ${sym} (${tf}) @ ${formatPrice(curr, sym)} | RSI ${rsi.toFixed(1)} | ADX ${adx.toFixed(1)} | 15m BEAR | SL ${formatPrice(curr + atr * 1.5, sym)} | TP1 ${formatPrice(curr - atr * 1.5, sym)} | TP2 ${formatPrice(curr - atr * 3, sym)} | TP3 ${formatPrice(curr - atr * 4.5, sym)} | Vol ${volRatio.toFixed(2)}x`, 'bear');
+        triggerAlert(`SHORT ENTRY ${sym} (${tf}) @ ${formatPrice(curr, sym)} | RSI ${rsi.toFixed(1)} | ADX ${adx.toFixed(1)} | 15m BEAR | SL ${formatPrice(curr + atr * 1.5, sym)} | TP1 ${formatPrice(curr - atr * 1.5, sym)} | TP2 ${formatPrice(curr - atr * 3, sym)} | TP3 ${formatPrice(curr - atr * 4.5, sym)} | Vol ${volRatio.toFixed(2)}x`, 'bear', sym);
       } else if (sigType === 'LONG_EXIT') {
-        triggerAlert(`EXIT LONG ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed below 21 EMA & VWAP`, 'bear');
+        triggerAlert(`EXIT LONG ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed below 21 EMA & VWAP`, 'bear', sym);
       } else if (sigType === 'SHORT_EXIT') {
-        triggerAlert(`EXIT SHORT ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed above 21 EMA & VWAP`, 'bull');
+        triggerAlert(`EXIT SHORT ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed above 21 EMA & VWAP`, 'bull', sym);
       }
     }
     state.lastSignalState[sigKey] = sigType;
@@ -1270,7 +1305,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const w12 = ind.wma12[i];
     const rsi = ind.rsi14[i];
     const adx = ind.adx14[i];
-    const atr = atrInfo.tfAtr || atrInfo.atr1h || 0;
+    const atr = atrInfo.tfAtr;
 
     const recentVols = candles.slice(-21, -1).map(x => x.v || 0);
     const avgVol=recentVols.length===20?recentVols.reduce((a,b)=>a+b,0)/20:0;
@@ -1401,11 +1436,6 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   }
 
   function renderChart(candles, ind, orb) {
-    const source=state.deltaCandleKeys[getSeriesKey(state.symbol,'5m')]===true?ensureSeries(state.symbol,'5m'):[];
-    const reference=commonVwap(source.map(c=>({ts:c.t,high:c.h,low:c.l,close:c.c,volume:c.v})),Date.now());
-    const projected=projectCommonVwap(reference,candles.map(c=>({ts:c.t})),TF_CONFIG[state.tf].ms);
-    ind={...ind,vwap:projected.VWAP_STANDARD,avwap15m:projected.AVWAP15M,avwap30m:projected.AVWAP30M,avwap1h:projected.AVWAP1H,avwap4h:projected.AVWAP4H};
-
     const canvas = document.getElementById('priceCanvas');
     if (!canvas || !Array.isArray(candles) || candles.length === 0) return;
     const ctx = canvas.getContext('2d');
@@ -1555,7 +1585,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       const v = slice[i].v || 0;
       const vh = maxVolScale > 0 ? (v / maxVolScale) * volPlotH : 0;
       const x = padLeft + i * stepX + (stepX - barW) / 2;
-      ctx.fillStyle = bar.c >= bar.o ? 'rgba(0, 0, 255, 0.28)' : 'rgba(255, 0, 0, 0.28)';
+      ctx.fillStyle = bar.c >= bar.o ? '#0000FF' : '#FF0000';
       ctx.fillRect(x, volTop + (volPlotH - vh), barW, vh);
     }
     // SMA20 overlay in amber so it remains distinguishable from volume bars.
@@ -1705,7 +1735,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   function renderMasterMA() {
     const root = document.getElementById('masterMA');
     if (!root) return;
-    const keys = ['wma12','wma144','ema21','ema50','ema200','vwap'];
+    const keys = ['wma12','wma144','ema21','ema50','ema200','vwap','avwap1h','avwap4h'];
     const now = Date.now();
     const rows = ['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d'].map(tf => {
       const key = getSeriesKey(state.symbol,tf);
@@ -1713,7 +1743,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       const closed = all.filter(c=>c.t+TF_CONFIG[tf].ms<=now);
       let values = keys.map(()=>null);
       if(state.deltaCandleKeys[key]===true && candleFeedFresh(all,tf,now) && closed.length>=200 && now-(closed.at(-1).t+TF_CONFIG[tf].ms)<=TF_CONFIG[tf].ms+60000){
-        const ind=completedIndicators(closed,TF_CONFIG[tf].ms,now), i=closed.length-1;
+        const ind=computeIndicators(closed,tf,state.symbol,now), i=closed.length-1;
         values=keys.map(k=>Number.isFinite(ind[k]?.[i]) && ind[k][i]>0 ? Math.sign(closed[i].c-ind[k][i]):null);
       }
       const status=values.some(v=>v===null)?'WAIT DATA':values.every(v=>v===1)?'BULLISH':values.every(v=>v===-1)?'BEARISH':'MIXED';
@@ -1721,7 +1751,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     });
     const count=k=>rows.filter(r=>r.status===k).length;
     const cell=v=>v===1?'🟢':v===-1?'🔴':v===0?'＝':'⚪';
-    root.innerHTML='<strong>Master MA direction · '+state.symbol+'</strong><p>Completed candles · warning only</p><div style="overflow-x:auto"><table style="width:100%;text-align:center;font-size:12px"><thead><tr><th>TF</th><th>W12</th><th>W144</th><th>E21</th><th>E50</th><th>E200</th><th>VWAP</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>'<tr><th>'+r.tf+'</th>'+r.values.map(v=>'<td>'+cell(v)+'</td>').join('')+'<td>'+r.status+'</td></tr>').join('')+'</tbody></table></div><p>Master: '+(rows.some(r=>r.status==='WAIT DATA')?'WAIT DATA':rows.every(r=>r.status==='BULLISH')?'BULLISH':rows.every(r=>r.status==='BEARISH')?'BEARISH':'MIXED — WAIT')+'</p><p>Bullish '+count('BULLISH')+' | Mixed '+count('MIXED')+' | Bearish '+count('BEARISH')+' | Missing '+count('WAIT DATA')+'</p>';
+    root.innerHTML='<strong>Master MA direction · '+state.symbol+'</strong><p>Completed candles · warning only</p><div style="overflow-x:auto"><table style="width:100%;text-align:center;font-size:12px"><thead><tr><th>TF</th><th>W12</th><th>W144</th><th>E21</th><th>E50</th><th>E200</th><th>VWAP</th><th>A1h</th><th>A4h</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>'<tr><th>'+r.tf+'</th>'+r.values.map(v=>'<td>'+cell(v)+'</td>').join('')+'<td>'+r.status+'</td></tr>').join('')+'</tbody></table></div><p>Master: '+(rows.some(r=>r.status==='WAIT DATA')?'WAIT DATA':rows.every(r=>r.status==='BULLISH')?'BULLISH':rows.every(r=>r.status==='BEARISH')?'BEARISH':'MIXED — WAIT')+'</p><p>Bullish '+count('BULLISH')+' | Mixed '+count('MIXED')+' | Bearish '+count('BEARISH')+' | Missing '+count('WAIT DATA')+'</p>';
   }
   const savedMonitor=()=>{try{return JSON.parse(storageGet('asstrades.settings')||'{}');}catch{return {};}};
   const yearly=new Map();
@@ -1870,7 +1900,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
 
     // Approximate Price Range Card
     document.getElementById('rangeTfLabel').textContent = TF_CONFIG[state.tf].label;
-    document.getElementById('rangeAtrTf').textContent = `TF ATR(14): ${formatPrice(atrInfo.tfAtr, state.symbol)}`;
+    document.getElementById('rangeAtrTf').textContent = `TF ATR(14): ${Number.isFinite(atrInfo.tfAtr)?formatPrice(atrInfo.tfAtr, state.symbol):'—'}`;
     document.getElementById('rangeAtr1h').textContent = `1h ATR(14): ${(atrInfo.atr1h > 0 ? formatPrice(atrInfo.atr1h, state.symbol) : '—')}`;
     document.getElementById('rangeAtr4h').textContent = `4h ATR(14): ${(atrInfo.atr4h > 0 ? formatPrice(atrInfo.atr4h, state.symbol) : '—')}`;
 
@@ -1897,9 +1927,9 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     for(const n of [1,2])document.getElementById('planTp'+n+'Price').previousElementSibling.textContent=
       selected?'Net target 1:'+(n===1?3:5):'Target '+n+' ('+n+'R)';
     if(isDeltaLive&&selected){
-      const p=chartPlan(closed,state.symbol,prefs);
+      const p=chartPlan(closed,state.symbol,prefs,fiveMinuteReference(state.symbol),TF_CONFIG[state.tf].ms);
       const priceText=n=>Number.isFinite(n)?formatPrice(n,state.symbol):'—';
-      planField('ContextText','New entries · '+state.tf+' · '+prefs.strategies.join(' + ')+' · research only');
+      planField('ContextText','Chart · '+state.tf+' · Background BTCUSD '+prefs.signalTf+' · '+prefs.strategies.join(' + ')+' · research only');
       planField('SignalBadge',p.action);
       document.getElementById('planSignalBadge').className='plan-badge '+({BUY:'long',SELL:'short'}[p.action]??'wait');
       planField('EntryPrice',priceText(p.entry));
@@ -1911,7 +1941,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       planField('Tp2Price',priceText(p.targets?.[1]));
       planField('ExitRule','Exit on stop, net 1:'+(prefs.rr??3)+' or reversal');
     }else if(isDeltaLive){
-      planField('ContextText','Local EMA + VWAP + RSI/ADX + 15m trend + volume confirmation');
+      planField('ContextText','Background WMA12C · Local EMA + VWAP + RSI/ADX + 15m trend + volume confirmation');
       updateTradePlan(closed, ind, atrInfo, mtfTrend);
     }
     else {
@@ -1955,13 +1985,19 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
           const tMs = rawT > 1e12 ? rawT : rawT * 1000;
           const o = Number(r.open ?? r.o), h = Number(r.high ?? r.h);
           const l = Number(r.low ?? r.l), c = Number(r.close ?? r.c);
-          const v = Number(r.volume ?? r.v ?? 0);
+          const v = Number(r.volume ?? r.v ?? NaN);
           return { t: tMs, o, h, l, c, v };
         }).filter(c => Number.isFinite(c.t) && c.t > 0 &&
           [c.o, c.h, c.l, c.c, c.v].every(Number.isFinite) &&
           c.o > 0 && c.h > 0 && c.l > 0 && c.c > 0 && c.v >= 0 &&
           c.h >= Math.max(c.o, c.c, c.l) && c.l <= Math.min(c.o, c.c, c.h));
         parsed.sort((a, b) => a.t - b.t);
+        // Reject ambiguous closed bars before deduplicating a paginated response.
+        if(parsed.length!==rows.length || parsed.some((bar,i)=>{
+          const prev=parsed[i-1];
+          return (tf!=='1M' && tf!=='1w' && bar.t%(resSec*1000)!==0) ||
+            (prev?.t===bar.t && ['o','h','l','c','v'].some(k=>prev[k]!==bar[k]));
+        }))continue;
         const unique = [...new Map(parsed.map(c=>[c.t,c])).values()].filter(c=>c.t+resSec*1000<=nowSec*1000).slice(-500);
         if(payload.success===false||unique.some((c,i)=>i&&tf!=='1M'&&c.t-unique[i-1].t!==resSec*1000))continue;
         if (unique.length >= 20) {
@@ -2042,6 +2078,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       const targets = selectedMonitorSymbols();
       for (const sym of targets) {
         await fetchLiveCandles(sym, state.tf);
+        if (state.tf !== '5m' && sym!==state.symbol) await fetchLiveCandles(sym,'5m');
         if (state.tf !== '1h') await fetchLiveCandles(sym, '1h');
         if (state.tf !== '4h') await fetchLiveCandles(sym, '4h');
         if (state.tf !== '15m') await fetchLiveCandles(sym, '15m');
@@ -2060,7 +2097,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
         const key = getSeriesKey(sym, state.tf);
         const candles = ensureSeries(sym, state.tf);
         if (state.deltaCandleKeys[key] !== true || !candleFeedFresh(candles,state.tf)) continue;
-        const ind = computeIndicators(candles);
+        const ind = computeIndicators(candles,state.tf,sym);
         const atrInfo = getAnchorATRs(sym, state.tf, candles);
         const orb = calc1hORB(sym, state.tf, candles);
         evaluateCrossoversAndSignals(sym, state.tf, candles, ind, atrInfo, orb);
@@ -2181,7 +2218,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   monitorPanel.addEventListener('click',e=>{if(e.target.dataset.action==='all')saveMonitor(SYMBOLS.slice());if(e.target.dataset.action==='none')saveMonitor([]);});
   syncMonitor();
 
-  (()=>{const btn=document.getElementById('pauseAlertsBtn'),input=document.getElementById('masterToken'),status=document.getElementById('masterStatus');let token='',current=null;const base='https://delta-monitor-pro-v10.asstrades.workers.dev/background/';async function call(path,body){const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('HTTP '+r.status);const j=await r.json();if(j.ok!==true)throw Error('Rejected');return j;}async function read(){const [a,b]=await Promise.all([call('settings'),call('notifications')]);if(a.settings?.account!=='ASSTRADES'||b.preferences?.account!=='ASSTRADES')throw Error('Account mismatch');current={settings:a.settings,prefs:b.preferences};state.alertsPaused=!(a.settings.mode!=='STOP'&&b.preferences.automatic);btn.textContent=state.alertsPaused?'Alerts OFF — Turn ON':'Alerts ON — Turn OFF';status.textContent='Verified · '+a.settings.mode+' · '+a.settings.tf;input.hidden=true;}mountMonitor(call,data=>{
+  (()=>{const btn=document.getElementById('pauseAlertsBtn'),input=document.getElementById('masterToken'),status=document.getElementById('masterStatus');let token='',current=null;const base='https://629.asstrades.workers.dev/background/';async function call(path,body){const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('HTTP '+r.status);const j=await r.json();if(j.ok!==true)throw Error('Rejected');return j;}async function read(){const [a,b]=await Promise.all([call('settings'),call('notifications')]);if(a.settings?.account!=='ASSTRADES'||b.preferences?.account!=='ASSTRADES')throw Error('Account mismatch');current={settings:a.settings,prefs:b.preferences};state.alertsPaused=!(a.settings.mode!=='STOP'&&b.preferences.automatic);btn.textContent=state.alertsPaused?'Alerts OFF — Turn ON':'Alerts ON — Turn OFF';status.textContent='Verified · '+a.settings.mode+' · '+a.settings.tf;input.hidden=true;}const loadMonitor=mountMonitor(call,data=>{
       if(current){if(data.interval)current.settings.tf=data.interval;current.prefs.telegram=data.telegram;current.prefs.mobile=data.mobile;}
       storageSet('asstrades.settings',JSON.stringify(data.settings));
       storageSet('asstrades.mobile.enabled',String(data.mobile));
@@ -2199,7 +2236,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       storageSet('ASSTRADES_PRO_HLC',JSON.stringify(hlcPrefs));
       renderAll();
     });
-    document.getElementById('testTelegramBtn').onclick=async()=>{const button=document.getElementById('testTelegramBtn'),out=document.getElementById('telegramStatus');if(!current){out.textContent='Unlock alerts first';return;}button.disabled=true;out.textContent='Sending selected market status...';try{const response=await fetch(base+'current-status',{method:'POST',headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(120000)});const data=await response.json();out.textContent=(data.results??[]).map(x=>x.market+': '+(x.ok?'Sent':'Incomplete')+' ('+x.receipts.length+' receipts)').join(' · ')||'Status delivery failed';}catch(e){out.textContent='Delivery not verified: '+e.message;}finally{button.disabled=false;}};btn.onclick=async()=>{btn.disabled=true;try{if(!current){token=input.value.trim();input.value='';if(token.length<32)throw Error('Enter control password');await read();return;}const enable=state.alertsPaused;const p=current.prefs;if(enable&&!(p.telegram||p.mobile))throw Error('No delivery channel enabled');if(enable&&current.settings.mode==='STOP')await call('settings',{mode:'CLOUD_ACTIVE',tf:current.settings.tf??'5m'});await call('notifications',{automatic:enable,telegram:p.telegram,mobile:p.mobile});await read();if(state.alertsPaused===enable)throw Error('Readback mismatch');}catch(e){current=null;token='';input.hidden=false;btn.textContent='Unlock alerts';status.textContent='Not verified: '+e.message;}finally{btn.disabled=false;}};})();
+    document.getElementById('testTelegramBtn').onclick=async()=>{const button=document.getElementById('testTelegramBtn'),out=document.getElementById('telegramStatus');if(!current){out.textContent='Unlock alerts first';return;}button.disabled=true;out.textContent='Sending selected market status...';try{const response=await fetch(base+'current-status',{method:'POST',headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(120000)});const data=await response.json();out.textContent=(data.results??[]).map(x=>x.market+': '+(x.ok?'Sent':'Incomplete')+' ('+x.receipts.length+' receipts)').join(' · ')||'Status delivery failed';}catch(e){out.textContent='Delivery not verified: '+e.message;}finally{button.disabled=false;}};btn.onclick=async()=>{btn.disabled=true;try{if(!current){token=input.value.trim();input.value='';if(token.length<32)throw Error('Enter control password');await read();await loadMonitor();return;}const enable=state.alertsPaused;const p=current.prefs;if(enable&&!(p.telegram||p.mobile))throw Error('No delivery channel enabled');if(enable&&current.settings.mode==='STOP')await call('settings',{mode:'CLOUD_ACTIVE',tf:current.settings.tf??'5m'});await call('notifications',{automatic:enable,telegram:p.telegram,mobile:p.mobile});await read();if(state.alertsPaused===enable)throw Error('Readback mismatch');}catch(e){current=null;token='';input.hidden=false;btn.textContent='Unlock alerts';status.textContent='Not verified: '+e.message;}finally{btn.disabled=false;}};})();
 
   document.getElementById('testSoundBtn').addEventListener('click', () => playAlertTone('bull'));
   document.getElementById('testAlertBtn').addEventListener('click', () => {
@@ -2328,7 +2365,7 @@ row.append(check,display+' ',w,s);root.append(row);check.onchange=w.onchange=s.o
   setInterval(refreshAllLiveData, 30000);
 })();
 </script>
-<section id="v12Panel" style="margin:12px"><details><summary>Notification history and device settings</summary><label><input type="checkbox" id="v12OpenChart" checked> Touch notification opens chart</label><details><summary>Advanced settings</summary><p><a href="./push-setup-v10.html">Repair Mobile Push</a></p><p><a href="https://delta-monitor-pro-v10.asstrades.workers.dev/background/control">Secure scanner control</a></p></details><h4>Notification history <span id="v12Unread"></span></h4><button id="v12Read">Mark all read</button><div id="v12History"></div><p id="v12Status"></p></details></section><script src="./v12-alert-store.js"></script><script src="./v12-alert-ui.js"></script><section id="sharedAlertPanel" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px">
+<section id="v12Panel" style="margin:12px"><details><summary>Notification history and device settings</summary><label><input type="checkbox" id="v12OpenChart" checked> Touch notification opens chart</label><details><summary>Advanced settings</summary><p><a href="./push-setup-v10.html">Repair Mobile Push</a></p><p><a href="https://629.asstrades.workers.dev/background/control">Secure scanner control</a></p></details><h4>Notification history <span id="v12Unread"></span></h4><button id="v12Read">Mark all read</button><div id="v12History"></div><p id="v12Status"></p></details></section><script src="./v12-alert-store.js"></script><script src="./v12-alert-ui.js"></script><section id="sharedAlertPanel" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px">
 <h3>ASSTRADES | Telegram alert snapshot</h3>
 <select id="sharedMarket"><option>BTCUSD</option><option>ETHUSD</option><option>SOLUSD</option><option>XRPUSD</option><option>XAUTUSD</option><option>SLVONUSD</option><option>OILUSD</option></select>
 <select id="sharedTf"><option>5m</option><option selected>15m</option><option>30m</option><option>1h</option></select>
@@ -2340,7 +2377,7 @@ row.append(check,display+' ',w,s);root.append(row);check.onchange=w.onchange=s.o
 (()=>{const get=id=>document.getElementById(id);let seq=0;
 async function refresh(){const n=++seq,market=get('sharedMarket').value,tf=get('sharedTf').value;
 get('sharedStatus').textContent='Loading research snapshot';get('sharedText').textContent='';
-try{if(market!=='BTCUSD'||!['5m','15m'].includes(tf))throw Error('Background snapshot currently BTCUSD 5m/15m only');const res=await fetch('https://delta-monitor-pro-v10.asstrades.workers.dev/background/snapshot?tf='+encodeURIComponent(tf),{cache:'no-store'});if(!res.ok)throw Error('HTTP_'+res.status);const s=await res.json();if(n!==seq)return;
+try{if(market!=='BTCUSD'||!['5m','15m'].includes(tf))throw Error('Background snapshot currently BTCUSD 5m/15m only');const res=await fetch('https://629.asstrades.workers.dev/background/snapshot?tf='+encodeURIComponent(tf),{cache:'no-store'});if(!res.ok)throw Error('HTTP_'+res.status);const s=await res.json();if(n!==seq)return;
 const now=Date.now(),span=tf==='5m'?300000:900000;if(!Number.isFinite(s.candleTs)||s.candleTs%span!==0||s.candleTs+span>now||now-(s.candleTs+span)>span+60000)throw Error('CANDLE_STALE');
 if(s.version!==1||s.account!=='ASSTRADES'||s.market!==market||s.tf!==tf||s.researchOnly!==true||s.autoOrders!==false||s.liveDelivery!==false||!Number.isFinite(s.generatedAt)||s.generatedAt>Date.now()||Date.now()-s.generatedAt>900000)throw Error('Invalid or stale');
 get('sharedStatus').textContent='Research snapshot | '+new Date(s.generatedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST';

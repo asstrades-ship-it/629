@@ -1,6 +1,6 @@
 // Runtime-neutral immutable claim, usable by Workers and Node.
 export async function claimResearchEvent(event,{token,repository,branch='main',fetchFn=fetch}={}){
- if(repository!=='asstrades-ship-it/delta-btc-monitor'||!token||!event?.eventId)throw Error('LEDGER_CONFIG_INVALID');
+ if(repository!=='asstrades-ship-it/629'||!token||!event?.eventId)throw Error('LEDGER_CONFIG_INVALID');
  const bytes=new TextEncoder().encode(event.eventId);
  const key=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
  const url=`https://api.github.com/repos/${repository}/contents/.asstrades-research-ledger/${key}.json`;

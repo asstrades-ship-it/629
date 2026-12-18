@@ -4,7 +4,7 @@ export async function cloudCronControl(env,enabled,{fetchFn=fetch,tf='5m'}={}){
  if(typeof enabled!=='boolean')throw Error('INVALID_CRON_SETTING');
  if(enabled&&env.CLOUD_SCAN_READY!=='true')throw Error('SCANNER_NOT_READY');
  if(!env.CF_CRON_TOKEN)throw Error('CRON_TOKEN_REQUIRED');
- const url='https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/workers/scripts/delta-monitor-pro-v10/schedules';
+ const url='https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/workers/scripts/629/schedules';
  async function call(method,body){
   const r=await fetchFn(url,{method,headers:{Authorization:'Bearer '+env.CF_CRON_TOKEN,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),redirect:'error'});
   const data=await r.json();

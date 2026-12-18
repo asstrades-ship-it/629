@@ -5,7 +5,7 @@ export async function autoHandoff(runner,env,fetchFn=fetch,now=Date.now(),claim=
  if(env.AUTO_HANDOFF!=='true')return {allowed:false,reason:'AUTO_DISABLED'};
  if(!['CLOUD','GITHUB'].includes(runner)||env.AUTO_ORDERS!=='false'||env.TELEGRAM_LIVE!=='false'||env.PERSISTENT_RESEARCH_LEDGER!=='true')return {allowed:false,reason:'SAFETY_LOCK'};
  const repository=env.RESEARCH_LEDGER_REPOSITORY||env.GITHUB_REPOSITORY;
- if(repository!=='asstrades-ship-it/delta-btc-monitor'||!env.RESEARCH_LEDGER_TOKEN||!env.RESEARCH_LEDGER_BRANCH)return {allowed:false,reason:'SHARED_CONFIG_REQUIRED'};
+ if(repository!=='asstrades-ship-it/629'||!env.RESEARCH_LEDGER_TOKEN||!env.RESEARCH_LEDGER_BRANCH)return {allowed:false,reason:'SHARED_CONFIG_REQUIRED'};
  const interval=env.HANDOFF_INTERVAL_MINUTES==='15'?900000:300000;
  const slot=Math.floor(now/interval),phase=now%interval;
  const cloudWindow=interval-120000;

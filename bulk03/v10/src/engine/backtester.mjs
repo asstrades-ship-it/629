@@ -1,3 +1,4 @@
+import {commonVwap,applyCommonVwap} from './commonVwap.mjs';
 import { normalizeVolumeFilter, evaluateVolumeFilter } from "./volumeFilter.mjs";
 import { getCalendarPeriodRange } from "../core/istTime.mjs";
 import {advanceRetests,confirmedRetest,consensus} from "./studies.mjs";
@@ -92,7 +93,8 @@ export function runBacktest({
   const bundle = computeIndicatorBundle(entryCandles);
   const span = ({"5m":1,"15m":3,"30m":6,"1h":12})[timeframe]*300000;
   const byTs = new Map(base.map((c,i)=>[c.ts,i]));
-  for (const k of ["dailyVwap","avwap15m","avwap1h","avwap4h","orbByIndex"]) bundle[k]=entryCandles.map(c=>baseBundle[k][byTs.get(c.ts+span-300000)] ?? null);
+  applyCommonVwap(bundle,commonVwap(base,referenceMs),entryCandles,span,referenceMs);
+  bundle.orbByIndex=entryCandles.map(c=>baseBundle.orbByIndex[byTs.get(c.ts+span-300000)] ?? null);
   const retests={};
   let processed=-1;
 
@@ -205,7 +207,8 @@ export function runBacktest({
           side === "LONG" ? nextCandle.open * (1 + slipFactor) : nextCandle.open * (1 - slipFactor),
           contractSpec.tickSize
         );
-        const atrVal = bundle.atr14[i] || entryPrice * 0.01;
+        const atrVal = bundle.atr14[i];
+        if (slVariant !== "ORIGINAL" && !(Number.isFinite(atrVal) && atrVal > 0)) continue;
         const slDistance = slVariant === "ORIGINAL"
           ? Math.max(contractSpec.tickSize, Math.abs(entryPrice - (side === "LONG" ? c.low : c.high)))
           : Math.max(contractSpec.tickSize, atrVal * 1.5);

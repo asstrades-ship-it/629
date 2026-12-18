@@ -26,6 +26,8 @@ export async function scanCloud({env,nowMs=Date.now(),fetchFn=fetch,previewFn=co
  // must not consume the missing frame's pending closes.
  const prior=await env.CONTROL_DB.prepare("SELECT generated_at,payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market=? AND tf=?").bind(market,s.tf).first();
  const previous=prior?JSON.parse(prior.payload):null;
+ if(previous&&(previous.account!=='ASSTRADES'||previous.market!==market||previous.tf!==s.tf||
+    previous.autoOrders!==false||previous.researchOnly!==true||previous.liveDelivery!==false))throw Error('INVALID_SNAPSHOT');
  const saved=previous?.fastCloses;
  const lastCloses={...Object.fromEntries(['1m','3m'].map(frame=>[frame,saved?.[frame]??prior?.generated_at??nowMs-300000])),...saved};
  const preview=await previewFn({market,tf:s.tf,nowMs,fetchFn,monitorOptions,lastCloses,previousPlan:previous?.researchPlan,previousDirection:previous?.directionCheckpoint??null,previousMissed:previous?.missedEntry??null});
@@ -46,5 +48,5 @@ export async function scanCloud({env,nowMs=Date.now(),fetchFn=fetch,previewFn=co
  const final=await store.read();
  if(!safe(final)||final.tf!==s.tf)return {scanned:false,reason:'SETTINGS_CHANGED_AFTER_SCAN'};
  const channels=notificationChannels(final,await store.readNotifications(),'CLOUD');
- return {scanned:true,snapshot,expectedGeneration:prior?.generated_at??null,monitor:preview.monitor,channels,published:false,liveDelivery:false,autoOrders:false};
+ return {scanned:true,snapshot,previous,expectedGeneration:prior?.generated_at??null,monitor:preview.monitor,channels,published:false,liveDelivery:false,autoOrders:false};
 }

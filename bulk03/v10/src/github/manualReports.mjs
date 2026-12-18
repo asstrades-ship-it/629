@@ -83,18 +83,18 @@ export async function sendCurrentStatus(request,env,headers){
   const settings=await readMonitor(env);
   const client=telegramClient(await cloudTransport(env,{telegram:true,mobile:false}));
   await client.verify();
-  for(const market of settings.markets){
+  for(const market of settings.markets??['BTCUSD']){
    const receipts=[];
    try{
     const preview=await combinedPreview({market,tf:'5m',monitorOptions:settings,nowMs:Date.now()});
     const monitor=preview.monitor;
     if(!monitor?.charts?.length)throw Error('NO_CHARTS');
-    const message='ASSTRADES '+market+' CURRENT STATUS — RESEARCH ONLY — NOT A NEW ENTRY\n'+String(monitor.text??preview.text??'WAIT DATA').slice(0,3500);
+    const message='TEST • ASSTRADES '+market+' CURRENT STATUS — RESEARCH ONLY — NOT A NEW ENTRY\n'+String(monitor.text??preview.text??'WAIT DATA').slice(0,3500);
     const msg=await client.text(message);
     if(!confirmed(msg))throw Error('NO_RECEIPT');
     receipts.push(msg.message_id);
     for(const chart of monitor.charts.slice(0,3)){
-     const photo=await client.photo({...chart,caption:market+' CURRENT STATUS\n'+String(chart.caption??'').slice(0,900)});
+     const photo=await client.photo({...chart,caption:'TEST • '+market+' CURRENT STATUS\n'+String(chart.caption??'').slice(0,900)});
      if(!confirmed(photo,true))throw Error('NO_RECEIPT');
      receipts.push(photo.message_id);
     }

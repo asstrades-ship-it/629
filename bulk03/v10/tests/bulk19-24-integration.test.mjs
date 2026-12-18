@@ -6,7 +6,7 @@ import {scannerDelivery} from '../src/execution/scannerDelivery.mjs';
 
 // Integrated research acceptance: no network, credentials or production writes.
 const now=900000*100+840000;
-const env={AUTO_HANDOFF:'true',AUTO_ORDERS:'false',TELEGRAM_LIVE:'false',PERSISTENT_RESEARCH_LEDGER:'true',RESEARCH_LEDGER_REPOSITORY:'asstrades-ship-it/delta-btc-monitor',RESEARCH_LEDGER_TOKEN:'fixture',RESEARCH_LEDGER_BRANCH:'fixture',HANDOFF_INTERVAL_MINUTES:'15',QUOTA_GUARD:'true'};
+const env={AUTO_HANDOFF:'true',AUTO_ORDERS:'false',TELEGRAM_LIVE:'false',PERSISTENT_RESEARCH_LEDGER:'true',RESEARCH_LEDGER_REPOSITORY:'asstrades-ship-it/629',RESEARCH_LEDGER_TOKEN:'fixture',RESEARCH_LEDGER_BRANCH:'fixture',HANDOFF_INTERVAL_MINUTES:'15',QUOTA_GUARD:'true'};
 const control=(overrides={})=>async()=>({ok:true,json:async()=>({content:btoa(JSON.stringify({account:'ASSTRADES',mode:'AUTO_RESEARCH',usagePercent:97,measuredAt:now,...overrides}))})});
 test('BULK19-24 quota cutoff and backup claim',async()=>{
  const ids=new Set();const claim=async e=>{if(ids.has(e.eventId))return false;ids.add(e.eventId);return true;};

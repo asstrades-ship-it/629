@@ -1,0 +1,149 @@
+name: V12 Background Scheduler
+on:
+  schedule:
+    - cron: '2-59/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      validation_slot:
+        description: 'Offline CI only, UTC five-minute boundary in milliseconds'
+        type: string
+        default: ''
+      confirm_telegram_test:
+        description: 'Send one research Telegram test if a new event exists'
+        type: boolean
+        default: false
+      confirm_push_test:
+        description: 'Send one research mobile push test if a new event exists'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: asstrades-v10-background-research
+  cancel-in-progress: false
+jobs:
+  scan:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/main' && !inputs.validation_slot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CONTROL_URL: https://629.asstrades.workers.dev
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Check provider and scan a claimed research slot
+        env:
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+          APPROVED_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm_telegram_test }}
+          APPROVED_PUSH: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm_push_test }}
+          VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import {scheduledResearch} from './bulk03/v10/src/github/scheduler629.mjs';
+          const outcome=await scheduledResearch(process.env);
+          console.log(JSON.stringify(outcome));
+          if(outcome.reason==='CONTROL_TOKEN_MISSING_OR_SHORT'||outcome.results?.some(r=>r.status==='FAILED'))process.exitCode=1;
+          JS
+
+  controlled-test:
+    # Explicit manual channel approval only. Never run the scanner or claim a production slot.
+    if: >-
+      github.repository == 'asstrades-ship-it/629' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/bulk-update-01' &&
+      github.run_attempt == 1 &&
+      !inputs.validation_slot &&
+      (inputs.confirm_telegram_test || inputs.confirm_push_test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 8a4e1cd7de8a063ed1b3213666cb98dbae3856b9
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Verify ASSTRADES controls and send approved TEST channels once
+        working-directory: bulk03/v10
+        env:
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+          VAPID_PUBLIC_KEY: ${{ inputs.confirm_push_test && secrets.VAPID_PUBLIC_KEY || '' }}
+          VAPID_PRIVATE_KEY: ${{ inputs.confirm_push_test && secrets.VAPID_PRIVATE_KEY || '' }}
+          APPROVED_TEST: ${{ inputs.confirm_telegram_test }}
+          APPROVED_PUSH: ${{ inputs.confirm_push_test }}
+        run: |
+          node --input-type=module <<'JS'
+          import {cloudTransport} from './src/github/cloudTransport.mjs';
+          import {createDeliverySenders} from './src/github/deliverySenders.mjs';
+          import {notificationChannels} from './src/github/backgroundSettings.mjs';
+          const env=process.env;
+          const get=async path=>{
+            if(!env.CONTROL_TOKEN||env.CONTROL_TOKEN.length<32)throw Error('CONTROL_UNAVAILABLE');
+            const r=await fetch('https://629.asstrades.workers.dev/background/'+path,{
+              headers:{Authorization:'Bearer '+env.CONTROL_TOKEN},redirect:'error',signal:AbortSignal.timeout(12000)});
+            if(!r.ok)throw Error('CONTROL_HTTP_'+r.status);
+            return r.json();
+          };
+          const {settings}=await get('settings'),{preferences}=await get('notifications');
+          if(settings?.account!=='ASSTRADES'||settings.autoOrders!==false||settings.researchOnly!==true||
+            settings.liveDelivery!==false||settings.mode!=='CLOUD_ACTIVE'||preferences?.account!=='ASSTRADES')
+            throw Error('CONTROL_MISMATCH');
+          const allowed=notificationChannels(settings,preferences,'CLOUD');
+          const id='ASSTRADES-V10:BTCUSD:TEST:'+env.GITHUB_RUN_ID;
+          const label='TEST — NOT LIVE ENTRY | ASSTRADES 629';
+          if(env.APPROVED_TEST==='true'){
+            if(!allowed.telegram)throw Error('TELEGRAM_DISABLED');
+            const info=await get('monitor');
+            const s=info.settings;
+            console.log('Selected',s.strategies.join('+')||'WMA12 CLOSE',s.signalTf);
+            const response=await fetch('https://629.asstrades.workers.dev/background/current-status',{
+              method:'POST',headers:{Authorization:'Bearer '+env.CONTROL_TOKEN},redirect:'error',
+              signal:AbortSignal.timeout(120000)});
+            const result=await response.json();
+            const receipts=result.results?.[0]?.receipts??[];
+            console.log('Manual TEST HTTP',response.status,'receipt count',receipts.length);
+            if(!response.ok||result.account!=='ASSTRADES'||result.autoOrders!==false||result.ok!==true||
+               result.results?.length!==1||result.results[0]?.market!=='BTCUSD'||new Set(receipts).size!==2||
+               receipts.length!==2||!receipts.every(Number.isSafeInteger))throw Error('TEST_UNCONFIRMED_DO_NOT_RETRY');
+            console.log('Confirmed TEST text and Image 3');
+          }
+          if(env.APPROVED_PUSH==='true'){
+            if(!allowed.mobile)throw Error('DISABLED');
+            const transport=await cloudTransport(env,{telegram:false,mobile:true});
+            const sender=createDeliverySenders({...transport,testMode:true}).push;
+            if(!sender)throw Error(transport.unavailable.push||'NOT_CONFIGURED');
+            await sender({id,channel:'push',payload:{title:'ASSTRADES V11 TEST | 629',body:label,
+              tag:id,data:{url:'https://asstrades-ship-it.github.io/629/'}}});
+            console.log('TEST push accepted by push service');
+          }
+          JS
+
+  isolated-ci:
+    if: >-
+      github.repository == 'asstrades-ship-it/629' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/bulk-update-01' &&
+      github.run_attempt == 1 && inputs.validation_slot &&
+      !inputs.confirm_telegram_test && !inputs.confirm_push_test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Offline SELL and duplicate regression
+        env:
+          SLOT: ${{ inputs.validation_slot }}
+        run: node bulk03/v10/scripts/hybrid-ci.mjs "$SLOT"

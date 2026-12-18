@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withV13Controls} from './v13ControlAdapter.mjs';
-const base='https://delta-monitor-pro-v10.asstrades.workers.dev';
+const base='https://629.asstrades.workers.dev';
 const worker=withV13Controls({fetch:async()=>new Response('existing'),scheduled:async()=>{throw Error('legacy scanner must not run');}});
 test('existing routes preserved',async()=>{
  assert.equal(await (await worker.fetch(new Request(base+'/health'),{})).text(),'existing');

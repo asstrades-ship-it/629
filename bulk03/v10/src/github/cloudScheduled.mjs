@@ -19,7 +19,7 @@ export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=cons
     queued=await hasOutbox(env.CONTROL_DB);
     if(queued){
      const db=env.CONTROL_DB;
-     const pending=await db.prepare("SELECT id FROM v16_telegram_outbox WHERE state IN ('READY','SENDING') LIMIT 1").first();
+     const pending=await db.prepare("SELECT id FROM v16_telegram_outbox WHERE account='ASSTRADES' AND state IN ('READY','SENDING') LIMIT 1").first();
      if(pending)recovery=await drain(db,await transportFactory(env,{telegram:true,mobile:false}),Date.now(),env);
     }
    }
@@ -36,8 +36,8 @@ export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=cons
    if(settings.mode!=='CLOUD_ACTIVE'||settings.tf!==result.snapshot.tf)return {scanned:false,reason:'SETTINGS_CHANGED_BEFORE_PUBLISH'};
    const channels=notificationChannels(settings,await store.readNotifications(),'CLOUD');
    const muted=result.monitor?.muted;
-   const report=queued&&channels.telegram&&!muted&&!result.monitor?.report?.silent?result.monitor?.report:null;
-   const response=await snapshotApi(new Request('https://delta-monitor-pro-v10.asstrades.workers.dev/background/snapshot',{method:'POST',headers:{Authorization:'Bearer '+env.CONTROL_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(result.snapshot)}),env,'CLOUD',result.expectedGeneration,report);
+   const report=queued&&env.CLOUD_DELIVERY_READY==='true'&&channels.telegram&&!muted&&!result.monitor?.report?.silent?result.monitor?.report:null;
+   const response=await snapshotApi(new Request('https://629.asstrades.workers.dev/background/snapshot',{method:'POST',headers:{Authorization:'Bearer '+env.CONTROL_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(result.snapshot)}),env,'CLOUD',result.expectedGeneration,report);
    if(!response.ok){log.error(JSON.stringify({component:'ASSTRADES_CLOUD_CRON',stage,status:response.status}));outcomes.push({scanned:true,published:false,reason:'PUBLISH_REJECTED'});continue;}
    stage='DELIVERY';
    let delivery={sent:false,reason:'TRANSPORT_NOT_READY'};
@@ -45,7 +45,7 @@ export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=cons
     const transport=await transportFactory(env,channels);
     const latest=await store.read();
     const prefs=notificationChannels(latest,await store.readNotifications(),'CLOUD');
-    delivery=await coordinateDelivery({monitor:result.monitor,snapshot:result.snapshot,settings:latest,channels:{mobile:channels.mobile&&prefs.mobile,telegram:!queued&&channels.telegram&&prefs.telegram},transport,ledger:deliveryLedger(env.CONTROL_DB,'CLOUD'),approved:true,automatic:true,provider:'CLOUD'});
+    delivery=await coordinateDelivery({monitor:result.monitor,snapshot:result.snapshot,previous:result.previous,settings:latest,channels:{mobile:channels.mobile&&prefs.mobile,telegram:!queued&&channels.telegram&&prefs.telegram},transport,ledger:deliveryLedger(env.CONTROL_DB,'CLOUD'),approved:true,automatic:true,provider:'CLOUD'});
     if(report&&prefs.telegram&&recovery?.status!=='RETRY'){
      const sent=await drain(env.CONTROL_DB,transport,Date.now(),env);
      delivery={...delivery,sent:delivery.sent||sent.status==='SENT',results:[...(delivery.results??[]),sent],reason:sent.status};

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {loadResearchPushSubscription as load} from '../src/github/remotePushSubscription.mjs';
-const baseUrl='https://delta-monitor-pro-v10.asstrades.workers.dev';
+const baseUrl='https://629.asstrades.workers.dev';
 const token='x'.repeat(32);
 const sub={endpoint:'https://fcm.googleapis.com/fcm/send/test',keys:{p256dh:'test',auth:'test'}};
 const mock=b=>async()=>Response.json(b);

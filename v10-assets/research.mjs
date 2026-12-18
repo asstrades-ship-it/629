@@ -1,3 +1,4 @@
+import {applyCommonVwap} from './engine/commonVwap.mjs';
 import {strategyEvents} from './engine/selection.mjs';
 import {computeIndicatorBundle} from './engine/indicators.mjs';
 import {runBacktest,sizeNetTrade} from './engine/backtester.mjs';
@@ -74,10 +75,11 @@ export function mountBacktest(symbol,preferences){
 }
 
 // The chart is a new-entry preview. Only the scheduled monitor tracks open scenarios.
-export function chartPlan(closed,market,settings){
- const rows=closed.slice(-500).map(({t,o,h,l,c,v})=>({ts:t,open:o,high:h,low:l,close:c,volume:v}));
+export function chartPlan(closed,market,settings,reference,span,now=Date.now()){
+ const rows=closed.filter(c=>!span||c.t+span<=now).slice(-500).map(({t,o,h,l,c,v})=>({ts:t,open:o,high:h,low:l,close:c,volume:v}));
  if(rows.length<200)return {action:'WAIT',reason:'WAIT DATA'};
  const b=computeIndicatorBundle(rows);
+ if(reference)applyCommonVwap(b,reference,rows,span,now);
  const signal=strategyEvents(rows,b,{volumeMA:'SMA20',multiplier:1,...settings},rows.length-1);
  if(signal.action==='WAIT')return signal;
  const [contractSizeUsd,tickSize,feeRate,marginRate]=terms[market];

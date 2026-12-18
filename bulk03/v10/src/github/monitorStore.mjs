@@ -28,6 +28,7 @@ export async function monitorApi(request,env){
    if(mobile!==undefined&&typeof mobile!=='boolean')throw Error();
    if(typeof telegram!=='boolean'||!input.settings)throw Error();
    settings=monitorSettings(JSON.stringify(input.settings));
+   if(!Object.hasOwn(input.settings,'strategies'))settings.strategies=(await readMonitor(env)).strategies;
   }catch{return reply({ok:false},400);}
   await db.batch([
    db.prepare("INSERT INTO v15_monitor_settings(account,payload) VALUES('ASSTRADES',?) ON CONFLICT(account) DO UPDATE SET payload=excluded.payload").bind(JSON.stringify(settings)),

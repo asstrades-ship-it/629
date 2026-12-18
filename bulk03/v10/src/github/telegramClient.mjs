@@ -19,6 +19,13 @@ export function telegramClient({botToken,chatId,fetchFn=fetch,renderChart}){
     delay:Math.max(0,Number(data?.parameters?.retry_after)||0)*1000
    });
   }
+  if(method!=='getMe' && data.result?.chat?.id!=null){
+    const chat=data.result.chat;
+    const matches=String(chatId).startsWith('@')
+      ? ('@'+chat.username).toLowerCase()===String(chatId).toLowerCase()
+      : String(chat.id)===String(chatId);
+    if(!matches)throw Object.assign(Error('TELEGRAM_DESTINATION_MISMATCH'),{uncertain:true});
+  }
   return data.result;
  }
  return {

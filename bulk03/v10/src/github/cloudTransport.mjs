@@ -14,7 +14,7 @@ export async function cloudTransport(env,channels,{sendNotification,fetchFn=fetc
  if(channels.mobile){
   if(typeof sendNotification!=='function')transport.unavailable.push='PUSH_TRANSPORT_NOT_READY';
   else try{
-   const result=await loadSubscription({baseUrl:'https://delta-monitor-pro-v10.asstrades.workers.dev/',token:env.CONTROL_TOKEN,fetchFn});
+   const result=await loadSubscription({baseUrl:'https://629.asstrades.workers.dev/',token:env.CONTROL_TOKEN,fetchFn});
    if(!result.subscription)throw Error('PUSH_SUBSCRIPTION_NOT_READY');
    transport.subscription=result.subscription;
    transport.sendNotification=sendNotification;

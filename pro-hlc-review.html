@@ -464,7 +464,7 @@
         <strong>Alert delivery — Phone + Telegram + Email</strong>
         <span class="pill">Alerts only · No auto trading</span>
       </div>
-      <p style="color:var(--muted);font-size:.82rem;margin:7px 0 12px;">Configure each service below. Credentials are saved only in this browser on this device. Do not share this HTML file after entering your Telegram bot token.</p>
+      <p style="color:var(--muted);font-size:.82rem;margin:7px 0 12px;">Configure each service below. Local delivery credentials last only for this page. Background Telegram uses the Worker destination.</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">
         <div style="background:var(--panel-2);padding:12px;border-radius:10px;">
           <strong>Phone notification</strong>
@@ -785,7 +785,14 @@
   };
 
   const memoryStore = new Map();
+  // Never restore delivery destinations or credentials from shared origin storage.
+  const privateDeliveryKeys=new Set(['delta_telegramBotToken','delta_telegramChatId','delta_emailTo',
+    'delta_emailServiceId','delta_emailTemplateId','delta_emailPublicKey']);
+  for(const key of privateDeliveryKeys){
+    try{window.localStorage.removeItem(key);}catch{}
+  }
   function storageGet(key) {
+    if(privateDeliveryKeys.has(key))return memoryStore.get(key)??null;
     try {
       if (window.localStorage) {
         const v = window.localStorage.getItem(key);
@@ -795,6 +802,10 @@
     return memoryStore.has(key) ? memoryStore.get(key) : null;
   }
   function storageSet(key, val) {
+    if(privateDeliveryKeys.has(key)){
+      memoryStore.set(key,String(val));
+      return;
+    }
     try {
       if (window.localStorage) window.localStorage.setItem(key, String(val));
     } catch (_) {}
@@ -1248,8 +1259,8 @@
   function loadDeliverySettings() {
     deliveryKeys.forEach(id => { const el=document.getElementById(id); if(el) el.value=storageGet('delta_'+id)||''; });
     updatePhoneNotifyStatus();
-    document.getElementById('telegramStatus').textContent = storageGet('delta_telegramBotToken') && storageGet('delta_telegramChatId') ? 'Saved in this browser' : 'Not configured';
-    document.getElementById('emailStatus').textContent = storageGet('delta_emailTo') && storageGet('delta_emailServiceId') && storageGet('delta_emailTemplateId') && storageGet('delta_emailPublicKey') ? 'Saved in this browser' : 'Not configured';
+    document.getElementById('telegramStatus').textContent = storageGet('delta_telegramBotToken') && storageGet('delta_telegramChatId') ? 'Configured for this page' : 'Not configured';
+    document.getElementById('emailStatus').textContent = storageGet('delta_emailTo') && storageGet('delta_emailServiceId') && storageGet('delta_emailTemplateId') && storageGet('delta_emailPublicKey') ? 'Configured for this page' : 'Not configured';
   }
   function saveDeliverySettings() {
     deliveryKeys.forEach(id => storageSet('delta_'+id, document.getElementById(id).value.trim()));
@@ -1274,13 +1285,18 @@
   async function sendTelegramAlert(msg) {
     const token=storageGet('delta_telegramBotToken'), chat=storageGet('delta_telegramChatId');
     if (!token || !chat) return;
-    const r=await fetch('https://api.telegram.org/bot'+encodeURIComponent(token)+'/sendMessage', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chat,text:'📊 Delta Exchange alert\n'+msg+'\n'+new Date().toLocaleString()})});
-    const j=await r.json(); if(!r.ok || !j.ok) throw new Error(j.description || 'Telegram send failed');
+    if(!/^-?[1-9]\d*$/.test(chat))throw Error('Invalid Telegram destination');
+    const identity=await fetch('https://api.telegram.org/bot'+encodeURIComponent(token.trim())+'/getMe',
+      {method:'POST',redirect:'error',cache:'no-store'});
+    const bot=await identity.json();
+    if(!identity.ok||!bot.ok||bot.result?.username?.toLowerCase()!=='asstradesbot')throw Error('Telegram bot mismatch');
+    const r=await fetch('https://api.telegram.org/bot'+encodeURIComponent(token)+'/sendMessage', {redirect:'error',method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chat,text:'📊 Delta Exchange alert\n'+msg+'\n'+new Date().toLocaleString()})});
+    const j=await r.json(); if(!r.ok || !j.ok) throw new Error('Telegram send failed');
   }
   async function sendEmailAlert(msg, type) {
     const to=storageGet('delta_emailTo'), service=storageGet('delta_emailServiceId'), template=storageGet('delta_emailTemplateId'), key=storageGet('delta_emailPublicKey');
     if (!to || !service || !template || !key) return;
-    const r=await fetch('https://api.emailjs.com/api/v1.0/email/send', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({service_id:service,template_id:template,user_id:key,template_params:{to_email:to,subject:'Delta BTCUSD '+type.toUpperCase()+' alert',alert_message:msg,alert_time:new Date().toLocaleString()}})});
+    const r=await fetch('https://api.emailjs.com/api/v1.0/email/send', {redirect:'error',method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({service_id:service,template_id:template,user_id:key,template_params:{to_email:to,subject:'Delta BTCUSD '+type.toUpperCase()+' alert',alert_message:msg,alert_time:new Date().toLocaleString()}})});
     if(!r.ok) throw new Error('EmailJS send failed ('+r.status+')');
   }
   function sendExternalAlerts(msg, type) {
@@ -1648,7 +1664,7 @@
       const v = slice[i].v || 0;
       const vh = maxVolScale > 0 ? (v / maxVolScale) * volPlotH : 0;
       const x = padLeft + i * stepX + (stepX - barW) / 2;
-      ctx.fillStyle = bar.c >= bar.o ? 'rgba(0, 0, 255, 0.28)' : 'rgba(255, 0, 0, 0.28)';
+      ctx.fillStyle = bar.c >= bar.o ? '#0000FF' : '#FF0000';
       ctx.fillRect(x, volTop + (volPlotH - vh), barW, vh);
     }
     // SMA20 overlay in amber so it remains distinguishable from volume bars.
@@ -2273,7 +2289,7 @@
 <h3>ASSTRADES | Background control</h3>
 <label>Provider <select id="bgProvider"><option>GITHUB</option><option>CLOUD</option></select></label>
 <label>Interval <select id="bgInterval"><option>5m</option><option selected>15m</option></select></label>
-<p id="bgStatus" role="status">Open secure control to manage background settings</p><a href="https://delta-monitor-pro-v10.asstrades.workers.dev/background/control" target="_blank" rel="noopener noreferrer">Open secure START / STOP</a>
+<p id="bgStatus" role="status">Open secure control to manage background settings</p><a href="https://629.asstrades.workers.dev/background/control" target="_blank" rel="noopener noreferrer">Open secure START / STOP</a>
 <button id="bgStart" disabled>START</button> <button id="bgStop" disabled>STOP</button>
 <p>Research mode · Auto orders OFF · Live delivery OFF</p>
 </section>

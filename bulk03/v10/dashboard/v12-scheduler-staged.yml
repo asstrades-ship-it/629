@@ -1,4 +1,4 @@
-name: V12 Background Scheduler (staged)
+name: V12 Background Scheduler
 on:
   schedule:
     - cron: '2-59/5 * * * *'
@@ -19,99 +19,32 @@ concurrency:
   cancel-in-progress: false
 jobs:
   scan:
-    runs-on: ubuntu-latest
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
-      CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
-      CONTROL_URL: https://delta-monitor-pro-v10.asstrades.workers.dev
+      CONTROL_URL: https://629.asstrades.workers.dev
     steps:
-      - name: Check control gate
-        id: gate
-        shell: bash
-        run: |
-          node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          let enabled=false;
-          if ((process.env.CONTROL_TOKEN||'').length>=32) {
-            const r=await fetch(process.env.CONTROL_URL+'/background/settings',{headers:{Authorization:'Bearer '+process.env.CONTROL_TOKEN},redirect:'error',signal:AbortSignal.timeout(10000)});
-            if(!r.ok)throw Error('CONTROL_HTTP_'+r.status);
-            const {ok,settings:s}=await r.json();
-            enabled=ok===true&&s.account==='ASSTRADES'&&s.mode==='GITHUB_ACTIVE'&&s.researchOnly===true&&s.autoOrders===false&&s.liveDelivery===false&&['5m','15m'].includes(s.tf);
-          }
-          fs.appendFileSync(process.env.GITHUB_OUTPUT,'enabled='+enabled+'\n');
-          console.log(enabled?'RESEARCH_ENABLED':'STOP_OR_NOT_CONFIGURED');
-          JS
-      - uses: actions/checkout@v4
-        if: steps.gate.outputs.enabled == 'true'
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: v11-unified-alert-test
+          ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        if: steps.gate.outputs.enabled == 'true'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: '22'
-      - name: Install push transport
-        if: steps.gate.outputs.enabled == 'true'
-        run: npm install --no-save --ignore-scripts --no-audit --no-fund web-push@3.6.7
-      - name: Scan claimed slot
+          node-version: '24.22.3'
+      - name: Check provider and scan a claimed research slot
         env:
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
           APPROVED_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm_telegram_test }}
           APPROVED_PUSH: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm_push_test }}
           VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        if: steps.gate.outputs.enabled == 'true'
         run: |
-          mkdir -p snapshots
           node --input-type=module <<'JS'
-          import {runBackground} from './bulk03/v10/src/github/backgroundRunner.mjs';
-          import {coordinateDelivery} from './bulk03/v10/src/github/deliveryCoordinator.mjs';
-          import {remoteDeliveryLedger} from './bulk03/v10/src/github/remoteDeliveryLedger.mjs';
-          import {loadResearchPushSubscription} from './bulk03/v10/src/github/remotePushSubscription.mjs';
-          const r=await runBackground({baseUrl:process.env.CONTROL_URL,token:process.env.CONTROL_TOKEN});
-          if(r.scanned&&r.published){
-            const response=await fetch(process.env.CONTROL_URL+'/background/settings',{headers:{Authorization:'Bearer '+process.env.CONTROL_TOKEN},redirect:'error',signal:AbortSignal.timeout(10000)});
-            if(!response.ok)throw Error('CONTROL_HTTP_'+response.status);
-            const {settings}=await response.json();
-            let prefs={};
-            if(process.env.APPROVED_TEST!=='true'&&process.env.APPROVED_PUSH!=='true'){
-              const p=await fetch(process.env.CONTROL_URL+'/background/notifications',{headers:{Authorization:'Bearer '+process.env.CONTROL_TOKEN},redirect:'error',signal:AbortSignal.timeout(10000)});
-              if(p.ok){const b=await p.json();if(b.ok===true&&b.preferences?.account==='ASSTRADES')prefs=b.preferences;}
-            }
-            const {notificationChannels}=await import('./bulk03/v10/src/github/backgroundSettings.mjs');
-            const channels=notificationChannels(settings,prefs);
-            const telegram=process.env.APPROVED_TEST==='true'||channels.telegram;
-            const mobile=process.env.APPROVED_PUSH==='true'||channels.mobile;
-            if(!telegram&&!mobile){console.log('DELIVERY_OFF');process.exit(0);}
-            const transport={};
-            if(telegram)Object.assign(transport,{botToken:process.env.TELEGRAM_BOT_TOKEN,chatId:process.env.TELEGRAM_CHAT_ID});
-            if(mobile){
-              try{
-                const p=await loadResearchPushSubscription({baseUrl:process.env.CONTROL_URL,token:process.env.CONTROL_TOKEN});
-                console.log(p.reason);
-                if(p.subscription){
-                  const {default:webpush}=await import('web-push');
-                  const pub=(process.env.VAPID_PUBLIC_KEY||'').trim(),priv=(process.env.VAPID_PRIVATE_KEY||'').trim();
-                  if(!/^[A-Za-z0-9_-]{87}$/.test(pub)||!/^[A-Za-z0-9_-]{43}$/.test(priv)){console.log('VAPID_KEY_FORMAT_INVALID');throw Error('VAPID_FORMAT');}
-                  webpush.setVapidDetails('https://asstrades-ship-it.github.io/delta-btc-monitor/',pub,priv);
-                  Object.assign(transport,{subscription:p.subscription,sendNotification:webpush.sendNotification.bind(webpush)});
-                }
-              }catch(e){
-                const msg=String(e?.message||'');
-                const safe=/^(PUSH_CONFIG_HTTP_\d{3}|PUSH_ACCOUNT_MISMATCH|PUSH_CONFIG_INVALID|PUSH_ENDPOINT_INVALID|INVALID_CONTROL_CONFIG)$/.test(msg)?msg:'PUSH_TRANSPORT_CONFIG_ERROR';
-                console.log('PUSH_SETUP_FAILED: '+safe);
-              }
-            }
-            const result=await coordinateDelivery({snapshot:r.snapshot,settings,approved:true,channels:{telegram,mobile},automatic:process.env.APPROVED_TEST!=='true'&&process.env.APPROVED_PUSH!=='true',ledger:remoteDeliveryLedger({baseUrl:process.env.CONTROL_URL,token:process.env.CONTROL_TOKEN}),transport});
-            console.log(JSON.stringify({deliveryTest:result}));
-          }
-          console.log(JSON.stringify({scanned:r.scanned,reason:r.reason??null,liveDelivery:false,autoOrders:false}));
+          import {scheduledResearch} from './bulk03/v10/src/github/scheduler629.mjs';
+          const outcome=await scheduledResearch(process.env);
+          console.log(JSON.stringify(outcome));
+          if(outcome.reason==='CONTROL_TOKEN_MISSING_OR_SHORT'||outcome.results?.some(r=>r.status==='FAILED'))process.exitCode=1;
           JS
-      - uses: actions/upload-artifact@v4
-        if: steps.gate.outputs.enabled == 'true'
-        with:
-          name: asstrades-research-snapshot
-          path: snapshots/*.json
-          if-no-files-found: ignore
-          retention-days: 1

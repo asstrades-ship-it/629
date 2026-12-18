@@ -1,7 +1,7 @@
 // A single cross-slot lock. No automatic expiry: an uncertain owner must fail closed.
 export async function acquireSharedRunLock(env,fetchFn=fetch){
  const repo=env.RESEARCH_LEDGER_REPOSITORY||env.GITHUB_REPOSITORY, branch=env.RESEARCH_LEDGER_BRANCH;
- if(repo!=='asstrades-ship-it/delta-btc-monitor'||!branch||!env.RESEARCH_LEDGER_TOKEN)throw Error('LOCK_CONFIG');
+ if(repo!=='asstrades-ship-it/629'||!branch||!env.RESEARCH_LEDGER_TOKEN)throw Error('LOCK_CONFIG');
  const url=`https://api.github.com/repos/${repo}/contents/.asstrades-run-lock.json`;
  const headers={Authorization:`Bearer ${env.RESEARCH_LEDGER_TOKEN}`,Accept:'application/vnd.github+json','Content-Type':'application/json'};
  const owner=crypto.randomUUID();
@@ -16,7 +16,7 @@ export async function acquireSharedRunLock(env,fetchFn=fetch){
 export async function recoverSharedRunLock(env,{bothStopped=false,expectedOwner,expectedSha}={},fetchFn=fetch){
  if(bothStopped!==true||!expectedOwner||!expectedSha)throw Error('RECOVERY_CONFIRMATION_REQUIRED');
  const repo=env.RESEARCH_LEDGER_REPOSITORY||env.GITHUB_REPOSITORY,branch=env.RESEARCH_LEDGER_BRANCH;
- if(repo!=='asstrades-ship-it/delta-btc-monitor'||!branch||!env.RESEARCH_LEDGER_TOKEN)throw Error('LOCK_CONFIG');
+ if(repo!=='asstrades-ship-it/629'||!branch||!env.RESEARCH_LEDGER_TOKEN)throw Error('LOCK_CONFIG');
  const url=`https://api.github.com/repos/${repo}/contents/.asstrades-run-lock.json`;
  const headers={Authorization:`Bearer ${env.RESEARCH_LEDGER_TOKEN}`,Accept:'application/vnd.github+json','Content-Type':'application/json'};
  const r=await fetchFn(`${url}?ref=${encodeURIComponent(branch)}`,{headers});
