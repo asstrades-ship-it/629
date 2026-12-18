@@ -1,3 +1,4 @@
+import {INDICATORS,MODES,normalizeModes,validateModes} from './engine/indicatorModes.mjs';
 import {savePreset,archivePreset,setPrimary} from './engine/savedPresets.mjs';
 import {applyCommonVwap} from './engine/commonVwap.mjs';
 import {strategyEvents} from './engine/selection.mjs';
@@ -45,6 +46,17 @@ export function mountBacktest(symbol,preferences){
  const period=field('Previous period',[['D','Day'],['W','Week'],['M','Month'],['Y','Year']],'D');
  const rr=field('Net reward',[[3,'1:3'],[5,'1:5']],3);
  const capital=field('Capital INR',null,10000),risk=field('Risk %',null,5),fx=field('USD / INR',null,85);
+ const indicatorPanel=el('details','');
+ const indicatorTitle=document.createElement('summary');indicatorTitle.textContent='Indicator Manager — research settings';indicatorPanel.append(indicatorTitle);
+ const indicatorNote=document.createElement('p');indicatorNote.textContent='Configuration preview: only volume filter is connected. Other modes cannot yet be applied to simulations.';indicatorPanel.append(indicatorNote);
+ const modeInputs={};
+ for(const id of INDICATORS){
+ const row=document.createElement('label');row.textContent=id+' ';row.style.display='block';
+ const select=document.createElement('select');for(const mode of MODES)select.add(new Option(mode,mode));
+ select.value=id==='VOLUME'&&preferences().volumeFilter?'FILTER':'DISPLAY';row.append(select);indicatorPanel.append(row);modeInputs[id]=select;
+ }
+ const readModes=()=>Object.fromEntries(INDICATORS.map(id=>[id,modeInputs[id].value]));
+ const applyModes=modes=>{const normalized=normalizeModes(modes);for(const id of INDICATORS)modeInputs[id].value=normalized[id];};
  const presetKey='629.research.presets.v1';
  let presets=[];
  try{const raw=localStorage.getItem(presetKey);if(raw){presets=JSON.parse(raw);if(!Array.isArray(presets))throw Error('Invalid preset storage');}}catch(e){el('p','Saved strategy storage unavailable: '+e.message);return;}
@@ -55,9 +67,9 @@ export function mountBacktest(symbol,preferences){
  const persist=next=>{localStorage.setItem(presetKey,JSON.stringify(next));presets=next;refresh();};
  const save=el('button','Save named strategy'),archive=el('button','Archive selected'),primary=el('button','Toggle main strategy');
  let loaded=null;
- saved.onchange=()=>{loaded=presets.find(p=>p.id===saved.value)??null;if(!loaded)return;const s=loaded.settings;name.value=loaded.name;strategy.value=s.strategyChoice;tf.value=s.timeframe;period.value=s.period;rr.value=s.rr;capital.value=s.capital;risk.value=s.risk;fx.value=s.fx;notice.textContent='Loaded original strategy and volume settings.';};
+ saved.onchange=()=>{loaded=presets.find(p=>p.id===saved.value)??null;if(!loaded)return;const s=loaded.settings;name.value=loaded.name;strategy.value=s.strategyChoice;tf.value=s.timeframe;period.value=s.period;rr.value=s.rr;capital.value=s.capital;risk.value=s.risk;fx.value=s.fx;applyModes(s.indicatorModes??{VOLUME:s.volumeFilter?.enabled?'FILTER':'DISPLAY'});notice.textContent='Loaded original strategy and volume settings.';};
  strategy.addEventListener('change',()=>{loaded=null;saved.value='';});
- const currentSettings=()=>{const s=preferences();return {strategyChoice:strategy.value,strategyId:strategy.value==='combined'?(loaded?.settings.strategyId??s.strategies):strategy.value,timeframe:tf.value,period:period.value,rr:+rr.value,capital:+capital.value,risk:+risk.value,fx:+fx.value,volumeFilter:loaded?.settings.volumeFilter??{enabled:!!s.volumeFilter,maType:s.volumeMA??'SMA20',multiplier:s.multiplier??1}};};
+ const currentSettings=()=>{const s=preferences();return {strategyChoice:strategy.value,strategyId:strategy.value==='combined'?(loaded?.settings.strategyId??s.strategies):strategy.value,timeframe:tf.value,period:period.value,rr:+rr.value,capital:+capital.value,risk:+risk.value,fx:+fx.value,indicatorModes:readModes(),volumeFilter:{...(loaded?.settings.volumeFilter??{maType:s.volumeMA??'SMA20',multiplier:s.multiplier??1}),enabled:modeInputs.VOLUME.value==='FILTER'}};};
  save.onclick=()=>{try{const result=savePreset(presets,{name:name.value,settings:currentSettings(),source:'629'});persist(result.records);saved.value=result.id;saved.onchange();notice.textContent=result.duplicate?'Identical configuration already saved.':'Saved locally.';}catch(e){notice.textContent=e.message;}};
  archive.onclick=()=>{try{persist(archivePreset(presets,saved.value));loaded=null;notice.textContent='Archived locally.';}catch(e){notice.textContent=e.message;}};
  primary.onclick=()=>{try{const id=saved.value;persist(setPrimary(presets,id,!presets.find(p=>p.id===id)?.primary));saved.value=id;notice.textContent='Main strategy selection saved.';}catch(e){notice.textContent=e.message;}};
@@ -67,6 +79,9 @@ export function mountBacktest(symbol,preferences){
  let job;
  run.onclick=async()=>{
   if(job){job.abort();return;}
+  const modes=readModes(),validation=validateModes(modes,{supportedFilters:['VOLUME']});
+  const unsupportedOff=INDICATORS.filter(id=>id!=='VOLUME'&&modes[id]==='OFF');
+  if(!validation.ok||unsupportedOff.length){output.textContent='Indicator configuration not yet supported: '+[...validation.errors,...unsupportedOff.map(id=>'OFF:'+id)].join(', ');return;}
   const market=symbol(),settings=preferences(),timeframe=tf.value,referenceMs=Date.now();
   const [contractSizeUsd,tickSize,feeRate,marginRate]=terms[market];
   const options={market,timeframe,period:period.value,periodOffset:-1,referenceMs,
