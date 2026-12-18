@@ -17,7 +17,6 @@ export async function backgroundControlApi(request,env){
  const store=backgroundStore(env.CONTROL_DB);
  try{
  const auth=await deviceAuthorization(request,env,path);if(auth.response)return auth.response;if(!auth.allowed)return json({ok:false,error:'UNAUTHORIZED'},401);
- if(path==='/background/lock')return json({ok:true,locked:true});
  if(path==='/background/monitor')return await monitorApi(request,env);
  if(path==='/background/settings'&&request.method==='GET')return json({ok:true,settings:await store.read()});
  if(path==='/background/controls'&&request.method==='GET')return json({ok:true,controls:await store.readControls()});

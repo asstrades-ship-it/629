@@ -4,7 +4,7 @@ export function createDeliverySenders({botToken,chatId,subscription,sendNotifica
  if(botToken&&chatId){
  const client=telegramClient({botToken,chatId,fetchFn,renderChart});
  senders.telegram=async event=>{
- if(event.channel!=='telegram'||!event.id.startsWith('ASSTRADES-V10:BTCUSD:')||!Array.isArray(event.messages)||(!event.messages.length&&!charts?.length))throw Error('INVALID_EVENT');
+ if(event.channel!=='telegram'||!/^ASSTRADES-V10:(BTCUSD|ETHUSD):/.test(event.id)||!Array.isArray(event.messages)||(!event.messages.length&&!charts?.length))throw Error('INVALID_EVENT');
  const testing=testMode||event.messages.some(m=>typeof m==='string'&&m.startsWith('RESEARCH TEST'));
  if(charts?.length&&typeof renderChart!=='function')throw Error('INVALID_EVENT');
  await client.verify();
@@ -26,7 +26,7 @@ export function createDeliverySenders({botToken,chatId,subscription,sendNotifica
  }
  if(subscription&&typeof sendNotification==='function'){
  senders.push=async event=>{
- if(event.channel!=='push'||!event.id.startsWith('ASSTRADES-V10:BTCUSD:')||!/^ASSTRADES (?:V(?:10|11) TEST|V12 AUTO RESEARCH) \|/.test(event.payload?.title??'')||!subscription.endpoint||!subscription.keys?.p256dh||!subscription.keys?.auth)throw Error('INVALID_PUSH_EVENT');
+ if(event.channel!=='push'||!/^ASSTRADES-V10:(BTCUSD|ETHUSD):/.test(event.id)||!/^ASSTRADES (?:V(?:10|11) TEST|V12 AUTO RESEARCH) \|/.test(event.payload?.title??'')||!subscription.endpoint||!subscription.keys?.p256dh||!subscription.keys?.auth)throw Error('INVALID_PUSH_EVENT');
  await sendNotification(subscription,JSON.stringify(event.payload),{TTL:120});
  };
  }

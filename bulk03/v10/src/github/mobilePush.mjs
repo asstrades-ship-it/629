@@ -1,7 +1,7 @@
 import {chartUrl} from './chartUrl.mjs';
 import {decisionText} from './strategyDecision.mjs';
 export function mobilePushPayload(s){
- if(s?.account!=='ASSTRADES'||s.researchOnly!==true||s.autoOrders!==false||s.liveDelivery!==false||!['5m','15m'].includes(s.tf)||s.market!=='BTCUSD'||!Number.isFinite(s.candleTs)||!Number.isFinite(s.price))throw Error('INVALID_SNAPSHOT');
+ if(s?.account!=='ASSTRADES'||s.researchOnly!==true||s.autoOrders!==false||s.liveDelivery!==false||!['5m','15m'].includes(s.tf)||!['BTCUSD','ETHUSD'].includes(s.market)||!Number.isFinite(s.candleTs)||!Number.isFinite(s.price))throw Error('INVALID_SNAPSHOT');
  const raw=typeof s.signal==='string'?s.signal:s.signal?.action;
  const action=['BUY','SELL','WAIT','SL','EXIT','TARGET','MIXED','CHOPPY'].includes(raw)?raw:'WAIT';
  return {title:'ASSTRADES V11 TEST | '+s.market+' | '+s.tf+' | '+decisionText(s).decision,body:decisionText(s).text,data:{url:chartUrl(s)},tag:'ASSTRADES-V10:'+s.market+':'+s.tf+':'+s.candleTs+':'+action};

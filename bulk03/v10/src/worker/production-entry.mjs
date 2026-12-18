@@ -6,7 +6,7 @@ function deliveryLedger(db, provider = "GITHUB") {
   if (!["GITHUB", "CLOUD"].includes(provider)) throw Error("INVALID_PROVIDER");
   return {
     async claim(event, tf, now = Date.now()) {
-      if (!["telegram", "push"].includes(event.channel) || typeof event.id !== "string" || !event.id.startsWith("ASSTRADES-V10:BTCUSD:") || event.id.length > 512 || !["5m", "15m"].includes(tf)) throw Error("INVALID_EVENT");
+      if (!["telegram", "push"].includes(event.channel) || typeof event.id !== "string" || !/^ASSTRADES-V10:(BTCUSD|ETHUSD):/.test(event.id) || event.id.length > 512 || !["5m", "15m"].includes(tf)) throw Error("INVALID_EVENT");
       const r = await db.prepare("INSERT OR IGNORE INTO v10_delivery_ledger(account,event_id,channel,state,updated_at) SELECT 'ASSTRADES',?,?,'CLAIMED',? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?").bind(event.id, event.channel, now, provider + "_ACTIVE", tf).run();
       return r.meta?.changes === 1;
     },
@@ -51,7 +51,7 @@ async function deliveryApi(request, env) {
   try {
     const raw = await request.text();
     if (raw.length > 2048) return reply({ ok: false }, 413);
-    const b = JSON.parse(raw), match = typeof b.id === "string" && b.id.match(/^ASSTRADES-V10:BTCUSD:(5m|15m):(\d+):(BUY|SELL|WAIT|MIXED|CHOPPY|EXIT|TARGET|SL):(telegram|push)$/);
+    const b = JSON.parse(raw), match = typeof b.id === "string" && b.id.match(/^ASSTRADES-V10:(BTCUSD|ETHUSD):(5m|15m):(\d+):(BUY|SELL|WAIT|MIXED|CHOPPY|EXIT|TARGET|SL):(telegram|push)$/);
     if (!match || match[4] !== b.channel) return reply({ ok: false }, 400);
     const event = { id: b.id, channel: b.channel }, ledger = deliveryLedger(env.CONTROL_DB), path = new URL(request.url).pathname;
     if (path.endsWith("/claim")) {
@@ -1564,9 +1564,20 @@ function backgroundSlot(settings, provider, nowMs = Date.now()) {
 __name(backgroundSlot, "backgroundSlot");
 function normalizeNotificationSettings(input = {}) {
   for (const k of ["automatic", "mobile", "telegram"]) if (input[k] !== void 0 && typeof input[k] !== "boolean") throw Error("INVALID_NOTIFICATION_SETTING");
-  return { account: "ASSTRADES", automatic: input.automatic === true, mobile: input.mobile === true, telegram: input.telegram === true };
+  return { account: "ASSTRADES", automatic: input.automatic === true, mobile: input.mobile !== false, telegram: input.telegram !== false };
 }
 __name(normalizeNotificationSettings, "normalizeNotificationSettings");
+var BULK10C2_BUILD = "BULK10C2-2026.12.18";
+function normalizeBulk10C2Settings(input = {}, existing = {}) {
+  const cloudflare = input.cloudflare === void 0 ? existing.cloudflare === true : input.cloudflare === true;
+  const github = input.github === void 0 ? existing.github === true : input.github === true;
+  if (cloudflare && github) throw Error("INVALID_SCANNER_OWNERSHIP");
+  for (const key of ["mobilePush", "telegram"]) if (input[key] !== void 0 && typeof input[key] !== "boolean") throw Error("INVALID_BULK10C2_SETTING");
+  const markets = Array.isArray(input.markets) ? [...new Set(input.markets)].filter(x => ["BTCUSD", "ETHUSD"].includes(x)) : (Array.isArray(existing.markets) && existing.markets.length ? [...new Set(existing.markets)].filter(x => ["BTCUSD", "ETHUSD"].includes(x)) : ["BTCUSD", "ETHUSD"]);
+  if (!markets.length) throw Error("INVALID_MARKETS");
+  return { account: "ASSTRADES", cloudflare, github, mobilePush: input.mobilePush === void 0 ? existing.mobilePush === true : input.mobilePush === true, telegram: input.telegram === void 0 ? existing.telegram === true : input.telegram === true, markets, build: BULK10C2_BUILD, locked: input.locked === true || existing.locked === true };
+}
+__name(normalizeBulk10C2Settings, "normalizeBulk10C2Settings");
 function notificationChannels(settings, preferences, provider = "GITHUB") {
   if (!["GITHUB", "CLOUD"].includes(provider)) return { mobile: false, telegram: false };
   const p = normalizeNotificationSettings(preferences);
@@ -1580,7 +1591,9 @@ function backgroundStore(db) {
   if (!db || typeof db.prepare !== "function") throw Error("DB_REQUIRED");
   return {
     async readNotifications() {
-      const r = await db.prepare("SELECT automatic,mobile,telegram FROM v12_notification_settings WHERE account='ASSTRADES'").first();
+      let r;
+      try{r=await db.prepare("SELECT automatic,mobile,telegram FROM v12_notification_settings WHERE account='ASSTRADES'").first();}catch(e){if(!/no such table/i.test(String(e.message)))throw e;}
+      if(!r)return normalizeNotificationSettings({automatic:false,mobile:true,telegram:true});
       return normalizeNotificationSettings({ automatic: r?.automatic === 1, mobile: r?.mobile === 1, telegram: r?.telegram === 1 });
     },
     async saveNotifications(input) {
@@ -1591,6 +1604,19 @@ function backgroundStore(db) {
     async read() {
       const r = await db.prepare("SELECT mode,tf FROM v10_background_settings WHERE account='ASSTRADES'").first();
       return normalizeBackgroundSettings(r ?? {});
+    },
+    async readControls() {
+      const s = await this.read(), p = await this.readNotifications();
+      return normalizeBulk10C2Settings({cloudflare:s.mode==="CLOUD_ACTIVE",github:s.mode==="GITHUB_ACTIVE",mobilePush:p.mobile,telegram:p.telegram,markets:["BTCUSD","ETHUSD"]});
+    },
+    async saveControls(input, now = Date.now()) {
+      const existing = await this.readControls(), s = normalizeBulk10C2Settings(input, existing);
+      let mode = "STOP";
+      if(s.cloudflare)mode="CLOUD_ACTIVE";
+      if(s.github)mode="GITHUB_ACTIVE";
+      await db.prepare("UPDATE v10_background_settings SET mode=?,updated_at=? WHERE account='ASSTRADES'").bind(mode,now).run();
+      try{await db.prepare("INSERT INTO v12_notification_settings(account,automatic,mobile,telegram) VALUES('ASSTRADES',0,?,?) ON CONFLICT(account) DO UPDATE SET mobile=excluded.mobile,telegram=excluded.telegram").bind(+s.mobilePush,+s.telegram).run();}catch(e){if(!/no such table/i.test(String(e.message)))throw e;}
+      return s;
     },
     async save(input, now = Date.now()) {
       const s = normalizeBackgroundSettings(input);
@@ -1749,7 +1775,7 @@ async function snapshotApi(request, env, provider = "GITHUB", expectedGeneration
     const raw = await request.text();
     if (raw.length > 2e5) return json({ ok: false }, 413);
     const s = JSON.parse(raw), now = Date.now(), span = { "5m": 3e5, "15m": 9e5 }[s.tf];
-    if (s.version !== 1 || s.account !== "ASSTRADES" || s.market !== "BTCUSD" || !span || s.researchOnly !== true || s.autoOrders !== false || s.liveDelivery !== false || !Number.isFinite(s.price) || !Number.isInteger(s.candleTs) || s.candleTs % span !== 0 || s.candleTs + span > now || now - s.candleTs > span * 3 || !Number.isInteger(s.generatedAt) || s.generatedAt > now || now - s.generatedAt > 9e5) return json({ ok: false, error: "INVALID_SNAPSHOT" }, 400);
+    if (s.version !== 1 || s.account !== "ASSTRADES" || !["BTCUSD","ETHUSD"].includes(s.market) || !span || s.researchOnly !== true || s.autoOrders !== false || s.liveDelivery !== false || !Number.isFinite(s.price) || !Number.isInteger(s.candleTs) || s.candleTs % span !== 0 || s.candleTs + span > now || now - s.candleTs > span * 3 || !Number.isInteger(s.generatedAt) || s.generatedAt > now || now - s.generatedAt > 9e5) return json({ ok: false, error: "INVALID_SNAPSHOT" }, 400);
     const fields = ["version", "account", "market", "tf", "candleTs", "generatedAt", "price", "marketZone", "signal", "plans", "ranges", "changes", "summary", "mtfSummary", "chart", "researchOnly", "autoOrders", "liveDelivery"];
     if (s.fastCloses) fields.push("fastCloses", "alertState", "researchPlan", "finalDecision");
     const guard = expectedGeneration === void 0 ? "" : ` AND (SELECT generated_at FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market='BTCUSD' AND tf=?) IS ?`;
@@ -1912,12 +1938,24 @@ async function deviceAuthorization(request, env, path) {
   const db = env.CONTROL_DB, now = Date.now();
   const reply = /* @__PURE__ */ __name((data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } }), "reply");
   if (path === "/background/device-session" && request.method === "POST" && master) {
-    const token2 = "device_" + hex(crypto.getRandomValues(new Uint8Array(32))), expires = now + 7 * 864e5;
+    const token2 = "device_" + hex(crypto.getRandomValues(new Uint8Array(32))), expires = now + 24 * 60 * 60 * 1000;
     await db.prepare("DELETE FROM v12_device_sessions WHERE expires_at<=?").bind(now).run();
     await db.prepare("INSERT INTO v12_device_sessions(token_hash,expires_at) VALUES(?,?)").bind(await hash(token2), expires).run();
     return { response: reply({ ok: true, token: token2, expires }) };
   }
-  if (master && path !== "/background/device-session") return { allowed: true };
+  if(path === "/background/device-session" && request.method === "POST"){
+    const refreshToken=bearer.slice(7);
+    if(!/^device_[a-f0-9]{64}$/.test(refreshToken)||!bearer.startsWith("Bearer "))return {allowed:false};
+    const refreshDigest=await hash(refreshToken),refreshRow=await db.prepare("SELECT expires_at FROM v12_device_sessions WHERE token_hash=? AND expires_at>?").bind(refreshDigest,now).first();
+    if(!refreshRow)return {allowed:false};
+    const expires=now+24*60*60*1000;
+    await db.prepare("UPDATE v12_device_sessions SET expires_at=? WHERE token_hash=?").bind(expires,refreshDigest).run();
+    return {response:reply({ok:true,token:refreshToken,expires,refreshed:true})};
+  }
+  if (master && path !== "/background/device-session") {
+    if(path === "/background/lock" && ["POST","DELETE"].includes(request.method))await db.prepare("DELETE FROM v12_device_sessions").run();
+    return {allowed:true};
+  }
   const token = bearer.slice(7);
   if (!/^device_[a-f0-9]{64}$/.test(token) || !bearer.startsWith("Bearer ")) return { allowed: false };
   const digest = await hash(token);
@@ -1925,7 +1963,8 @@ async function deviceAuthorization(request, env, path) {
     await db.prepare("DELETE FROM v12_device_sessions WHERE token_hash=?").bind(digest).run();
     return { response: reply({ ok: true }) };
   }
-  if (!["/background/monitor", "/background/settings", "/background/notifications"].includes(path)) return { allowed: false };
+  if((path === "/background/device-session"||path === "/background/lock") && ["POST","DELETE"].includes(request.method)){await db.prepare("DELETE FROM v12_device_sessions WHERE token_hash=?").bind(digest).run();return {response:reply({ok:true,locked:true})};}
+  if (!["/background/monitor", "/background/settings", "/background/notifications","/background/controls","/background/lock"].includes(path)) return { allowed: false };
   const row = await db.prepare("SELECT expires_at FROM v12_device_sessions WHERE token_hash=? AND expires_at>?").bind(digest, now).first();
   return { allowed: !!row };
 }
@@ -1941,19 +1980,22 @@ async function backgroundControlApi(request, env) {
     return json({ ok: true, ...cloudReadiness(env) });
   }
   if (path === "/background/cron") return cloudCronApi(request, env);
-  if (path !== "/background/monitor" && path !== "/background/settings" && path !== "/background/claim" && path !== "/background/notifications" && path !== "/background/device-session") return json({ ok: false }, 404);
+  if (path !== "/background/monitor" && path !== "/background/settings" && path !== "/background/claim" && path !== "/background/notifications" && path !== "/background/device-session" && path !== "/background/controls" && path !== "/background/lock") return json({ ok: false }, 404);
   if (!env.CONTROL_DB) return json({ ok: false, error: "DB_UNAVAILABLE" }, 503);
   const store = backgroundStore(env.CONTROL_DB);
   try {
     const auth = await deviceAuthorization(request, env, path);
     if (auth.response) return auth.response;
     if (!auth.allowed) return json({ ok: false, error: "UNAUTHORIZED" }, 401);
+    if(path === "/background/lock")return json({ok:true,locked:true});
     if (path === "/background/monitor") return await monitorApi(request, env);
     if (path === "/background/settings" && request.method === "GET") return json({ ok: true, settings: await store.read() });
+    if (path === "/background/controls" && request.method === "GET") return json({ ok:true, controls:await store.readControls() });
     if (path === "/background/notifications" && request.method === "GET") return json({ ok: true, preferences: await store.readNotifications() });
     if (request.method !== "POST") return json({ ok: false }, 405);
     const body = await request.json();
     if (path === "/background/notifications") return json({ ok: true, preferences: await store.saveNotifications(body) });
+    if (path === "/background/controls") return json({ ok:true, controls:await store.saveControls(body) });
     if (path === "/background/settings") return json({ ok: true, settings: await store.save(body) });
     if (!["GITHUB", "CLOUD"].includes(body.provider)) return json({ ok: false, error: "INVALID_PROVIDER" }, 400);
     return json({ ok: true, claimed: await store.claim(body.provider), researchOnly: true, liveDelivery: false, autoOrders: false });
@@ -2823,7 +2865,7 @@ function createDeliverySenders({botToken,chatId,subscription,sendNotification,re
  if(botToken&&chatId){
  const client=telegramClient({botToken,chatId,fetchFn,renderChart});
  senders.telegram=async event=>{
- if(event.channel!=='telegram'||!event.id.startsWith('ASSTRADES-V10:BTCUSD:')||!Array.isArray(event.messages)||(!event.messages.length&&!charts?.length))throw Error('INVALID_EVENT');
+ if(event.channel!=='telegram'||!/^ASSTRADES-V10:(BTCUSD|ETHUSD):/.test(event.id)||!Array.isArray(event.messages)||(!event.messages.length&&!charts?.length))throw Error('INVALID_EVENT');
  const testing=testMode||event.messages.some(m=>typeof m==='string'&&m.startsWith('RESEARCH TEST'));
  if(charts?.length&&typeof renderChart!=='function')throw Error('INVALID_EVENT');
  await client.verify();
@@ -2846,7 +2888,7 @@ function createDeliverySenders({botToken,chatId,subscription,sendNotification,re
 
   if (subscription && typeof sendNotification === "function") {
     senders.push = async (event) => {
-      if (event.channel !== "push" || !event.id.startsWith("ASSTRADES-V10:BTCUSD:") || !/^(?:ASSTRADES|629) (?:V(?:10|11) TEST|V12 AUTO RESEARCH) \|/.test(event.payload?.title ?? "") || !subscription.endpoint || !subscription.keys?.p256dh || !subscription.keys?.auth) throw Error("INVALID_PUSH_EVENT");
+      if (event.channel !== "push" || !/^ASSTRADES-V10:(BTCUSD|ETHUSD):/.test(event.id) || !/^(?:ASSTRADES|629) (?:V(?:10|11) TEST|V12 AUTO RESEARCH) \|/.test(event.payload?.title ?? "") || !subscription.endpoint || !subscription.keys?.p256dh || !subscription.keys?.auth) throw Error("INVALID_PUSH_EVENT");
       await sendNotification(subscription, JSON.stringify({...event.payload,title:alertLabel(event.payload.title),body:alertLabel(event.payload.body??"")}), { TTL: 120 });
     };
   }
@@ -3039,7 +3081,7 @@ __name(chartUrl, "chartUrl");
 
 // src/github/mobilePush.mjs
 function mobilePushPayload(s) {
-  if (s?.account !== "ASSTRADES" || s.researchOnly !== true || s.autoOrders !== false || s.liveDelivery !== false || !["5m", "15m"].includes(s.tf) || s.market !== "BTCUSD" || !Number.isFinite(s.candleTs) || !Number.isFinite(s.price)) throw Error("INVALID_SNAPSHOT");
+  if (s?.account !== "ASSTRADES" || s.researchOnly !== true || s.autoOrders !== false || s.liveDelivery !== false || !["5m", "15m"].includes(s.tf) || !["BTCUSD","ETHUSD"].includes(s.market) || !Number.isFinite(s.candleTs) || !Number.isFinite(s.price)) throw Error("INVALID_SNAPSHOT");
   const raw = typeof s.signal === "string" ? s.signal : s.signal?.action;
   const action = ["BUY", "SELL", "WAIT", "SL", "EXIT", "TARGET", "MIXED", "CHOPPY"].includes(raw) ? raw : "WAIT";
   return { title: "629 V11 TEST | " + s.market + " | " + s.tf + " | " + decisionText(s).decision, body: decisionText(s).text, data: { url: chartUrl(s) }, tag: "ASSTRADES-V10:" + s.market + ":" + s.tf + ":" + s.candleTs + ":" + action };
@@ -3173,7 +3215,7 @@ async function cloudScheduled(controller, env, ctx, { scan = scanCloud, log = co
 __name(cloudScheduled, "cloudScheduled");
 
 // src/worker/v13ControlAdapter.mjs
-var paths = /* @__PURE__ */ new Set(["/background/monitor", "/background/settings", "/background/claim", "/background/notifications", "/background/device-session", "/background/cron", "/background/readiness"]);
+var paths = /* @__PURE__ */ new Set(["/background/monitor", "/background/settings", "/background/claim", "/background/notifications", "/background/device-session", "/background/controls", "/background/lock", "/background/cron", "/background/readiness"]);
 var origin = "https://asstrades-ship-it.github.io";
 function withV13Controls(existing) {
   return { ...existing, async fetch(request, env, ctx) {

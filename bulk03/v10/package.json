@@ -1,6 +1,6 @@
 {
   "name": "delta-monitor-bulk-03-fixed",
-  "version": "10.2.0-c2",
+  "version": "10.2.0-c2-repair1",
   "private": true,
   "type": "module",
   "description": "DELTA MONITOR BULK-03-FIXED - ASSTRADES Only (Cloudflare Worker, GitHub Scanner, Backtester, Dashboard)",

@@ -1,5 +1,5 @@
 importScripts('./v12-alert-store.js');
-const PWA_BUILD = 'BULK10C2-2026.12';
+const PWA_BUILD = 'BULK10C2-2026.12.18';
 
 self.addEventListener('push', event => {
   let data = {};

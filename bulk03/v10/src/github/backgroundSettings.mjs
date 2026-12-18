@@ -15,7 +15,7 @@ export function backgroundSlot(settings,provider,nowMs=Date.now()){
 
 export function normalizeNotificationSettings(input={}){
  for(const k of ['automatic','mobile','telegram'])if(input[k]!==undefined&&typeof input[k]!=='boolean')throw Error('INVALID_NOTIFICATION_SETTING');
- return {account:'ASSTRADES',automatic:input.automatic===true,mobile:input.mobile===true,telegram:input.telegram===true};
+ return {account:'ASSTRADES',automatic:input.automatic===true,mobile:input.mobile!==false,telegram:input.telegram!==false};
 }
 export function notificationChannels(settings,preferences,provider='GITHUB'){
  if(!['GITHUB','CLOUD'].includes(provider))return {mobile:false,telegram:false};

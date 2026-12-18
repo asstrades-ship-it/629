@@ -1,11 +1,11 @@
 
 {
-  "name": "Delta BTC Monitor",
-  "short_name": "BTC Monitor",
-  "description": "Delta Exchange BTC Market Monitor and Alerts",
-  "version": "BULK10C2-2026.12",
-  "start_url": "/delta-btc-monitor/",
-  "scope": "/delta-btc-monitor/",
+  "name": "629 ASSTRADES Delta Monitor",
+  "short_name": "629",
+  "description": "ASSTRADES Delta Monitor - BTC and ETH",
+  "version": "BULK10C2-2026.12.18",
+  "start_url": "/629/",
+  "scope": "/629/",
   "display": "standalone",
   "background_color": "#0b1020",
   "theme_color": "#0b1020",

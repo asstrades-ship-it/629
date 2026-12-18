@@ -3,7 +3,7 @@ import {normalizeBulk10C2Settings} from './backgroundSettings.mjs';
 export function backgroundStore(db){
  if(!db||typeof db.prepare!=='function')throw Error('DB_REQUIRED');
  return {
- async readNotifications(){let r;try{r=await db.prepare("SELECT automatic,mobile,telegram FROM v12_notification_settings WHERE account='ASSTRADES'").first();}catch(e){if(!/no such table/i.test(String(e.message)))throw e;}return normalizeNotificationSettings({automatic:r?.automatic===1,mobile:r?.mobile===1,telegram:r?.telegram===1});},
+ async readNotifications(){let r;try{r=await db.prepare("SELECT automatic,mobile,telegram FROM v12_notification_settings WHERE account='ASSTRADES'").first();}catch(e){if(!/no such table/i.test(String(e.message)))throw e;}if(!r)return normalizeNotificationSettings({automatic:false,mobile:true,telegram:true});return normalizeNotificationSettings({automatic:r?.automatic===1,mobile:r?.mobile===1,telegram:r?.telegram===1});},
  async saveNotifications(input){const s=normalizeNotificationSettings(input);await db.prepare("INSERT INTO v12_notification_settings(account,automatic,mobile,telegram) VALUES('ASSTRADES',?,?,?) ON CONFLICT(account) DO UPDATE SET automatic=excluded.automatic,mobile=excluded.mobile,telegram=excluded.telegram").bind(+s.automatic,+s.mobile,+s.telegram).run();return s;},
  async read(){const r=await db.prepare("SELECT mode,tf FROM v10_background_settings WHERE account='ASSTRADES'").first();return normalizeBackgroundSettings(r??{});},
  async readControls(){
@@ -23,7 +23,7 @@ export function backgroundStore(db){
   if(s.cloudflare)mode='CLOUD_ACTIVE';
   if(s.github)mode='GITHUB_ACTIVE';
   await db.prepare("UPDATE v10_background_settings SET mode=?,updated_at=? WHERE account='ASSTRADES'").bind(mode,now).run();
-  try{await db.prepare("UPDATE v12_notification_settings SET mobile=?,telegram=? WHERE account='ASSTRADES'").bind(+s.mobilePush,+s.telegram).run();}
+  try{await db.prepare("INSERT INTO v12_notification_settings(account,automatic,mobile,telegram) VALUES('ASSTRADES',0,?,?) ON CONFLICT(account) DO UPDATE SET mobile=excluded.mobile,telegram=excluded.telegram").bind(+s.mobilePush,+s.telegram).run();}
   catch(e){if(!/no such table/i.test(String(e.message)))throw e;}
   return s;
  },
