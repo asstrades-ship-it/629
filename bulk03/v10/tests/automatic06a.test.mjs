@@ -54,6 +54,8 @@ for(const side of ['BUY','SELL']){
   const decision=api.reportPlan({previous:plan,rows:bars,frame,nowMs});
   const {report,trade}=run(decision,bars,saved,[retest]);
   assert.match(report.messages[0],/STOP LOSS HIT/);
+  for(const line of ['Entry: '+plan.entry,'Original SL: '+plan.stop,'Exit price: '+decision.price,
+   'Final points: -300.00'])assert.ok(report.messages[0].includes(line),line);
   assert.match(report.body,/CONFIRMED RETEST/);
   assert.doesNotMatch(report.body,/T1 HIT/);
   assert.equal(trade.stop,plan.stop);

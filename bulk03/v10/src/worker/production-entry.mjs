@@ -1353,6 +1353,8 @@ function scheduledReport629({page,decision,previousAlert,charts,events,settings,
   const p=completedPlan??plan;
   messages.push(['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL','629 BTCUSD • '+frame,lines[0],
    p.side==='BUY'?'BUY / LONG':'SELL / SHORT',page.strategy,...entryPrices629(trade),
+   ...(action==='SL'?['Exit price: '+decision.price,
+    'Final points: '+((decision.price-p.entry)*(p.side==='BUY'?1:-1)).toFixed(2)]:[]),
    'Exit target: T'+p.rr+' • Estimated net RR: 1:'+p.rr,'Auto orders OFF'].join('\n'));
  }
  const eventKey=entry||terminal?[frame,eventClose-RESOLUTION_MS[frame],...(terminal?[action]:[])].join(':'):

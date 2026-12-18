@@ -155,5 +155,6 @@ test('automatic BTCUSD alerts cannot send a second copy from a browser watching 
   async text=>sent.push(text),{getElementById:()=>({})});
  deliver('TEST BTCUSD','bull','BTCUSD');
  deliver('TEST ETHUSD','bull','ETHUSD');
- assert.deepEqual(sent,['TEST ETHUSD']);
+ assert.deepEqual(sent,[]);
+ assert.doesNotMatch(html,/api\.telegram\.org|delta-monitor-pro-v10|id="telegramBotToken"/);
 });
