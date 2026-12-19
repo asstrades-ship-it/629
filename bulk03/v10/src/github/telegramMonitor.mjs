@@ -17,7 +17,7 @@ import {timeframeStatus} from '../engine/mtfStatus.mjs';
 import {volumeStrength} from './volumeStrength.mjs';
 
 const keys=['WMA12C','WMA144C','EMA21C','EMA50C','EMA200C','VWAP_STANDARD'];
-const groups=[['1m','3m','5m','15m'],['30m','1h','2h','4h'],['6h','1d']];
+const groups=[['5m','15m','1h'],['30m','2h','4h'],['6h','1d']];
 const allLines=['AVWAP30M',...Object.keys(extraLines),...keys,...['WMA12','WMA144','EMA21','EMA50','EMA200','VWAP'].flatMap(k=>[k+'H',k+'L']),'VWAPC'];
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'—';
 export function monitorSettings(raw){
