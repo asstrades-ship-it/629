@@ -1115,7 +1115,7 @@ __name(volumeStrength, "volumeStrength");
 
 // src/github/telegramMonitor.mjs
 var keys = ["WMA12C", "WMA144C", "EMA21C", "EMA50C", "EMA200C", "VWAP_STANDARD"];
-var groups = [["1m", "3m", "5m", "15m"], ["30m", "1h", "2h", "4h"], ["6h", "1d"]];
+var groups = [["5m", "15m", "1h"], ["30m", "2h", "4h"], ["6h", "1d"]];
 var allLines = [...Object.keys(extraLines), ...keys, ...["WMA12", "WMA144", "EMA21", "EMA50", "EMA200", "VWAP"].flatMap((k) => [k + "H", k + "L"]), "VWAPC"];
 var fmt = /* @__PURE__ */ __name((x) => Number.isFinite(x) ? x.toFixed(2) : "\u2014", "fmt");
 function monitorSettings(raw) {
