@@ -14,5 +14,5 @@ export function hlcOverlays(candles,b=computeIndicatorBundle(candles)){
  return out;
 }
 export function overlayPreferences(overlays,saved={}){
- return Object.fromEntries(Object.entries(overlays).map(([key,v])=>{const p=saved[key]??{};return [key,{...v,enabled:typeof p.enabled==='boolean'?p.enabled:key==='VWAP_STANDARD'||(key.endsWith('C')&&key!=='VWAPC'),width:Number.isInteger(p.width)&&p.width>=1&&p.width<=6?p.width:3,style:['solid','dashed','dotted'].includes(p.style)?p.style:v.style}];}));
+ return Object.fromEntries(Object.entries(overlays).map(([key,v])=>{const p=saved[key]??{};return [key,{...v,enabled:typeof p.enabled==='boolean'?p.enabled:key==='VWAP_STANDARD'||(key.endsWith('C')&&key!=='VWAPC')||["WMA12H","WMA12L","WMA144H","WMA144L","EMA50H","EMA50L","EMA200H","EMA200L"].includes(key),width:Number.isInteger(p.width)&&p.width>=1&&p.width<=6?p.width:3,style:['solid','dashed','dotted'].includes(p.style)?p.style:v.style}];}));
 }
