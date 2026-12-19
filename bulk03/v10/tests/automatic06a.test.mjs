@@ -74,7 +74,9 @@ for(const side of ['BUY','SELL']){
   const bars=[hit(plan.target)];
   const decision=api.reportPlan({previous:plan,rows:bars,frame,nowMs});
   const {report}=run(decision,bars,saved);
-  assert.deepEqual(report.messages,[]);
+  assert.equal(report.messages.length,1);
+  assert.match(report.messages[0],/TARGET HIT/);
+  assert.ok(report.messages[0].includes('Exit price: '+decision.price));
   assert.match(report.body,/TARGET HIT.*T1 HIT.*T2 HIT.*T3 HIT.*T5 HIT/s);
  });
  test(side+' multiple milestones are not repeated after restart or reversal',()=>{
@@ -89,7 +91,9 @@ for(const side of ['BUY','SELL']){
   const bars=[hit(saved.targets[0].price)];
   const decision=api.reportPlan({previous:plan,rows:bars,frame,nowMs,signal:{action:side==='BUY'?'SELL':'BUY'}});
   const {report}=run(decision,bars,saved,[retest,retest,{...retest,message:'S05 WMA12_RETEST_OK_LONG'}]);
-  assert.deepEqual(report.messages,[]);
+  assert.equal(report.messages.length,1);
+  assert.match(report.messages[0],/STRATEGY EXIT/);
+  assert.ok(report.messages[0].includes('Exit price: '+decision.price));
   assert.match(report.body,/STRATEGY EXIT.*T1 HIT.*BUY\/S05/s);
   assert.doesNotMatch(report.body,/BUY\/BUY/);
  });
