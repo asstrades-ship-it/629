@@ -33,6 +33,7 @@ export function aggregateEntryCandles(base, timeframe, cutoff = Infinity) {
 }
 
 export function sizeNetTrade({side, entry, stop, budget, capital, spec, fx, rr, fundingHours=24}) {
+  if (!['LONG','SHORT'].includes(side) || !Number.isFinite(entry) || !Number.isFinite(stop) || entry<=0 || stop<=0 || (side==='LONG'?stop>=entry:stop<=entry)) return null;
   const d = side === "LONG" ? 1 : -1, f=spec.feeRate||0, slip=spec.slippagePct||0, tick=spec.tickSize, unit=spec.contractSizeUsd*fx;
   const stopFill=roundToTick(stop*(1-d*slip),tick);
   const funding=entry*(spec.fundingRatePer8h||0)*fundingHours/8;
@@ -209,10 +210,7 @@ export function runBacktest({
         );
         const atrVal = bundle.atr14[i];
         if (slVariant !== "ORIGINAL" && !(Number.isFinite(atrVal) && atrVal > 0)) continue;
-        const slDistance = slVariant === "ORIGINAL"
-          ? Math.max(contractSpec.tickSize, Math.abs(entryPrice - (side === "LONG" ? c.low : c.high)))
-          : Math.max(contractSpec.tickSize, atrVal * 1.5);
-        const slPrice = roundToTick(side === "LONG" ? entryPrice - slDistance : entryPrice + slDistance, contractSpec.tickSize);
+        const slPrice = roundToTick(slVariant === "ORIGINAL" ? (side === "LONG" ? c.low : c.high) : entryPrice + (side === "LONG" ? -1 : 1)*Math.max(contractSpec.tickSize,atrVal*1.5),contractSpec.tickSize);
         const sizing = sizeNetTrade({side,entry:entryPrice,stop:slPrice,budget:riskBudgetInr,capital:capitalInr,spec:contractSpec,fx:usdInr,rr:Number(netRr),fundingHours});
         if (sizing) {
           const {qty,target:tpPrice}=sizing;
