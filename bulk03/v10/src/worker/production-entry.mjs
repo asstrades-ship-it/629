@@ -1119,7 +1119,7 @@ var groups = [["5m", "15m", "1h"], ["30m", "2h", "4h"], ["6h", "1d"]];
 var allLines = [...Object.keys(extraLines), ...keys, ...["WMA12", "WMA144", "EMA21", "EMA50", "EMA200", "VWAP"].flatMap((k) => [k + "H", k + "L"]), "VWAPC"];
 var fmt = /* @__PURE__ */ __name((x) => Number.isFinite(x) ? x.toFixed(2) : "\u2014", "fmt");
 function monitorSettings(raw) {
-  const defaults = { layout: "grid", signalTf: "5m", night: false, nightStart: "22:00", nightEnd: "06:00", rr: 3, volumeFilter: false, volumeMA: "SMA20", multiplier: 1, images: [], strategies: [], details: true, alertFrames: STATUS_TFS, frames: groups.slice(0, 2).flat(), summary: true, widths: {}, indicators: [...keys, "AVWAP15M", "AVWAP30M", "AVWAP1H", "AVWAP4H"], alerts: ["status", "cross", "break", "retest"], charts: true, master: true, volume: true, atr: true, levels: true };
+  const defaults = { layout: "grid", signalTf: "5m", night: false, nightStart: "22:00", nightEnd: "06:00", rr: 3, volumeFilter: false, volumeMA: "SMA20", multiplier: 1, images: [], strategies: [], details: true, alertFrames: STATUS_TFS, frames: groups.slice(0, 2).flat(), summary: true, widths: {}, indicators: [...keys, "AVWAP15M", "AVWAP30M", "AVWAP1H", "AVWAP4H","WMA12H","WMA12L","WMA144H","WMA144L","EMA50H","EMA50L","EMA200H","EMA200L"], alerts: ["status", "cross", "break", "retest"], charts: true, master: true, volume: true, atr: true, levels: true };
   const input = raw === void 0 ? {} : JSON.parse(raw);
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("INVALID_SETTINGS");
   for (const [key, value] of Object.entries(input)) {
