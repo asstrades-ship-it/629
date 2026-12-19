@@ -36,7 +36,7 @@ export function reportPlan({previous,rows,frame,signal,atr,rr,nowMs=Date.now()})
  return {action:signal.action,plan:{side:signal.action,entry,stop,target:sizing.target,rr,frame,closed}};
 }
 
-export function reportParts({strategies,decision,charts,events,frame,nowMs,details,delivery,page}){
+export function reportParts({market='BTCUSD',strategies,decision,charts,events,frame,nowMs,details,delivery,page}){
  const {action}=decision;
  const plan=decision.completedPlan??decision.plan;
  const actionable=['BUY','SELL','EXIT','SL','TARGET'].includes(action);
@@ -45,7 +45,7 @@ export function reportParts({strategies,decision,charts,events,frame,nowMs,detai
  const label=action==='BUY'||action==='SELL'?side:action;
  const ids=strategies?.join('+')||'WMA12C';
  const names=page?.strategy??'';
- const title='629 BTCUSD • '+frame+' • '+label+' • '+ids+(names&&names.length<=160?' / '+names:'');
+ const title='629 '+market+' • '+frame+' • '+label+' • '+ids+(names&&names.length<=160?' / '+names:'');
  const photos=charts.map(c=>{
   const heading=String(c.caption??'').split('\n')[0].replace(' • Research','').slice(0,100);
   let caption=[title,stamp,heading].filter(Boolean).join('\n');
