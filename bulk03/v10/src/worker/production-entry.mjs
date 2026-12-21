@@ -386,7 +386,7 @@ function stepRetestState(prevState, candle, level, side) {
   return { phase: "IDLE", direction: null, breakCandleTs: null, confirmed: false };
 }
 __name(stepRetestState, "stepRetestState");
-function computeIndicatorBundle(candles5m) {
+function computeIndicatorBundle(candles5m, {projectAnchors=false}={}) {
   const closes = candles5m.map((c) => c.close);
   const volumes = candles5m.map((c) => c.volume);
   const wma12 = calcWma(closes, 12);
@@ -394,11 +394,11 @@ function computeIndicatorBundle(candles5m) {
   const ema21 = calcEma(closes, 21);
   const ema50 = calcEma(closes, 50);
   const ema200 = calcEma(closes, 200);
-  const dailyVwap = calcAnchoredVwapSeries(candles5m, getDailySessionStartMs);
-  const avwap15m = calcAnchoredVwapSeries(candles5m, getAvwap15mAnchorMs);
-  const avwap30m = calcAnchoredVwapSeries(candles5m, (t) => Math.floor(t / 1800000) * 1800000);
-  const avwap1h = calcAnchoredVwapSeries(candles5m, getAvwap1hAnchorMs);
-  const avwap4h = calcAnchoredVwapSeries(candles5m, getAvwap4hAnchorMs);
+  const dailyVwap = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, getDailySessionStartMs);
+  const avwap15m = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, getAvwap15mAnchorMs);
+  const avwap30m = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, (t) => Math.floor(t / 1800000) * 1800000);
+  const avwap1h = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, getAvwap1hAnchorMs);
+  const avwap4h = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, getAvwap4hAnchorMs);
   const rsi14 = calcRsi(closes, 14);
   const adx14 = calcAdx(candles5m, 14);
   const atr14 = calcAtr(candles5m, 14);
@@ -2395,7 +2395,8 @@ async function combinedPreview({ automatic=false, market = "BTCUSD", tf = "15m",
     return overlaysByFrame.get(t);
   }
   function projected(t){
-    if(!bundles.has(t))bundles.set(t,applyCommonVwap(computeIndicatorBundle(histories[t]),vwapReference,histories[t],RESOLUTION_MS[t],nowMs));
+    // The validated 5m reference replaces every anchor before this bundle is read.
+    if(!bundles.has(t))bundles.set(t,applyCommonVwap(computeIndicatorBundle(histories[t],{projectAnchors:true}),vwapReference,histories[t],RESOLUTION_MS[t],nowMs));
     return bundles.get(t);
   }
   const snapshot=dashboardSnapshot(candles,{market,tf,mtf});

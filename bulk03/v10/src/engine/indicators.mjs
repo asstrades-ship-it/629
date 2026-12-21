@@ -220,7 +220,7 @@ export function stepRetestState(prevState, candle, level, side) {
   return { phase: "IDLE", direction: null, breakCandleTs: null, confirmed: false };
 }
 
-export function computeIndicatorBundle(candles5m) {
+export function computeIndicatorBundle(candles5m, {projectAnchors=false}={}) {
   const closes = candles5m.map((c) => c.close);
   const volumes = candles5m.map((c) => c.volume);
   const wma12 = calcWma(closes, 12);
@@ -228,10 +228,10 @@ export function computeIndicatorBundle(candles5m) {
   const ema21 = calcEma(closes, 21);
   const ema50 = calcEma(closes, 50);
   const ema200 = calcEma(closes, 200);
-  const dailyVwap = calcAnchoredVwapSeries(candles5m, getDailySessionStartMs);
-  const avwap15m = calcAnchoredVwapSeries(candles5m, getAvwap15mAnchorMs);
-  const avwap1h = calcAnchoredVwapSeries(candles5m, getAvwap1hAnchorMs);
-  const avwap4h = calcAnchoredVwapSeries(candles5m, getAvwap4hAnchorMs);
+  const dailyVwap = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, getDailySessionStartMs);
+  const avwap15m = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, getAvwap15mAnchorMs);
+  const avwap1h = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, getAvwap1hAnchorMs);
+  const avwap4h = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, getAvwap4hAnchorMs);
   const rsi14 = calcRsi(closes, 14);
   const adx14 = calcAdx(candles5m, 14);
   const atr14 = calcAtr(candles5m, 14);

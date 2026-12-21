@@ -26,7 +26,8 @@ export async function combinedPreview({market='BTCUSD',tf='15m',chartType='candl
     return overlaysByFrame.get(t);
   }
   function projected(t){
-    if(!bundles.has(t))bundles.set(t,applyCommonVwap(computeIndicatorBundle(histories[t]),vwapReference,histories[t],RESOLUTION_MS[t],nowMs));
+    // The validated 5m reference replaces every anchor before this bundle is read.
+    if(!bundles.has(t))bundles.set(t,applyCommonVwap(computeIndicatorBundle(histories[t],{projectAnchors:true}),vwapReference,histories[t],RESOLUTION_MS[t],nowMs));
     return bundles.get(t);
   }
   const snapshot=dashboardSnapshot(candles,{market,tf,mtf});
