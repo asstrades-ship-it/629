@@ -6,7 +6,11 @@ export function timeframeStatus(candles,tf,nowMs=Date.now()){
  if(!STATUS_TFS.includes(tf))return null;
  const v=validateCandles(candles,{timeframe:tf,nowMs});
  if(!v.ok||v.candles.length<200||v.candles.at(-1).ts!==Math.floor(nowMs/span)*span-span)return null;
- const b=computeIndicatorBundle(v.candles),i=v.candles.length-1,c=v.candles[i],adx=b.adx14[i],wma=b.wma12[i],ema=b.ema21[i];
+ return statusAt(v.candles,tf,computeIndicatorBundle(v.candles),v.candles.length-1);
+}
+export function statusAt(rows,tf,b,i){
+ if(i<199)return null;
+ const c=rows[i],adx=b.adx14[i],wma=b.wma12[i],ema=b.ema21[i];
  if(![adx,wma,ema].every(Number.isFinite))return null;
  const zone=evaluateMaZone(c.close,wma,ema);
  return {tf,ts:c.ts,price:c.close,adx,wma12:wma,ema21:ema,status:adx<20?'CHOPPY':zone.allowedSide==='LONG'?'BULLISH':zone.allowedSide==='SHORT'?'BEARISH':'MIXED'};

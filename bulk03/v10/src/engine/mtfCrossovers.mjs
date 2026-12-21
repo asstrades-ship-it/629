@@ -6,7 +6,11 @@ export function maCrossovers(market,tf,candles,nowMs=Date.now()){
  if(!STATUS_TFS.includes(tf))return [];
  const v=validateCandles(candles,{timeframe:tf,nowMs}),span=RESOLUTION_MS[tf];
  if(!v.ok||v.candles.length<201||v.candles.at(-1).ts!==Math.floor(nowMs/span)*span-span)return [];
- const b=computeIndicatorBundle(v.candles),i=v.candles.length-1,c=v.candles[i],p=v.candles[i-1];
+ return crossoversAt(market,tf,v.candles,computeIndicatorBundle(v.candles),v.candles.length-1);
+}
+export function crossoversAt(market,tf,rows,b,i){
+ if(i<200)return [];
+ const c=rows[i],p=rows[i-1];
  return MA_PAIRS.flatMap(([a,z])=>{
  if(z==='dailyVwap'&&Math.floor(c.ts/86400000)!==Math.floor(p.ts/86400000))return [];
  const x=b[a][i-1],y=b[z][i-1],u=b[a][i],w=b[z][i];

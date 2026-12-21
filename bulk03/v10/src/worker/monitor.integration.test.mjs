@@ -1,0 +1,397 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import worker from './production-entry.mjs';
+import {deliverySchema} from '../github/deliveryLedger.mjs';
+import {monitorSettings,telegramMonitor} from '../github/telegramMonitor.mjs';
+import {RESOLUTION_MS} from '../core/dataValidator.mjs';
+
+function database(){
+ const db=new DatabaseSync(':memory:');
+ for(const name of ['background','snapshot'])db.exec(readFileSync(new URL('../github/'+name+'-schema.sql',import.meta.url),'utf8'));
+ db.exec(deliverySchema);
+ db.exec(`UPDATE v10_background_settings SET mode='CLOUD_ACTIVE';
+ CREATE TABLE v12_notification_settings(account TEXT PRIMARY KEY,automatic INTEGER DEFAULT 0,mobile INTEGER DEFAULT 0,telegram INTEGER);
+ INSERT INTO v12_notification_settings VALUES('ASSTRADES',1,0,1);`);
+ return {db,batch(statements){
+  db.exec('BEGIN');
+  try{const result=statements.map(s=>s.run());db.exec('COMMIT');return result;}
+  catch(e){db.exec('ROLLBACK');throw e;}
+ },prepare(sql){
+  const stmt=db.prepare(sql);
+  let args=[];
+  return {bind(...a){args=a;return this},first(){return stmt.get(...args)},run(){return {success:true,meta:stmt.run(...args)}}};
+ }};
+}
+
+test('scheduled Worker publishes once, authenticates bot and uploads distinct candle PNGs',async t=>{
+ const CONTROL_DB=database();
+ const env={CONTROL_DB,CONTROL_TOKEN:'x'.repeat(32),CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true',TELEGRAM_BOT_TOKEN:' 123:fixture ',TELEGRAM_CHAT_ID:'42'};
+ const photos=[],messages=[],calls=[];
+ t.mock.method(globalThis,'fetch',async (url,opts)=>{
+  const u=new URL(url);
+  if(u.hostname==='api.india.delta.exchange'){
+   const frame=u.searchParams.get('resolution'),end=Number(u.searchParams.get('end')),step=RESOLUTION_MS[frame]/1000;
+   const result=Array.from({length:500},(_,i)=>{
+    const open=1000+step+i,close=i===499?open-300:open+1;
+    return {time:end-(500-i)*step,open,close,high:open+2,low:close-2,volume:100+i};
+   });
+   return Response.json({success:true,result});
+  }
+  assert.equal(u.hostname,'api.telegram.org');
+  assert.ok(u.pathname.startsWith('/bot123%3Afixture/'));
+  assert.equal(opts.redirect,'manual');
+  const method=u.pathname.split('/').at(-1);
+  calls.push(method);
+  if(method==='sendMessage')messages.push(JSON.parse(opts.body).text);
+  if(method==='sendPhoto'){
+   const form=await new Request(url,opts).formData();
+   photos.push([form.get('caption'),Buffer.from(await form.get('photo').arrayBuffer())]);
+  }
+  return Response.json({ok:true,result:{username:'ASSTRADESBot'}});
+ });
+ const result=await worker.scheduled({},env);
+ assert.equal(result.published,true);
+ assert.equal(result.delivery.sent,true);
+ assert.equal(calls[0],'getMe');
+ assert.match(messages.join(' '),/Master MA/);
+ assert.ok(messages.every(m=>m.length<=4096));
+ assert.equal(photos.length,4);
+ for(const [i,frame] of ['1m / 3m / 5m','15m / 30m / 1h'].entries()){
+  assert.ok(photos[i][0].includes(frame+' •'));
+  assert.equal(photos[i][1].readUInt32BE(20),1260);
+  assert.match(messages.join(' '),/Volume .*\nRSI14 .*\nATR14 .*\nSupport .*Resistance/);
+  assert.equal(photos[i][1].subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+ }
+ assert.ok(photos[2][0].includes('2h / 4h'));
+ assert.match(photos[3][0],/Master Summary/);
+ assert.match(messages.join(' '),/ IST/);
+ assert.notDeepEqual(photos[0][1],photos[1][1]);
+ assert.equal((await worker.scheduled({},env)).scanned,false);
+ assert.equal(photos.length,4);
+ assert.equal(CONTROL_DB.db.prepare('SELECT state FROM v10_delivery_ledger').get().state,'SENT');
+ CONTROL_DB.db.close();
+});
+
+test('frozen choppy range breaks then retests, settings suppress charts and filter triggers',()=>{
+ const nowMs=Date.UTC(2026,1,1);
+ const rows=Array.from({length:240},(_,i)=>({ts:nowMs-(240-i)*300000,open:100,high:102,low:98,close:100+(i%2),volume:10}));
+ Object.assign(rows.at(-2),{close:105,high:106});
+ Object.assign(rows.at(-1),{open:105,low:102,high:107,close:106});
+ const run=alerts=>telegramMonitor({histories:{'5m':rows},tf:'5m',nowMs,changes:[],settings:monitorSettings(JSON.stringify({frames:['5m'],charts:false,summary:false,indicators:['EMA21C'],alerts}))});
+ const report=run(['retest']);
+ assert.match(report.text,/RETEST_BUY/);
+ assert.equal(report.triggered,true);
+ assert.equal(run(['break']).triggered,false);
+ assert.deepEqual(report.charts,[]);
+ assert.doesNotMatch(report.text,/WMA12C/);
+ assert.throws(()=>monitorSettings('{"autoOrders":true}'));
+});
+
+import {completedIndicators,chartKey} from '../../../../v10-assets/dashboard.mjs';
+import {createDeliverySenders} from '../github/deliverySenders.mjs';
+import {readMonitor} from '../github/monitorStore.mjs';
+
+test('authenticated preferences persist and preserve automatic and mobile controls',async()=>{
+ const db=database();
+ db.db.exec(readFileSync(new URL('../../migrations/0015_monitor.sql',import.meta.url),'utf8'));
+ const env={CONTROL_DB:db,CONTROL_TOKEN:'t'.repeat(40)};
+ const call=(body,token=env.CONTROL_TOKEN)=>worker.fetch(new Request('https://example.com/background/monitor',{
+  headers:{Authorization:'Bearer '+token},method:body?'POST':'GET',body:body&&JSON.stringify(body)
+ }),env);
+ assert.equal((await call(null,'bad')).status,401);
+ const settings={summary:true,frames:['2h','4h'],indicators:['EMA21H'],widths:{EMA21H:6},strategies:['S02']};
+ assert.equal((await call({settings,telegram:false})).status,200);
+ const data=await (await call()).json();
+ assert.equal(data.telegram,false);
+ assert.equal((await call({settings,telegram:false,interval:'1m'})).status,400);
+ const saved=await (await call({settings,telegram:false,interval:'5m'})).json();
+ assert.equal(saved.interval,'5m');
+ assert.equal(db.db.prepare('SELECT mode FROM v10_background_settings').get().mode,'CLOUD_ACTIVE');
+ assert.deepEqual(data.settings,await readMonitor(env));
+ assert.equal(data.settings.widths.EMA21H,6);
+ assert.equal((await call({settings:{widths:{EMA21C:7}},telegram:true})).status,400);
+ assert.deepEqual({...db.db.prepare('SELECT * FROM v12_notification_settings').get()},{account:'ASSTRADES',automatic:1,mobile:0,telegram:0});
+ db.db.close();
+});
+
+test('dashboard and Telegram share all closed HLC values while ignoring an open price spike',()=>{
+ const nowMs=Date.UTC(2026,11,15,12);
+ const rows=Array.from({length:500},(_,i)=>({ts:nowMs-(500-i)*300000,open:100+i,close:101+i,low:98+i,high:102+i,volume:10+i}));
+ const indicators=['VWAP_STANDARD',...['EMA21','EMA50','EMA200','WMA12','WMA144','VWAP'].flatMap(k=>['H','C','L'].map(s=>k+s))];
+ const settings=monitorSettings(JSON.stringify({frames:['5m'],indicators,widths:{EMA21H:6},summary:true}));
+ const report=telegramMonitor({histories:{'5m':rows},changes:[],nowMs,tf:'5m',settings});
+ const chart=report.charts[0].panels[0];
+ const browser=rows.map(c=>({t:c.ts,o:c.open,h:c.high,l:c.low,c:c.close,v:c.volume}));
+ browser.push({t:nowMs,c:1e8});
+ const main=completedIndicators(browser,300000,nowMs);
+ for(const key of indicators){
+  const values=main[chartKey(key)];
+  assert.equal(values.at(-1),null);
+  assert.deepEqual(chart.overlays[key].values,values.slice(-61,-1));
+ }
+ assert.equal(chart.atr,main.atr14.at(-2));
+ assert.equal(chart.overlays.EMA21H.width,6);
+ assert.equal(chart.overlays.EMA21C.width,3);
+ assert.equal(report.charts[1].summary[0].tf,'5m');
+ assert.ok(monitorSettings().indicators.every(k=>k.endsWith('C')||k==='VWAP_STANDARD'));
+});
+
+test('photo rejection retains text and attempts remaining panels',async()=>{
+ const calls=[];
+ const sender=createDeliverySenders({botToken:' 1:abc ',chatId:'42',charts:[{},{}],renderChart:async()=>new Uint8Array(8),
+  fetchFn:async(url,opts)=>{
+   assert.equal(opts.redirect,'manual');
+   calls.push(url.split('/').pop());
+   return Response.json({ok:calls.length!==3,result:{username:'ASSTRADESbot'}});
+  }}).telegram;
+ await sender({id:'ASSTRADES-V10:BTCUSD:test',channel:'telegram',messages:['RESEARCH TEST — NOT A LIVE SIGNAL']});
+ assert.deepEqual(calls,['getMe','sendMessage','sendPhoto','sendPhoto']);
+});
+
+test('manual production test route requires credentials and uses encoded common transport',async t=>{
+ const env={CONTROL_TOKEN:'t'.repeat(36),TELEGRAM_BOT_TOKEN:' 123:abc ',TELEGRAM_CHAT_ID:'fixture'};
+ const calls=[];
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+  assert.equal(options.redirect,'manual');
+  assert.ok(url.startsWith('https://api.telegram.org/bot123%3Aabc/'));
+  calls.push(url.split('/').pop());
+  return Response.json({ok:true,result:{username:'ASSTRADESbot'}});
+ });
+ const call=token=>worker.fetch(new Request('https://example.com/background/telegram-test',{method:'POST',headers:{Authorization:'Bearer '+token}}),env);
+ assert.equal((await call('bad')).status,401);
+ assert.equal((await call(env.CONTROL_TOKEN)).status,200);
+ assert.deepEqual(calls,['getMe','sendMessage']);
+});
+
+test('manual report verifies photo receipts and rejects incomplete responses',async t=>{
+ const env={CONTROL_TOKEN:'t'.repeat(36),TELEGRAM_BOT_TOKEN:' 123:abc ',TELEGRAM_CHAT_ID:'fixture'};
+ let confirmed=true;
+ t.mock.method(globalThis,'fetch',async(url,opts)=>{
+  const u=new URL(url);
+  if(u.hostname==='api.india.delta.exchange'){
+   const end=Number(u.searchParams.get('end'));
+   return Response.json({success:true,result:Array.from({length:500},(_,i)=>({
+    time:end-300*(500-i),open:1000+i,high:1002+i,close:1001+i,low:999+i,volume:40
+   }))});
+  }
+  assert.equal(opts.redirect,'manual');
+  const result=u.pathname.endsWith('sendPhoto')&&confirmed?
+   {message_id:13,photo:[{file_id:'fixture',width:720,height:420}]}:{username:'ASSTRADESbot'};
+  return Response.json({ok:true,result});
+ });
+ const call=()=>worker.fetch(new Request('https://example.com/background/telegram-report?mode=master&tf=5m',{method:'POST',headers:{Authorization:'Bearer '+env.CONTROL_TOKEN}}),env);
+ assert.deepEqual((await (await call()).json()).receipts,[13]);
+ confirmed=false;
+ assert.equal((await call()).status,503);
+});
+
+test('optional chart groups, all strategy settings and original indicator colors',()=>{
+ const nowMs=Date.UTC(2026,11,15,12);
+ const settings=monitorSettings(JSON.stringify({frames:['2h','4h'],summary:true,strategies:Array.from({length:26},(_,i)=>'S'+String(i+1).padStart(2,'0'))}));
+ const histories=Object.fromEntries(settings.frames.map(tf=>[tf,Array.from({length:500},(_,i)=>({
+  ts:nowMs-(500-i)*RESOLUTION_MS[tf],open:1000+i,high:1002+i,low:999+i,close:1001+i,volume:10
+ }))]));
+ const {charts}=telegramMonitor({histories,changes:[],tf:'5m',nowMs,settings});
+ assert.deepEqual(charts[0].panels.map(p=>p.tf),['2h','4h']);
+ assert.equal(charts[1].summary.length,2);
+ assert.deepEqual(Object.values(charts[0].panels[0].overlays).map(v=>v.color),['#000000','#00FFFF','#00FF00','#006400','#FF00FF','#6A6AFF']);
+});
+
+test('published dashboard calculation modules match the Worker source',()=>{
+ for(const path of ['engine/indicators.mjs','engine/hlc.mjs','core/istTime.mjs','core/constants.mjs']){
+  const source=readFileSync(new URL('../'+path,import.meta.url),'utf8');
+  assert.equal(readFileSync(new URL('../../../../v10-assets/'+path,import.meta.url),'utf8'),source);
+ }
+});
+
+import {snapshotApi} from '../github/snapshotApi.mjs';
+
+test('offset cron recovers intermediate closes across partial and failed scans without resending',async t=>{
+ const CONTROL_DB=database();
+ CONTROL_DB.db.exec("UPDATE v10_background_settings SET tf='5m'");
+ const env={CONTROL_DB,CONTROL_TOKEN:'a'.repeat(36),CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true',
+  TELEGRAM_BOT_TOKEN:'fixture',TELEGRAM_CHAT_ID:'42',ASSTRADES_ALERT_SETTINGS:JSON.stringify({
+   frames:['1m','3m'],alertFrames:['1m','3m'],alerts:[],strategies:['S10'],charts:false,summary:false,details:false
+  })};
+ const start=Date.UTC(2026,11,15,18,27);
+ const minute=60000;
+ let now=start,missing='',messages=[];
+ t.mock.method(Date,'now',()=>now);
+ t.mock.method(globalThis,'fetch',async(url,opts)=>{
+  const u=new URL(url);
+  if(u.hostname==='api.telegram.org'){
+   if(u.pathname.endsWith('/sendMessage'))messages.push(JSON.parse(opts.body).text);
+   return Response.json({ok:true,result:{username:'ASSTRADESbot'}});
+  }
+  const frame=u.searchParams.get('resolution'),step=RESOLUTION_MS[frame];
+  if(frame===missing)return new Response(null,{status:503});
+  const end=Math.floor(now/step)*step;
+  const result=Array.from({length:501},(_,i)=>{
+   const ts=end-(500-i)*step;
+   const spike=ts+step===start+3*minute||ts+step===start+12*minute||ts===end;
+   return {time:ts/1000,open:100,high:spike?112:102,low:98,close:spike?110:100,volume:12};
+  });
+  return Response.json({success:true,result});
+ });
+ const run=()=>worker.scheduled({},env);
+ const first=await run();
+ assert.equal(first.published,true);
+ assert.equal(messages.length,0);
+ now+=5*minute;
+ missing='3m';
+ const partial=await run();
+ assert.equal(partial.snapshot.fastCloses['3m'],start);
+ assert.equal(partial.snapshot.fastCloses['1m'],now);
+ assert.match(partial.monitor.fastSummary,/1m 2026-12-16 00:00:00 IST/);
+ assert.equal(messages.length,1);
+ assert.match(messages[0],/1m 2026-12-16 00:00:00 IST • S10 CLOSE_BROKE_PREV_HIGH/);
+ assert.doesNotMatch(messages[0],/3m .*S10/);
+ const stale=new Request('https://example.com/background/snapshot',{method:'POST',headers:{Authorization:'Bearer '+env.CONTROL_TOKEN},body:JSON.stringify({...partial.snapshot,generatedAt:now+1})});
+ now+=1000;
+ assert.equal((await snapshotApi(stale,env,'CLOUD',start)).status,409);
+ now=start+10*minute;
+ missing='5m';
+ await assert.rejects(run(),/CLOUD_SCAN_FAILED/);
+ now=start+15*minute;
+ missing='';
+ const recovered=await run();
+ assert.equal(recovered.published,true);
+ assert.equal(messages.length,2);
+ assert.match(messages[1],/3m 2026-12-16 00:00:00 IST • S10/);
+ assert.doesNotMatch(messages[1],/1m 2026-12-16 00:00:00 IST • S10/);
+ assert.equal(messages.join('').match(/S10 CLOSE_BROKE_PREV_HIGH/g).length,4);
+ assert.equal((await run()).scanned,false);
+ now+=5*minute;
+ assert.equal((await run()).delivery.sent,false);
+ assert.equal(messages.length,2);
+ CONTROL_DB.db.close();
+});
+
+test('intermediate status and MA crossings match independent completed-prefix scans',async()=>{
+ const {timeframeStatus,statusTransition}=await import('../engine/mtfStatus.mjs');
+ const {maCrossovers}=await import('../engine/mtfCrossovers.mjs');
+ const nowMs=Date.UTC(2026,11,15,12);
+ const rows=Array.from({length:300},(_,i)=>{
+  const close=i<296?1000+i:800;
+  return {ts:nowMs-(300-i)*60000,open:close,high:close+1,low:close-1,close,volume:50};
+ });
+ const settings=monitorSettings(JSON.stringify({frames:['1m'],alerts:['status','cross']}));
+ const args={histories:{'1m':rows},nowMs,tf:'5m',changes:[],settings};
+ const result=telegramMonitor({...args,lastCloses:{'1m':nowMs-300000}});
+ const expected=[];
+ for(let n=296;n<=300;n++){
+  const slice=rows.slice(0,n),time=slice.at(-1).ts+60000;
+  const current=timeframeStatus(slice,'1m',time);
+  const previous=timeframeStatus(slice.slice(0,-1),'1m',time-60000);
+  expected.push(...[statusTransition('BTCUSD',previous,current),...maCrossovers('BTCUSD','1m',slice,time)].filter(Boolean));
+ }
+ assert.ok(expected.some(e=>e.pair)&&expected.some(e=>e.previousStatus));
+ assert.equal(result.text.split('\n').filter(line=>line.startsWith('1m 2026')).length,expected.length);
+ assert.equal(telegramMonitor({...args,lastCloses:result.fastCloses}).triggered,false);
+});
+
+test('long panels and master summary can be disabled independently',()=>{
+ const nowMs=Date.UTC(2026,11,15,12);
+ const histories=Object.fromEntries(['5m','2h','4h'].map(tf=>[tf,Array.from({length:220},(_,i)=>({
+  ts:nowMs-(220-i)*RESOLUTION_MS[tf],open:100,high:102,low:98,close:101,volume:10
+ }))]));
+ const charts=input=>telegramMonitor({histories,nowMs,tf:'5m',settings:monitorSettings(JSON.stringify(input)),changes:[]}).charts;
+ assert.ok(charts({frames:['5m']}).at(-1).summary);
+ assert.deepEqual(charts({summary:false}).at(-1).panels.map(p=>p.tf),['2h','4h']);
+});
+
+import {drain,enqueue} from '../github/telegramOutbox.mjs';
+import {reportParts} from '../github/reportPlan.mjs';
+function outboxFixture(){
+ const db=database(),now=Date.now();
+ db.db.exec(readFileSync(new URL('../../migrations/0016_telegram_outbox.sql',import.meta.url),'utf8'));
+ const tf='15m',candleTs=Math.floor(now/900000)*900000-900000;
+ db.db.prepare("INSERT INTO v10_latest_snapshot VALUES('ASSTRADES','BTCUSD','15m',?,?,?)").run(candleTs,now,'{}');
+ const add=job=>enqueue(db,{tf,candleTs,generatedAt:now},job).run();
+ const status=()=>db.db.prepare('SELECT state,part,attempts FROM v16_telegram_outbox').get();
+ const calls=[];
+ let fail;
+ const transport={botToken:' 12:fixture ',chatId:'1',renderChart:async()=>new Uint8Array(8),fetchFn:async(url,opts)=>{
+  assert.ok(url.startsWith('https://api.telegram.org/bot12%3Afixture/'));
+  assert.equal(opts.redirect,'manual');
+  if(url.endsWith('/getMe'))return Response.json({ok:true,result:{username:'asstradesbot'}});
+  const part=url.endsWith('/sendPhoto')?opts.body.get('caption'):JSON.parse(opts.body).text;
+  calls.push(part);
+  if(fail)return fail(part);
+  return Response.json({ok:true,result:{message_id:calls.length,photo:[{file_id:'photo',width:720,height:420}]}});
+ }};
+ return {db,add,now,status,calls,run:(delta=0)=>drain(db,transport,now+delta),failWith:fn=>fail=fn};
+}
+
+test('outbox resumes only rate-limited part after process restart, respects server delay and refuses replay',async()=>{
+ const f=outboxFixture(),job={messages:['signal'],charts:[{caption:'image'}],fallback:'fallback'};
+ f.add(job);
+ f.failWith(part=>part==='signal'?Response.json({ok:true,result:{message_id:10}}):Response.json({ok:false,error_code:429,parameters:{retry_after:180}},{status:429}));
+ assert.equal((await f.run()).status,'RETRY');
+ assert.equal(f.status().part,1);
+ assert.equal((await f.run(120000)).status,'EMPTY');
+ f.failWith(null);
+ await Promise.all([f.run(300000),f.run(300000)]);
+ assert.equal(f.status().state,'DONE');
+ f.add(job);
+ assert.equal((await f.run(400000)).status,'EMPTY');
+ assert.deepEqual(f.calls,['signal','image','image']);
+ f.db.db.close();
+});
+
+test('ambiguous write and abandoned in-flight claim are quarantined',async()=>{
+ for(const crash of [true,false]){
+  const f=outboxFixture();
+  f.add({messages:['entry'],charts:[]});
+  if(crash)f.db.db.exec("UPDATE v16_telegram_outbox SET state='SENDING'");
+  else{
+   f.failWith(()=>{throw new TypeError('lost reply');});
+   assert.equal((await f.run()).status,'UNCERTAIN');
+  }
+  await f.run(300000);
+  assert.equal(f.status().state,'UNCERTAIN');
+  assert.equal(f.calls.length,crash?0:1);
+  f.db.db.close();
+ }
+});
+
+test('WAIT sends only images, gives one fallback after definite rejection, respects delivery switch',async()=>{
+ const f=outboxFixture();
+ const job=reportParts({decision:{action:'WAIT'},charts:[{caption:'short'}],events:[],frame:'5m',nowMs:f.now,details:'WAIT'});
+ assert.deepEqual(job.messages,[]);
+ f.add(job);
+ f.db.db.exec('UPDATE v12_notification_settings SET telegram=0');
+ assert.equal((await f.run()).status,'EMPTY');
+ f.db.db.exec('UPDATE v12_notification_settings SET telegram=1');
+ f.failWith(part=>part===job.fallback?Response.json({ok:true,result:{message_id:5}}):Response.json({ok:false,error_code:400},{status:400}));
+ assert.equal((await f.run()).status,'SENT');
+ assert.deepEqual(f.calls,[job.charts[0].caption,job.fallback]);
+ f.db.db.close();
+});
+
+test('scheduled publication and outbox commit together and send on a quiet five-minute bar',async t=>{
+ const db=database();
+ db.db.exec("UPDATE v10_background_settings SET tf='5m'");
+ db.db.exec(readFileSync(new URL('../../migrations/0016_telegram_outbox.sql',import.meta.url),'utf8'));
+ const env={CONTROL_DB:db,CONTROL_TOKEN:'t'.repeat(36),TELEGRAM_BOT_TOKEN:' 123:abc ',TELEGRAM_CHAT_ID:'fixture',CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true'};
+ const calls=[];
+ t.mock.method(globalThis,'fetch',async(url,opts)=>{
+  const u=new URL(url);
+  if(u.hostname==='api.india.delta.exchange'){
+   const step=RESOLUTION_MS[u.searchParams.get('resolution')]/1000,end=Number(u.searchParams.get('end'));
+   return Response.json({success:true,result:Array.from({length:500},(_,i)=>({time:end-(500-i)*step,open:100,high:101,low:99,close:100,volume:5}))});
+  }
+  calls.push(u.pathname.split('/').at(-1));
+  return Response.json({ok:true,result:{username:'asstradesbot',message_id:calls.length,photo:[{file_id:'id',width:720,height:1260}]}});
+ });
+ const result=await worker.scheduled({},env);
+ assert.equal(result.published,true);
+ assert.equal(result.delivery.sent,true);
+ assert.deepEqual(calls,['getMe','sendPhoto','sendPhoto','sendPhoto','sendPhoto']);
+ assert.equal(db.db.prepare('SELECT state FROM v16_telegram_outbox').get().state,'DONE');
+ await worker.scheduled({},env);
+ assert.equal(calls.length,5);
+ db.db.close();
+});

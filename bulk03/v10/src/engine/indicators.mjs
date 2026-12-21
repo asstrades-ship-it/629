@@ -77,7 +77,7 @@ export function calcAtr(candles, period = 14) {
 
 export function calcAdx(candles, period = 14) {
   const out = new Array(candles.length).fill(null);
-  if (candles.length < period * 2 + 1) return out;
+  if (candles.length < period * 2) return out;
   const plusDm = new Array(candles.length).fill(0);
   const minusDm = new Array(candles.length).fill(0);
   const tr = new Array(candles.length).fill(0);
@@ -139,7 +139,7 @@ export function calcAnchoredVwapSeries(candles5m, anchorFn) {
     const typical = (c.high + c.low + c.close) / 3;
     cumPv += typical * c.volume;
     cumVol += c.volume;
-    out[i] = cumVol > 0 ? cumPv / cumVol : c.close;
+    out[i] = cumVol > 0 ? cumPv / cumVol : null;
   }
   return out;
 }
@@ -240,12 +240,13 @@ export function computeIndicatorBundle(candles5m) {
   const volMa20 = volEma20; // legacy compatibility
 
   const orbByIndex = new Array(candles5m.length).fill(null);
-  let session = null, high = -Infinity, low = Infinity, hasOrb = false;
+  const span=candles5m[1]?.ts-candles5m[0]?.ts;
+  let session = null, high = -Infinity, low = Infinity, first = 0;
   for (let i = 0; i < candles5m.length; i++) {
     const c = candles5m[i], start = getDailySessionStartMs(c.ts);
-    if (start !== session) { session = start; high = -Infinity; low = Infinity; hasOrb = false; }
-    if (c.ts < start + 3600000) { high = Math.max(high,c.high); low = Math.min(low,c.low); hasOrb = true; }
-    else if (hasOrb) orbByIndex[i] = {high,low};
+    if (start !== session) { session = start; high = -Infinity; low = Infinity; first=i; }
+    if (c.ts < start + 3600000) { high = Math.max(high,c.high); low = Math.min(low,c.low);  }
+    else if (span>0 && span<=3600000 && candles5m[first].ts===start && (i-first)>=3600000/span) orbByIndex[i] = {high,low};
   }
 
   return { wma12, wma144, ema21, ema50, ema200, dailyVwap, avwap15m, avwap1h, avwap4h, rsi14, adx14, atr14, volMa20, volSma20, volEma20, orbByIndex };
