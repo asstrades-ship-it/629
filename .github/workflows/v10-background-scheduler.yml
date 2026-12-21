@@ -131,6 +131,64 @@ jobs:
           }
           JS
 
+  image3-test:
+    # Explicit manual channel approval only. Never run the scanner or claim a production slot.
+    if: >-
+      github.repository == 'asstrades-ship-it/629' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/629-bulk06-entry-exit' &&
+      github.run_attempt == 1 &&
+      !inputs.validation_slot &&
+      inputs.confirm_telegram_test && !inputs.confirm_push_test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: c9a94bdcced7729475caf309f9a8876f158ad9f7
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Verify ASSTRADES controls and send approved TEST channels once
+        working-directory: bulk03/v10
+        env:
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ inputs.confirm_telegram_test && secrets.TELEGRAM_BOT_TOKEN || '' }}
+          TELEGRAM_CHAT_ID: ${{ inputs.confirm_telegram_test && secrets.TELEGRAM_CHAT_ID || '' }}
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          import {cloudTransport} from './src/github/cloudTransport.mjs';
+          import {createDeliverySenders} from './src/github/deliverySenders.mjs';
+          import {notificationChannels} from './src/github/backgroundSettings.mjs';
+          const env=process.env;
+          const get=async path=>{
+            if(!env.CONTROL_TOKEN||env.CONTROL_TOKEN.length<32)throw Error('CONTROL_UNAVAILABLE');
+            const r=await fetch('https://629.asstrades.workers.dev/background/'+path,{
+              headers:{Authorization:'Bearer '+env.CONTROL_TOKEN},redirect:'error',signal:AbortSignal.timeout(12000)});
+            if(!r.ok)throw Error('CONTROL_HTTP_'+r.status);
+            return r.json();
+          };
+          const {settings}=await get('settings'),{preferences}=await get('notifications');
+          if(settings?.account!=='ASSTRADES'||settings.autoOrders!==false||settings.researchOnly!==true||
+            settings.liveDelivery!==false||settings.mode!=='CLOUD_ACTIVE'||preferences?.account!=='ASSTRADES')
+            throw Error('CONTROL_MISMATCH');
+          const allowed=notificationChannels(settings,preferences,'CLOUD');
+          const id='ASSTRADES-V10:BTCUSD:TEST:'+env.GITHUB_RUN_ID;
+          const label='TEST — NOT LIVE ENTRY | ASSTRADES 629';
+          if(!allowed.telegram)throw Error('DISABLED');
+          const transport=await cloudTransport(env,{telegram:true,mobile:false});
+          const png=readFileSync('previews-629/WAIT.png');
+          const charts=[{caption:label+' | BTCUSD 5m | WAIT fixture | Image 3 | Auto orders OFF',png}];
+          const sender=createDeliverySenders({...transport,charts,testMode:true,renderChart:c=>c.png}).telegram;
+          if(!sender)throw Error('NOT_CONFIGURED');
+          const receipts=[];
+          await sender({id,channel:'telegram',receipts,messages:[]});
+          if(receipts.length!==1)throw Error('UNCONFIRMED');
+          console.log('TEST Image 3 confirmed one photo receipt');
+          JS
+
   isolated-ci:
     if: >-
       github.repository == 'asstrades-ship-it/629' &&
