@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {entryDefaults,entryChecks,primaryEntry} from '../src/engine/smartMaTargets.mjs';
 import {monitorSettings} from '../src/github/telegramMonitor.mjs';
 const source=readFileSync('src/worker/production-entry.mjs','utf8');
-const worker=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {entryChecks,primaryEntry,monitorSettings};').toString('base64'));
+const worker=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {entryChecks,primaryEntry,monitorSettings,reportPlan,progress629};').toString('base64'));
 const closed=Date.UTC(2026,1,1,12);
 const bars=(span,dir=1)=>Array.from({length:300},(_,i)=>{
  const close=90000+dir*i*10;
@@ -29,3 +29,66 @@ for(const key of Object.keys(entryDefaults))test('independent control '+key,()=>
   assert.equal(result.checks[key],key==='obstacleFilter'?'WAIT DATA':'PASS');
  }
 });
+for(const dir of [1,-1]){
+ const side=dir===1?'BUY':'SELL';
+ test(side+' fresh channel, one retest, no repeat, stale, READY and trend cutoff',()=>{
+  const history=bars(300000,0);
+  const set=(index,delta,touch=false)=>{
+   const c=history.at(index),price=90000+dir*delta;
+   Object.assign(c,{open:price,close:price,low:touch&&dir>0?89999:price-2,high:touch&&dir<0?90001:price+2});
+  };
+  const histories={'5m':history,'1m':bars(60000,dir),'3m':bars(180000,dir)};
+  const run=(settings={},extra={})=>{
+   const input={histories,nowMs:closed,settings,...extra};
+   const result=primaryEntry(input);
+   assert.deepEqual(worker.primaryEntry(input),result);
+   return result;
+  };
+  set(-1,20);
+  assert.equal(run().action,side);
+  assert.equal(run({breakoutEntry:false}).action,'WAIT');
+  assert.equal(run({}, {nowMs:closed+300000}).action,'WAIT');
+  histories['1m'].push({...histories['1m'].at(-1),ts:closed,close:0});
+  assert.equal(run({}, {nowMs:closed+120000}).action,side);
+  assert.equal(run({}, {histories:{'5m':history}}).reason,'WAIT_DATA');
+  assert.equal(run({trend1m:false,trend3m:false},{histories:{'5m':history}}).action,side);
+  set(-1,1);
+  assert.match(run().reason,/READY/);
+  assert.equal(run().action,'WAIT');
+  assert.equal(run({},{selected:{action:side,reason:'CLOSE_CROSSED_'+(dir>0?'ABOVE':'BELOW')+'_WMA12'}}).action,'WAIT');
+  set(-2,20);set(-1,25);
+  assert.equal(run().action,'WAIT');
+  set(-1,25,true);
+  assert.equal(run({breakoutEntry:false}).action,side);
+  assert.equal(run({retestEntry:false}).action,'WAIT');
+  set(-3,20);set(-2,22,true);
+  assert.equal(run().action,'WAIT');
+ });
+ test(side+' tick safety, original levels, fee-adjusted ladder, stop precedence and exit',()=>{
+  const rows=bars(300000,0),frame='5m';
+  const run=(extra={})=>worker.reportPlan({rows,frame,nowMs:closed,signal:{action:side},atr:100,rr:3,...extra});
+  assert.equal(run({atr:.01}).reason,'INVALID_STOP');
+  const d=run(),previous=d.plan;
+  assert.equal(previous.stop,90000-dir*150);
+  const state=worker.progress629(d,null,rows,frame,'fixture');
+  assert.deepEqual(state.targets.map(t=>t.rr),[1,2,3,5]);
+  const net=price=>{
+   const fill=Math.round(price*(1-dir*.0002)*2)/2;
+   return dir*(fill-90000)-.0005*(fill+90000)-27;
+  };
+  for(const {rr,price} of state.targets){
+   assert.equal(price*2%1,0);
+   assert.ok(dir*(price-90000)/150>rr);
+   assert.ok(Math.abs(net(price)/-net(previous.stop)-rr)<.004);
+  }
+  const bar={...rows.at(-1),ts:closed};
+  const tick=(signal={action:side})=>run({previous,signal,rows:[bar],nowMs:closed+300000});
+  assert.deepEqual(tick().plan,previous);
+  assert.equal(tick({action:dir>0?'SELL':'BUY'}).action,'EXIT');
+  bar[dir>0?'high':'low']=previous.target;
+  assert.equal(tick().action,'TARGET');
+  bar[dir>0?'low':'high']=previous.stop;
+  assert.equal(tick().action,'SL');
+  assert.deepEqual(tick().completedPlan,previous);
+ });
+}

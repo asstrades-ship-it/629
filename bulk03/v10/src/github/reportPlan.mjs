@@ -26,6 +26,7 @@ export function reportPlan({previous,rows,frame,signal,atr,rr,nowMs=Date.now()})
   if(signal&&signal.action!=='WAIT'&&signal.action!==previous.side)return {action:'EXIT',price:bar.close,closed,completedPlan:previous};
   return {action:'WAIT',reason:'HOLD',plan:previous};
  }
+ if(closed!==Math.floor(nowMs/span)*span)return {action:'WAIT',reason:'WAIT_DATA'};
  if(!signal||signal.action==='WAIT')return {action:'WAIT',reason:signal?.reason??'NO_SIGNAL'};
  const entry=bar.close,long=signal.action==='BUY',stop=Math.round((entry+(long?-1:1)*1.5*atr)*2)/2;
  const distance=long?entry-stop:stop-entry;
@@ -43,7 +44,7 @@ export function reportParts({strategies,decision,charts,events,frame,nowMs,detai
  const stamp=formatIstTimestamp(decision.closed??(actionable?plan?.closed:null)??nowMs);
  const side=plan?.side==='BUY'?'🔵 BUY / LONG':plan?.side==='SELL'?'🔴 SELL / SHORT':'';
  const label=action==='BUY'||action==='SELL'?side:action;
- const ids=strategies?.join('+')||'WMA12C';
+ const ids=strategies?.join('+')||'WMA12 HIGH/LOW';
  const names=page?.strategy??'';
  const title='629 BTCUSD • '+frame+' • '+label+' • '+ids+(names&&names.length<=160?' / '+names:'');
  const photos=charts.map(c=>{

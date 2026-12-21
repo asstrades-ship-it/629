@@ -94,7 +94,7 @@ export function mountMonitor(call,apply){
   for(const name of ['status','cross','break','retest'])option('alerts',[name],name);
   section('Strategy manager · select one or combine');
   const note=document.createElement('p');
-  note.textContent='Leave all 26 off for WMA12C. Opposing active signals resolve to WAIT. Save to apply the selection to research reports.';
+  note.textContent='Leave all 26 off for WMA12 HIGH/LOW. Opposing active signals resolve to WAIT. Save to apply the selection to research reports.';
   fields.append(note);
   for(const {id,name} of STRATEGIES_26)option('strategies',[id],id+' '+name);
   section('Indicators and line widths');
@@ -120,7 +120,7 @@ export function mountMonitor(call,apply){
     throw Error('Strategy save could not be verified. Reload settings.');
    draw(data);
    apply(data);
-   status.textContent=(write?'Saved and applied':'Loaded from Worker')+' · '+(data.settings.strategies.join(' + ')||'WMA12C');
+   status.textContent=(write?'Saved and applied':'Loaded from Worker')+' · '+(data.settings.strategies.join(' + ')||'WMA12 HIGH/LOW');
   }catch(e){status.textContent=e.message==='HTTP 401'?'Unlock alerts first':e.message;}
   finally{load.disabled=false;save.disabled=fields.disabled=!model;}
  }

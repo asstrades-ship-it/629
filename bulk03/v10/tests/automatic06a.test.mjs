@@ -25,7 +25,7 @@ function run(decision,rows,previousAlert,events=[],summary=true){
  }
  return {report,trade:page.trade,deliveries};
 }
-const open=(action,closed=nowMs,rr=5)=>api.reportPlan({rows:[bar(closed-step)],frame,nowMs,signal:{action},atr:200,rr});
+const open=(action,closed=nowMs,rr=5)=>api.reportPlan({rows:[bar(closed-step)],frame,nowMs:closed,signal:{action},atr:200,rr});
 const wait={action:'WAIT',reason:'NO_SIGNAL'};
 for(const side of ['BUY','SELL']){
  const fresh=open(side),rows=[bar(nowMs-step)];

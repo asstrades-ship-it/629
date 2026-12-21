@@ -33,7 +33,7 @@ test('pending 1m or 3m trend preserves raw 5m breakout advisory',()=>{
  const histories={
   '1m':history(300,nowMs-300*span1,'1m',true),
   '3m':Array.from({length:300},()=>row(nowMs,100)),
-  '5m':Array.from({length:300},(_,i)=>row(nowMs-300*span5+i*span5,100+i))
+  '5m':Array.from({length:300},(_,i)=>row(nowMs-300*span5+i*span5,100+i+(i===299?10:i===298?-10:0)))
  };
  const p=primaryEntry({histories,tf:'5m',nowMs,rr:3});
  assert.equal(p.action,'WAIT');
@@ -71,7 +71,7 @@ test('1m and 3m positive confirmation authorizes only 5m primary BUY',()=>{
  });
  const fiveMinute=Array.from({length:300},(_,i)=>{
   const ts=nowMs-300*300000+i*300000;
-  return row(ts,200+i*2.5);
+  return row(ts,200+i*2.5-(i===298?20:0));
  });
  const histories={'1m':oneMinute,'3m':threeMinute,'5m':fiveMinute,'15m':[],'30m':[],'1h':[],'2h':[],'4h':[],'6h':[],'1d':[]};
  const p=primaryEntry({histories,tf:'5m',nowMs,rr:3});
