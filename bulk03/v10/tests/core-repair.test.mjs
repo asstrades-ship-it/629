@@ -18,7 +18,7 @@ const parts=decision=>api.reportParts({decision,charts,events:[],frame,nowMs});
 test('reviewed interpolated renderer and original WMA12C selection are pinned',()=>{
  for(const [from,to,expected] of [
   ['workerChartPng','workerWebPush','3851cf816d4df260fceddce5b13864b53075bebcf58bb5349401c8133325933a'],
-  ['strategyDecision','combinedPreview','388a06311c90acb9b8be4276aca677e3ef5fc2339d274ff465c34fc562a7aabd']
+  ['strategyDecision','combinedPreview','092d98e9e21cf2948be607b596e12101ac445c6983279e82d78e3bbb97658103']
  ]){
   const at=name=>source.indexOf('// src/github/'+name+'.mjs');
   assert.equal(createHash('sha256').update(source.slice(at(from),at(to))).digest('hex'),expected);

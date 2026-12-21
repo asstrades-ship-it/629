@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {masterTrend,primaryEntry,strongMovement} from '../src/engine/smartMaTargets.mjs';
+import {channelDirection} from '../src/github/telegramMonitor.mjs';
+import {stepRetestState} from '../src/engine/indicators.mjs';
 
 const span5=300000,span1=60000,span3=180000;
 const row=(ts,close=100)=>({ts,open:close-1,high:close+2,low:close-2,close,volume:100});
@@ -76,4 +78,25 @@ test('1m and 3m positive confirmation authorizes only 5m primary BUY',()=>{
  assert.equal(p.trend['1m'],'CONFIRMED POSITIVE');
  assert.equal(p.trend['3m'],'CONFIRMED POSITIVE');
  assert.equal(p.action,'BUY');
+});
+
+test('15m and higher prices produce advisory exit warnings only',()=>{
+ assert.equal(channelDirection(101,98,100,102,99,'BUY','BUY'),'READY FOR EXIT');
+ assert.equal(channelDirection(103,98,100,102,99,'BUY','BUY'),'LONG BREAKOUT ZONE');
+ assert.equal(channelDirection(99,98,100,102,99,'BUY','BUY'),'EXIT WATCH');
+ assert.equal(channelDirection(99,98,100,102,99,'SELL','SELL'),'READY FOR EXIT');
+ assert.equal(channelDirection(97,98,100,102,99,'SELL','SELL'),'SHORT BREAKDOWN ZONE');
+});
+
+test('confirmed WMA12 retest has no fresh crossover requirement',()=>{
+ let state=stepRetestState(null,row(300000,101),100,'LONG');
+ assert.equal(state.phase,'WAIT RETEST');
+ state=stepRetestState(state,row(600000,102),100,'LONG');
+ assert.equal(state.confirmed,true);
+ assert.equal(state.direction,'LONG');
+ let short=stepRetestState(null,row(300000,99),100,'SHORT');
+ assert.equal(short.phase,'WAIT RETEST');
+ short=stepRetestState(short,row(600000,98),100,'SHORT');
+ assert.equal(short.confirmed,true);
+ assert.equal(short.direction,'SHORT');
 });

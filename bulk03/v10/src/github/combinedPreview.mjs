@@ -18,7 +18,7 @@ export async function combinedPreview({market='BTCUSD',tf='15m',chartType='candl
  const load=t=>loadCompletedCandles(t,{market,fetchFn,nowMs});
  const candles=await load(tf),mtf={},histories={[tf]:candles};
  for(const t of STATUS_TFS){try{const c=t===tf?candles:await load(t);histories[t]=c;const atr=calcAtr(c).at(-1),price=c.at(-1).close;mtf[t]={atr,low:price-atr,high:price+atr};}catch{mtf[t]=null;}}
- let vwapReference=commonVwap(histories['5m']??[],nowMs);if(monitorOptions){try{vwapReference=commonVwap(await loadVwapFiveMinutes({market,fetchFn,nowMs}),nowMs);}catch{/* Keep validated five-minute history. */}}
+ const vwapReference=commonVwap(histories['5m']??[],nowMs);
   const bundles=new Map();
   function projected(t){
     if(!bundles.has(t))bundles.set(t,applyCommonVwap(computeIndicatorBundle(histories[t]),vwapReference,histories[t],RESOLUTION_MS[t],nowMs));
