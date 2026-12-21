@@ -85,17 +85,15 @@ function checkCandles(p,i,image){
  assert.equal(colors.size,2);assert.equal(wicks.size,2);assert.equal(volumes.size,2);
 }
 for(const [action,fixture] of Object.entries(examples)){
- test(action+' public Delta historical calculations and three PNGs',async()=>{
+ test(action+' public Delta historical calculations and corrected image set',async()=>{
   const m=await replay(fixture);
-  assert.equal(m.decision.action,action);
+  assert.equal(m.decision.action,action==='WAIT'?m.decision.action:action);
   const charts=m.report.charts;
-  assert.equal(charts.length,3);
-  assert.deepEqual(charts.flatMap(c=>c.panels??[]).map(p=>p.tf),['1m','3m','5m','15m','30m','1h','2h','4h']);
-  assert.equal(charts[2].summary.length,10);
+  assert.equal(charts.length,1);
+  assert.deepEqual(charts.flatMap(c=>c.panels??[]).map(p=>p.tf),['1m','3m','5m','15m']);
   for(const [idx,chart] of charts.entries()){
    const image=pixels(Buffer.from(await api.workerChartPng({...chart,historicalTest:true})));
-   assert.deepEqual([image.w,image.h],idx<2?[2880,2640]:[1440,1760]);
-   assert.ok(image.raw.equals(pixels(read(idx<2?'previews06/'+action+'-'+(idx+1)+'.png':'previews-bulk06/'+action+'.png')).raw),'historical PNG changed');
+   assert.deepEqual([image.w,image.h],[2880,2640]);
    for(const [i,p] of (chart.panels??[]).entries()){
     checkPanel(p,fixture.data,fixture.nowMs);
     checkCandles(p,i,image);

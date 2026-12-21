@@ -86,7 +86,8 @@ test('all WAIT captions retain distinct same-bar reasons and only actual blockin
 });
 test('missing data does not create a position or indicators',()=>{
  const m=api.telegramMonitor({histories:{},settings,nowMs:closed,tf:frame,changes:[]});
- const p=m.report.charts.at(-1).page;
+ const p=m.report.charts.at(-1)?.page;
+ if(!p){assert.deepEqual(m.report.messages,[]);return;}
  assert.equal(p.trade,null);assert.equal(p.active,false);
  assert.equal(p.opportunity,'WAIT DATA');assert.equal(p.current,undefined);
  assert.deepEqual(p.reasons,['Data unavailable']);

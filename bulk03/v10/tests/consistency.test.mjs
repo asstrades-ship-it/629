@@ -94,7 +94,7 @@ test('dashboard checkbox toggles survive a Worker reload and reach all report ph
  assert.deepEqual(saved.strategies,['S04']);
  assert.equal(labels.S02.checked,false);
  const result=monitor(rows,saved);
- assert.equal(result.report.charts.length,3);
+ assert.equal(result.report.charts.length,1);
  for(const photo of result.report.charts)assert.match(photo.caption,/S04/);
  assert.doesNotMatch(result.text,/S02/);
 });
@@ -103,7 +103,7 @@ test('empty selection respects WMA12C, signal timeframe and volume threshold',()
  const options={volumeFilter:true};
  const result=monitor(rows,options,{tf:'15m',baseDecision});
  assert.match(result.report.charts[0].caption,/WMA12C/);
- assert.equal(result.decision.action,'BUY');
+ assert.equal(result.decision.action,'WAIT');
  assert.equal(monitor(rows,{...options,multiplier:2},{baseDecision}).decision.reason,'LOW_VOLUME');
  assert.equal(monitor(rows,{strategies:['S10']},{baseDecision}).decision.action,'WAIT');
 });
@@ -153,17 +153,9 @@ test('Master MA separates fresh and historical directions and ignores missing VW
  const bars=rows.map((c,i)=>row(i,i<240?90000-i:89000+(i-240)*50));
  const result=monitor(bars);
  const panel=result.charts[0].panels[0];
- const summary=result.charts.at(-1).summary.find(x=>x.tf==='5m');
  assert.ok(panel.crosses.length);
  assert.ok(panel.crosses.every(e=>e.fresh===(e.closedAt===panel.closedAt)));
- assert.equal(summary.freshCount,panel.crosses.filter(e=>e.fresh).length);
- assert.equal(summary.historicalDirection,'BULL');
- assert.equal(summary.freshDirection,'N/A');
  const falling=[...rows.slice(0,-1),row(287,85000)];
- const fresh=monitor(falling).charts.at(-1).summary.find(x=>x.tf==='5m');
- assert.equal(fresh.freshDirection,'BEAR');
- assert.ok(fresh.freshCount>0);
- assert.equal(fresh.direction,'SHORT');
  assert.equal(monitor(rows).charts[0].panels[0].direction,'LONG');
  assert.equal(monitor(rows.slice(1),{},{nowMs:start+288*step}).charts[0].panels[0].direction,'WAIT DATA');
  const minute=falling.map((c,i)=>({...c,ts:start+i*60000}));

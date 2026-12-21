@@ -1119,7 +1119,7 @@ var groups = [["1m", "3m", "5m", "15m"], ["30m", "1h", "2h", "4h"], ["6h", "1d"]
 var allLines = [...Object.keys(extraLines), ...keys, ...["WMA12", "WMA144", "EMA21", "EMA50", "EMA200", "VWAP"].flatMap((k) => [k + "H", k + "L"]), "VWAPC"];
 var fmt = /* @__PURE__ */ __name((x) => Number.isFinite(x) ? x.toFixed(2) : "\u2014", "fmt");
 function monitorSettings(raw) {
-  const defaults = { layout: "grid", signalTf: "5m", night: false, nightStart: "22:00", nightEnd: "06:00", rr: 3, volumeFilter: false, volumeMA: "SMA20", multiplier: 1, images: [], strategies: [], details: true, alertFrames: STATUS_TFS, frames: groups.slice(0, 2).flat(), summary: true, widths: {}, indicators: [...keys, "AVWAP15M", "AVWAP30M", "AVWAP1H", "AVWAP4H"], alerts: ["status", "cross", "break", "retest"], charts: true, master: true, volume: true, atr: true, levels: true };
+  const defaults = { layout: "grid", signalTf: "5m", night: false, nightStart: "22:00", nightEnd: "06:00", rr: 3, volumeFilter: false, volumeMA: "SMA20", multiplier: 1, images: [], strategies: [], details: true, alertFrames: STATUS_TFS, frames: groups[0], summary: false, widths: {}, indicators: [...keys, "AVWAP15M", "AVWAP30M", "AVWAP1H", "AVWAP4H"], alerts: ["status", "cross", "break", "retest"], charts: true, master: true, volume: true, atr: true, levels: true };
   const input = raw === void 0 ? {} : JSON.parse(raw);
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("INVALID_SETTINGS");
   for (const [key, value] of Object.entries(input)) {
@@ -1423,8 +1423,11 @@ function telegramMonitor({ automatic=false, alertLevels=[], previousAlert, histo
     if (frame === s.signalTf) {
       const volumeGate=evaluateVolumeFilter({enabled:s.volumeFilter,maType:s.volumeMA,multiplier:s.multiplier,
      volume:c.volume,volSma20:b.volSma20.at(-2),volEma20:b.volEma20.at(-2)});
-    const signal=s.strategies.length ? selected : frame!==(baseDecision?.frame??tf) || !enabled ? null :
-     volumeGate.pass ? {action:baseDecision?.decision??'WAIT',reason:baseDecision?.reason} : {action:'WAIT',reason:volumeGate.state};
+    const primary=primaryEntry({histories,tf:frame,nowMs,rr:s.rr});
+    if(primary.rawCandidate&&enabled)emit(rows.length-1,primary.rawCandidate.type+' PENDING_MASTER_CONFIRMATION');
+    const signal=s.strategies.length ? selected : !enabled ? null :
+     volumeGate.pass ? (primary.action==='BUY'||primary.action==='SELL'?{action:primary.action,reason:primary.reason}:{action:'WAIT',reason:primary.reason})
+      : {action:'WAIT',reason:volumeGate.state};
       decision = reportPlan({ rows, frame, nowMs, signal: first < rows.length ? signal : null, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr });
       const closed=c.ts+span;
       if(closed===Math.floor(nowMs/span)*span){
@@ -1528,7 +1531,8 @@ function telegramMonitor({ automatic=false, alertLevels=[], previousAlert, histo
   }
   const studies = studyText(session);
   const page=alertPage629(decision,pageContext,previousAlert,s);
-  if (s.summary) charts.push({ page, summary: STATUS_TFS.map((tf2) => summaryPanels.find((p) => p.tf === tf2) ?? { tf: tf2, missing: true }), caption: "Master Summary\n" + studies });
+  const retestEvent=events.some(e=>/\bRETEST\b|RETEST_/.test(e.message));
+  if (s.summary&&(["BUY","SELL","EXIT","SL","TARGET"].includes(decision.action)||retestEvent)) charts.push({ page, summary: STATUS_TFS.map((tf2) => summaryPanels.find((p) => p.tf === tf2) ?? { tf: tf2, missing: true }), caption: "Master Summary\n" + studies });
   const close=histories[s.signalTf]?.findLast(c=>c.ts+RESOLUTION_MS[s.signalTf]<=nowMs)?.ts+RESOLUTION_MS[s.signalTf];
   const report = automatic ? scheduledReport629({page,decision,previousAlert,charts,events,settings:s,tf,nowMs}) : reportParts({ page, strategies:s.strategies, decision, charts, events, frame: s.signalTf, nowMs: Number.isFinite(close) ? close : nowMs, details: lines.join("\n") });
   const triggers = events.sort((a, b) => a.close - b.close).map((e) => e.frame + " " + formatIstTimestamp(e.close) + " \u2022 " + e.message);
@@ -2063,8 +2067,8 @@ var legacy_production_default = { async fetch(request, env) {
 function strategyDecision(plans, market) {
   const p = plans?.find((x) => x.strategy === "WMA12C");
   const candidate = ["BUY", "SELL"].includes(p?.side) ? p.side : "WAIT";
-  const allowed = p?.status === "RESEARCH_CANDIDATE" && (candidate === "BUY" && market === "BULLISH" || candidate === "SELL" && market === "BEARISH");
-  return { candidate, decision: allowed ? candidate : "WAIT", market, reason: allowed ? "RESEARCH_CANDIDATE" : !p ? "NO_FRESH_CROSSOVER" : p.status !== "RESEARCH_CANDIDATE" ? p.status : "WAIT_TREND_CONFIRMATION", obstacle: p?.nearestObstacle ?? null };
+  const allowed = p && candidate !== "WAIT" && p.status !== "WAIT_DATA" && (candidate === "BUY" && market === "BULLISH" || candidate === "SELL" && market === "BEARISH");
+  return { candidate, decision: allowed ? candidate : "WAIT", market, reason: allowed ? "RESEARCH_CANDIDATE" : p?.status === "WAIT_DATA" ? "WAIT_DATA" : !p ? "NO_FRESH_CROSSOVER" : "WAIT_TREND_CONFIRMATION", obstacle: p?.nearestObstacle ?? null, tradeEligibility: allowed ? "SIGNAL_NOTIFICATION_ONLY" : "NONE", advisoryOnly: true };
 }
 __name(strategyDecision, "strategyDecision");
 function decisionText(s) {
@@ -2114,6 +2118,71 @@ function independentEntries(candles, tf, nowMs = Date.now()) {
   });
 }
 __name(independentEntries, "independentEntries");
+function masterTrend(histories, nowMs = Date.now()) {
+  const out = {};
+  for (const tf of STATUS_TFS) {
+   const span = RESOLUTION_MS[tf], v = validateCandles(histories?.[tf], { timeframe: tf, nowMs });
+   if (!v.ok || v.candles.length < 201 || v.candles.at(-1)?.ts !== Math.floor(nowMs / span) * span - span) { out[tf] = { status: "PENDING", reason: "WAIT_DATA", missing: true }; continue; }
+   const o = hlcOverlays(v.candles), w = o.WMA12C.values.at(-1), e = o.EMA21C.values.at(-1), a = o.EMA200C.values.at(-1);
+   if (![w, e, a].every(Number.isFinite)) { out[tf] = { status: "PENDING", reason: "WAIT_DATA", missing: true }; continue; }
+   const positive = w > a && e > a, negative = w < a && e < a;
+   out[tf] = { status: positive ? "CONFIRMED POSITIVE" : negative ? "CONFIRMED NEGATIVE" : "MIXED", reason: positive ? "CONFIRMED_POSITIVE" : negative ? "CONFIRMED_NEGATIVE" : "MIXED", wma12: w, ema21: e, ema200: a, missing: false };
+  }
+  return out;
+}
+function strongMovement({ candles, atr, side, ts }) {
+  if (!Array.isArray(candles) || candles.length < 2 || !Number.isFinite(atr) || atr <= 0 || !["BUY", "SELL"].includes(side)) return { classification: "NORMAL", reason: "INSUFFICIENT_DATA" };
+  const c = candles.at(-1), p = candles.at(-2);
+  if (![c.open, c.close, c.high, c.low, p.close].every(Number.isFinite)) return { classification: "NORMAL", reason: "INSUFFICIENT_DATA" };
+  const direction = side === "BUY" ? c.close - p.close : p.close - c.close, body = Math.abs(c.close - c.open), range = c.high - c.low;
+  const strong = direction > 0 && body >= atr * .5 && range >= atr * .75;
+  return { classification: strong ? "STRONG MOVEMENT" : "NORMAL", reason: strong ? "BODY_AND_RANGE_ABOVE_ATR" : "BELOW_MOVEMENT_THRESHOLD", direction, body, range, atr, ts };
+}
+function primaryEntry({ histories, tf = "5m", nowMs = Date.now(), rr = 3 }) {
+  const trends = masterTrend(histories, nowMs), trend1m = trends["1m"], trend3m = trends["3m"];
+  if (!trend1m || trend1m.missing || trend1m.status === "MIXED" || trend1m.status === "PENDING" || !trend3m || trend3m.missing || trend3m.status === "MIXED" || trend3m.status === "PENDING") {
+   const rawRows = (histories?.["5m"] ?? []).filter(c => c.ts + 300000 <= nowMs), rawV = validateCandles(rawRows, { timeframe: "5m", nowMs });
+   let rawCandidate = null;
+   if (rawV.ok && rawV.candles.length >= 201) {
+    const c = rawV.candles.at(-1), p = rawV.candles.at(-2), o = hlcOverlays(rawV.candles);
+    if (c.close > o.WMA12H.values.at(-1) && c.close > p.close) rawCandidate = { direction: "BUY", type: "WMA12_HIGH_BREAKOUT" };
+    if (c.close < o.WMA12L.values.at(-1) && c.close < p.close) rawCandidate = { direction: "SELL", type: "WMA12_LOW_BREAKDOWN" };
+   }
+   return { action: "WAIT", reason: trend1m?.missing || trend3m?.missing ? "WAIT_DATA" : "WAIT_MASTER_TREND_CONFIRMATION", trend: { "1m": trend1m?.status ?? "PENDING", "3m": trend3m?.status ?? "PENDING" }, rawCandidate, rr };
+  }
+  const span = RESOLUTION_MS[tf], rows = (histories?.[tf] ?? []).filter(c => c.ts + span <= nowMs), v = validateCandles(rows, { timeframe: tf, nowMs });
+  if (!v.ok || v.candles.length < 201 || v.candles.at(-1)?.ts !== Math.floor(nowMs / span) * span - span) return { action: "WAIT", reason: "WAIT_DATA", trend: { "1m": trend1m.status, "3m": trend3m.status }, rr };
+  const c = v.candles.at(-1), p = v.candles.at(-2), o = hlcOverlays(v.candles), wma = o.WMA12C.values, high = o.WMA12H.values, low = o.WMA12L.values;
+  const wc = wma.at(-1), wp = wma.at(-2), close = c.close, prevClose = p.close;
+  if (![wc, wp, close, prevClose].every(Number.isFinite) || !Number.isFinite(high.at(-1)) || !Number.isFinite(low.at(-1))) return { action: "WAIT", reason: "WAIT_DATA", trend: { "1m": trend1m.status, "3m": trend3m.status }, rr };
+  const positive = trend1m.status === "CONFIRMED POSITIVE" && trend3m.status === "CONFIRMED POSITIVE", negative = trend1m.status === "CONFIRMED NEGATIVE" && trend3m.status === "CONFIRMED NEGATIVE";
+  let action = null, reason = null;
+  if (positive) {
+   if (close > high.at(-1) && close > prevClose) { action = "BUY"; reason = "WMA12_HIGH_BREAKOUT"; }
+   else if (p.close <= wp && close > wc) { action = "BUY"; reason = "WMA12_CLOSE_CROSSOVER_READY_LONG"; }
+  }
+  if (negative) {
+   if (close < low.at(-1) && close < prevClose) { action = "SELL"; reason = "WMA12_LOW_BREAKDOWN"; }
+   else if (p.close >= wp && close < wc) { action = "SELL"; reason = "WMA12_CLOSE_CROSSOVER_READY_SHORT"; }
+  }
+  if (!action) {
+   let state = null;
+   for (let i = 200; i < v.candles.length; i++) {
+    const candle = v.candles[i], level = wma[i];
+    if (!Number.isFinite(level)) continue;
+    state = stepRetestState(state, candle, level, state?.direction || (candle.close > level ? "LONG" : "SHORT"));
+   }
+   if (state?.confirmed && positive && state.direction === "LONG") { action = "BUY"; reason = "CONFIRMED_RETEST_NO_FRESH_CROSSOVER"; }
+   if (state?.confirmed && negative && state.direction === "SHORT") { action = "SELL"; reason = "CONFIRMED_RETEST_NO_FRESH_CROSSOVER"; }
+  }
+  if (!action) return { action: "WAIT", reason: "NO_PRIMARY_ENTRY", trend: { "1m": trend1m.status, "3m": trend3m.status }, rr };
+  const atr = computeIndicatorBundle(v.candles).atr14.at(-1), sign = action === "BUY" ? 1 : -1, risk = Number.isFinite(atr) && atr > 0 ? atr * 1.5 : 0, stop = close - sign * risk;
+  if (risk <= 0 || stop <= 0) return { action: "WAIT", reason: "WAIT_DATA", trend: { "1m": trend1m.status, "3m": trend3m.status }, rr };
+  const plan = { side: action, entry: close, stop, target: close + sign * risk * rr, rr, frame: tf, closed: c.ts + span, reason };
+  const movement = strongMovement({ candles: v.candles, atr, side: action, ts: plan.closed });
+  return { action, reason, trend: { "1m": trend1m.status, "3m": trend3m.status }, plan, movement, rr };
+}
+__name(primaryEntry, "primaryEntry");
 function smartMaPlan({ entry, side, atr, levels = [], missing = [], minRR = 3, atrMultiplier = 1.5 }) {
   if (![entry, atr, minRR, atrMultiplier].every(Number.isFinite) || entry <= 0 || atr <= 0 || minRR <= 0 || atrMultiplier <= 0 || !["BUY", "SELL"].includes(side)) throw Error("INVALID_PLAN");
   const sign = side === "BUY" ? 1 : -1, risk = atr * atrMultiplier, sl = entry - sign * risk;
@@ -2124,7 +2193,7 @@ function smartMaPlan({ entry, side, atr, levels = [], missing = [], minRR = 3, a
   const targets = ahead.map((x) => ({ ...x, rr: sign * (x.price - entry) / risk }));
   const fixed = [1, 2, 3, 5].map((rr) => ({ rr, price: entry + sign * risk * rr })).filter((x) => x.price > 0);
   const first = targets[0] ?? null;
-  return { entry, side, sl, risk, fixed, targets, nearestObstacle: first, nearestSupport: behind[0] ?? null, missing: [...missing], status: missing.length || !first ? "WAIT_DATA" : first.rr < minRR ? "WAIT_OBSTACLE" : "RESEARCH_CANDIDATE", researchOnly: true, autoOrders: false };
+  return { entry, side, sl, risk, fixed, targets, nearestObstacle: first, nearestSupport: behind[0] ?? null, missing: [...missing], status: missing.length ? "WAIT_DATA" : "RESEARCH_CANDIDATE", researchOnly: true, autoOrders: false, advisoryObstacles: [...targets], tradeEligibility: "SIGNAL_NOTIFICATION_ONLY" };
 }
 __name(smartMaPlan, "smartMaPlan");
 

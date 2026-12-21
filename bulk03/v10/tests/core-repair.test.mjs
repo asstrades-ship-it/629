@@ -18,7 +18,7 @@ const parts=decision=>api.reportParts({decision,charts,events:[],frame,nowMs});
 test('reviewed interpolated renderer and original WMA12C selection are pinned',()=>{
  for(const [from,to,expected] of [
   ['workerChartPng','workerWebPush','3851cf816d4df260fceddce5b13864b53075bebcf58bb5349401c8133325933a'],
-  ['strategyDecision','combinedPreview','57edc56289628abe1b084548c54152b2838b287bc07a13f3f9729c75cd0ee054']
+  ['strategyDecision','combinedPreview','388a06311c90acb9b8be4276aca677e3ef5fc2339d274ff465c34fc562a7aabd']
  ]){
   const at=name=>source.indexOf('// src/github/'+name+'.mjs');
   assert.equal(createHash('sha256').update(source.slice(at(from),at(to))).digest('hex'),expected);
@@ -85,11 +85,11 @@ test('WAIT stays photo-only under noisy events and no-photo configuration stays 
  assert.equal(report.charts.length,3);
  assert.equal(api.reportParts({...input,charts:[]}).silent,true);
 });
-test('missing secondary group still yields three images with WAIT DATA placeholders',()=>{
+test('missing frame groups do not invent secondary or Master Summary images',()=>{
  const histories={'5m':Array.from({length:250},(_,i)=>row(250-i))};
  const {report}=api.telegramMonitor({histories,settings:api.monitorSettings(),tf:frame,nowMs,changes:[]});
- assert.equal(report.charts.length,3);
- assert.ok(report.charts[1].panels.every(p=>p.missing));
+ assert.equal(report.charts.length,1);
+ assert.ok(report.charts[0].panels.every(p=>p.missing||p.tf==='5m'));
 });
 test('completed history accepts identical duplicates, ignores current bar, rejects conflicts and malformed series',async()=>{
  const bars=Array.from({length:220},(_,i)=>({...row(220-i),time:row(220-i).ts/1000}));

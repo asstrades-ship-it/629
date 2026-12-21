@@ -1,8 +1,8 @@
 export function strategyDecision(plans,market){
  const p=plans?.find(x=>x.strategy==='WMA12C');
  const candidate=['BUY','SELL'].includes(p?.side)?p.side:'WAIT';
- const allowed=p?.status==='RESEARCH_CANDIDATE'&&((candidate==='BUY'&&market==='BULLISH')||(candidate==='SELL'&&market==='BEARISH'));
- return {candidate,decision:allowed?candidate:'WAIT',market,reason:allowed?'RESEARCH_CANDIDATE':!p?'NO_FRESH_CROSSOVER':p.status!=='RESEARCH_CANDIDATE'?p.status:'WAIT_TREND_CONFIRMATION',obstacle:p?.nearestObstacle??null};
+ const allowed=p&&candidate!=='WAIT'&&p.status!=='WAIT_DATA'&&((candidate==='BUY'&&market==='BULLISH')||(candidate==='SELL'&&market==='BEARISH'));
+ return {candidate,decision:allowed?candidate:'WAIT',market,reason:allowed?'RESEARCH_CANDIDATE':p?.status==='WAIT_DATA'?'WAIT_DATA':!p?'NO_FRESH_CROSSOVER':'WAIT_TREND_CONFIRMATION',obstacle:p?.nearestObstacle??null,tradeEligibility:allowed?'SIGNAL_NOTIFICATION_ONLY':'NONE',advisoryOnly:true};
 }
 export function decisionText(s){
  if(Object.hasOwn(s,'researchPlan')){

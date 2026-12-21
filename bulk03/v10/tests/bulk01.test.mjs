@@ -18,7 +18,7 @@ function scan(action,previousPlan){
  const histories=Object.fromEntries(settings.alertFrames.map(tf=>{
   const span=RESOLUTION_MS[tf],end=Math.floor(nowMs/span)*span;
   return [tf,Array.from({length:300},(_,i)=>{
-   const close=90000+(action==='SELL'?-1:1)*i*10;
+   const close=action==='WAIT'?90000:90000+(action==='SELL'?-1:1)*i*10;
    return {ts:end-(300-i)*span,open:close-1,high:close+20,low:close-20,close,volume:i+1};
   })];
  }));
@@ -32,7 +32,7 @@ for(const action of ['BUY','SELL','WAIT','SL','TARGET','EXIT']){
   }:undefined;
   const {decision,report}=scan(previous?'BUY':action,previous);
   assert.equal(decision.action,action);
-  assert.equal(report.charts.length,3);
+  assert.equal(report.charts.length,1);
   assert.equal(report.messages.length,action==='WAIT'?0:1);
   if(action==='WAIT')assert.equal(report.fallback,'');
   else{
@@ -58,7 +58,7 @@ for(const action of ['BUY','SELL','WAIT','SL','TARGET','EXIT']){
     return Response.json({ok:true,result:{username:'asstradesbot',message_id:calls.length,photo:[{file_id:'test',width:1,height:1}]}});
    }}).telegram;
   await sender({channel:'telegram',id:'ASSTRADES-V10:BTCUSD:test',messages:report.messages,receipts:[]});
-  assert.deepEqual(calls,['getMe',...report.messages.map(()=>'sendMessage'),'sendPhoto','sendPhoto','sendPhoto']);
+  assert.deepEqual(calls,['getMe',...report.messages.map(()=>'sendMessage'),'sendPhoto']);
  });
 }
 test('manual test labels both text and photos, including photos-only WAIT',async()=>{
