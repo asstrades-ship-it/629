@@ -228,3 +228,23 @@ test('dashboard ATR anchors cover 2h and 6h with no fallback before warm-up',()=
  assert.equal(anchors.byTf['6h'],20);
  assert.doesNotMatch(html,/const atr = atrInfo.tfAtr \|\|/);
 });
+
+import {entryDefaults} from '../src/engine/smartMaTargets.mjs';
+test('all 14 alert controls survive a Worker restart, chart-only saves and Telegram-only gating',async t=>{
+ const {call,env,db}=fixture(t,api);
+ db.exec("INSERT INTO v12_notification_settings VALUES('ASSTRADES',1,0,1); INSERT INTO v10_background_settings VALUES('ASSTRADES','CLOUD_ACTIVE','5m')");
+ const restarted=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {readMonitor,backgroundStore,notificationChannels};').toString('base64')+'#restart07');
+ assert.equal(Object.keys(entryDefaults).length,14);
+ for(const invert of [true,false]){
+  const conditions=Object.fromEntries(Object.entries(entryDefaults).map(([key,value])=>[key,invert?!value:value]));
+  assert.equal((await call('monitor',{telegram:true,settings:conditions})).status,200);
+  const saved=await call('monitor',{telegram:true,settings:{volume:invert,indicators:['WMA12C']}});
+  for(const settings of [saved.settings,await restarted.readMonitor(env),await modular.readMonitor(env)]){
+   for(const [key,value] of Object.entries(conditions))assert.equal(settings[key],value,key);
+   assert.equal(settings.volume,invert);
+  }
+  const store=restarted.backgroundStore(env.CONTROL_DB);
+  assert.deepEqual(restarted.notificationChannels(await store.read(),await store.readNotifications(),'CLOUD'),{telegram:true,mobile:false});
+ }
+ assert.equal(db.prepare("SELECT payload FROM v15_monitor_settings WHERE account='SECOND'").get().payload,'untouched');
+});
