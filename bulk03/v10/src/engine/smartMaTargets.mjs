@@ -1,7 +1,9 @@
+import {evaluateVolumeFilter} from './volumeFilter.mjs';
+import {sessionStudies} from './studies.mjs';
 import {hlcOverlays} from './hlc.mjs';
 import {validateCandles,RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {STATUS_TFS} from './mtfStatus.mjs';
-import {computeIndicatorBundle,stepRetestState} from './indicators.mjs';
+import {computeIndicatorBundle,stepRetestState,evaluateVwapAlignment} from './indicators.mjs';
 export function collectMaLevels(histories,nowMs=Date.now()){
  const levels=[],missing=[];
  for(const tf of STATUS_TFS){
@@ -24,7 +26,7 @@ export function independentEntries(candles,tf,nowMs=Date.now()){
  return side?[{strategy,side,tf,ts:c.ts,entry:c.close,indicatorPrice:b}]:[];
  });
 }
-export function masterTrend(histories,nowMs=Date.now()){
+export function masterTrend(histories,nowMs=Date.now(),frames=STATUS_TFS){
  const out={};
  const aggregate3m=()=>{
   const base=(histories?.['1m']??[]).filter(c=>c.ts+60000<=nowMs).sort((a,b)=>a.ts-b.ts);
@@ -41,9 +43,9 @@ export function masterTrend(histories,nowMs=Date.now()){
   }
   return out;
  };
- for(const tf of STATUS_TFS){
+ for(const tf of frames){
   const span=RESOLUTION_MS[tf];
-  let source=histories?.[tf];
+  let source=histories?.[tf]?.filter(c=>c.ts+span<=nowMs);
   if(tf==='3m'){
    const direct=validateCandles(source,{timeframe:tf,nowMs});
    if(!direct.ok||direct.candles.length<201)source=aggregate3m();
@@ -67,56 +69,86 @@ export function strongMovement({candles,atr,side,ts}){
  const strong=direction>0&&body>=atr*.5&&range>=atr*.75;
  return {classification:strong?'STRONG MOVEMENT':'NORMAL',reason:strong?'BODY_AND_RANGE_ABOVE_ATR':'BELOW_MOVEMENT_THRESHOLD',direction,body,range,atr,ts};
 }
-export function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,previousPlan=null}){
- const trends=masterTrend(histories,nowMs),trend1m=trends['1m'],trend3m=trends['3m'];
- if(!trend1m||trend1m.missing||trend1m.status==='MIXED'||trend1m.status==='PENDING'||!trend3m||trend3m.missing||trend3m.status==='MIXED'||trend3m.status==='PENDING'){
-  const rawRows=(histories?.['5m']??[]).filter(c=>c.ts+300000<=nowMs),rawV=validateCandles(rawRows,{timeframe:'5m',nowMs});
-  let rawCandidate=null;
-  if(rawV.ok&&rawV.candles.length>=201){
-   const c=rawV.candles.at(-1),p=rawV.candles.at(-2),o=hlcOverlays(rawV.candles);
-   if(c.close>o.WMA12H.values.at(-1)&&c.close>p.close)rawCandidate={direction:'BUY',type:'WMA12_HIGH_BREAKOUT'};
-   if(c.close<o.WMA12L.values.at(-1)&&c.close<p.close)rawCandidate={direction:'SELL',type:'WMA12_LOW_BREAKDOWN'};
-  }
-  return {action:'WAIT',reason:trend1m?.missing||trend3m?.missing?'WAIT_DATA':'WAIT_MASTER_TREND_CONFIRMATION',trend:{'1m':trend1m?.status??'PENDING','3m':trend3m?.status??'PENDING'},rawCandidate,rr};
+export const entryDefaults=Object.freeze({
+ breakoutEntry:true,retestEntry:true,trend1m:true,trend3m:true,trend15m:false,trend1h:false,
+ rsiFilter:false,adxFilter:false,volumeFilter:false,vwapFilter:false,avwapFilter:false,
+ cprFilter:false,orbFilter:false,obstacleFilter:false
+});
+
+export function entryChecks({settings,histories,closed,bar,b,side,rr}){
+ const s={...entryDefaults,...settings},sign=side==='BUY'?1:side==='SELL'?-1:0;
+ const checks={},trend={},price=bar.close;
+ function check(key,read){
+  if(!s[key])return checks[key]='OFF';
+  const value=sign?read():null;
+  checks[key]=value==null?'WAIT DATA':value?'PASS':'FAIL';
  }
- const span=RESOLUTION_MS[tf],rows=(histories?.[tf]??[]).filter(c=>c.ts+span<=nowMs);
- const v=validateCandles(rows,{timeframe:tf,nowMs});
- if(!v.ok||v.candles.length<201||v.candles.at(-1)?.ts!==Math.floor(nowMs/span)*span-span)return {action:'WAIT',reason:'WAIT_DATA',trend:{'1m':trend1m.status,'3m':trend3m.status},rr};
- const c=v.candles.at(-1),p=v.candles.at(-2),b=hlcOverlays(v.candles),wma=b.WMA12C.values,wmaHigh=b.WMA12H.values,wmaLow=b.WMA12L.values;
- const wCur=wma.at(-1),wPrev=wma.at(-2),close=c.close,prevClose=p.close;
- if(![wCur,wPrev,close,prevClose].every(Number.isFinite)||!wmaHigh.at(-1)||!wmaHigh.at(-2)||!wmaLow.at(-1)||!wmaLow.at(-2))return {action:'WAIT',reason:'WAIT_DATA',trend:{'1m':trend1m.status,'3m':trend3m.status},rr};
- const positive=trend1m.status==='CONFIRMED POSITIVE'&&trend3m.status==='CONFIRMED POSITIVE',negative=trend1m.status==='CONFIRMED NEGATIVE'&&trend3m.status==='CONFIRMED NEGATIVE';
- let action=null,reason=null;
- if(positive){
-  if(c.close>wmaHigh.at(-1)&&c.close>prevClose)action='BUY',reason='WMA12_HIGH_BREAKOUT';
-  else if(p.close<=wPrev&&close>wCur)action='BUY',reason='WMA12_CLOSE_CROSSOVER_READY_LONG';
+ const frames=['1m','3m','15m','1h'];
+ const trends=masterTrend(histories,closed,frames.filter(tf=>s['trend'+tf]));
+ for(const tf of frames){
+  const t=trends[tf];
+  trend[tf]=t?.status??'OFF';
+  check('trend'+tf,()=>t?.missing?null:t.status===(sign>0?'CONFIRMED POSITIVE':'CONFIRMED NEGATIVE'));
  }
- if(negative){
-  if(c.close<wmaLow.at(-1)&&c.close<prevClose)action='SELL',reason='WMA12_LOW_BREAKDOWN';
-  else if(p.close>=wPrev&&close<wCur)action='SELL',reason='WMA12_CLOSE_CROSSOVER_READY_SHORT';
+ const last=k=>b[k]?.at(-1);
+ const above=x=>Number.isFinite(x)?sign*(price-x)>0:null;
+ check('rsiFilter',()=>Number.isFinite(last('rsi14'))?sign*(last('rsi14')-50)>0:null);
+ check('adxFilter',()=>Number.isFinite(last('adx14'))?last('adx14')>=20:null);
+ check('volumeFilter',()=>{
+  const v=evaluateVolumeFilter({enabled:true,maType:s.volumeMA??'SMA20',multiplier:s.multiplier??1,
+   volume:bar.volume,volSma20:b.volSma20?.at(-2),volEma20:b.volEma20?.at(-2)});
+  return v.state==='WAIT_DATA'?null:v.pass;
+ });
+ check('vwapFilter',()=>above(last('dailyVwap')));
+ check('avwapFilter',()=>{
+  const a=evaluateVwapAlignment(price,last('avwap15m'),last('avwap1h'),last('avwap4h'));
+  return a==='UNAVAILABLE'?null:a===(sign>0?'BULLISH':'BEARISH');
+ });
+ check('cprFilter',()=>above(sessionStudies(histories,closed-1).cpr.D?.[sign>0?'top':'bottom']));
+ check('orbFilter',()=>above(last('orbByIndex')?.[sign>0?'high':'low']));
+ check('obstacleFilter',()=>{
+  const {levels,missing}=collectMaLevels(histories,closed);
+  const distance=last('atr14')*1.5*rr;
+  if(!Number.isFinite(distance)||!levels.length)return null;
+  if(levels.some(l=>sign*(l.price-price)>0&&sign*(l.price-price)<distance))return false;
+  return missing.length?null:true;
+ });
+ const failed=Object.keys(checks).filter(k=>checks[k]==='FAIL'||checks[k]==='WAIT DATA');
+ return {checks,trend,blocked:failed.length?(failed.some(k=>checks[k]==='WAIT DATA')?'WAIT_DATA':
+  failed[0].startsWith('trend')?'WAIT_MASTER_TREND_CONFIRMATION':failed[0]==='volumeFilter'?'LOW_VOLUME':'WAIT_'+failed[0].replace('Filter','').toUpperCase()):null};
+}
+export function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,settings={},bundle,selected}){
+ const s={...entryDefaults,...settings},span=RESOLUTION_MS[tf],closed=Math.floor(nowMs/span)*span;
+ const rows=(histories?.[tf]??[]).filter(c=>c.ts+span<=closed);
+ const v=validateCandles(rows,{timeframe:tf,nowMs:closed});
+ if(!v.ok||v.candles.length<201||v.candles.at(-1)?.ts!==closed-span)
+  return {action:'WAIT',reason:'WAIT_DATA',trend:{},checks:Object.fromEntries(Object.keys(entryDefaults).map(k=>[k,s[k]?'WAIT DATA':'OFF'])),rr};
+ const c=rows.at(-1),p=rows.at(-2),o=hlcOverlays(rows);
+ const high=o.WMA12H.values,low=o.WMA12L.values,w=o.WMA12C.values;
+ let action='WAIT',reason='NO_PRIMARY_ENTRY';
+ const breakout=c.close>high.at(-1)&&c.close>p.close?'BUY':c.close<low.at(-1)&&c.close<p.close?'SELL':null;
+ let retest=null;
+ if(s.retestEntry&&!breakout){
+  let state=null;
+  for(let i=200;i<rows.length;i++)state=stepRetestState(state,rows[i],w[i],state?.direction||(rows[i].close>w[i]?'LONG':'SHORT'));
+  if(state?.confirmed)retest=state.direction==='LONG'?'BUY':'SELL';
  }
- if(!action){
-  const level=wma.at(-1);
-  if(Number.isFinite(level)){
-   let state=null;
-   for(let i=200;i<v.candles.length;i++){
-    const candle=v.candles[i];
-    const l=wma[i];
-    if(!Number.isFinite(l))continue;
-    state=stepRetestState(state,candle,l,state?.direction||(candle.close>l?'LONG':'SHORT'));
-   }
-   if(state?.confirmed&&positive&&state.direction==='LONG')action='BUY',reason='CONFIRMED_RETEST_NO_FRESH_CROSSOVER';
-   if(state?.confirmed&&negative&&state.direction==='SHORT')action='SELL',reason='CONFIRMED_RETEST_NO_FRESH_CROSSOVER';
-  }
- }
- if(!action)return {action:'WAIT',reason:'NO_PRIMARY_ENTRY',trend:{'1m':trend1m.status,'3m':trend3m.status},rr};
- const atr=computeIndicatorBundle(v.candles).atr14.at(-1);
- const sign=action==='BUY'?1:-1,risk=Number.isFinite(atr)&&atr>0?atr*1.5:0,stop=c.close-sign*risk;
- if(risk<=0||stop<=0)return {action:'WAIT',reason:'WAIT_DATA',trend:{'1m':trend1m.status,'3m':trend3m.status},rr};
- const targetRisk=risk*rr;
- const plan={side:action,entry:c.close,stop,target:c.close+sign*targetRisk,rr,frame:tf,closed:c.ts+span,reason};
- const movement=strongMovement({candles:v.candles,atr,side:action,ts:plan.closed});
- return {action,reason,trend:{'1m':trend1m.status,'3m':trend3m.status},plan,movement,rr};
+ if(selected)({action,reason}=selected);
+ else if(s.breakoutEntry&&breakout){action=breakout;reason=action==='BUY'?'WMA12_HIGH_BREAKOUT':'WMA12_LOW_BREAKDOWN'}
+ else if(retest){action=retest;reason='CONFIRMED_RETEST_NO_FRESH_CROSSOVER'}
+ else if(p.close<=w.at(-2)&&c.close>w.at(-1))reason='WMA12_CLOSE_CROSSOVER_READY_LONG';
+ else if(p.close>=w.at(-2)&&c.close<w.at(-1))reason='WMA12_CLOSE_CROSSOVER_READY_SHORT';
+ const b=bundle??computeIndicatorBundle(rows);
+ const {checks,trend,blocked}=entryChecks({settings:s,histories,closed,bar:c,b,side:action,rr});
+ checks.breakoutEntry=s.breakoutEntry?(breakout?'PASS':'FAIL'):'OFF';
+ checks.retestEntry=s.retestEntry?(retest?'PASS':'FAIL'):'OFF';
+ const info={checks,trend,rr};
+ if(action==='WAIT')return {...info,action,reason};
+ if(blocked)return {...info,action:'WAIT',reason:blocked,rawCandidate:{direction:action,type:reason}};
+ const atr=b.atr14.at(-1),sign=action==='BUY'?1:-1,risk=atr*1.5,stop=c.close-sign*risk;
+ if(!Number.isFinite(risk)||risk<=0||stop<=0)return {...info,action:'WAIT',reason:'WAIT_DATA'};
+ const plan={side:action,entry:c.close,stop,target:c.close+sign*risk*rr,rr,frame:tf,closed,reason};
+ return {...info,action,reason,plan,movement:strongMovement({candles:rows,atr,side:action,ts:closed})};
 }
 export function smartMaPlan({entry,side,atr,levels=[],missing=[],minRR=3,atrMultiplier=1.5}){
  if(![entry,atr,minRR,atrMultiplier].every(Number.isFinite)||entry<=0||atr<=0||minRR<=0||atrMultiplier<=0||!['BUY','SELL'].includes(side))throw Error('INVALID_PLAN');

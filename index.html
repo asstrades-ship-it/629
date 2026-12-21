@@ -2330,7 +2330,7 @@ try{if(market!=='BTCUSD'||!['5m','15m'].includes(tf))throw Error('Background sna
 const now=Date.now(),span=tf==='5m'?300000:900000;if(!Number.isFinite(s.candleTs)||s.candleTs%span!==0||s.candleTs+span>now||now-(s.candleTs+span)>span+60000)throw Error('CANDLE_STALE');
 if(s.version!==1||s.account!=='ASSTRADES'||s.market!==market||s.tf!==tf||s.researchOnly!==true||s.autoOrders!==false||s.liveDelivery!==false||!Number.isFinite(s.generatedAt)||s.generatedAt>Date.now()||Date.now()-s.generatedAt>900000)throw Error('Invalid or stale');
 get('sharedStatus').textContent='Research snapshot | '+new Date(s.generatedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST';
-get('sharedText').textContent=[s.summary,s.mtfSummary].filter(x=>typeof x==='string').join('\n\n');
+get('sharedText').textContent=[s.summary,Object.entries(s.entryChecks??{}).map(([k,v])=>k+' '+v).join(' · '),s.mtfSummary].filter(x=>typeof x==='string').join('\n\n');
 }catch(e){if(n===seq)get('sharedStatus').textContent='WAIT DATA — '+(e.message==='CANDLE_STALE'?'candle stale or unclosed':/^HTTP_\\d+$/.test(e.message)?e.message:'snapshot unavailable or stale');}}
 get('sharedRefresh').onclick=refresh;get('sharedMarket').onchange=refresh;get('sharedTf').onchange=refresh;refresh();setInterval(refresh,60000);
 })();

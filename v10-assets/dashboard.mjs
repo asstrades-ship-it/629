@@ -67,7 +67,12 @@ export function mountMonitor(call,apply){
   label.append('Report interval',interval);fields.append(label);
   field('Background decision','signalTf',frames,'5m');
   field('Net reward per risk','rr',[3,5],3);
-  toggle('Require volume threshold',s.volumeFilter,on=>s.volumeFilter=on);
+  section('Entry conditions · separate from charts');
+  for(const [key,title] of Object.entries({
+   breakoutEntry:'WMA12 high / low breakout',retestEntry:'WMA12 retest',trend1m:'1m trend',trend3m:'3m trend',
+   trend15m:'15m trend',trend1h:'1h trend',rsiFilter:'RSI 50',adxFilter:'ADX ≥ 20',volumeFilter:'Require volume threshold',
+   vwapFilter:'Daily VWAP',avwapFilter:'AVWAP alignment',cprFilter:'Daily CPR',orbFilter:'Opening range breakout',obstacleFilter:'MA obstacles'
+  }))if(Object.hasOwn(s,key))toggle(title,s[key],on=>s[key]=on);
   field('Volume average','volumeMA',['SMA20','EMA20'],'SMA20');
   field('Volume multiplier','multiplier',[1,1.5,2],1);
   // Never add controls to the saved payload that the connected Worker did not advertise.
@@ -76,7 +81,7 @@ export function mountMonitor(call,apply){
    option('markets',['BTCUSD'],'BTCUSD');
   }
   if(Object.hasOwn(s,'every5mStatus'))section('Automatic delivery rules');
-  for(const [key,title] of Object.entries({every5mStatus:'Every 5M status',buyEntry:'BUY / LONG',sellEntry:'SELL / SHORT',retestEntry:'Confirmed retest',directionAlerts:'Direction change',candleRecovery:'Candle recovery'}))if(Object.hasOwn(s,key))toggle(title,s[key],on=>s[key]=on);
+  for(const [key,title] of Object.entries({every5mStatus:'Every 5M status',buyEntry:'BUY / LONG',sellEntry:'SELL / SHORT',directionAlerts:'Direction change',candleRecovery:'Candle recovery'}))if(Object.hasOwn(s,key))toggle(title,s[key],on=>s[key]=on);
   field('Chart layout','layout',['grid','vertical'],'grid');
   section('Alert timeframes');
   for(const frame of frames)option('alertFrames',[frame],frame);

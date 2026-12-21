@@ -11,7 +11,7 @@ import {hlcOverlays} from '../engine/hlc.mjs';
 import {computeIndicatorBundle,evaluateMaZone} from '../engine/indicators.mjs';
 import {waitRange,stepWaitRange} from '../engine/waitRange.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
-import {collectMaLevels,independentEntries,smartMaPlan,primaryEntry} from '../engine/smartMaTargets.mjs';
+import {collectMaLevels,independentEntries,smartMaPlan,primaryEntry,entryDefaults} from '../engine/smartMaTargets.mjs';
 import {strategyDecision} from './strategyDecision.mjs';
 import {timeframeStatus} from '../engine/mtfStatus.mjs';
 import {volumeStrength} from './volumeStrength.mjs';
@@ -21,7 +21,7 @@ const groups=[['1m','3m','5m','15m'],['30m','1h','2h','4h'],['6h','1d']];
 const allLines=['AVWAP30M',...Object.keys(extraLines),...keys,...['WMA12','WMA144','EMA21','EMA50','EMA200','VWAP'].flatMap(k=>[k+'H',k+'L']),'VWAPC'];
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'—';
 export function monitorSettings(raw){
- const defaults={markets:['BTCUSD'],every5mStatus:false,buyEntry:true,sellEntry:true,retestEntry:true,directionAlerts:true,candleRecovery:true,directionInterval:15,imageMode:'change',rangeMode:'AUTO_ATR',rangeAtr:3,rangePercent:1,rangePoints:1000,masterTheme:'light',layout:'grid',signalTf:'5m',night:false,nightStart:'22:00',nightEnd:'06:00',rr:3,volumeFilter:false,volumeMA:'SMA20',multiplier:1,images:[],strategies:[],details:true,alertFrames:STATUS_TFS,frames:groups[0],summary:false,widths:{},indicators:[...keys,'AVWAP15M','AVWAP30M','AVWAP1H','AVWAP4H'],alerts:['status','cross','break','retest'],charts:true,master:true,volume:true,atr:true,levels:true};
+ const defaults={...entryDefaults,markets:['BTCUSD'],every5mStatus:false,buyEntry:true,sellEntry:true,retestEntry:true,directionAlerts:true,candleRecovery:true,directionInterval:15,imageMode:'change',rangeMode:'AUTO_ATR',rangeAtr:3,rangePercent:1,rangePoints:1000,masterTheme:'light',layout:'grid',signalTf:'5m',night:false,nightStart:'22:00',nightEnd:'06:00',rr:3,volumeFilter:false,volumeMA:'SMA20',multiplier:1,images:[],strategies:[],details:true,alertFrames:STATUS_TFS,frames:groups[0],summary:false,widths:{},indicators:[...keys,'AVWAP15M','AVWAP30M','AVWAP1H','AVWAP4H'],alerts:['status','cross','break','retest'],charts:true,master:true,volume:true,atr:true,levels:true};
  const input=raw===undefined?{}:JSON.parse(raw);
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('INVALID_SETTINGS');
  for(const [key,value] of Object.entries(input)){
@@ -212,13 +212,9 @@ export function telegramMonitor({vwapReference,histories,changes,nowMs,tf,settin
   if(frame===s.signalTf){
    const volumeGate=evaluateVolumeFilter({enabled:s.volumeFilter,maType:s.volumeMA,multiplier:s.multiplier,
      volume:c.volume,volSma20:b.volSma20.at(-2),volEma20:b.volEma20.at(-2)});
-   const primary=primaryEntry({histories,tf:frame,nowMs,rr:s.rr});
-   if(primary.rawCandidate&&enabled){
-    emit(rows.length-1,primary.rawCandidate.type+' PENDING_MASTER_CONFIRMATION');
-   }
-   const signal=s.strategies.length ? selected : !enabled ? null :
-    volumeGate.pass ? (primary.action==='BUY'||primary.action==='SELL'?{action:primary.action,reason:primary.reason}:{action:'WAIT',reason:primary.reason})
-     : {action:'WAIT',reason:volumeGate.state};
+   const primary=primaryEntry({histories,tf:frame,nowMs,rr:s.rr,settings:s,bundle:b,
+      selected:s.strategies.length?(selected??{action:'WAIT',reason:'NO_SIGNAL'}):null});
+   const signal=enabled?primary:null;
    const direction=entryDirection(histories['15m']?.filter(c=>c.ts+900000<=nowMs),vwapReference,nowMs);
    if(missedEntry&&missedEntry.side!==direction)missedEntry=null;
    const recovery=pendingEntryCandles(rows,frame,lastCloses[frame]);
@@ -235,15 +231,11 @@ export function telegramMonitor({vwapReference,histories,changes,nowMs,tf,settin
    }
    // Existing active scenario retains its original exit and barrier monitoring.
    const allowed=side=>side==='BUY'?s.buyEntry:side==='SELL'?s.sellEntry:false;
-   const gated=previousPlan?candidate:candidate&&allowed(candidate.action)?candidate:null;
+   const gated=previousPlan?candidate:candidate&&(candidate.action==='WAIT'||allowed(candidate.action))?candidate:null;
    const retest=!previousPlan&&!recovery.gap&&recovery.pending.length&&first<rows.length?retestCandidate(rows,b,direction):null;
    if(retest)lines.push(frame+' RESEARCH RETEST '+retest.action+' '+fmt(retest.zoneLow)+' / '+fmt(retest.zoneHigh));
-   const confirmedRetest=s.retestEntry&&allowed(direction)&&!previousPlan&&!s.strategies.length&&!s.volumeFilter&&missedEntry?.frame===frame&&missedEntry.side===direction&&retest?.action===direction&&retest.ts>=missedEntry.closedAt&&recovery.pending.length===1?retest:null;
-   decision=reportPlan({rows,frame,nowMs,signal:gated??confirmedRetest,previous:previousPlan,atr:b.atr14.at(-1),rr:s.rr});
-   if(confirmedRetest&&!gated&&decision.plan&&decision.action===confirmedRetest.action){
-    decision.reason='RETEST_'+decision.action;
-    emit(rows.length-1,decision.reason+' '+fmt(confirmedRetest.zoneLow)+' / '+fmt(confirmedRetest.zoneHigh));
-   }
+   decision=reportPlan({rows,frame,nowMs,signal:gated,previous:previousPlan,atr:b.atr14.at(-1),rr:s.rr});
+   decision.checks=primary.checks;
    if(decision.plan||['EXIT','SL','TARGET'].includes(decision.action))missedEntry=null;
    if(missedEntry)lines.push('PENDING MISSED '+missedEntry.side+' WAIT FOR RETEST');
    for(const name of s.images){

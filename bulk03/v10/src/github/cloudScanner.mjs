@@ -37,6 +37,7 @@ export async function scanCloud({env,nowMs=Date.now(),fetchFn=fetch,previewFn=co
   snapshot.fastCloses=preview.monitor.fastCloses;
   snapshot.missedEntry=preview.monitor.missedEntry??null;
   snapshot.directionCheckpoint=preview.monitor.nextDirection??previous?.directionCheckpoint??null;
+  snapshot.entryChecks=preview.monitor.decision.checks??{};
   snapshot.researchPlan=preview.monitor.decision.plan??null;
   const {action,reason}=preview.monitor.decision;
   snapshot.finalDecision={...snapshot.finalDecision,decision:action,candidate:action,reason:reason??action};
