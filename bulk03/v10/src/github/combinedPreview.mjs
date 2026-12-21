@@ -41,7 +41,7 @@ export async function combinedPreview({market='BTCUSD',tf='15m',chartType='candl
     const price=projected(level.tf).dailyVwap.at(-1);
     return Number.isFinite(price)?[{...level,price}]:[];
   });
- const plans=independentEntries(candles,tf,nowMs).map(e=>({...e,...smartMaPlan({...e,atr:snapshot.atr,levels,missing})}));
+ const plans=independentEntries(candles,tf,nowMs,frameOverlays(tf)).map(e=>({...e,...smartMaPlan({...e,atr:snapshot.atr,levels,missing})}));
  const statusLines=STATUS_TFS.map(t=>{const s=timeframeStatus(histories[t],t,nowMs);return t+': '+(s?s.status+' | '+s.price.toFixed(2):'WAIT DATA');});
  const changes=STATUS_TFS.flatMap(t=>{const h=histories[t];if(!h)return [];const s=timeframeStatus(h,t,nowMs),p=timeframeStatus(h.slice(0,-1),t,nowMs-RESOLUTION_MS[t]);return [statusTransition(market,p,s),...crossoversAt(market,t,h,projected(t),h.length-1)].filter(Boolean);});
  const entryMarket=timeframeStatus(candles,tf,nowMs)?.status??'WAIT DATA';
@@ -58,7 +58,7 @@ export async function combinedPreview({market='BTCUSD',tf='15m',chartType='candl
   const frame=monitorOptions?.signalTf;
   if(frame&&frame!==tf&&!monitorOptions.strategies?.length&&histories[frame]){
     const rows=histories[frame],atr=mtf[frame]?.atr;
-    const entries=independentEntries(rows,frame,nowMs).map(e=>({...e,...smartMaPlan({...e,atr,levels,missing})}));
+    const entries=independentEntries(rows,frame,nowMs,frameOverlays(frame)).map(e=>({...e,...smartMaPlan({...e,atr,levels,missing})}));
     monitorDecision={...strategyDecision(entries,timeframeStatus(rows,frame,nowMs)?.status??'WAIT DATA'),frame};
   }
  return {...(monitorOptions?{monitor:telegramMonitor({bundles,overlaysByFrame,vwapReference,histories,changes,nowMs,tf,lastCloses,previousPlan,previousDirection,previousMissed,baseDecision:monitorDecision,settings:monitorOptions})}:{}),snapshot,plans,changes,ranges,finalDecision:baseDecision,mtfText:['MTF STATUS',...statusLines,'WAIT RANGE DETAILS',...ranges.map(formatWaitRange),'INDEPENDENT ENTRY PLANS',...planLines,'LATEST CANDLE CHANGES',...changes.map(formatMtfEvent)].join('\n'),text:dashboardText(snapshot)+'\nENABLED HLC OVERLAYS\n'+hlcText,chart:{overlays:Object.fromEntries(Object.entries(overlays).map(([k,v])=>[k,{...v,values:v.values.slice(-60)}])),type:chartType,candles:(chartType==='ha'?heikinAshi(candles):candles).slice(-60),series:Object.fromEntries(Object.entries(snapshot.series).map(([k,v])=>[k,v.slice(-60)]))},liveDelivery:false};

@@ -3,7 +3,7 @@ import {sessionStudies} from './studies.mjs';
 import {hlcOverlays} from './hlc.mjs';
 import {validateCandles,RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {STATUS_TFS} from './mtfStatus.mjs';
-import {computeIndicatorBundle,evaluateVwapAlignment} from './indicators.mjs';
+import {computeIndicatorBundle,evaluateVwapAlignment,calcWma,calcEma} from './indicators.mjs';
 export function collectMaLevels(histories,nowMs=Date.now(),cached){
  const levels=[],missing=[];
  for(const tf of STATUS_TFS){
@@ -15,10 +15,10 @@ export function collectMaLevels(histories,nowMs=Date.now(),cached){
  }
  return {levels,missing};
 }
-export function independentEntries(candles,tf,nowMs=Date.now()){
+export function independentEntries(candles,tf,nowMs=Date.now(),cached){
  const span=RESOLUTION_MS[tf],v=validateCandles(candles,{timeframe:tf,nowMs});
  if(!span||!v.ok||v.candles.length<201||v.candles.at(-1).ts!==Math.floor(nowMs/span)*span-span)return [];
- const o=hlcOverlays(v.candles),c=v.candles.at(-1),p=v.candles.at(-2);
+ const o=cached??hlcOverlays(v.candles),c=v.candles.at(-1),p=v.candles.at(-2);
  return ['WMA12C','EMA21C'].flatMap(strategy=>{
  const a=o[strategy].values.at(-2),b=o[strategy].values.at(-1);
  if(![a,b].every(Number.isFinite))return [];
@@ -26,7 +26,7 @@ export function independentEntries(candles,tf,nowMs=Date.now()){
  return side?[{strategy,side,tf,ts:c.ts,entry:c.close,indicatorPrice:b}]:[];
  });
 }
-export function masterTrend(histories,nowMs=Date.now(),frames=STATUS_TFS,aggregate=true){
+export function masterTrend(histories,nowMs=Date.now(),frames=STATUS_TFS,aggregate=true,bundles){
  const out={};
  const aggregate3m=()=>{
   const base=(histories?.['1m']??[]).filter(c=>c.ts+60000<=nowMs).sort((a,b)=>a.ts-b.ts);
@@ -52,7 +52,13 @@ export function masterTrend(histories,nowMs=Date.now(),frames=STATUS_TFS,aggrega
   }
   const v=validateCandles(source,{timeframe:tf,nowMs});
   if(!v.ok||v.candles.length<201||v.candles.at(-1).ts!==Math.floor(nowMs/span)*span-span){out[tf]={status:'PENDING',reason:'WAIT_DATA',missing:true};continue;}
-  const b=hlcOverlays(v.candles),w=b.WMA12C.values.at(-1),e=b.EMA21C.values.at(-1),a=b.EMA200C.values.at(-1);
+  // Reuse only the exact request-local prefix. A later 1m or 3m close must never leak into this signal.
+  const full=histories[tf];
+  const cached=full?.length===v.candles.length&&full.at(-1).ts===v.candles.at(-1).ts?bundles?.get(tf):null;
+  const closes=cached?null:v.candles.map(c=>c.close);
+  const w=cached?cached.wma12.at(-1):calcWma(closes.slice(-12),12).at(-1);
+  const e=cached?cached.ema21.at(-1):calcEma(closes,21).at(-1);
+  const a=cached?cached.ema200.at(-1):calcEma(closes,200).at(-1);
   if(![w,e,a].every(Number.isFinite)){out[tf]={status:'PENDING',reason:'WAIT_DATA',missing:true};continue;}
   const positive=w>a&&e>a,negative=w<a&&e<a;
   out[tf]={status:positive?'CONFIRMED POSITIVE':negative?'CONFIRMED NEGATIVE':'MIXED',reason:positive?'CONFIRMED_POSITIVE':negative?'CONFIRMED_NEGATIVE':'MIXED',wma12:w,ema21:e,ema200:a,missing:false};
@@ -75,7 +81,7 @@ export const entryDefaults=Object.freeze({
  cprFilter:false,orbFilter:false,obstacleFilter:false
 });
 
-export function entryChecks({settings,histories,closed,bar,b,side,rr}){
+export function entryChecks({settings,histories,closed,bar,b,side,rr,bundles}){
  const s={...entryDefaults,...settings},sign=side==='BUY'?1:side==='SELL'?-1:0;
  const checks={},trend={},obstacles=[],price=bar.close;
  function check(key,read){
@@ -84,7 +90,7 @@ export function entryChecks({settings,histories,closed,bar,b,side,rr}){
   checks[key]=value==null?'WAIT DATA':value?'PASS':'FAIL';
  }
  const frames=['1m','3m','15m','1h'];
- const trends=masterTrend(histories,closed,frames.filter(tf=>s['trend'+tf]),false);
+ const trends=masterTrend(histories,closed,frames.filter(tf=>s['trend'+tf]),false,bundles);
  for(const tf of frames){
   const t=trends[tf];
   trend[tf]=t?.status??'OFF';
@@ -120,7 +126,7 @@ export function entryChecks({settings,histories,closed,bar,b,side,rr}){
  return {checks,trend,obstacles,blocked:failed.length?(failed.some(k=>checks[k]==='WAIT DATA')?'WAIT_DATA':
   failed[0].startsWith('trend')?'WAIT_MASTER_TREND_CONFIRMATION':failed[0]==='volumeFilter'?'LOW_VOLUME':'WAIT_'+failed[0].replace('Filter','').toUpperCase()):null};
 }
-export function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,settings={},bundle,overlays,selected}){
+export function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,settings={},bundle,overlays,bundles,selected}){
  const s={...entryDefaults,...settings},span=RESOLUTION_MS[tf],closed=Math.floor(nowMs/span)*span;
  const rows=(histories?.[tf]??[]).filter(c=>c.ts+span<=closed);
  const v=validateCandles(rows,{timeframe:tf,nowMs:closed});
@@ -154,7 +160,7 @@ export function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,settings={
  else if(p.close<=w.at(-2)&&c.close>w.at(-1))reason='WMA12_CLOSE_CROSSOVER_READY_LONG';
  else if(p.close>=w.at(-2)&&c.close<w.at(-1))reason='WMA12_CLOSE_CROSSOVER_READY_SHORT';
  const b=bundle??computeIndicatorBundle(rows);
- const {checks,trend,obstacles,blocked}=entryChecks({settings:s,histories,closed,bar:c,b,side:action,rr});
+ const {checks,trend,obstacles,blocked}=entryChecks({settings:s,histories,closed,bar:c,b,side:action,rr,bundles});
  checks.breakoutEntry=s.breakoutEntry?(breakout?'PASS':'FAIL'):'OFF';
  checks.retestEntry=s.retestEntry?(retest?'PASS':'FAIL'):'OFF';
  const info={checks,trend,rr,obstacles};

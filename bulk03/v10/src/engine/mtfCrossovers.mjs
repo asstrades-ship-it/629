@@ -22,3 +22,21 @@ export function crossoversAt(market,tf,rows,b,i){
  return direction?[{id:[market,tf,c.ts,a,z,direction].join(':'),market,tf,ts:c.ts,price:c.close,pair:[a,z],values:[u,w],direction,entryAuthorized:false}]:[];
  });
 }
+
+// Find at most one display event per pair. Stable sorting retains pair order on ties.
+export function latestMaCrosses(rows,b,span){
+ const latest=[];
+ for(const [a,z] of MA_PAIRS){
+  const left=b[a],right=b[z];
+  for(let i=rows.length-1;i>=200;i--){
+   const x=left[i-1],y=right[i-1],u=left[i],w=right[i];
+   if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(u)||!Number.isFinite(w))continue;
+   const direction=x<=y&&u>w?'ABOVE':x>=y&&u<w?'BELOW':null;
+   if(!direction)continue;
+   if(z==='dailyVwap'&&Math.floor(rows[i].ts/86400000)!==Math.floor(rows[i-1].ts/86400000))continue;
+   latest.push({pair:a+'/'+z,direction,closedAt:rows[i].ts+span,fresh:i===rows.length-1});
+   break;
+  }
+ }
+ return latest.sort((a,b)=>b.closedAt-a.closedAt);
+}

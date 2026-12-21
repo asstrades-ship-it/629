@@ -5,7 +5,7 @@ import {strategyEvents} from '../engine/selection.mjs';
 import {reportPlan,reportParts} from './reportPlan.mjs';
 import {STRATEGIES_26} from '../core/constants.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
-import {crossoversAt} from '../engine/mtfCrossovers.mjs';
+import {crossoversAt,latestMaCrosses} from '../engine/mtfCrossovers.mjs';
 import {STATUS_TFS,statusAt,statusTransition} from '../engine/mtfStatus.mjs';
 import {hlcOverlays} from '../engine/hlc.mjs';
 import {computeIndicatorBundle,evaluateMaZone} from '../engine/indicators.mjs';
@@ -67,6 +67,7 @@ export function replayRange(candles,tf,b,overlays,onEvent){
   }
   const zone=evaluateMaZone(c.close,b.wma12[i],b.ema21[i]);
   const status=b.adx14[i]<20?'CHOPPY':zone.allowedSide==='WAIT'?'MIXED':null;
+  if(!status){state=null;continue}
   const ma=Object.fromEntries(keys.map(k=>[k,overlays[k].values[i]]));
   state=waitRange({status,candles:candles.slice(i-11,i+1),ma,tf});
  }
@@ -214,7 +215,7 @@ export function telegramMonitor({bundles,overlaysByFrame,vwapReference,histories
   if(frame===s.signalTf){
    const volumeGate=evaluateVolumeFilter({enabled:s.volumeFilter,maType:s.volumeMA,multiplier:s.multiplier,
      volume:c.volume,volSma20:b.volSma20.at(-2),volEma20:b.volEma20.at(-2)});
-   const primary=primaryEntry({histories,tf:frame,nowMs,rr:s.rr,settings:s,bundle:b,overlays:o,
+   const primary=primaryEntry({histories,tf:frame,nowMs,rr:s.rr,settings:s,bundle:b,overlays:o,bundles,
       selected:s.strategies.length?(selected??{action:'WAIT',reason:'NO_SIGNAL'}):null});
    const signal=enabled?primary:null;
    const direction=entryDirection(histories['15m']?.filter(c=>c.ts+900000<=nowMs),vwapReference,nowMs);
@@ -279,16 +280,7 @@ export function telegramMonitor({bundles,overlaysByFrame,vwapReference,histories
    s.levels&&'Support '+fmt(support)+' / Resistance '+fmt(resistance)+' • '+(state?.phase??'MA levels')
   ].filter(Boolean).join('\n');
   lines.push(details);
-  const latestCross=[];
-  const seenPairs=new Set();
-  for(let i=rows.length-1;i>=200&&seenPairs.size<8;i--){
-   for(const e of crossoversAt('BTCUSD',frame,rows,b,i)){
-    const pair=e.pair.join('/');
-    if(seenPairs.has(pair))continue;
-    seenPairs.add(pair);
-    latestCross.push({pair,direction:e.direction,closedAt:e.ts+span,fresh:i===rows.length-1});
-   }
-  }
+  const latestCross=latestMaCrosses(rows,b,span);
   panels.push({channel,crosses:latestCross,detail:details,direction:displayDirection,signal:frame===s.signalTf?decision.action:'WATCH',tf:frame,closedAt:c.ts+RESOLUTION_MS[frame],close:c.close,above:displayAbove,below:displayBelow,total:displayValues.length,atr:s.atr?b.atr14.at(-1):null,phase:s.levels?state?.phase:null,
    candles:rows.slice(-60),volume:s.volume,volumeLine:s.volume?(s.volumeMA==='SMA20'?b.volSma20:b.volEma20).slice(-60):undefined,volumeMA:s.volumeMA,volumeStrength:volume.status==='OK'?volume.strength:null,volumeRatio:volume.status==='OK'?volume.ratio:null,
    levels:s.levels?[support,resistance].filter(Number.isFinite):[],
