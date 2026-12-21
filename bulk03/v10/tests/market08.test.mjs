@@ -1,0 +1,79 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {combinedPreview} from '../src/github/combinedPreview.mjs';
+import {monitorSettings} from '../src/github/telegramMonitor.mjs';
+import {RESOLUTION_MS} from '../src/core/dataValidator.mjs';
+const source=readFileSync(new URL('../src/worker/production-entry.mjs',import.meta.url),'utf8');
+const worker=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {combinedPreview,monitorSettings,scheduledReport629};').toString('base64'));
+// Observed Delta closes for 22 Dec 00:55 IST. Other OHLCV rows are isolated test data.
+const nowMs=Date.UTC(2026,11,21,19,27,29),prices={BTCUSD:44744,ETHUSD:1476.40};
+function fixture(market){
+ const seen=new Set();
+ const fetchFn=async url=>{
+  const q=new URL(url).searchParams,tf=q.get('resolution'),end=+q.get('end'),step=RESOLUTION_MS[tf]/1000;
+  assert.equal(q.get('symbol'),market);seen.add(tf);
+  const result=Array.from({length:501},(_,i)=>{
+   const close=i===500?999999:prices[market];
+   return {time:end-(500-i)*step,open:close,high:close+1,low:close-1,close,volume:100};
+  });
+  return Response.json({success:true,result});
+ };
+ return {fetchFn,seen};
+}
+for(const [name,api] of Object.entries({worker,modular:{combinedPreview,monitorSettings}})){
+ test(name+' keeps concurrent BTC and ETH candles, captions and photo identity aligned',async()=>{
+  await Promise.all(['ETHUSD','BTCUSD'].map(async market=>{
+   const {fetchFn,seen}=fixture(market);
+   const {snapshot,monitor}=await api.combinedPreview({market,nowMs,tf:'5m',fetchFn,monitorOptions:api.monitorSettings()});
+   assert.equal(seen.size,10);
+   assert.equal(snapshot.market,market);
+   assert.equal(snapshot.candle.close,prices[market]);
+   const grid=monitor.report.charts[0];
+   assert.equal(grid.panels.find(p=>p.tf==='5m').close,prices[market]);
+   assert.ok(grid.caption.includes('629 '+market),grid.caption.slice(0,100));
+   assert.equal(grid.market,market);
+   assert.doesNotMatch(monitor.text,market==='ETHUSD'?/BTCUSD/:/ETHUSD/);
+  }));
+ });
+}
+test('automatic ETH WAIT and retest summary never use a BTC title or forming price',async()=>{
+ const market='ETHUSD',settings={...worker.monitorSettings(),summary:true,manualStatus:true};
+ const {monitor}=await worker.combinedPreview({market,nowMs,tf:'5m',automatic:true,fetchFn:fixture(market).fetchFn,monitorOptions:settings});
+ const {page}=monitor.charts.find(c=>c.summary);
+ assert.equal(page.current,1476.4);
+ assert.equal(page.closed,Date.UTC(2026,11,21,19,25));
+ assert.match(monitor.report.charts[0].caption,/629 ETHUSD/);
+ const report=worker.scheduledReport629({market,page,decision:monitor.decision,charts:monitor.charts,events:[{frame:'5m',close:page.closed,message:'RETEST_BUY'}],settings,tf:'5m',nowMs});
+ assert.equal(report.charts.length,2);
+ for(const c of report.charts){
+  assert.match(c.caption,/629 ETHUSD/);
+  assert.equal(c.market,market);
+  assert.doesNotMatch(c.caption,/BTCUSD|999999/);
+ }
+});
+test('mismatched source symbol fails closed even with otherwise valid candles',async()=>{
+ for(const run of [combinedPreview,worker.combinedPreview]){
+  for(const where of ['body','candle']){
+   const {fetchFn}=fixture('BTCUSD');
+   await assert.rejects(run({market:'BTCUSD',tf:'5m',nowMs,fetchFn:async url=>{
+    const body=await (await fetchFn(url)).json();
+    (where==='body'?body:body.result[0]).symbol='ETHUSD';
+    return Response.json(body);
+   }}),/MARKET_MISMATCH/);
+  }
+ }
+});
+test('summary pixels change only at the market heading, and legacy BTC defaults are preserved',async()=>{
+ const {monitor}=await worker.combinedPreview({market:'ETHUSD',nowMs,tf:'5m',automatic:true,fetchFn:fixture('ETHUSD').fetchFn,monitorOptions:{...worker.monitorSettings(),summary:true,manualStatus:true}});
+ const chart=monitor.charts.find(c=>c.summary);
+ const pixels=async market=>{
+  const bytes=Buffer.from(await worker.chart629({...chart,market}));
+  const {inflateSync}=await import('node:zlib');
+  return inflateSync(bytes.subarray(41,41+bytes.readUInt32BE(33)));
+ };
+ const btc=await pixels('BTCUSD'),eth=await pixels('ETHUSD'),offset=(1440*3+1)*110;
+ assert.ok(btc.equals(await pixels(undefined)));
+ assert.ok(!btc.subarray(0,offset).equals(eth.subarray(0,offset)));
+ assert.ok(btc.subarray(offset).equals(eth.subarray(offset)));
+});

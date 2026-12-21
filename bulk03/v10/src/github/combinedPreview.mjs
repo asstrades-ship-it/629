@@ -61,7 +61,7 @@ export async function combinedPreview({market='BTCUSD',tf='15m',chartType='candl
     const entries=independentEntries(rows,frame,nowMs,frameOverlays(frame)).map(e=>({...e,...smartMaPlan({...e,atr,levels,missing})}));
     monitorDecision={...strategyDecision(entries,timeframeStatus(rows,frame,nowMs)?.status??'WAIT DATA'),frame};
   }
- return {...(monitorOptions?{monitor:telegramMonitor({bundles,overlaysByFrame,vwapReference,histories,changes,nowMs,tf,lastCloses,previousPlan,previousDirection,previousMissed,baseDecision:monitorDecision,settings:monitorOptions})}:{}),snapshot,plans,changes,ranges,finalDecision:baseDecision,mtfText:['MTF STATUS',...statusLines,'WAIT RANGE DETAILS',...ranges.map(formatWaitRange),'INDEPENDENT ENTRY PLANS',...planLines,'LATEST CANDLE CHANGES',...changes.map(formatMtfEvent)].join('\n'),text:dashboardText(snapshot)+'\nENABLED HLC OVERLAYS\n'+hlcText,chart:{overlays:Object.fromEntries(Object.entries(overlays).map(([k,v])=>[k,{...v,values:v.values.slice(-60)}])),type:chartType,candles:(chartType==='ha'?heikinAshi(candles):candles).slice(-60),series:Object.fromEntries(Object.entries(snapshot.series).map(([k,v])=>[k,v.slice(-60)]))},liveDelivery:false};
+ return {...(monitorOptions?{monitor:telegramMonitor({market,bundles,overlaysByFrame,vwapReference,histories,changes,nowMs,tf,lastCloses,previousPlan,previousDirection,previousMissed,baseDecision:monitorDecision,settings:monitorOptions})}:{}),snapshot,plans,changes,ranges,finalDecision:baseDecision,mtfText:['MTF STATUS',...statusLines,'WAIT RANGE DETAILS',...ranges.map(formatWaitRange),'INDEPENDENT ENTRY PLANS',...planLines,'LATEST CANDLE CHANGES',...changes.map(formatMtfEvent)].join('\n'),text:dashboardText(snapshot)+'\nENABLED HLC OVERLAYS\n'+hlcText,chart:{overlays:Object.fromEntries(Object.entries(overlays).map(([k,v])=>[k,{...v,values:v.values.slice(-60)}])),type:chartType,candles:(chartType==='ha'?heikinAshi(candles):candles).slice(-60),series:Object.fromEntries(Object.entries(snapshot.series).map(([k,v])=>[k,v.slice(-60)]))},liveDelivery:false};
 }
 
 // Delta may repeat a page boundary. Only identical closed observations can coalesce.
@@ -95,7 +95,11 @@ export async function loadCompletedCandles(t, { market = "BTCUSD", fetchFn = fet
   const body = await r.json();
   if (body.success !== true || !Array.isArray(body.result)) throw Error("INVALID_OR_STALE_HISTORY");
   const history = new Map();
-  for (const candle of body.result) addCompletedBar(history, candle, end, span);
+  if(body.symbol!=null&&body.symbol!==market)throw Error('MARKET_MISMATCH');
+  for (const candle of body.result){
+    if(candle?.symbol!=null&&candle.symbol!==market)throw Error('MARKET_MISMATCH');
+    addCompletedBar(history,candle,end,span);
+  }
   const rows = [...history.values()].sort((a,b)=>a.ts-b.ts);
   const d = validateCandles(rows, { timeframe: t, nowMs });
   if (!d.ok || d.candles.length < 200 || d.candles.at(-1).ts !== end - span) throw Error("INVALID_OR_STALE_HISTORY");

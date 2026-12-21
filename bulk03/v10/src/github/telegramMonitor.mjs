@@ -157,9 +157,9 @@ export function entryDirection(rows,reference,nowMs){
  if(!Number.isFinite(p)||!v.every(Number.isFinite))return 'WAIT';
  return v.every(x=>p>x)?'BUY':v.every(x=>p<x)?'SELL':'MIXED';
 }
-export function telegramMonitor({bundles,overlaysByFrame,vwapReference,histories,changes,nowMs,tf,settings:s,lastCloses={},previousPlan,baseDecision,previousDirection,previousMissed}){
+export function telegramMonitor({market="BTCUSD",bundles,overlaysByFrame,vwapReference,histories,changes,nowMs,tf,settings:s,lastCloses={},previousPlan,baseDecision,previousDirection,previousMissed}){
  vwapReference??=commonVwap(histories['5m']??[],nowMs);
- const panels=[],summaryPanels=[],charts=[],lines=['ASSTRADES BTCUSD • completed candles'],events=[];
+ const panels=[],summaryPanels=[],charts=[],lines=['ASSTRADES '+market+' • completed candles'],events=[];
  const session=sessionStudies({...histories,'1d':histories.annual??histories['1d']},nowMs);
  let decision={action:'WAIT',reason:'WAIT_DATA',plan:previousPlan??null};
  const fastCloses={...lastCloses};
@@ -192,8 +192,8 @@ export function telegramMonitor({bundles,overlaysByFrame,vwapReference,histories
     lines.push(frame+' • Incomplete history before indicator warmup');
    }
    for(let i=first;i<rows.length;i++){
-    change(statusTransition('BTCUSD',statusAt(rows,frame,b,i-1),statusAt(rows,frame,b,i)));
-    for(const e of crossoversAt('BTCUSD',frame,rows,b,i))change(e);
+    change(statusTransition(market,statusAt(rows,frame,b,i-1),statusAt(rows,frame,b,i)));
+    for(const e of crossoversAt(market,frame,rows,b,i))change(e);
    }
    fastCloses[frame]=Math.max(after,c.ts+span);
   }
@@ -297,6 +297,7 @@ export function telegramMonitor({bundles,overlaysByFrame,vwapReference,histories
  const scanner={mode:s.rangeMode,range:Number.isFinite(range)&&range>0?range:null,reference:Number.isFinite(reference?.close)?reference.close:null,closedAt:reference?.closedAt??null};
  const retestEvent=events.some(e=>/\bRETEST\b|RETEST_/.test(e.message));
  if(s.summary&&(['BUY','SELL','EXIT','SL','TARGET'].includes(decision.action)||retestEvent))charts.push({summary:STATUS_TFS.map(tf=>summaryPanels.find(p=>p.tf===tf)??{tf,missing:true}),masterDetails:{scanner,theme:s.masterTheme,frame:s.signalTf,action:decision.action,reason:decision.reason,studies:s.levels?studies:'',events:events.slice(-5).map(e=>e.frame+' '+formatIstTimestamp(e.close)+' '+e.message)},caption:'Master Summary • Research'});
+ for(const chart of charts)chart.market=market;
  const close=histories[s.signalTf]?.findLast(c=>c.ts+RESOLUTION_MS[s.signalTf]<=nowMs)?.ts+RESOLUTION_MS[s.signalTf];
  const delivery=previousDirection===undefined?undefined:directionDelivery({vwapReference,rows:histories['15m'],nowMs,settings:s,previous:previousDirection});
  if(delivery){
@@ -307,7 +308,7 @@ export function telegramMonitor({bundles,overlaysByFrame,vwapReference,histories
    fastCloses['5m']=latest5;
   }
  }
- const report=reportParts({strategies:s.strategies,delivery,decision,charts,events,frame:s.signalTf,nowMs:Number.isFinite(close)?close:nowMs,details:lines.join('\n')});
+ const report=reportParts({market,strategies:s.strategies,delivery,decision,charts,events,frame:s.signalTf,nowMs:Number.isFinite(close)?close:nowMs,details:lines.join('\n')});
  const triggers=events.sort((a,b)=>a.close-b.close).map(e=>e.frame+' '+formatIstTimestamp(e.close)+' • '+e.message);
  const fastEvents=events.filter(e=>fastFrames.includes(e.frame));
  const latest=fastEvents.at(-1);

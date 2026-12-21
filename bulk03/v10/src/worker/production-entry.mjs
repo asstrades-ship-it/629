@@ -117,7 +117,7 @@ function telegramClient({ botToken, chatId, fetchFn = fetch, renderChart }) {
       const png = await renderChart(frame);
       const form = new FormData();
       form.set("chat_id", String(chatId));
-      form.set("caption", alertLabel(frame.caption ?? "629 BTCUSD | Candle chart"));
+      form.set("caption", alertLabel(frame.caption ?? ("629 "+(frame.market??"BTCUSD")+" | Candle chart")));
       form.set("photo", new Blob([png], { type: "image/png" }), "btc-chart.png");
       return call("sendPhoto", form);
     }
@@ -959,7 +959,7 @@ function reportPlan({previous,rows,frame,signal,atr,rr,nowMs=Date.now()}){
  return {action:signal.action,plan:{side:signal.action,entry,stop,target:sizing.target,rr,frame,closed}};
 }
 
-function reportParts({strategies,decision,charts,events,frame,nowMs,details,delivery,page}){
+function reportParts({market="BTCUSD",strategies,decision,charts,events,frame,nowMs,details,delivery,page}){
  const {action}=decision;
  const plan=decision.completedPlan??decision.plan;
  const actionable=['BUY','SELL','EXIT','SL','TARGET'].includes(action);
@@ -968,7 +968,7 @@ function reportParts({strategies,decision,charts,events,frame,nowMs,details,deli
  const label=action==='BUY'||action==='SELL'?side:action;
  const ids=strategies?.join('+')||'WMA12 HIGH/LOW';
  const names=page?.strategy??'';
- const title='629 BTCUSD • '+frame+' • '+label+' • '+ids+(names&&names!==ids&&names.length<=160?' / '+names:'');
+ const title='629 '+market+' • '+frame+' • '+label+' • '+ids+(names&&names!==ids&&names.length<=160?' / '+names:'');
  const photos=charts.map(c=>{
   const heading=String(c.caption??'').split('\n')[0].replace(' • Research','').slice(0,100);
   let caption=[title,stamp,heading].filter(Boolean).join('\n');
@@ -1349,7 +1349,7 @@ function entryPrices629(trade){
 }
 
 // Scheduled delivery only. Manual chart previews remain independent.
-function scheduledReport629({page,decision,previousAlert,charts,events,settings,tf,nowMs}){
+function scheduledReport629({market="BTCUSD",page,decision,previousAlert,charts,events,settings,tf,nowMs}){
  const {frame,trade}=page;
  const {action,completedPlan,plan}=decision;
  const span=RESOLUTION_MS[tf],slot=Math.floor(nowMs/span)*span;
@@ -1392,7 +1392,7 @@ function scheduledReport629({page,decision,previousAlert,charts,events,settings,
  // Page 1 follows the scan slot, independent of entry and summary events.
  const grid=settings.charts&&charts.find(c=>c.panels?.some(p=>groups[0].includes(p.tf)));
  if(grid){
-  const heading=['629 BTCUSD',headline??action,formatIstTimestamp(slot)].join(' • ');
+  const heading=['629 '+market,headline??action,formatIstTimestamp(slot)].join(' • ');
   photos.push({...grid,caption:(heading+'\n'+grid.caption).slice(0,1024)});
  }
  if(!lines.length){
@@ -1400,12 +1400,12 @@ function scheduledReport629({page,decision,previousAlert,charts,events,settings,
    eventKey:tf+':'+(slot-span)+':PAGE1',eventClose:slot,fallback:''};
  }
  const body=lines.join('\n');
- const caption='629 BTCUSD • '+frame+'\n'+body+'\n'+page.strategy;
+ const caption='629 '+market+' • '+frame+'\n'+body+'\n'+page.strategy;
  const summary=charts.find(c=>Array.isArray(c.summary));
  if(summary)photos.push({...summary,caption:caption.slice(0,1024)});
  if(entry||(terminal&&action==='SL')){
   const p=completedPlan??plan;
-  messages.push(['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL','629 BTCUSD • '+frame,lines[0],
+  messages.push(['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL','629 '+market+' • '+frame,lines[0],
    p.side==='BUY'?'BUY / LONG':'SELL / SHORT',page.strategy,...entryPrices629(trade),
    ...(action==='SL'?['Exit price: '+decision.price,
     'Final points: '+((decision.price-p.entry)*(p.side==='BUY'?1:-1)).toFixed(2)]:[]),
@@ -1416,8 +1416,8 @@ function scheduledReport629({page,decision,previousAlert,charts,events,settings,
  return {eventOnly:true,silent:false,eventKey,eventClose,headline,body,messages,charts:photos,fallback:''};
 }
 
-function telegramMonitor({ automatic=false, alertLevels=[], previousAlert, histories, changes, nowMs, bundles, overlaysByFrame, vwapReference = commonVwap(histories["5m"] ?? [], nowMs), tf, settings: s, lastCloses = {}, previousPlan, baseDecision }) {
-  const panels = [], summaryPanels = [], charts = [], lines = ["629 BTCUSD \u2022 completed candles"], events = [];
+function telegramMonitor({market="BTCUSD", automatic=false, alertLevels=[], previousAlert, histories, changes, nowMs, bundles, overlaysByFrame, vwapReference = commonVwap(histories["5m"] ?? [], nowMs), tf, settings: s, lastCloses = {}, previousPlan, baseDecision }) {
+  const panels = [], summaryPanels = [], charts = [], lines = ["629 "+market+" \u2022 completed candles"], events = [];
   const session = sessionStudies({ ...histories, "1d": histories.annual ?? histories["1d"] }, nowMs);
   let pageContext;
   let decision = { action: "WAIT", reason: "WAIT_DATA", plan: previousPlan ?? null };
@@ -1454,8 +1454,8 @@ function telegramMonitor({ automatic=false, alertLevels=[], previousAlert, histo
         lines.push(frame + " \u2022 Incomplete history before indicator warmup");
       }
       for (let i = first; i < rows.length; i++) {
-        change(statusTransition("BTCUSD", statusAt(rows, frame, b, i - 1), statusAt(rows, frame, b, i)));
-        for (const e of crossoversAt("BTCUSD", frame, rows, b, i)) change(e);
+        change(statusTransition(market, statusAt(rows, frame, b, i - 1), statusAt(rows, frame, b, i)));
+        for (const e of crossoversAt(market, frame, rows, b, i)) change(e);
       }
       fastCloses[frame] = Math.max(after, c.ts + span);
     }
@@ -1582,8 +1582,9 @@ function telegramMonitor({ automatic=false, alertLevels=[], previousAlert, histo
   const page=alertPage629(decision,pageContext,previousAlert,s);
   const retestEvent=events.some(e=>/\bRETEST\b|RETEST_/.test(e.message));
   if (s.summary&&(s.manualStatus||["BUY","SELL","EXIT","SL","TARGET"].includes(decision.action)||retestEvent)) charts.push({ page, summary: STATUS_TFS.map((tf2) => summaryPanels.find((p) => p.tf === tf2) ?? { tf: tf2, missing: true }), caption: "Master Summary\n" + studies });
+  for(const chart of charts)chart.market=market;
   const close=histories[s.signalTf]?.findLast(c=>c.ts+RESOLUTION_MS[s.signalTf]<=nowMs)?.ts+RESOLUTION_MS[s.signalTf];
-  const report = automatic ? scheduledReport629({page,decision,previousAlert,charts,events,settings:s,tf,nowMs}) : reportParts({ page, strategies:s.strategies, decision, charts, events, frame: s.signalTf, nowMs: Number.isFinite(close) ? close : nowMs, details: lines.join("\n") });
+  const report = automatic ? scheduledReport629({market,page,decision,previousAlert,charts,events,settings:s,tf,nowMs}) : reportParts({ market,page, strategies:s.strategies, decision, charts, events, frame: s.signalTf, nowMs: Number.isFinite(close) ? close : nowMs, details: lines.join("\n") });
   const triggers = events.sort((a, b) => a.close - b.close).map((e) => e.frame + " " + formatIstTimestamp(e.close) + " \u2022 " + e.message);
   const fastEvents = events.filter((e) => fastFrames.includes(e.frame));
   const latest = fastEvents.at(-1);
@@ -2459,7 +2460,7 @@ async function combinedPreview({ automatic=false, market = "BTCUSD", tf = "15m",
     const entries=independentEntries(rows,frame,nowMs,frameOverlays(frame)).map(e=>({...e,...smartMaPlan({...e,atr,levels,missing})}));
     monitorDecision={...strategyDecision(entries,currentStatus(frame)?.status??'WAIT DATA'),frame,captionPlan:entries.find(x=>x.strategy==='WMA12C')};
   }
-  return { ...monitorOptions ? { monitor: telegramMonitor({ automatic, bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, lastCloses, previousPlan, previousAlert, alertLevels:levels, baseDecision:monitorDecision, settings: monitorOptions }) } : {}, snapshot, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent)].join("\n"), text: dashboardText(snapshot) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
+  return { ...monitorOptions ? { monitor: telegramMonitor({ market, automatic, bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, lastCloses, previousPlan, previousAlert, alertLevels:levels, baseDecision:monitorDecision, settings: monitorOptions }) } : {}, snapshot, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent)].join("\n"), text: dashboardText(snapshot) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
 }
 __name(combinedPreview, "combinedPreview");
 // Delta may repeat a page boundary. Only identical closed observations can coalesce.
@@ -2493,7 +2494,11 @@ async function loadCompletedCandles(t, { market = "BTCUSD", fetchFn = fetch, now
   const body = await r.json();
   if (body.success !== true || !Array.isArray(body.result)) throw Error("INVALID_OR_STALE_HISTORY");
   const history = new Map();
-  for (const candle of body.result) addCompletedBar(history, candle, end, span);
+  if(body.symbol!=null&&body.symbol!==market)throw Error('MARKET_MISMATCH');
+  for (const candle of body.result){
+    if(candle?.symbol!=null&&candle.symbol!==market)throw Error('MARKET_MISMATCH');
+    addCompletedBar(history,candle,end,span);
+  }
   const rows = [...history.values()].sort((a,b)=>a.ts-b.ts);
   const d = validateCandles(rows, { timeframe: t, nowMs });
   if (!d.ok || d.candles.length < 200 || d.candles.at(-1).ts !== end - span) throw Error("INVALID_OR_STALE_HISTORY");
@@ -2699,7 +2704,7 @@ async function workerChartPng(chart) {
   const label=chartLabels(raw,stride,pw,ph,scale,()=>offsetX,ink);
   if (summary) {
     const bg=[23,37,84], tile=[23,37,84], white=[255,255,255], soft=[203,213,225], green=[147,197,253], bear=[248,113,113], amber=[253,224,71];
-    rect(0,0,w,h,bg); label(16,13,"629 / BTCUSD - MTF TREND",white,3);
+    rect(0,0,w,h,bg); label(16,13,"629 / "+(chart.market??"BTCUSD")+" - MTF TREND",white,3);
     summary.forEach((p,i)=>{const x=10+(i%5)*142,y=58+Math.floor(i/5)*121; const d=p.missing?"WAIT DATA":p.direction??"MIXED"; const c=d==="LONG"?green:d==="SHORT"?bear:amber; rect(x,y,132,111,c); rect(x+2,y+2,128,107,tile); label(x+8,y+7,p.tf,white,3); if(!p.missing)label(x+8,y+33,"A:"+p.above+" B:"+p.below,white,2); label(x+8,y+60,d,c,2); const xd=p.crossDirection??"N/A"; label(x+8,y+80,"X:"+xd,xd==="BEAR"?bear:xd==="BULL"?green:xd==="MIXED"?amber:soft,2); label(x+8,y+98,"NEW:"+(p.freshCount??0),soft,1); });
     if(chart.page)drawAlert629(chart.page,label,rect);
     else {
@@ -2729,7 +2734,7 @@ async function workerChartPng(chart) {
     if (!rows?.length || rows.some((c) => !["open", "high", "low", "close"].every((k) => Number.isFinite(c[k])) || c.high < Math.max(c.open, c.close) || c.low > Math.min(c.open, c.close))) throw Error("INVALID_CHART");
     const end = rows.at(-1);
     label(12, top + 11, p.tf ?? "BTC", ink, 3);
-    label(86, top + 14, "BTCUSD  " + fmt2(end.close));
+    label(86, top + 14, (chart.market??"BTCUSD")+"  " + fmt2(end.close));
     if (p.study) label(350, top + 14, p.study.replace("_", " "), muted);
     else if (Number.isFinite(p.atr)) label(350, top + 14, "ATR " + fmt2(p.atr), muted);
     if (Number.isFinite(p.closedAt)) label(534, top + 14, ist(p.closedAt), muted);

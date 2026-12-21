@@ -39,7 +39,7 @@ export async function workerChartPng(chart){
  const label=chartLabels(raw,stride,w,h,1,()=>offsetX,ink);
  if(master){
   const bg=[15,23,36],fg=[230,238,248],green=[74,222,128],bear=[248,113,113],yellow=[250,204,21];
-  rect(0,0,w,h,bg);label(12,12,'ASSTRADES / BTCUSD MASTER',fg,3);label(12,46,'TF',fg,2);['W12','W144','E21','E50','E200','VW','A1H','A4H'].forEach((n,j)=>label(95+j*61-n.length*6,46,n,fg,2));label(590,46,'TREND',fg,2);
+  rect(0,0,w,h,bg);label(12,12,'ASSTRADES / '+(chart.market??'BTCUSD')+' MASTER',fg,3);label(12,46,'TF',fg,2);['W12','W144','E21','E50','E200','VW','A1H','A4H'].forEach((n,j)=>label(95+j*61-n.length*6,46,n,fg,2));label(590,46,'TREND',fg,2);
   summary.forEach((p,i)=>{const y=72+i*32;rect(0,y,w,30,i%2?[24,37,53]:[31,47,65]);label(12,y+7,p.tf,fg,2);if(p.missing){label(90,y+7,'WAIT DATA',yellow,2);return;} (p.maStates??[]).forEach((v,j)=>rect(89+j*61,y+8,13,13,v==='ABOVE'?green:v==='BELOW'?bear:yellow));label(590,y+7,p.direction??'-',p.direction==='LONG'?green:p.direction==='SHORT'?bear:yellow,2);});
   let y=78+summary.length*32;
   label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
@@ -52,7 +52,7 @@ export async function workerChartPng(chart){
   y+=10;label(12,y,'INDICATOR DETAILS / RESEARCH ONLY',fg,2);y+=25;for(const line of detailRows){label(12,y,line,fg,2);y+=22;}
  }else if(summary){
   rect(0,0,w,54,ink);
-  label(18,16,'ASSTRADES / BTCUSD    MASTER SUMMARY',[255,255,255],3);
+  label(18,16,'ASSTRADES / '+(chart.market??'BTCUSD')+'    MASTER SUMMARY',[255,255,255],3);
   label(18,76,'TF      CLOSE       ABOVE   BELOW    ATR14     RANGE');
   summary.forEach((p,i)=>{
    const y=112+i*74;
@@ -77,7 +77,7 @@ export async function workerChartPng(chart){
   if(!rows?.length||rows.some(c=>!['open','high','low','close'].every(k=>Number.isFinite(c[k]))||c.high<Math.max(c.open,c.close)||c.low>Math.min(c.open,c.close)))throw Error('INVALID_CHART');
   const end=rows.at(-1);
   label(12,top+11,p.tf??'BTC',ink,3);
-  label(86,top+14,'BTCUSD  '+fmt(end.close));
+  label(86,top+14,(chart.market??'BTCUSD')+'  '+fmt(end.close));
   if(p.study)label(350,top+14,p.study.replace('_',' '),muted);
   else if(Number.isFinite(p.atr))label(350,top+14,'ATR '+fmt(p.atr),muted);
   if(Number.isFinite(p.closedAt))label(534,top+14,ist(p.closedAt),muted);

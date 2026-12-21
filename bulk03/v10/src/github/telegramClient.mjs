@@ -39,7 +39,7 @@ export function telegramClient({botToken,chatId,fetchFn=fetch,renderChart}){
    const png=await renderChart(frame);
    const form=new FormData();
    form.set('chat_id',String(chatId));
-   form.set('caption',frame.caption??'ASSTRADES BTCUSD | Research candle chart');
+   form.set('caption',frame.caption??('ASSTRADES '+(frame.market??'BTCUSD')+' | Research candle chart'));
    form.set('photo',new Blob([png],{type:'image/png'}),'btc-chart.png');
    return call('sendPhoto',form);
   }
