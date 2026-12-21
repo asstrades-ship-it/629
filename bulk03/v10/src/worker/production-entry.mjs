@@ -906,10 +906,29 @@ function validateCandles(candles, {
 __name(validateCandles, "validateCandles");
 
 // src/github/reportPlan.mjs
+// Live estimates only. Delta India GST applies to both commissions, not notional or funding.
+function sizeAlertTrade(input){
+ const {entry,stop,side,rr,spec}=input;
+ const d=side==='LONG'?1:-1, tick=spec.tickSize, feeRate=spec.feeRate*1.18;
+ if(!(d*(entry-stop)>0&&stop>0&&entry>0&&rr>0))return null;
+ const result=sizeNetTrade({...input,spec:{...spec,feeRate}});
+ if(!result)return null;
+ const net=trigger=>{
+  const fill=Math.round(trigger*(1-d*spec.slippagePct)/tick)*tick;
+  return d*(fill-entry)-feeRate*(entry+fill)-entry*spec.fundingRatePer8h*3;
+ };
+ // Rounding a slipped fill to a tick can undershoot the requested net multiple.
+ const loss=-net(stop);
+ if(!(loss>0))return null;
+ let target=result.target;
+ if(net(target)<rr*loss)target=Math.round(target/tick+d)*tick;
+ if(!(target>0&&net(target)>=rr*loss))return null;
+ return {...result,target};
+}
 function alertSizing(side,entry,stop,rr){
  const long=side==='BUY';
  const spec={lotSize:1,tickSize:0.5,contractSizeUsd:0.001,marginRate:0.05,feeRate:0.0005,slippagePct:0.0002,fundingRatePer8h:0.0001};
- return sizeNetTrade({side:long?'LONG':'SHORT',entry,stop,budget:500,capital:10000,spec,fx:85,rr});
+ return sizeAlertTrade({side:long?'LONG':'SHORT',entry,stop,budget:500,capital:10000,spec,fx:85,rr});
 }
 function reportPlan({previous,rows,frame,signal,atr,rr,nowMs=Date.now()}){
  const bar=rows?.at(-1);
@@ -1217,8 +1236,8 @@ function progress629(decision,saved,rows,frame,strategy){
  if(!rows.length&&!same)state.incomplete=true;
  state.rr=plan.rr;
  state.targets=[1,2,3,5].map(rr=>{
-  const price=rr===plan.rr?plan.target:alertSizing(side,entry,stop,rr)?.target;
   const old=same&&saved.targets?.find(t=>t.rr===rr);
+  const price=rr===plan.rr?plan.target:old?.price??alertSizing(side,entry,stop,rr)?.target;
   return {rr,price,...(old?.hitAt?{hitAt:old.hitAt}:{}),hit:old?.hit||Number.isFinite(price)&&state.best>=sign*(price-entry)};
  });
  const end=decision.closed??Infinity;

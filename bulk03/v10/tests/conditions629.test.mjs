@@ -74,12 +74,12 @@ for(const dir of [1,-1]){
   assert.deepEqual(state.targets.map(t=>t.rr),[1,2,3,5]);
   const net=price=>{
    const fill=Math.round(price*(1-dir*.0002)*2)/2;
-   return dir*(fill-90000)-.0005*(fill+90000)-27;
+   return dir*(fill-90000)-.00059*(fill+90000)-27;
   };
   for(const {rr,price} of state.targets){
    assert.equal(price*2%1,0);
    assert.ok(dir*(price-90000)/150>rr);
-   assert.ok(Math.abs(net(price)/-net(previous.stop)-rr)<.004);
+   assert.ok(net(price)/-net(previous.stop)>=rr&&net(price)/-net(previous.stop)<rr+.004);
   }
   const bar={...rows.at(-1),ts:closed};
   const tick=(signal={action:side})=>run({previous,signal,rows:[bar],nowMs:closed+300000});
@@ -123,4 +123,27 @@ test('closed signal cursor survives JSON restart and suppresses duplicate BUY',(
  const second=worker.telegramMonitor({...args,lastCloses});
  assert.equal(second.decision.action,'WAIT');
  assert.equal(second.report.messages.length,0);
+});
+import {reportPlan as modularPlan} from '../src/github/reportPlan.mjs';
+for(const side of ['BUY','SELL'])for(const rr of [3,5])test(side+' net '+rr+' after GST, both commissions, funding and slipped tick fills',()=>{
+ const d=side==='BUY'?1:-1;
+ for(const entry of [60001,87500.5,90000,99999.5]){
+  const args={frame:'5m',nowMs:closed,rows:[{ts:closed-300000,close:entry}],signal:{action:side},atr:100,rr};
+  const decision=worker.reportPlan(args);
+  assert.deepEqual(decision,modularPlan(args));
+  const {target,stop}=decision.plan;
+  const afterFees=p=>{
+   const fill=Math.round(p*(1-d*.0002)*2)/2;
+   const commission=(entry+fill)*.0005;
+   return d*(fill-entry)-commission-commission*.18-entry*.0001*3;
+  };
+  const ratio=afterFees(target)/-afterFees(stop);
+  assert.ok(ratio>=rr&&ratio<rr+.005);
+  const prior=worker.progress629(decision,null,args.rows,'5m','test');
+  prior.targets[0].price=entry+d*350;
+  prior.targets[0].hit=true;
+  const restored=worker.progress629({action:'WAIT',plan:decision.plan},prior,args.rows,'5m','test');
+  assert.equal(restored.targets[0].price,prior.targets[0].price);
+  assert.ok(restored.targets[0].hit);
+ }
 });
