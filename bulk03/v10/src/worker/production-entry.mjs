@@ -1344,7 +1344,16 @@ function scheduledReport629({page,decision,previousAlert,charts,events,settings,
   lines.push('CONFIRMED RETEST IST • '+[...retests].map(([k,v])=>k+' '+[...v].join('/')).join(', '));
  }
  const messages=[],photos=[];
- if(!lines.length)return {eventOnly:true,silent:true,messages,charts:photos};
+ // Page 1 follows the scan slot, independent of entry and summary events.
+ const grid=settings.charts&&charts.find(c=>c.panels?.some(p=>groups[0].includes(p.tf)));
+ if(grid){
+  const heading=['629 BTCUSD',headline??action,formatIstTimestamp(slot)].join(' • ');
+  photos.push({...grid,caption:(heading+'\n'+grid.caption).slice(0,1024)});
+ }
+ if(!lines.length){
+  return {eventOnly:true,photoOnly:true,silent:!photos.length,messages,charts:photos,
+   eventKey:tf+':'+(slot-span)+':PAGE1',eventClose:slot,fallback:''};
+ }
  const body=lines.join('\n');
  const caption='629 BTCUSD • '+frame+'\n'+body+'\n'+page.strategy;
  const summary=charts.find(c=>Array.isArray(c.summary));
@@ -1501,7 +1510,7 @@ function telegramMonitor({ automatic=false, alertLevels=[], previousAlert, histo
       s.levels && "Support " + fmt(support) + " / Resistance " + fmt(resistance) + " \u2022 " + (state?.phase ?? "MA levels")
     ].filter(Boolean).join("\n");
     lines.push(details);
-    if(automatic)continue;
+    if(automatic&&(!s.charts||!groups[0].includes(frame)))continue;
     panels.push({
       crosses: latestCross,
       detail: details,
@@ -1525,7 +1534,7 @@ function telegramMonitor({ automatic=false, alertLevels=[], previousAlert, histo
       overlays: Object.fromEntries(s.indicators.map((k) => [k, { enabled: true, color: o[k].color, style: o[k].style, width: s.widths[k] ?? 3, values: (displaySeries[k] ?? o[k].values).slice(-60) }]))
     });
   }
-  if (!automatic&&s.charts) for (const group of groups) {
+  if (s.charts) for (const group of (automatic ? [groups[0]] : groups)) {
     const selected = group.map((t) => panels.find((p) => p.tf === t)).filter(Boolean);
     if (selected.length) charts.push({ panels: selected, compact: s.layout === "grid", caption: selected.map((p) => p.tf).join(" / ") + " \u2022 Closed candles IST\n" + selected.map((p) => p.missing ? p.tf + " WAIT DATA" : p.tf + " \u2022 " + formatIstTimestamp(p.closedAt) + " \u2022 " + fmt(p.close) + " \u2022 MA " + p.above + "/" + p.below + " \u2022 ATR " + fmt(p.atr) + " \u2022 " + (p.phase ?? "MA levels")).join("\n") });
   }
@@ -3097,7 +3106,7 @@ function planSharedDelivery(snapshot, previous, { monitor, nowMs = Date.now() } 
     const deliveries=[];
     if(scheduled.messages.length||scheduled.charts.length)
       deliveries.push({channel:'telegram',id:tag+':telegram',messages:scheduled.messages});
-    deliveries.push({channel:'push',id:tag+':push',payload:{...push,tag,
+    if(!scheduled.photoOnly)deliveries.push({channel:'push',id:tag+':push',payload:{...push,tag,
       title:'629 V11 TEST | BTCUSD | '+scheduled.headline,body:scheduled.body}});
     return deliveries;
   }

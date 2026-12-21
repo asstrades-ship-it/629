@@ -113,7 +113,7 @@ test('scheduled scanner confirms a completed range retest without an entry or pa
  Object.assign(rows.at(-2),{close:105,high:106});
  Object.assign(rows.at(-1),{open:105,low:102,high:107,close:106});
  const scan=alerts=>api.telegramMonitor({automatic:true,histories:{'5m':rows},tf:frame,nowMs,changes:[],
-  settings:{...settings,alerts,alertFrames:[frame],images:['VOLUME']}});
+  settings:{...settings,charts:false,alerts,alertFrames:[frame],images:['VOLUME']}});
  const result=scan(['retest']);
  assert.equal(result.decision.action,'WAIT');
  assert.deepEqual(result.report.messages,[]);
