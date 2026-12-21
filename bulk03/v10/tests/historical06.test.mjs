@@ -87,13 +87,14 @@ function checkCandles(p,i,image){
 for(const [action,fixture] of Object.entries(examples)){
  test(action+' public Delta historical calculations and corrected image set',async()=>{
   const m=await replay(fixture);
-  assert.equal(m.decision.action,action==='WAIT'?m.decision.action:action);
+  assert.equal(m.decision.action,action);
   const charts=m.report.charts;
   assert.equal(charts.length,1);
   assert.deepEqual(charts.flatMap(c=>c.panels??[]).map(p=>p.tf),['1m','3m','5m','15m']);
   for(const [idx,chart] of charts.entries()){
    const image=pixels(Buffer.from(await api.workerChartPng({...chart,historicalTest:true})));
    assert.deepEqual([image.w,image.h],[2880,2640]);
+   assert.ok(image.raw.equals(pixels(read('previews06/'+action+'-'+(idx+1)+'.png')).raw),'historical PNG changed');
    for(const [i,p] of (chart.panels??[]).entries()){
     checkPanel(p,fixture.data,fixture.nowMs);
     checkCandles(p,i,image);

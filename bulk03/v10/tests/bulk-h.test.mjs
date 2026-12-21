@@ -44,3 +44,36 @@ test('strong movement classifies ATR-confirmed expanded candles',()=>{
  const candles=[row(0,100),{ts:300000,open:100,high:115,low:99,close:114,volume:100}];
  assert.equal(strongMovement({candles,atr,side:'BUY',ts:300000}).classification,'STRONG MOVEMENT');
 });
+
+test('3m trend falls back to contiguous completed 1m candles',()=>{
+ const nowMs=Date.UTC(2026,11,20,1,0);
+ const oneMinute=Array.from({length:603},(_,i)=>{
+  const ts=nowMs-603*60000+i*60000;
+  return row(ts,200+i*.2);
+ });
+ const histories={'1m':oneMinute,'3m':[],'5m':[],'15m':[],'30m':[],'1h':[],'2h':[],'4h':[],'6h':[],'1d':[]};
+ const trend=masterTrend(histories,nowMs);
+ assert.equal(trend['3m'].missing,false);
+ assert.equal(trend['3m'].status,'CONFIRMED POSITIVE');
+});
+
+test('1m and 3m positive confirmation authorizes only 5m primary BUY',()=>{
+ const nowMs=Date.UTC(2026,11,20,2,0);
+ const oneMinute=Array.from({length:300},(_,i)=>{
+  const ts=nowMs-300*60000+i*60000;
+  return row(ts,200+i*.5);
+ });
+ const threeMinute=Array.from({length:300},(_,i)=>{
+  const ts=nowMs-300*180000+i*180000;
+  return row(ts,200+i*1.5);
+ });
+ const fiveMinute=Array.from({length:300},(_,i)=>{
+  const ts=nowMs-300*300000+i*300000;
+  return row(ts,200+i*2.5);
+ });
+ const histories={'1m':oneMinute,'3m':threeMinute,'5m':fiveMinute,'15m':[],'30m':[],'1h':[],'2h':[],'4h':[],'6h':[],'1d':[]};
+ const p=primaryEntry({histories,tf:'5m',nowMs,rr:3});
+ assert.equal(p.trend['1m'],'CONFIRMED POSITIVE');
+ assert.equal(p.trend['3m'],'CONFIRMED POSITIVE');
+ assert.equal(p.action,'BUY');
+});

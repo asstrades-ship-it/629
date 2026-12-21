@@ -26,8 +26,29 @@ export function independentEntries(candles,tf,nowMs=Date.now()){
 }
 export function masterTrend(histories,nowMs=Date.now()){
  const out={};
+ const aggregate3m=()=>{
+  const base=(histories?.['1m']??[]).filter(c=>c.ts+60000<=nowMs).sort((a,b)=>a.ts-b.ts);
+  const out=[],span=180000,group=[];
+  for(const c of base){
+   if(!group.length&&c.ts%span!==0)continue;
+   if(group.length&&c.ts!==group.at(-1).ts+60000)group.length=0;
+   if(!group.length&&c.ts%span===0){} else if(!group.length)continue;
+   group.push(c);
+   if(group.length===3){
+    out.push({ts:group[0].ts,open:group[0].open,high:Math.max(...group.map(x=>x.high)),low:Math.min(...group.map(x=>x.low)),close:c.close,volume:group.reduce((s,x)=>s+x.volume,0)});
+    group.length=0;
+   }
+  }
+  return out;
+ };
  for(const tf of STATUS_TFS){
-  const span=RESOLUTION_MS[tf],v=validateCandles(histories?.[tf],{timeframe:tf,nowMs});
+  const span=RESOLUTION_MS[tf];
+  let source=histories?.[tf];
+  if(tf==='3m'){
+   const direct=validateCandles(source,{timeframe:tf,nowMs});
+   if(!direct.ok||direct.candles.length<201)source=aggregate3m();
+  }
+  const v=validateCandles(source,{timeframe:tf,nowMs});
   if(!v.ok||v.candles.length<201||v.candles.at(-1).ts!==Math.floor(nowMs/span)*span-span){out[tf]={status:'PENDING',reason:'WAIT_DATA',missing:true};continue;}
   const b=hlcOverlays(v.candles),w=b.WMA12C.values.at(-1),e=b.EMA21C.values.at(-1),a=b.EMA200C.values.at(-1);
   if(![w,e,a].every(Number.isFinite)){out[tf]={status:'PENDING',reason:'WAIT_DATA',missing:true};continue;}

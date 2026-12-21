@@ -235,7 +235,7 @@ export function telegramMonitor({vwapReference,histories,changes,nowMs,tf,settin
    }
    // Existing active scenario retains its original exit and barrier monitoring.
    const allowed=side=>side==='BUY'?s.buyEntry:side==='SELL'?s.sellEntry:false;
-   const gated=previousPlan?candidate:candidate?.action===direction&&allowed(direction)?candidate:null;
+   const gated=previousPlan?candidate:candidate&&allowed(candidate.action)?candidate:null;
    const retest=!previousPlan&&!recovery.gap&&recovery.pending.length&&first<rows.length?retestCandidate(rows,b,direction):null;
    if(retest)lines.push(frame+' RESEARCH RETEST '+retest.action+' '+fmt(retest.zoneLow)+' / '+fmt(retest.zoneHigh));
    const confirmedRetest=s.retestEntry&&allowed(direction)&&!previousPlan&&!s.strategies.length&&!s.volumeFilter&&missedEntry?.frame===frame&&missedEntry.side===direction&&retest?.action===direction&&retest.ts>=missedEntry.closedAt&&recovery.pending.length===1?retest:null;
