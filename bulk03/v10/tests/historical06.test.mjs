@@ -27,7 +27,7 @@ async function replay({nowMs,data},settings){
  return p.monitor;
 }
 function checkPanel(p,data,nowMs){
- const rows=data[p.tf],span=parseInt(p.tf)*({m:60,h:3600}[p.tf.at(-1)]);
+ const rows=data[p.tf],span=parseInt(p.tf)*({m:60,h:3600,d:86400}[p.tf.at(-1)]);
  assert.equal(rows.length,500);
  assert.equal(p.closedAt,Math.floor(nowMs/(span*1000))*span*1000);
  for(const [i,c] of rows.entries())assert.equal(c.time,p.closedAt/1000-(500-i)*span);
@@ -127,4 +127,15 @@ test('dashboard candles and volumes use opaque blue and red',()=>{
  }
  for(const path of ['dashboard/market.html','../../v10-hlc-preview.html'])
   assert.ok(read(path).toString().toUpperCase().includes("C.C>=C.O?'#0000FF':'#FF0000'"));
+});
+test('all ten native histories keep independent timestamps and OHLC, missing 4h stays unavailable',async()=>{
+ const frames=['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d'];
+ const fixture=examples.BUY;
+ const panels=async f=>(await replay(f,JSON.stringify({frames}))).charts.flatMap(c=>c.panels??[]);
+ const all=await panels(fixture);
+ assert.deepEqual(all.map(p=>p.tf),frames);
+ for(const p of all)checkPanel(p,fixture.data,fixture.nowMs);
+ const partial=await panels({...fixture,data:{...fixture.data,'4h':[]}});
+ assert.deepEqual(partial.find(p=>p.tf==='4h'),{tf:'4h',missing:true});
+ assert.deepEqual(partial.find(p=>p.tf==='1h'),all.find(p=>p.tf==='1h'));
 });

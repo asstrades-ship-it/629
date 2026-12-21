@@ -18,7 +18,7 @@ const parts=decision=>api.reportParts({decision,charts,events:[],frame,nowMs});
 test('reviewed interpolated renderer and original WMA12C selection are pinned',()=>{
  for(const [from,to,expected] of [
   ['workerChartPng','workerWebPush','3851cf816d4df260fceddce5b13864b53075bebcf58bb5349401c8133325933a'],
-  ['strategyDecision','combinedPreview','2784ae7dc5f4ff8dce7546ef9d717a40bb5b4ad76e0284c3f79bfa1d18f52b2c']
+  ['strategyDecision','combinedPreview','a9b9383fb3eb50d88f6fbad0bf6a072d877f89f9172eb97b8657e9410b179b01']
  ]){
   const at=name=>source.indexOf('// src/github/'+name+'.mjs');
   assert.equal(createHash('sha256').update(source.slice(at(from),at(to))).digest('hex'),expected);
@@ -157,4 +157,14 @@ test('automatic BTCUSD alerts cannot send a second copy from a browser watching 
  deliver('TEST ETHUSD','bull','ETHUSD');
  assert.deepEqual(sent,[]);
  assert.doesNotMatch(html,/api\.telegram\.org|delta-monitor-pro-v10|id="telegramBotToken"/);
+});
+test('mocked manual transport marks the image without mutating scheduled charts',async()=>{
+ const seen=[];
+ const send=api.createDeliverySenders({botToken:'test',chatId:'test',charts,testMode:true,
+  renderChart:async c=>{seen.push(c);return new Uint8Array(1)},
+  fetchFn:async()=>Response.json({ok:true,result:{username:'ASSTRADESbot',message_id:1,photo:[{file_id:'mock',width:2880,height:2640}]}})}).telegram;
+ await send({id:'ASSTRADES-V10:BTCUSD:test',channel:'telegram',messages:[]});
+ assert.equal(seen.length,charts.length);
+ assert.ok(seen.every(c=>c.historicalTest&&c.caption.startsWith('TEST')));
+ assert.ok(charts.every(c=>!c.historicalTest));
 });

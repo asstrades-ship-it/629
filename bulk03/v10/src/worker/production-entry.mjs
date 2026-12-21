@@ -1372,7 +1372,7 @@ function scheduledReport629({page,decision,previousAlert,charts,events,settings,
  return {eventOnly:true,silent:false,eventKey,eventClose,headline,body,messages,charts:photos,fallback:''};
 }
 
-function telegramMonitor({ automatic=false, alertLevels=[], previousAlert, histories, changes, nowMs, bundles, vwapReference = commonVwap(histories["5m"] ?? [], nowMs), tf, settings: s, lastCloses = {}, previousPlan, baseDecision }) {
+function telegramMonitor({ automatic=false, alertLevels=[], previousAlert, histories, changes, nowMs, bundles, overlaysByFrame, vwapReference = commonVwap(histories["5m"] ?? [], nowMs), tf, settings: s, lastCloses = {}, previousPlan, baseDecision }) {
   const panels = [], summaryPanels = [], charts = [], lines = ["629 BTCUSD \u2022 completed candles"], events = [];
   const session = sessionStudies({ ...histories, "1d": histories.annual ?? histories["1d"] }, nowMs);
   let pageContext;
@@ -1388,9 +1388,11 @@ function telegramMonitor({ automatic=false, alertLevels=[], previousAlert, histo
   for (const e of changes) if (!fastFrames.includes(e.tf) && fresh(e.tf, e.ts)) change(e);
   for (const frame of /* @__PURE__ */ new Set([...s.frames, ...fastFrames, s.signalTf, ...s.alertFrames, ...s.summary ? STATUS_TFS : []])) {
     const visible=s.frames.includes(frame),span=RESOLUTION_MS[frame];
-    const rows=histories[frame]?.filter(c=>c.ts+span<=nowMs);
-    if (!rows?.length) {
-      if (s.summary) summaryPanels.push({ tf: frame, missing: true });
+    const source=histories[frame];
+  const rows=source?.at(-1)?.ts+span<=nowMs?source:source?.filter(c=>c.ts+span<=nowMs);
+  if(!rows?.length||rows.at(-1).ts+span!==Math.floor(nowMs/span)*span||
+     rows.some((bar,i)=>bar.ts%span!==0||(i>0&&bar.ts!==rows[i-1].ts+span))){
+   if (s.summary) summaryPanels.push({ tf: frame, missing: true });
       if (visible) {
         lines.push(frame + " WAIT DATA");
         panels.push({ tf: frame, missing: true });
@@ -1414,7 +1416,7 @@ function telegramMonitor({ automatic=false, alertLevels=[], previousAlert, histo
       fastCloses[frame] = Math.max(after, c.ts + span);
     }
     if (!visible && frame !== s.signalTf && !s.alertFrames.includes(frame) && !s.summary) continue;
-    const o = { ...hlcOverlays(rows, b), ...studyLines(b) };
+    const o = { ...(overlaysByFrame?.get(frame)??hlcOverlays(rows,b)), ...studyLines(b) };
     const emit = /* @__PURE__ */ __name((i, message) => events.push({ frame, close: rows[i].ts + span, message }), "emit");
     const enabled = s.alertFrames.includes(frame);
     const { state } = replayRange(rows, frame, b, o, (i, event) => {
@@ -1433,7 +1435,7 @@ function telegramMonitor({ automatic=false, alertLevels=[], previousAlert, histo
     if (frame === s.signalTf) {
       const volumeGate=evaluateVolumeFilter({enabled:s.volumeFilter,maType:s.volumeMA,multiplier:s.multiplier,
      volume:c.volume,volSma20:b.volSma20.at(-2),volEma20:b.volEma20.at(-2)});
-    const primary=primaryEntry({histories,tf:frame,nowMs,rr:s.rr,settings:s,bundle:b,
+    const primary=primaryEntry({histories,tf:frame,nowMs,rr:s.rr,settings:s,bundle:b,overlays:o,
       selected:s.strategies.length?(selected??{action:'WAIT',reason:'NO_SIGNAL'}):null});
    const signal=enabled?primary:null;
    decision = reportPlan({ rows, frame, nowMs, signal: first < rows.length && c.ts+span>(lastCloses[frame]??0) ? signal : null, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr });
@@ -2101,7 +2103,7 @@ function decisionText(s) {
 __name(decisionText, "decisionText");
 
 // src/engine/smartMaTargets.mjs
-function collectMaLevels(histories, nowMs = Date.now()) {
+function collectMaLevels(histories, nowMs = Date.now(),cached) {
   const levels = [], missing = [];
   for (const tf of STATUS_TFS) {
     const span = RESOLUTION_MS[tf], v = validateCandles(histories[tf], { timeframe: tf, nowMs });
@@ -2109,7 +2111,7 @@ function collectMaLevels(histories, nowMs = Date.now()) {
       missing.push(tf);
       continue;
     }
-    for (const [indicator, o] of Object.entries(hlcOverlays(v.candles))) {
+    for (const [indicator, o] of Object.entries(cached?cached(tf):hlcOverlays(v.candles))) {
       const price = o.values.at(-1);
       if (Number.isFinite(price) && price > 0) levels.push({ tf, indicator, price, ts: v.candles.at(-1).ts });
     }
@@ -2220,13 +2222,13 @@ function entryChecks({settings,histories,closed,bar,b,side,rr}){
  return {checks,trend,blocked:failed.length?(failed.some(k=>checks[k]==='WAIT DATA')?'WAIT_DATA':
   failed[0].startsWith('trend')?'WAIT_MASTER_TREND_CONFIRMATION':failed[0]==='volumeFilter'?'LOW_VOLUME':'WAIT_'+failed[0].replace('Filter','').toUpperCase()):null};
 }
-function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,settings={},bundle,selected}){
+function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,settings={},bundle,overlays,selected}){
  const s={...entryDefaults,...settings},span=RESOLUTION_MS[tf],closed=Math.floor(nowMs/span)*span;
  const rows=(histories?.[tf]??[]).filter(c=>c.ts+span<=closed);
  const v=validateCandles(rows,{timeframe:tf,nowMs:closed});
  if(!v.ok||v.candles.length<201||v.candles.at(-1)?.ts!==closed-span)
   return {action:'WAIT',reason:'WAIT_DATA',trend:{},checks:Object.fromEntries(Object.keys(entryDefaults).map(k=>[k,s[k]?'WAIT DATA':'OFF'])),rr};
- const c=rows.at(-1),p=rows.at(-2),o=hlcOverlays(rows,bundle);
+ const c=rows.at(-1),p=rows.at(-2),o=overlays??hlcOverlays(rows,bundle);
  const high=o.WMA12H.values,low=o.WMA12L.values,w=o.WMA12C.values;
  let action='WAIT',reason='NO_PRIMARY_ENTRY';
  // A retest must follow a real channel crossing. Consume it once per excursion.
@@ -2339,7 +2341,12 @@ async function combinedPreview({ automatic=false, market = "BTCUSD", tf = "15m",
     }
   }
   const vwapReference=commonVwap(histories['5m']??[],nowMs);
-  const bundles=new Map();
+  // Only share calculations within this request and exact closed timeframe.
+  const bundles=new Map(), overlaysByFrame=new Map();
+  function frameOverlays(t){
+    if(!overlaysByFrame.has(t))overlaysByFrame.set(t,hlcOverlays(histories[t],projected(t)));
+    return overlaysByFrame.get(t);
+  }
   function projected(t){
     if(!bundles.has(t))bundles.set(t,applyCommonVwap(computeIndicatorBundle(histories[t]),vwapReference,histories[t],RESOLUTION_MS[t],nowMs));
     return bundles.get(t);
@@ -2350,7 +2357,7 @@ async function combinedPreview({ automatic=false, market = "BTCUSD", tf = "15m",
   snapshot.ma.VWAP=snapshot.series.dailyVwap.at(-1);
   const level=snapshot.ma.VWAP;
   snapshot.direction.VWAP=!Number.isFinite(level)?'UNAVAILABLE':snapshot.candle.close>level?'ABOVE':snapshot.candle.close<level?'BELOW':'AT';
-  const {levels:rawLevels,missing}=collectMaLevels(histories,nowMs);
+  const {levels:rawLevels,missing}=collectMaLevels(histories,nowMs,frameOverlays);
   const levels=rawLevels.flatMap(level=>{
     if(level.indicator!=='VWAP_STANDARD')return [level];
     const price=projected(level.tf).dailyVwap.at(-1);
@@ -2377,7 +2384,7 @@ async function combinedPreview({ automatic=false, market = "BTCUSD", tf = "15m",
   const ranges = STATUS_TFS.flatMap((t) => {
     const h = histories[t], s = currentStatus(t);
     if (!s || !h) return [];
-    const ma = Object.fromEntries(Object.entries(hlcOverlays(h,projected(t))).filter(([k]) => ["WMA12C", "WMA144C", "EMA21C", "EMA50C", "EMA200C", "VWAP_STANDARD"].includes(k)).map(([k, v]) => [k, v.values.at(-1)]));
+    const ma = Object.fromEntries(Object.entries(frameOverlays(t)).filter(([k]) => ["WMA12C", "WMA144C", "EMA21C", "EMA50C", "EMA200C", "VWAP_STANDARD"].includes(k)).map(([k, v]) => [k, v.values.at(-1)]));
     const r = waitRange({ status: s.status, candles: h, ma, tf: t });
     return r ? [r] : [];
   });
@@ -2385,7 +2392,7 @@ async function combinedPreview({ automatic=false, market = "BTCUSD", tf = "15m",
     const p = plans.find((x) => x.strategy === k);
     return p ? k + " " + p.side + " | Market " + entryMarket + " | Decision " + (["CHOPPY", "MIXED", "WAIT DATA"].includes(entryMarket) || p.status !== "RESEARCH_CANDIDATE" ? "WAIT" : "RESEARCH CANDIDATE") + " | Candidate plan " + p.status + " | Entry " + p.entry.toFixed(2) + " | SL " + p.sl.toFixed(2) + " | " + p.fixed.map((x) => x.rr + "R " + x.price.toFixed(2)).join(" | ") + " | Next MA " + (p.nearestObstacle ? p.nearestObstacle.tf + " " + p.nearestObstacle.indicator + " " + p.nearestObstacle.price.toFixed(2) : "Unavailable") : k + ": WAIT \u2014 no fresh crossover | Market " + entryMarket;
   });
-  const overlays = overlayPreferences(hlcOverlays(candles,snapshot.series), preferences);
+  const overlays = overlayPreferences(frameOverlays(tf), preferences);
   const hlcText = Object.entries(overlays).filter(([, v]) => v.enabled).map(([k, v]) => {
     const n = v.values.at(-1);
     return k + " " + (Number.isFinite(n) ? n.toFixed(2) + " | " + (snapshot.candle.close > n ? "ABOVE" : snapshot.candle.close < n ? "BELOW" : "AT") : "Unavailable");
@@ -2406,7 +2413,7 @@ async function combinedPreview({ automatic=false, market = "BTCUSD", tf = "15m",
     const entries=independentEntries(rows,frame,nowMs).map(e=>({...e,...smartMaPlan({...e,atr,levels,missing})}));
     monitorDecision={...strategyDecision(entries,currentStatus(frame)?.status??'WAIT DATA'),frame,captionPlan:entries.find(x=>x.strategy==='WMA12C')};
   }
-  return { ...monitorOptions ? { monitor: telegramMonitor({ automatic, bundles, vwapReference, histories, changes, nowMs, tf, lastCloses, previousPlan, previousAlert, alertLevels:levels, baseDecision:monitorDecision, settings: monitorOptions }) } : {}, snapshot, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent)].join("\n"), text: dashboardText(snapshot) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
+  return { ...monitorOptions ? { monitor: telegramMonitor({ automatic, bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, lastCloses, previousPlan, previousAlert, alertLevels:levels, baseDecision:monitorDecision, settings: monitorOptions }) } : {}, snapshot, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent)].join("\n"), text: dashboardText(snapshot) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
 }
 __name(combinedPreview, "combinedPreview");
 // Delta may repeat a page boundary. Only identical closed observations can coalesce.
@@ -2942,7 +2949,7 @@ function createDeliverySenders({botToken,chatId,subscription,sendNotification,re
  let failed=false;
  if(typeof renderChart==='function')for(const frame of charts??(chart?[chart]:[])){
   try{
-   const msg=await client.photo(testing?{...frame,caption:('TEST • '+(frame.caption??'')).slice(0,1000)}:frame);
+   const msg=await client.photo(testing?{...frame,historicalTest:true,caption:('TEST • '+(frame.caption??'')).slice(0,1000)}:frame);
    if(!confirmed(msg,true))throw Error('PHOTO_UNCONFIRMED');
    event.receipts?.push(msg.message_id);
   }catch{if(event.receipts)throw Error('PHOTO_FAILED');failed=true;}

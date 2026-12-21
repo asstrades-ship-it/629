@@ -156,7 +156,7 @@ export function entryDirection(rows,reference,nowMs){
  if(!Number.isFinite(p)||!v.every(Number.isFinite))return 'WAIT';
  return v.every(x=>p>x)?'BUY':v.every(x=>p<x)?'SELL':'MIXED';
 }
-export function telegramMonitor({vwapReference,histories,changes,nowMs,tf,settings:s,lastCloses={},previousPlan,baseDecision,previousDirection,previousMissed}){
+export function telegramMonitor({bundles,overlaysByFrame,vwapReference,histories,changes,nowMs,tf,settings:s,lastCloses={},previousPlan,baseDecision,previousDirection,previousMissed}){
  vwapReference??=commonVwap(histories['5m']??[],nowMs);
  const panels=[],summaryPanels=[],charts=[],lines=['ASSTRADES BTCUSD • completed candles'],events=[];
  const session=sessionStudies({...histories,'1d':histories.annual??histories['1d']},nowMs);
@@ -173,12 +173,14 @@ export function telegramMonitor({vwapReference,histories,changes,nowMs,tf,settin
  for(const e of changes)if(!fastFrames.includes(e.tf)&&fresh(e.tf,e.ts))change(e);
  for(const frame of new Set([...s.frames,...fastFrames,s.signalTf,...s.alertFrames,...(s.summary?STATUS_TFS:[])])){
   const visible=s.frames.includes(frame),span=RESOLUTION_MS[frame];
-  const rows=histories[frame]?.filter(c=>c.ts+span<=nowMs);
-  if(!rows?.length){
+  const source=histories[frame];
+  const rows=source?.at(-1)?.ts+span<=nowMs?source:source?.filter(c=>c.ts+span<=nowMs);
+  if(!rows?.length||rows.at(-1).ts+span!==Math.floor(nowMs/span)*span||
+     rows.some((bar,i)=>bar.ts%span!==0||(i>0&&bar.ts!==rows[i-1].ts+span))){
    if(s.summary)summaryPanels.push({tf:frame,missing:true});if(visible){lines.push(frame+' WAIT DATA');panels.push({tf:frame,missing:true});}
    continue;
   }
-  const c=rows.at(-1),b=applyCommonVwap(computeIndicatorBundle(rows),vwapReference,rows,span,nowMs);
+  const c=rows.at(-1),b=bundles?.get(frame)??applyCommonVwap(computeIndicatorBundle(rows),vwapReference,rows,span,nowMs);
   let first=fresh(frame,c.ts)?rows.length-1:rows.length;
   if(fastFrames.includes(frame)){
    const after=lastCloses[frame]??c.ts;
@@ -195,7 +197,7 @@ export function telegramMonitor({vwapReference,histories,changes,nowMs,tf,settin
    fastCloses[frame]=Math.max(after,c.ts+span);
   }
   if(!visible&&frame!==s.signalTf&&!s.alertFrames.includes(frame)&&!s.summary)continue;
-  const o={...hlcOverlays(rows,b),...studyLines(b)};
+  const o={...(overlaysByFrame?.get(frame)??hlcOverlays(rows,b)),...studyLines(b)};
   o.AVWAP30M={color:'#2563EB',style:'solid',values:b.avwap30m};
   const emit=(i,message)=>events.push({frame,close:rows[i].ts+span,message});
   const enabled=s.alertFrames.includes(frame);
@@ -212,7 +214,7 @@ export function telegramMonitor({vwapReference,histories,changes,nowMs,tf,settin
   if(frame===s.signalTf){
    const volumeGate=evaluateVolumeFilter({enabled:s.volumeFilter,maType:s.volumeMA,multiplier:s.multiplier,
      volume:c.volume,volSma20:b.volSma20.at(-2),volEma20:b.volEma20.at(-2)});
-   const primary=primaryEntry({histories,tf:frame,nowMs,rr:s.rr,settings:s,bundle:b,
+   const primary=primaryEntry({histories,tf:frame,nowMs,rr:s.rr,settings:s,bundle:b,overlays:o,
       selected:s.strategies.length?(selected??{action:'WAIT',reason:'NO_SIGNAL'}):null});
    const signal=enabled?primary:null;
    const direction=entryDirection(histories['15m']?.filter(c=>c.ts+900000<=nowMs),vwapReference,nowMs);

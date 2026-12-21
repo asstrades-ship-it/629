@@ -4,12 +4,12 @@ import {hlcOverlays} from './hlc.mjs';
 import {validateCandles,RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {STATUS_TFS} from './mtfStatus.mjs';
 import {computeIndicatorBundle,evaluateVwapAlignment} from './indicators.mjs';
-export function collectMaLevels(histories,nowMs=Date.now()){
+export function collectMaLevels(histories,nowMs=Date.now(),cached){
  const levels=[],missing=[];
  for(const tf of STATUS_TFS){
   const span=RESOLUTION_MS[tf],v=validateCandles(histories[tf],{timeframe:tf,nowMs});
   if(!v.ok||v.candles.length<200||v.candles.at(-1).ts!==Math.floor(nowMs/span)*span-span){missing.push(tf);continue;}
-  for(const [indicator,o] of Object.entries(hlcOverlays(v.candles))){
+  for(const [indicator,o] of Object.entries(cached?cached(tf):hlcOverlays(v.candles))){
    const price=o.values.at(-1);if(Number.isFinite(price)&&price>0)levels.push({tf,indicator,price,ts:v.candles.at(-1).ts});
   }
  }
@@ -117,13 +117,13 @@ export function entryChecks({settings,histories,closed,bar,b,side,rr}){
  return {checks,trend,blocked:failed.length?(failed.some(k=>checks[k]==='WAIT DATA')?'WAIT_DATA':
   failed[0].startsWith('trend')?'WAIT_MASTER_TREND_CONFIRMATION':failed[0]==='volumeFilter'?'LOW_VOLUME':'WAIT_'+failed[0].replace('Filter','').toUpperCase()):null};
 }
-export function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,settings={},bundle,selected}){
+export function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,settings={},bundle,overlays,selected}){
  const s={...entryDefaults,...settings},span=RESOLUTION_MS[tf],closed=Math.floor(nowMs/span)*span;
  const rows=(histories?.[tf]??[]).filter(c=>c.ts+span<=closed);
  const v=validateCandles(rows,{timeframe:tf,nowMs:closed});
  if(!v.ok||v.candles.length<201||v.candles.at(-1)?.ts!==closed-span)
   return {action:'WAIT',reason:'WAIT_DATA',trend:{},checks:Object.fromEntries(Object.keys(entryDefaults).map(k=>[k,s[k]?'WAIT DATA':'OFF'])),rr};
- const c=rows.at(-1),p=rows.at(-2),o=hlcOverlays(rows,bundle);
+ const c=rows.at(-1),p=rows.at(-2),o=overlays??hlcOverlays(rows,bundle);
  const high=o.WMA12H.values,low=o.WMA12L.values,w=o.WMA12C.values;
  let action='WAIT',reason='NO_PRIMARY_ENTRY';
  // A retest must follow a real channel crossing. Consume it once per excursion.

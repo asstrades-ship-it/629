@@ -19,7 +19,12 @@ export async function combinedPreview({market='BTCUSD',tf='15m',chartType='candl
  const candles=await load(tf),mtf={},histories={[tf]:candles};
  for(const t of STATUS_TFS){try{const c=t===tf?candles:await load(t);histories[t]=c;const atr=calcAtr(c).at(-1),price=c.at(-1).close;mtf[t]={atr,low:price-atr,high:price+atr};}catch{mtf[t]=null;}}
  const vwapReference=commonVwap(histories['5m']??[],nowMs);
-  const bundles=new Map();
+  // Only share calculations within this request and exact closed timeframe.
+  const bundles=new Map(), overlaysByFrame=new Map();
+  function frameOverlays(t){
+    if(!overlaysByFrame.has(t))overlaysByFrame.set(t,hlcOverlays(histories[t],projected(t)));
+    return overlaysByFrame.get(t);
+  }
   function projected(t){
     if(!bundles.has(t))bundles.set(t,applyCommonVwap(computeIndicatorBundle(histories[t]),vwapReference,histories[t],RESOLUTION_MS[t],nowMs));
     return bundles.get(t);
@@ -30,7 +35,7 @@ export async function combinedPreview({market='BTCUSD',tf='15m',chartType='candl
   snapshot.ma.VWAP=snapshot.series.dailyVwap.at(-1);
   const level=snapshot.ma.VWAP;
   snapshot.direction.VWAP=!Number.isFinite(level)?'UNAVAILABLE':snapshot.candle.close>level?'ABOVE':snapshot.candle.close<level?'BELOW':'AT';
- const {levels:rawLevels,missing}=collectMaLevels(histories,nowMs);
+ const {levels:rawLevels,missing}=collectMaLevels(histories,nowMs,frameOverlays);
   const levels=rawLevels.flatMap(level=>{
     if(level.indicator!=='VWAP_STANDARD')return [level];
     const price=projected(level.tf).dailyVwap.at(-1);
@@ -40,9 +45,9 @@ export async function combinedPreview({market='BTCUSD',tf='15m',chartType='candl
  const statusLines=STATUS_TFS.map(t=>{const s=timeframeStatus(histories[t],t,nowMs);return t+': '+(s?s.status+' | '+s.price.toFixed(2):'WAIT DATA');});
  const changes=STATUS_TFS.flatMap(t=>{const h=histories[t];if(!h)return [];const s=timeframeStatus(h,t,nowMs),p=timeframeStatus(h.slice(0,-1),t,nowMs-RESOLUTION_MS[t]);return [statusTransition(market,p,s),...crossoversAt(market,t,h,projected(t),h.length-1)].filter(Boolean);});
  const entryMarket=timeframeStatus(candles,tf,nowMs)?.status??'WAIT DATA';
- const ranges=STATUS_TFS.flatMap(t=>{const h=histories[t],s=timeframeStatus(h,t,nowMs);if(!s||!h)return [];const ma=Object.fromEntries(Object.entries(hlcOverlays(h,projected(t))).filter(([k])=>['WMA12C','WMA144C','EMA21C','EMA50C','EMA200C','VWAP_STANDARD'].includes(k)).map(([k,v])=>[k,v.values.at(-1)]));const r=waitRange({status:s.status,candles:h,ma,tf:t});return r?[r]:[];});
+ const ranges=STATUS_TFS.flatMap(t=>{const h=histories[t],s=timeframeStatus(h,t,nowMs);if(!s||!h)return [];const ma=Object.fromEntries(Object.entries(frameOverlays(t)).filter(([k])=>['WMA12C','WMA144C','EMA21C','EMA50C','EMA200C','VWAP_STANDARD'].includes(k)).map(([k,v])=>[k,v.values.at(-1)]));const r=waitRange({status:s.status,candles:h,ma,tf:t});return r?[r]:[];});
  const planLines=['WMA12C','EMA21C'].map(k=>{const p=plans.find(x=>x.strategy===k);return p?k+' '+p.side+' | Market '+entryMarket+' | Decision '+(['CHOPPY','MIXED','WAIT DATA'].includes(entryMarket)||p.status!=='RESEARCH_CANDIDATE'?'WAIT':'RESEARCH CANDIDATE')+' | Candidate plan '+p.status+' | Entry '+p.entry.toFixed(2)+' | SL '+p.sl.toFixed(2)+' | '+p.fixed.map(x=>x.rr+'R '+x.price.toFixed(2)).join(' | ')+' | Next MA '+(p.nearestObstacle? p.nearestObstacle.tf+' '+p.nearestObstacle.indicator+' '+p.nearestObstacle.price.toFixed(2):'Unavailable'):k+': WAIT — no fresh crossover | Market '+entryMarket;});
- const overlays=overlayPreferences(hlcOverlays(candles,snapshot.series),preferences);
+ const overlays=overlayPreferences(frameOverlays(tf),preferences);
  const hlcText=Object.entries(overlays).filter(([,v])=>v.enabled).map(([k,v])=>{const n=v.values.at(-1);return k+' '+(Number.isFinite(n)?n.toFixed(2)+' | '+(snapshot.candle.close>n?'ABOVE':snapshot.candle.close<n?'BELOW':'AT'):'Unavailable');}).join('\n');
  if(monitorOptions&&histories['1d']){
   try{histories.annual=await annualHistory(histories['1d'],market,nowMs,fetchFn);}catch{histories.annual=histories['1d'];}
@@ -56,7 +61,7 @@ export async function combinedPreview({market='BTCUSD',tf='15m',chartType='candl
     const entries=independentEntries(rows,frame,nowMs).map(e=>({...e,...smartMaPlan({...e,atr,levels,missing})}));
     monitorDecision={...strategyDecision(entries,timeframeStatus(rows,frame,nowMs)?.status??'WAIT DATA'),frame};
   }
- return {...(monitorOptions?{monitor:telegramMonitor({vwapReference,histories,changes,nowMs,tf,lastCloses,previousPlan,previousDirection,previousMissed,baseDecision:monitorDecision,settings:monitorOptions})}:{}),snapshot,plans,changes,ranges,finalDecision:baseDecision,mtfText:['MTF STATUS',...statusLines,'WAIT RANGE DETAILS',...ranges.map(formatWaitRange),'INDEPENDENT ENTRY PLANS',...planLines,'LATEST CANDLE CHANGES',...changes.map(formatMtfEvent)].join('\n'),text:dashboardText(snapshot)+'\nENABLED HLC OVERLAYS\n'+hlcText,chart:{overlays:Object.fromEntries(Object.entries(overlays).map(([k,v])=>[k,{...v,values:v.values.slice(-60)}])),type:chartType,candles:(chartType==='ha'?heikinAshi(candles):candles).slice(-60),series:Object.fromEntries(Object.entries(snapshot.series).map(([k,v])=>[k,v.slice(-60)]))},liveDelivery:false};
+ return {...(monitorOptions?{monitor:telegramMonitor({bundles,overlaysByFrame,vwapReference,histories,changes,nowMs,tf,lastCloses,previousPlan,previousDirection,previousMissed,baseDecision:monitorDecision,settings:monitorOptions})}:{}),snapshot,plans,changes,ranges,finalDecision:baseDecision,mtfText:['MTF STATUS',...statusLines,'WAIT RANGE DETAILS',...ranges.map(formatWaitRange),'INDEPENDENT ENTRY PLANS',...planLines,'LATEST CANDLE CHANGES',...changes.map(formatMtfEvent)].join('\n'),text:dashboardText(snapshot)+'\nENABLED HLC OVERLAYS\n'+hlcText,chart:{overlays:Object.fromEntries(Object.entries(overlays).map(([k,v])=>[k,{...v,values:v.values.slice(-60)}])),type:chartType,candles:(chartType==='ha'?heikinAshi(candles):candles).slice(-60),series:Object.fromEntries(Object.entries(snapshot.series).map(([k,v])=>[k,v.slice(-60)]))},liveDelivery:false};
 }
 
 // Delta may repeat a page boundary. Only identical closed observations can coalesce.

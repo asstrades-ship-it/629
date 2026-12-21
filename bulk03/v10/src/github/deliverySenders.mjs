@@ -16,7 +16,7 @@ export function createDeliverySenders({botToken,chatId,subscription,sendNotifica
  let failed=false;
  if(typeof renderChart==='function')for(const frame of charts??(chart?[chart]:[])){
   try{
-   const msg=await client.photo(testing?{...frame,caption:('TEST • '+(frame.caption??'')).slice(0,1000)}:frame);
+   const msg=await client.photo(testing?{...frame,historicalTest:true,caption:('TEST • '+(frame.caption??'')).slice(0,1000)}:frame);
    if(!confirmed(msg,true))throw Error('PHOTO_UNCONFIRMED');
    event.receipts?.push(msg.message_id);
   }catch{if(event.receipts)throw Error('PHOTO_FAILED');failed=true;}
