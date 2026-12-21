@@ -1215,7 +1215,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const atr = atrInfo.tfAtr;
     if (!(atr > 0)) return;
     const mtfTrend = getClosed15mTrend(sym);
-    if(savedMonitor().strategies?.length)return;
+    if(sym==='BTCUSD'||savedMonitor().strategies?.length)return;
     const bullTrend = curr > e21 && e21 > e50 && (!Number.isFinite(e200) || e50 >= e200) && curr > vw;
     const bearTrend = curr < e21 && e21 < e50 && (!Number.isFinite(e200) || e50 <= e200) && curr < vw;
     const trendStrengthOk = Number.isFinite(adx) && adx >= 20;
@@ -1874,7 +1874,29 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const planField=(key,value)=>document.getElementById('plan'+key).textContent=value;
     for(const n of [1,2])document.getElementById('planTp'+n+'Price').previousElementSibling.textContent=
       selected?'Net target 1:'+(n===1?3:5):'Target '+n+' ('+n+'R)';
-    if(isDeltaLive&&selected){
+    if(isDeltaLive&&state.symbol==='BTCUSD'){
+      // Use the same verified completed snapshot as Telegram, independent of chart visibility.
+      const snapshot=window.alertSnapshot629;
+      const fresh=snapshot&&snapshot.entryFrame&&Date.now()-snapshot.generatedAt<=(snapshot.tf==='5m'?300000:900000);
+      const plan=fresh?snapshot.researchPlan:null;
+      const signal=fresh?snapshot.signal:null;
+      const priceText=n=>Number.isFinite(n)?formatPrice(n,state.symbol):'—';
+      const label=plan&&signal?.action==='WAIT'?'RUNNING '+plan.side:signal?.action??'WAIT DATA';
+      planField('ContextText',fresh?'Background BTCUSD '+snapshot.entryFrame+' · '+(snapshot.entryStrategies?.join(' + ')||'WMA12 HIGH/LOW'):'Waiting for a current BTCUSD alert snapshot');
+      planField('SignalBadge',label);
+      document.getElementById('planSignalBadge').className='plan-badge '+({BUY:'long',SELL:'short'}[signal?.action]??'wait');
+      planField('EntryPrice',priceText(plan?.entry));
+      planField('EntrySub',signal?.reason??'WAIT DATA');
+      planField('StopPrice',priceText(plan?.stop));
+      planField('StopPts',plan?'Original SL':'—');
+      for(const [n,rr] of [[1,3],[2,5]]){
+        document.getElementById('planTp'+n+'Price').previousElementSibling.textContent='Net target 1:'+rr;
+        const target=plan?.rr===rr?plan.target:fresh&&plan?snapshot.alertState?.targets?.find(t=>t.rr===rr)?.price:null;
+        planField('Tp'+n+'Price',priceText(target));
+      }
+      planField('Tp1Pts',plan?'Estimated costs included':'—');
+      planField('ExitRule',plan?'Exit on stop, net 1:'+plan.rr+' or reversal':'—');
+    }else if(isDeltaLive&&selected){
       const p=chartPlan(closed,state.symbol,prefs,fiveMinuteReference(state.symbol),TF_CONFIG[state.tf].ms);
       const priceText=n=>Number.isFinite(n)?formatPrice(n,state.symbol):'—';
       planField('ContextText','Chart · '+state.tf+' · Background BTCUSD '+prefs.signalTf+' · '+prefs.strategies.join(' + ')+' · research only');
@@ -1889,7 +1911,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       planField('Tp2Price',priceText(p.targets?.[1]));
       planField('ExitRule','Exit on stop, net 1:'+(prefs.rr??3)+' or reversal');
     }else if(isDeltaLive){
-      planField('ContextText','Background WMA12C · Local EMA + VWAP + RSI/ADX + 15m trend + volume confirmation');
+      planField('ContextText','Local EMA + VWAP + RSI/ADX + 15m trend + volume confirmation');
       updateTradePlan(closed, ind, atrInfo, mtfTrend);
     }
     else {
@@ -2169,6 +2191,10 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   (()=>{const btn=document.getElementById('pauseAlertsBtn'),input=document.getElementById('masterToken'),status=document.getElementById('masterStatus');let token='',current=null;const base='https://629.asstrades.workers.dev/background/';async function call(path,body){const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('HTTP '+r.status);const j=await r.json();if(j.ok!==true)throw Error('Rejected');return j;}async function read(){const [a,b]=await Promise.all([call('settings'),call('notifications')]);if(a.settings?.account!=='ASSTRADES'||b.preferences?.account!=='ASSTRADES')throw Error('Account mismatch');current={settings:a.settings,prefs:b.preferences};state.alertsPaused=!(a.settings.mode!=='STOP'&&b.preferences.automatic);btn.textContent=state.alertsPaused?'Alerts OFF — Turn ON':'Alerts ON — Turn OFF';status.textContent='Verified · '+a.settings.mode+' · '+a.settings.tf;input.hidden=true;}const loadMonitor=mountMonitor(call,data=>{
       if(current){if(data.interval)current.settings.tf=data.interval;current.prefs.telegram=data.telegram;current.prefs.mobile=data.mobile;}
       storageSet('asstrades.settings',JSON.stringify(data.settings));
+      if(data.interval&&document.getElementById('sharedTf')){
+        document.getElementById('sharedTf').value=data.interval;
+        document.getElementById('sharedRefresh').click();
+      }
       storageSet('asstrades.mobile.enabled',String(data.mobile));
       for(const key of ['avwap15m','avwap30m','avwap1h','avwap4h'])hlcPrefs[key]??={style:'solid',width:3};
       localStorage.setItem('asstrades.telegram.enabled',String(data.telegram));
@@ -2317,7 +2343,7 @@ row.append(check,display+' ',w,s);root.append(row);check.onchange=w.onchange=s.o
 <section id="v12Panel" style="margin:12px"><details><summary>Notification history and device settings</summary><label><input type="checkbox" id="v12OpenChart" checked> Touch notification opens chart</label><details><summary>Advanced settings</summary><p><a href="./push-setup-v10.html">Repair Mobile Push</a></p><p><a href="https://629.asstrades.workers.dev/background/control">Secure scanner control</a></p></details><h4>Notification history <span id="v12Unread"></span></h4><button id="v12Read">Mark all read</button><div id="v12History"></div><p id="v12Status"></p></details></section><script src="./v12-alert-store.js"></script><script src="./v12-alert-ui.js"></script><section id="sharedAlertPanel" style="margin:12px;padding:12px;border:1px solid #64748b;border-radius:8px">
 <h3>ASSTRADES | Telegram alert snapshot</h3>
 <select id="sharedMarket"><option>BTCUSD</option><option>ETHUSD</option><option>SOLUSD</option><option>XRPUSD</option><option>XAUTUSD</option><option>SLVONUSD</option><option>OILUSD</option></select>
-<select id="sharedTf"><option>5m</option><option selected>15m</option><option>30m</option><option>1h</option></select>
+<select id="sharedTf"><option selected>5m</option><option>15m</option><option>30m</option><option>1h</option></select>
 <button id="sharedRefresh">Refresh alert</button>
 <div id="sharedStatus" role="status">WAIT DATA — snapshot not loaded</div>
 <pre id="sharedText" style="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit"></pre>
@@ -2329,9 +2355,10 @@ get('sharedStatus').textContent='Loading research snapshot';get('sharedText').te
 try{if(market!=='BTCUSD'||!['5m','15m'].includes(tf))throw Error('Background snapshot currently BTCUSD 5m/15m only');const res=await fetch('https://629.asstrades.workers.dev/background/snapshot?tf='+encodeURIComponent(tf),{cache:'no-store'});if(!res.ok)throw Error('HTTP_'+res.status);const s=await res.json();if(n!==seq)return;
 const now=Date.now(),span=tf==='5m'?300000:900000;if(!Number.isFinite(s.candleTs)||s.candleTs%span!==0||s.candleTs+span>now||now-(s.candleTs+span)>span+60000)throw Error('CANDLE_STALE');
 if(s.version!==1||s.account!=='ASSTRADES'||s.market!==market||s.tf!==tf||s.researchOnly!==true||s.autoOrders!==false||s.liveDelivery!==false||!Number.isFinite(s.generatedAt)||s.generatedAt>Date.now()||Date.now()-s.generatedAt>900000)throw Error('Invalid or stale');
-get('sharedStatus').textContent='Research snapshot | '+new Date(s.generatedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST';
+window.alertSnapshot629=s;
+get('sharedStatus').textContent='Alert snapshot | '+new Date(s.generatedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST';
 get('sharedText').textContent=[s.summary,Object.entries(s.entryChecks??{}).map(([k,v])=>k+' '+v).join(' · '),s.mtfSummary].filter(x=>typeof x==='string').join('\n\n');
-}catch(e){if(n===seq)get('sharedStatus').textContent='WAIT DATA — '+(e.message==='CANDLE_STALE'?'candle stale or unclosed':/^HTTP_\\d+$/.test(e.message)?e.message:'snapshot unavailable or stale');}}
+}catch(e){if(n===seq)window.alertSnapshot629=null;if(n===seq)get('sharedStatus').textContent='WAIT DATA — '+(e.message==='CANDLE_STALE'?'candle stale or unclosed':/^HTTP_\\d+$/.test(e.message)?e.message:'snapshot unavailable or stale');}}
 get('sharedRefresh').onclick=refresh;get('sharedMarket').onchange=refresh;get('sharedTf').onchange=refresh;refresh();setInterval(refresh,60000);
 })();
 </script>

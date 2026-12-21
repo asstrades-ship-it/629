@@ -58,8 +58,11 @@ for(const [name,worker] of Object.entries({standalone:api,modular})){
    assert.equal((await write({strategies:[id]})).status,200);
    assert.deepEqual((await worker.readMonitor(env)).strategies,[id]);
   }
-  await write({strategies:['S03','S22']});
+  await write({strategies:['S03','S22'],trend1m:false,trend1h:true,orbFilter:true,volumeFilter:true});
+  const reloaded=await worker.readMonitor({...env});
+  assert.deepEqual([reloaded.trend1m,reloaded.trend1h,reloaded.orbFilter,reloaded.volumeFilter],[false,true,true,true]);
   assert.deepEqual((await write({atr:false})).settings.strategies,['S03','S22']);
+  assert.equal((await call()).settings.orbFilter,true);
   for(const strategies of [['S27'],['S01','S01'],true])assert.equal((await write({strategies})).status,400);
   assert.deepEqual((await call()).settings.strategies,['S03','S22']);
   assert.deepEqual((await write({strategies:[]})).settings.strategies,[]);
@@ -98,13 +101,16 @@ test('dashboard checkbox toggles survive a Worker reload and reach all report ph
  for(const photo of result.report.charts)assert.match(photo.caption,/S04/);
  assert.doesNotMatch(result.text,/S02/);
 });
-test('empty selection respects WMA12C, signal timeframe and volume threshold',()=>{
+test('empty selection respects WMA12 HIGH/LOW, signal timeframe and volume threshold',()=>{
  const baseDecision={decision:'BUY',frame:'5m'};
  const options={volumeFilter:true};
  const result=monitor(rows,options,{tf:'15m',baseDecision});
- assert.match(result.report.charts[0].caption,/WMA12C/);
+ assert.match(result.report.charts[0].caption,/WMA12 HIGH\/LOW/);
  assert.equal(result.decision.action,'WAIT');
- assert.equal(monitor(rows,{...options,multiplier:2},{baseDecision}).decision.reason,'LOW_VOLUME');
+ const breakout=[...rows.slice(0,-1),row(287,90340)];
+ const gates={...options,trend1m:false,trend3m:false};
+ assert.equal(monitor(breakout,gates,{baseDecision}).decision.action,'BUY');
+ assert.equal(monitor(breakout,{...gates,multiplier:2},{baseDecision}).decision.reason,'LOW_VOLUME');
  assert.equal(monitor(rows,{strategies:['S10']},{baseDecision}).decision.action,'WAIT');
 });
 test('05:30 IST reset, no carry across AVWAP boundaries or forming bars',()=>{

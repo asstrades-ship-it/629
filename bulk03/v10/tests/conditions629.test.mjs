@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {entryDefaults,entryChecks,primaryEntry} from '../src/engine/smartMaTargets.mjs';
 import {monitorSettings} from '../src/github/telegramMonitor.mjs';
 const source=readFileSync('src/worker/production-entry.mjs','utf8');
-const worker=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {entryChecks,primaryEntry,monitorSettings,reportPlan,progress629};').toString('base64'));
+const worker=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {entryChecks,primaryEntry,monitorSettings,reportPlan,progress629,telegramMonitor};').toString('base64'));
 const closed=Date.UTC(2026,1,1,12);
 const bars=(span,dir=1)=>Array.from({length:300},(_,i)=>{
  const close=90000+dir*i*10;
@@ -92,3 +92,35 @@ for(const dir of [1,-1]){
   assert.deepEqual(tick().completedPlan,previous);
  });
 }
+test('adverse inputs veto only their enabled gate, aligned levels report actual obstacles',()=>{
+ const off=Object.fromEntries(Object.keys(entryDefaults).map(k=>[k,false]));
+ const histories=Object.fromEntries(Object.entries({'1m':1,'3m':3,'5m':5,'15m':15,'30m':30,'1h':60,'2h':120,'4h':240,'6h':360,'1d':1440}).map(([tf,n])=>{
+  const step=n*60000;
+  return [tf,bars(step).map(c=>({...c,ts:c.ts-closed%step}))];
+ }));
+ const b={atr14:[100],dailyVwap:[94000],avwap15m:[94000],avwap1h:[95000],avwap4h:[96000],
+  orbByIndex:[{high:93000,low:91000}],rsi14:[35],adx14:[15],volSma20:[300,200]};
+ for(const api of [worker,{entryChecks}]){
+  const run=(key,side='BUY',close=92890)=>api.entryChecks({settings:{...off,[key]:true},histories,closed,bar:{close,volume:10},side,rr:3,b});
+  for(const key of Object.keys(off).filter(k=>!k.endsWith('Entry'))){
+   const result=run(key,key.startsWith('trend')?'SELL':'BUY');
+   assert.equal(result.checks[key],'FAIL',key);
+   assert.ok(result.blocked);
+   assert.deepEqual(Object.keys(result.checks).filter(k=>result.checks[k]!=='OFF'),[key]);
+  }
+  assert.equal(run('obstacleFilter','BUY',94000).blocked,null);
+  assert.ok(run('obstacleFilter').obstacles.some(x=>/^5m WMA12C Resistance [\d.]+$/.test(x)));
+ }
+});
+test('closed signal cursor survives JSON restart and suppresses duplicate BUY',()=>{
+ const histories={'1m':bars(60000),'3m':bars(180000),'5m':bars(300000,0)};
+ Object.assign(histories['5m'].at(-1),{close:90100,high:90101});
+ const args={histories,nowMs:closed,tf:'5m',changes:[],settings:worker.monitorSettings(),automatic:true};
+ const first=worker.telegramMonitor(args);
+ assert.equal(first.decision.action,'BUY');
+ const lastCloses=JSON.parse(JSON.stringify(first.fastCloses));
+ assert.equal(lastCloses['5m'],closed);
+ const second=worker.telegramMonitor({...args,lastCloses});
+ assert.equal(second.decision.action,'WAIT');
+ assert.equal(second.report.messages.length,0);
+});

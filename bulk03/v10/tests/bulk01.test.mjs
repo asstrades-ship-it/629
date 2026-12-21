@@ -18,7 +18,7 @@ function scan(action,previousPlan){
  const histories=Object.fromEntries(settings.alertFrames.map(tf=>{
   const span=RESOLUTION_MS[tf],end=Math.floor(nowMs/span)*span;
   return [tf,Array.from({length:300},(_,i)=>{
-   const close=action==='WAIT'?90000:90000+(action==='SELL'?-1:1)*i*10;
+   const close=action==='WAIT'?90000:90000+(action==='SELL'?-1:1)*(i*10-(tf==='5m'&&(!previousPlan||previousPlan.side==='SELL')&&i===298?40:0));
    return {ts:end-(300-i)*span,open:close-1,high:close+20,low:close-20,close,volume:i+1};
   })];
  }));

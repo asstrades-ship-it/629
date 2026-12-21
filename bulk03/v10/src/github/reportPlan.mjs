@@ -46,7 +46,7 @@ export function reportParts({strategies,decision,charts,events,frame,nowMs,detai
  const label=action==='BUY'||action==='SELL'?side:action;
  const ids=strategies?.join('+')||'WMA12 HIGH/LOW';
  const names=page?.strategy??'';
- const title='629 BTCUSD • '+frame+' • '+label+' • '+ids+(names&&names.length<=160?' / '+names:'');
+ const title='629 BTCUSD • '+frame+' • '+label+' • '+ids+(names&&names!==ids&&names.length<=160?' / '+names:'');
  const photos=charts.map(c=>{
   const heading=String(c.caption??'').split('\n')[0].replace(' • Research','').slice(0,100);
   let caption=[title,stamp,heading].filter(Boolean).join('\n');

@@ -949,7 +949,7 @@ function reportParts({strategies,decision,charts,events,frame,nowMs,details,deli
  const label=action==='BUY'||action==='SELL'?side:action;
  const ids=strategies?.join('+')||'WMA12 HIGH/LOW';
  const names=page?.strategy??'';
- const title='629 BTCUSD • '+frame+' • '+label+' • '+ids+(names&&names.length<=160?' / '+names:'');
+ const title='629 BTCUSD • '+frame+' • '+label+' • '+ids+(names&&names!==ids&&names.length<=160?' / '+names:'');
  const photos=charts.map(c=>{
   const heading=String(c.caption??'').split('\n')[0].replace(' • Research','').slice(0,100);
   let caption=[title,stamp,heading].filter(Boolean).join('\n');
@@ -1255,6 +1255,13 @@ function waitReasons629(decision,ctx){
  if(!ctx){add('WAIT_DATA');return [...reasons]}
  if(!ctx.evaluated||decision.plan)return [...reasons];
  const {base,volume,signals,range,plan}=ctx;
+ for(const level of decision.obstacles??[])add(level);
+ for(const [key,state] of Object.entries(decision.checks??{})){
+  if(state==='FAIL'&&key.startsWith('trend'))add(key.slice(5)+' trend confirmation pending');
+  if(state==='WAIT DATA'&&decision.reason==='WAIT_DATA')add(key+' data unavailable');
+  if(state==='FAIL'&&['rsiFilter','adxFilter','vwapFilter','avwapFilter','cprFilter','orbFilter'].includes(key))
+   add('WAIT_'+key.slice(0,-6).toUpperCase());
+ }
  if(!volume.pass)add(volume.state);
  for(const signal of signals)if(signal.action==='WAIT')add(signal.reason);
  if(base){
@@ -1441,6 +1448,7 @@ function telegramMonitor({ automatic=false, alertLevels=[], previousAlert, histo
    decision = reportPlan({ rows, frame, nowMs, signal: first < rows.length && c.ts+span>(lastCloses[frame]??0) ? signal : null, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr });
       if(c.ts+span===Math.floor(nowMs/span)*span)fastCloses[frame]=c.ts+span;
       decision.checks=primary.checks;
+      decision.obstacles=primary.obstacles;
       const closed=c.ts+span;
       if(closed===Math.floor(nowMs/span)*span){
         const evaluated=first<rows.length&&!!signal;
@@ -2182,7 +2190,7 @@ const entryDefaults=Object.freeze({
 
 function entryChecks({settings,histories,closed,bar,b,side,rr}){
  const s={...entryDefaults,...settings},sign=side==='BUY'?1:side==='SELL'?-1:0;
- const checks={},trend={},price=bar.close;
+ const checks={},trend={},obstacles=[],price=bar.close;
  function check(key,read){
   if(!s[key])return checks[key]='OFF';
   const value=sign?read():null;
@@ -2212,14 +2220,17 @@ function entryChecks({settings,histories,closed,bar,b,side,rr}){
  check('cprFilter',()=>above(sessionStudies(histories,closed-1).cpr.D?.[sign>0?'top':'bottom']));
  check('orbFilter',()=>above(last('orbByIndex')?.[sign>0?'high':'low']));
  check('obstacleFilter',()=>{
-  const {levels,missing}=collectMaLevels(histories,closed);
+  const inputs=Object.fromEntries(STATUS_TFS.map(tf=>[tf,histories[tf]?.filter(c=>c.ts+RESOLUTION_MS[tf]<=closed)]));
+  const {levels,missing}=collectMaLevels(inputs,closed);
   const distance=last('atr14')*1.5*rr;
   if(!Number.isFinite(distance)||!levels.length)return null;
-  if(levels.some(l=>sign*(l.price-price)>0&&sign*(l.price-price)<distance))return false;
+  for(const l of levels)if(sign*(l.price-price)>0&&sign*(l.price-price)<distance)
+   obstacles.push(l.tf+' '+l.indicator+' '+(sign>0?'Resistance':'Support')+' '+l.price.toFixed(2));
+  if(obstacles.length)return false;
   return missing.length?null:true;
  });
  const failed=Object.keys(checks).filter(k=>checks[k]==='FAIL'||checks[k]==='WAIT DATA');
- return {checks,trend,blocked:failed.length?(failed.some(k=>checks[k]==='WAIT DATA')?'WAIT_DATA':
+ return {checks,trend,obstacles,blocked:failed.length?(failed.some(k=>checks[k]==='WAIT DATA')?'WAIT_DATA':
   failed[0].startsWith('trend')?'WAIT_MASTER_TREND_CONFIRMATION':failed[0]==='volumeFilter'?'LOW_VOLUME':'WAIT_'+failed[0].replace('Filter','').toUpperCase()):null};
 }
 function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,settings={},bundle,overlays,selected}){
@@ -2256,10 +2267,10 @@ function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,settings={},bundl
  else if(p.close<=w.at(-2)&&c.close>w.at(-1))reason='WMA12_CLOSE_CROSSOVER_READY_LONG';
  else if(p.close>=w.at(-2)&&c.close<w.at(-1))reason='WMA12_CLOSE_CROSSOVER_READY_SHORT';
  const b=bundle??computeIndicatorBundle(rows);
- const {checks,trend,blocked}=entryChecks({settings:s,histories,closed,bar:c,b,side:action,rr});
+ const {checks,trend,obstacles,blocked}=entryChecks({settings:s,histories,closed,bar:c,b,side:action,rr});
  checks.breakoutEntry=s.breakoutEntry?(breakout?'PASS':'FAIL'):'OFF';
  checks.retestEntry=s.retestEntry?(retest?'PASS':'FAIL'):'OFF';
- const info={checks,trend,rr};
+ const info={checks,trend,rr,obstacles};
  if(action==='WAIT')return {...info,action,reason};
  if(blocked)return {...info,action:'WAIT',reason:blocked,rawCandidate:{direction:action,type:reason}};
  const atr=b.atr14.at(-1),sign=action==='BUY'?1:-1,risk=atr*1.5,stop=c.close-sign*risk;
@@ -3113,15 +3124,17 @@ async function scanCloud({ env, nowMs = Date.now(), fetchFn = fetch, previewFn =
   if(previous&&(previous.account!=="ASSTRADES"||previous.market!=="BTCUSD"||previous.tf!==s.tf||
      previous.autoOrders!==false||previous.researchOnly!==true||previous.liveDelivery!==false))throw Error("INVALID_SNAPSHOT");
   const saved = previous?.fastCloses;
-  const lastCloses = Object.fromEntries(["1m", "3m"].map((frame) => [frame, saved?.[frame] ?? prior?.generated_at ?? nowMs - 3e5]));
+  const lastCloses = {...Object.fromEntries(["1m", "3m"].map((frame) => [frame, saved?.[frame] ?? prior?.generated_at ?? nowMs - 3e5])),...saved};
   const preview = await previewFn({ automatic:true, market: "BTCUSD", tf: s.tf, nowMs, fetchFn, monitorOptions, lastCloses, previousAlert:previous?.alertState, previousPlan: previous?.researchPlan });
   const snapshot = sharedAlertSnapshot(preview, nowMs);
   if (preview.monitor) {
     if (invalid) preview.monitor.muted = true;
     snapshot.fastCloses = preview.monitor.fastCloses;
     snapshot.alertState = preview.monitor.alertState??previous?.alertState??null;
-    snapshot.entryChecks=preview.monitor.decision.checks??{};
-  snapshot.researchPlan = preview.monitor.decision.plan ?? null;
+    snapshot.entryFrame=monitorOptions.signalTf;
+  snapshot.entryStrategies=monitorOptions.strategies;
+  snapshot.entryChecks=preview.monitor.decision.checks??{};
+    snapshot.researchPlan = preview.monitor.decision.plan ?? null;
     const { action, reason } = preview.monitor.decision;
     snapshot.finalDecision = { ...snapshot.finalDecision, decision: action, candidate: action, reason: reason ?? action };
     snapshot.signal = { action, reason: reason ?? action };

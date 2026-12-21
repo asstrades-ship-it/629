@@ -77,7 +77,7 @@ export const entryDefaults=Object.freeze({
 
 export function entryChecks({settings,histories,closed,bar,b,side,rr}){
  const s={...entryDefaults,...settings},sign=side==='BUY'?1:side==='SELL'?-1:0;
- const checks={},trend={},price=bar.close;
+ const checks={},trend={},obstacles=[],price=bar.close;
  function check(key,read){
   if(!s[key])return checks[key]='OFF';
   const value=sign?read():null;
@@ -107,14 +107,17 @@ export function entryChecks({settings,histories,closed,bar,b,side,rr}){
  check('cprFilter',()=>above(sessionStudies(histories,closed-1).cpr.D?.[sign>0?'top':'bottom']));
  check('orbFilter',()=>above(last('orbByIndex')?.[sign>0?'high':'low']));
  check('obstacleFilter',()=>{
-  const {levels,missing}=collectMaLevels(histories,closed);
+  const inputs=Object.fromEntries(STATUS_TFS.map(tf=>[tf,histories[tf]?.filter(c=>c.ts+RESOLUTION_MS[tf]<=closed)]));
+  const {levels,missing}=collectMaLevels(inputs,closed);
   const distance=last('atr14')*1.5*rr;
   if(!Number.isFinite(distance)||!levels.length)return null;
-  if(levels.some(l=>sign*(l.price-price)>0&&sign*(l.price-price)<distance))return false;
+  for(const l of levels)if(sign*(l.price-price)>0&&sign*(l.price-price)<distance)
+   obstacles.push(l.tf+' '+l.indicator+' '+(sign>0?'Resistance':'Support')+' '+l.price.toFixed(2));
+  if(obstacles.length)return false;
   return missing.length?null:true;
  });
  const failed=Object.keys(checks).filter(k=>checks[k]==='FAIL'||checks[k]==='WAIT DATA');
- return {checks,trend,blocked:failed.length?(failed.some(k=>checks[k]==='WAIT DATA')?'WAIT_DATA':
+ return {checks,trend,obstacles,blocked:failed.length?(failed.some(k=>checks[k]==='WAIT DATA')?'WAIT_DATA':
   failed[0].startsWith('trend')?'WAIT_MASTER_TREND_CONFIRMATION':failed[0]==='volumeFilter'?'LOW_VOLUME':'WAIT_'+failed[0].replace('Filter','').toUpperCase()):null};
 }
 export function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,settings={},bundle,overlays,selected}){
@@ -151,10 +154,10 @@ export function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,settings={
  else if(p.close<=w.at(-2)&&c.close>w.at(-1))reason='WMA12_CLOSE_CROSSOVER_READY_LONG';
  else if(p.close>=w.at(-2)&&c.close<w.at(-1))reason='WMA12_CLOSE_CROSSOVER_READY_SHORT';
  const b=bundle??computeIndicatorBundle(rows);
- const {checks,trend,blocked}=entryChecks({settings:s,histories,closed,bar:c,b,side:action,rr});
+ const {checks,trend,obstacles,blocked}=entryChecks({settings:s,histories,closed,bar:c,b,side:action,rr});
  checks.breakoutEntry=s.breakoutEntry?(breakout?'PASS':'FAIL'):'OFF';
  checks.retestEntry=s.retestEntry?(retest?'PASS':'FAIL'):'OFF';
- const info={checks,trend,rr};
+ const info={checks,trend,rr,obstacles};
  if(action==='WAIT')return {...info,action,reason};
  if(blocked)return {...info,action:'WAIT',reason:blocked,rawCandidate:{direction:action,type:reason}};
  const atr=b.atr14.at(-1),sign=action==='BUY'?1:-1,risk=atr*1.5,stop=c.close-sign*risk;
