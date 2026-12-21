@@ -1532,7 +1532,7 @@ function telegramMonitor({ automatic=false, alertLevels=[], previousAlert, histo
   const studies = studyText(session);
   const page=alertPage629(decision,pageContext,previousAlert,s);
   const retestEvent=events.some(e=>/\bRETEST\b|RETEST_/.test(e.message));
-  if (s.summary&&(["BUY","SELL","EXIT","SL","TARGET"].includes(decision.action)||retestEvent)) charts.push({ page, summary: STATUS_TFS.map((tf2) => summaryPanels.find((p) => p.tf === tf2) ?? { tf: tf2, missing: true }), caption: "Master Summary\n" + studies });
+  if (s.summary&&(s.manualStatus||["BUY","SELL","EXIT","SL","TARGET"].includes(decision.action)||retestEvent)) charts.push({ page, summary: STATUS_TFS.map((tf2) => summaryPanels.find((p) => p.tf === tf2) ?? { tf: tf2, missing: true }), caption: "Master Summary\n" + studies });
   const close=histories[s.signalTf]?.findLast(c=>c.ts+RESOLUTION_MS[s.signalTf]<=nowMs)?.ts+RESOLUTION_MS[s.signalTf];
   const report = automatic ? scheduledReport629({page,decision,previousAlert,charts,events,settings:s,tf,nowMs}) : reportParts({ page, strategies:s.strategies, decision, charts, events, frame: s.signalTf, nowMs: Number.isFinite(close) ? close : nowMs, details: lines.join("\n") });
   const triggers = events.sort((a, b) => a.close - b.close).map((e) => e.frame + " " + formatIstTimestamp(e.close) + " \u2022 " + e.message);
@@ -2981,7 +2981,7 @@ async function sendCurrentStatus(request,env,headers){
     if(saved&&(saved.account!=='ASSTRADES'||saved.market!==market||saved.tf!==tf||
        saved.autoOrders!==false||saved.liveDelivery!==false||saved.researchOnly!==true))throw Error('INVALID_SNAPSHOT');
     // Explicit preview only. Do not claim a slot, enqueue an alert or save trade progress.
-    const {monitor}=await combinedPreview({market,tf,automatic:true,monitorOptions:{...settings,summary:true},
+    const {monitor}=await combinedPreview({market,tf,automatic:true,monitorOptions:{...settings,manualStatus:true,charts:false,summary:true},
       previousPlan:saved?.researchPlan,previousAlert:saved?.alertState,nowMs:Date.now()});
     const chart=monitor.charts.find(c=>c.page&&c.summary?.length===10);
     if(!chart)throw Error('NO_SUMMARY');

@@ -174,7 +174,10 @@ test('dashboard current-status route requires master auth and marks every manual
  assert.equal((await call('bad')).status,401);
  assert.equal(sent.length,0);
  const reply=await (await call(token)).json();
- assert.equal(reply.ok,reply.results[0].ok,JSON.stringify(reply));
+ assert.equal(reply.ok,true,JSON.stringify(reply));
+ assert.equal(reply.results[0].ok,true);
  assert.equal(reply.autoOrders,false);
- assert.equal(reply.results[0].receipts.length,reply.results[0].ok?2:0);
+ assert.deepEqual(reply.results[0].receipts,[1,2]);
+ assert.equal(sent.length,2);
+ for(const part of sent)assert.match(part,/^TEST — NOT LIVE ENTRY.*WMA12 Breakout and Retest.*5m/s);
 });
