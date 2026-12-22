@@ -116,8 +116,8 @@ jobs:
            const t=new Date(deployed).toISOString();
            const sample=async(dim='')=>(await query('{viewer{accounts(filter:{accountTag:"'+account+'"}){workersInvocationsAdaptive(limit:80,filter:{scriptName:"629",datetime_geq:"'+t+'"}){dimensions{status datetimeMinute '+dim+'} sum{requests errors} quantiles{cpuTimeP50 cpuTimeP99}}}}}')).viewer.accounts[0].workersInvocationsAdaptive;
            let stats;
-           try{stats=await sample('requestSource')}catch{stats=await sample()}
-           notice('scheduled minutes '+JSON.stringify(stats.filter(x=>new Date(x.dimensions.datetimeMinute).getUTCMinutes()%5===2).slice(-6)));
+           stats=await sample('eventType usageModel scriptVersion');
+           notice('scheduled minutes '+JSON.stringify(stats.filter(x=>x.dimensions.eventType!=="fetch"&&new Date(x.dimensions.datetimeMinute).getUTCMinutes()%5===2).sort((a,b)=>b.dimensions.datetimeMinute.localeCompare(a.dimensions.datetimeMinute)).slice(0,4)));
            if(MODE==='receipts'){
             stage='outbox readback';
             const [r]=await sql("SELECT COUNT(*) total, SUM(CASE WHEN state='DONE' THEN 1 ELSE 0 END) delivered,COUNT(DISTINCT substr(id,15,6)) markets FROM v16_telegram_outbox WHERE account='ASSTRADES' AND created>?",[deployed]);
@@ -125,28 +125,16 @@ jobs:
             notice('snapshots '+JSON.stringify(summary)+' counts '+JSON.stringify(r));
             const settings=await cf('/settings');
             notice('Worker CPU configuration '+JSON.stringify(settings.limits??'default')+' usage_model='+String(settings.usage_model));
-            const dim=(await query('{__schema{types{name}}}')).__schema.types.find(t=>/WorkersInvocationsAdaptive.*Dimensions$/i.test(t.name));
-            if(dim){
-             const fields=(await query('{__type(name:"'+dim.name+'"){fields{name}}}')).__type.fields;
-             notice('Metric dimensions '+fields.map(x=>x.name).join(','));
+            for(const market of markets){
+             const row=summary.find(s=>s.market===market);
+             const deliveries=outbox.filter(o=>o.market===market&&o.created===row.generated_at);
+             const end=row.candle/1000+300;
+             const candles=await (await fetch('https://api.india.delta.exchange/v2/history/candles?'+new URLSearchParams({symbol:market,resolution:'5m',start:end-900,end:end-1}),{redirect:'error'})).json();
+             const bar=candles.result.find(c=>Number(c.time)===end-300);
+             assert.ok(row.orders===0&&bar&&+bar.close===row.price);
+             notice(market+' verified close '+row.price+' IST '+new Date((end+19800)*1000).toISOString().slice(0,16)+' complete='+deliveries.filter(o=>o.state==='DONE'&&o.part>0).length);
+             if(deliveries.length!==1||deliveries[0].state!=='DONE'||deliveries[0].part<1)process.exitCode=1;
             }
-            const plan=await fetch(base+'/subscriptions',{headers:{Authorization:'Bearer '+CF},redirect:'error'});
-            if(plan.ok){
-             const plans=(await plan.json()).result.filter(p=>/workers/i.test(p.rate_plan?.id??''));
-             notice('Workers plans '+JSON.stringify(plans.map(p=>p.rate_plan.id)));
-            }else notice('Workers subscription verification HTTP '+plan.status);
-           }
-           if(MODE==='inspect'){
-             try{
-              const types=(await query('{__schema{types{name}}}')).__schema.types.filter(t=>/WorkersInvocationsAdaptive.*Quantiles/i.test(t.name));
-              for(const t of types.slice(0,1)){
-               const f=await query('{__type(name:"'+t.name+'"){fields{name description}}}');
-               notice('CPU schema '+JSON.stringify(f.__type.fields.filter(x=>/cpuTimeP50/.test(x.name))));
-              }
-             }catch(e){notice('schema '+e.message.slice(0,100))}
-             const plan=await fetch(base+'/workers/account-settings',{headers:{Authorization:'Bearer '+CF},redirect:'error'});
-             const d=await plan.json();
-             notice('Workers account plan HTTP '+plan.status+' usageModel '+String(d.result?.default_usage_model)+' limits '+JSON.stringify(d.result?.limits));
            }
           }catch(e){console.log('::error::'+stage+' '+e.message.slice(0,145));process.exitCode=1}
           NODE
