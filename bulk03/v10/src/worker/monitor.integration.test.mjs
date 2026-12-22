@@ -29,8 +29,8 @@ function database(){
  }};
 }
 
-for(const pages of (isProduction?[[2],[3],[1,2,3]]:[[2]]))
-test('scheduled Worker publishes once, authenticates bot and uploads only enabled PNGs ('+pages.join(', ')+')',async t=>{
+for(const side of (isProduction?['BUY','SELL']:['SELL']))for(const pages of (isProduction?[[2],[3],[1,2,3]]:[[2]]))
+test('scheduled Worker publishes '+side+' once, authenticates bot and uploads only enabled PNGs ('+pages.join(', ')+')',async t=>{
  const CONTROL_DB=database();
  // Pin the clock so the second idempotency check cannot cross a five-minute candle boundary.
  t.mock.method(Date,'now',()=>Date.UTC(2026,11,22,16,50,30));
@@ -55,7 +55,8 @@ test('scheduled Worker publishes once, authenticates bot and uploads only enable
    const frame=u.searchParams.get('resolution'),end=Number(u.searchParams.get('end')),step=RESOLUTION_MS[frame]/1000;
    const result=Array.from({length:500},(_,i)=>{
     if(isProduction){
-     const close=90000-((frame==='1d'?10000:frame==='5m'?0:-1000)+10*i-(i===498?80:0));
+     const direction=side==='BUY'?1:-1;
+     const close=90000+direction*((frame==='1d'?10000:frame==='5m'?0:-1000)+10*i-(i===498?80:0));
      return {time:end-(500-i)*step,open:close+1,high:close+3,low:close-3,close,volume:100+i};
     }
     const open=1000+step+i,close=i===499?open-300:open+1;
@@ -83,12 +84,13 @@ test('scheduled Worker publishes once, authenticates bot and uploads only enable
  assert.ok(messages.every(m=>m.length<=4096));
  if(isProduction){
   assert.deepEqual(calls,['getMe','sendMessage',...pages.map(()=>'sendPhoto')]);
-  assert.match(messages[0],/SELL \/ SHORT/);
+  assert.match(messages[0],new RegExp(side==='BUY'?'BUY \\/ LONG':'SELL \\/ SHORT'));
+  assert.ok(messages[0].startsWith('SIGNAL ALERT — FRESH '+side+' — AUTO ORDERS OFF'));
   assert.deepEqual(result.monitor.charts.map(c=>c.pageNumber),pages);
   for(const [i,[caption,png]] of photos.entries()){
    const page=pages[i],chart=result.monitor.charts[i];
-   assert.match(caption,/SELL \/ SHORT/);
-   assert.match(caption,/FRESH SELL/);
+   assert.match(caption,new RegExp(side==='BUY'?'BUY \\/ LONG':'SELL \\/ SHORT'));
+   assert.match(caption,new RegExp('FRESH '+side));
    assert.match(caption,/BTCUSD/);
    assert.ok(caption.includes('Image '+page));
    assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
