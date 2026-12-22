@@ -32,9 +32,9 @@ jobs:
                 workersInvocationsAdaptive(limit: 10000, filter: {
                   scriptName: $scriptName, datetime_geq: $start, datetime_leq: $end
                 }) {
-                  dimensions { datetime scriptName status }
+                  dimensions { datetime scriptName status usageModel }
                   quantiles { cpuTimeP50 cpuTimeP90 cpuTimeP99 }
-                  sum { requests errors subrequests }
+                  sum { requests errors subrequests cpuTimeUs }
                 }
               }
             }
@@ -56,10 +56,10 @@ jobs:
             process.exit(2);
           }
           const max=k=>Math.max(...rows.map(r=>Number(r.quantiles?.[k]??-1)).filter(v=>v>=0));
-          const sum=k=>rows.reduce((n,r)=>n+Number(r.sum?.[k]??0),0);
+          const sum=k=>rows.reduce((n,r)=>n+Number(r.sum?.[k]??0),0);\nconst byStatus=Object.fromEntries([...new Set(rows.map(r=>r.dimensions?.status??'unknown'))].map(k=>[k,rows.filter(r=>(r.dimensions?.status??'unknown')===k).reduce((n,r)=>n+Number(r.sum?.requests??0),0)]));\nconst usageModels=[...new Set(rows.map(r=>r.dimensions?.usageModel??'unknown'))];\nconst topCpuIntervals=[...rows].sort((a,b)=>Number(b.quantiles?.cpuTimeP99??-1)-Number(a.quantiles?.cpuTimeP99??-1)).slice(0,5).map(r=>({datetime:r.dimensions?.datetime,status:r.dimensions?.status,usageModel:r.dimensions?.usageModel,requests:r.sum?.requests,cpuP50Us:r.quantiles?.cpuTimeP50,cpuP90Us:r.quantiles?.cpuTimeP90,cpuP99Us:r.quantiles?.cpuTimeP99}));
           const result={
             worker:'629',windowStart:start.toISOString(),windowEnd:end.toISOString(),
-            samples:rows.length,requests:sum('requests'),errors:sum('errors'),subrequests:sum('subrequests'),
+            samples:rows.length,requests:sum('requests'),errors:sum('errors'),subrequests:sum('subrequests'),cpuTimeTotalUs:sum('cpuTimeUs'),byStatus,usageModels,topCpuIntervals,
             maxIntervalCpuP50Us:max('cpuTimeP50'),maxIntervalCpuP90Us:max('cpuTimeP90'),maxIntervalCpuP99Us:max('cpuTimeP99'),
             maxIntervalCpuP50Ms:max('cpuTimeP50')/1000,maxIntervalCpuP90Ms:max('cpuTimeP90')/1000,maxIntervalCpuP99Ms:max('cpuTimeP99')/1000,
             freeCpuLimitMs:10
