@@ -158,7 +158,7 @@ test('bulk06 migration changes monitor defaults while preserving execution and n
  assert.deepEqual(settings.images,['EMA21C'],'Saved image selection must survive default migration.');
  assert.equal(settings.signalTf,'5m');
  assert.equal(settings.rr,5);
- assert.deepEqual(settings.images,[]);
+ assert.deepEqual(settings.images,['EMA21C']);
  assert.equal(settings.breakoutEntry,true);
  assert.equal(settings.retestEntry,true);
  assert.equal(settings.buyEntry,true);
