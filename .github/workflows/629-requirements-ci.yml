@@ -35,3 +35,6 @@ jobs:
         run: node src/worker/monitor.integration.test.mjs
       - name: Modular Worker integration (isolated D1 and mocked transports)
         run: TEST_MODULAR=1 node src/worker/monitor.integration.test.mjs
+      - name: Read-only live Delta candle and IST close verification
+        continue-on-error: true
+        run: node scripts/delta-live-check.mjs

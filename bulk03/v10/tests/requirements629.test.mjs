@@ -54,3 +54,19 @@ test('WMA HIGH/LOW and EMA21/50/200 CLOSE plus session VWAP CLOSE use exact comp
  assert.equal(saved.EMA21C.enabled,true);
  assert.equal(saved.EMA21C.width,3);
 });
+
+test('all fourteen configured indicator families calculate on complete native candles',()=>{
+ const session=getDailySessionStartMs(Date.UTC(2026,11,22,12));
+ const rows=Array.from({length:240},(_,i)=>{
+  const close=100+i*.25;
+  return {ts:session+i*300000,open:close-.2,high:close+2+(i%3),low:close-2-(i%2),close,volume:10+(i%7)};
+ });
+ const b=computeIndicatorBundle(rows);
+ for(const [name,series] of Object.entries({
+  WMA12:b.wma12,WMA144:b.wma144,EMA21:b.ema21,EMA50:b.ema50,EMA200:b.ema200,
+  DAILY_VWAP:b.dailyVwap,AVWAP15m:b.avwap15m,AVWAP1H:b.avwap1h,AVWAP4H:b.avwap4h,
+  RSI14:b.rsi14,ADX14:b.adx14,ATR14:b.atr14,VOLUME_MA20:b.volSma20,VOLUME_EMA20:b.volEma20
+ }))assert.ok(Number.isFinite(series.at(-1)),name+' should have a finite closed-candle value');
+ const orb=b.orbByIndex.at(-1);
+ assert.ok(orb&&Number.isFinite(orb.high)&&Number.isFinite(orb.low),'ORB should expose completed session range');
+});
