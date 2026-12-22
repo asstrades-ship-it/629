@@ -117,7 +117,8 @@ export function reportParts({market="BTCUSD",strategies,decision,charts,events=[
   const silent=!messages.length&&!selectedPhotos.length;
   return {messages,charts:selectedPhotos,fallback:'',silent,eventKey,eventClose};
  }
- const lines=['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL',title,'Candle close: '+stamp,sharedDetails].filter(Boolean);
+ const alertHeading=['BUY','SELL'].includes(action)?'SIGNAL ALERT — FRESH '+action+' — AUTO ORDERS OFF':'TRADE MANAGEMENT ALERT — '+action+' — NOT A NEW ENTRY — AUTO ORDERS OFF';
+ const lines=[alertHeading,title,'Candle close: '+stamp,sharedDetails].filter(Boolean);
  if(decision.completedPlan){
   lines.push(side+' • '+action+' level: '+decision.price.toFixed(2));
   lines.push('Entry candle close: '+formatIstTimestamp(plan.closed));
