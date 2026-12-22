@@ -4,6 +4,7 @@ on:
     branches: [629-bulk06-entry-exit]
     paths:
       - 'bulk03/v10/**'
+      - 'v10-assets/**'
       - '.github/workflows/629-requirements-ci.yml'
 permissions:
   contents: read
