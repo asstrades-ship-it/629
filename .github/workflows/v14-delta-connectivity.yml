@@ -47,11 +47,13 @@ jobs:
           node --input-type=module <<'NODE'
           import {createHash} from 'node:crypto';
           const r=await fetch('https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/workers/scripts/629',{headers:{authorization:'Bearer '+process.env.CF},redirect:'error'});
-          if(!r.ok)throw Error(String(r.status));
-          const s=r.headers.get('content-type').includes('multipart')?await [...(await r.formData()).values()].find(x=>x.name?.endsWith('.js')||x.name?.endsWith('.mjs')).text():await r.text();
-          const hash=t=>createHash('sha256').update(t).digest('hex');
-          console.log('::notice::module '+hash(s)+' trimmed '+hash(s.trim()));
-          for(const key of ['chart.market','symbol: market','symbol:market','cache.match','market=?','ASSTRADES-V10:BTCUSD','for(const market','BTCUSD','candles?','market!==market']){
-            console.log('::notice::'+key+' lines '+s.split('\n').flatMap((l,i)=>l.includes(key)?[i+1]:[]).slice(0,40));
+          console.log('::warning::content status '+r.status);
+          if(!r.ok)process.exit(1);
+          const raw=await r.text(), first=raw.split('\n')[0].trim();
+          const parts=first.startsWith('--')?raw.split(first).map(x=>x.replace(/^[\s\S]*?\r?\n\r?\n/,'').trim()):[raw.trim()];
+          const s=parts.sort((a,b)=>b.length-a.length)[0];
+          console.log('::warning::trimmed '+createHash('sha256').update(s).digest('hex')+' size '+s.length);
+          for(const key of ['chart.market','symbol: market','cache.match','market=?','BTCUSD']){
+            console.log('::warning::'+key+' lines '+s.split('\n').flatMap((l,i)=>l.includes(key)?[i+1]:[]).slice(0,40));
           }
           NODE
