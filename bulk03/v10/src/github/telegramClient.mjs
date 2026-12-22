@@ -18,7 +18,7 @@ export function telegramClient({botToken,chatId,fetchFn=fetch,renderChart}){
     // Only an explicit 429 rejection is safe to retry. Network loss and 5xx
     // responses may follow acceptance, so quarantine the current part.
     uncertain:method!=='getMe'&&(!data||data?.ok!==false||serverFailure),
-    retry:rateLimited,
+    retry:rateLimited||(method==='getMe'&&serverFailure),
     delay:Math.max(0,Number(data?.parameters?.retry_after)||0)*1000
    });
   }
