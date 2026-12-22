@@ -38,6 +38,8 @@ for(const action of ['BUY','SELL','WAIT','SL','TARGET','EXIT']){
   if(action==='WAIT')assert.equal(report.fallback,'');
   else{
    const body=report.messages[0],plan=previous??decision.plan;
+   if(['BUY','SELL'].includes(action))assert.ok(body.startsWith('SIGNAL ALERT — FRESH '+action+' — AUTO ORDERS OFF'));
+   else assert.ok(body.startsWith('TRADE MANAGEMENT ALERT — '+action+' — NOT A NEW ENTRY — AUTO ORDERS OFF'));
    assert.ok(body.includes(plan.side==='BUY'?'BUY / LONG':'SELL / SHORT'));
    for(const [label,key] of [['Entry','entry'],['SL','stop'],['Target','target']])
     assert.ok(body.includes(label+': '+plan[key].toFixed(2)));
