@@ -66,6 +66,43 @@ jobs:
            const snapshots=await sql("SELECT market,generated_at,json_extract(payload,'$.price') price,json_extract(payload,'$.candleTs') ts,json_extract(payload,'$.market') label FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market IN ('BTCUSD','ETHUSD') AND tf='5m'");
            notice('5m '+JSON.stringify(snapshots));
            if(tables.some(t=>t.name==='v16_telegram_outbox'))notice('outbox '+JSON.stringify(await sql("SELECT state,COUNT(*) AS count,MAX(created) AS newest FROM v16_telegram_outbox WHERE account='ASSTRADES' GROUP BY state")));
+           if(MODE==='migrate'){
+            stage='migration guards';
+            assert.equal(id,'d4dc5360-11e4-460f-a4ae-ead47080e3f7');
+            assert.ok(n.automatic===1&&n.telegram===0&&health.telegram===false&&health.scanner==='CLOUD_ACTIVE');
+            const [bg]=await sql("SELECT mode,tf FROM v10_background_settings WHERE account='ASSTRADES'");
+            assert.ok(bg.mode==='CLOUD_ACTIVE'&&bg.tf==='5m');
+            assert.ok(tables.some(t=>t.name==='v16_telegram_outbox'));
+            const source=readFileSync('src/worker/production-entry.mjs','utf8');
+            assert.equal(createHash('sha256').update(source).digest('hex'),'d261936cf47f5fb9fc532d575a12a90cf64c0ea7b62eb4685670b70c26286406');
+            const {monitorSettings}=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {monitorSettings}').toString('base64'));
+            const defaults=monitorSettings();
+            const lines=defaults.indicators;
+            assert.equal(lines.length,14);
+            const map=x=>Object.fromEntries(lines.map(k=>[k,x]));
+            const seed=JSON.stringify({styles:map('solid'),widths:map(2),layout:'vertical'});
+            const migration=readFileSync('migrations/0017_bulk06_monitor_defaults.sql','utf8');
+            const [first,second]=migration.split(';').map(x=>x.trim());
+            assert.ok(first.startsWith('UPDATE v10_background_settings')&&second.startsWith('UPDATE v15_monitor_settings'));
+            if(!m||m.payload===seed){
+             stage='0017 seed';
+             await sql("INSERT OR IGNORE INTO v15_monitor_settings(account,payload) VALUES('ASSTRADES',?)",[seed]);
+             const [before]=await sql("SELECT payload FROM v15_monitor_settings WHERE account='ASSTRADES'");
+             assert.equal(before.payload,seed);
+             stage='0017 update';
+             await sql(first+" AND mode='CLOUD_ACTIVE' AND tf='5m'");
+             await sql(second+" AND payload=?",[seed]);
+            }
+            stage='0017 readback';
+            const [row]=await sql("SELECT payload FROM v15_monitor_settings WHERE account='ASSTRADES'");
+            const s=monitorSettings(row.payload);
+            assert.deepEqual(s.markets,['BTCUSD','ETHUSD']);assert.deepEqual(s.indicators,lines);
+            assert.ok(s.every5mStatus&&s.buyEntry&&s.sellEntry&&s.breakoutEntry&&s.retestEntry&&s.charts&&s.signalTf==='5m');
+            assert.deepEqual(s.styles,map('solid'));assert.deepEqual(s.widths,map(2));
+            const [after]=await sql("SELECT automatic,mobile,telegram FROM v12_notification_settings WHERE account='ASSTRADES'");
+            assert.deepEqual(n,after);
+            notice('0017 verified pair, five minutes, 14 solid 2px, channels unchanged');
+           }
            stage='analytics';
            const stamp=new Date(Date.now()-1800000).toISOString();
            const stats=await call(root+'/graphql',{query:'{viewer{accounts(filter:{accountTag:"'+account+'"}){workersInvocationsAdaptive(limit:30,filter:{scriptName:"629",datetime_geq:"'+stamp+'"}){dimensions{status} sum{requests errors} quantiles{cpuTimeP50 cpuTimeP99}}}}}'});
