@@ -468,6 +468,17 @@ test('ambiguous write and abandoned in-flight claim are quarantined',async()=>{
  }
 });
 
+test('Telegram 5xx write is quarantined and never automatically resent',async()=>{
+ const f=outboxFixture();
+ f.add({messages:['SIGNAL ALERT — FRESH BUY — AUTO ORDERS OFF'],charts:[]});
+ f.failWith(()=>Response.json({ok:false,error_code:500},{status:500}));
+ assert.equal((await f.run()).status,'UNCERTAIN');
+ assert.equal(f.status().state,'UNCERTAIN');
+ await f.run(300000);
+ assert.equal(f.calls.length,1);
+ f.db.db.close();
+});
+
 test('WAIT sends only images, never sends fallback text after definite rejection, respects delivery switch',async()=>{
  const f=outboxFixture();
  const job=reportParts({decision:{action:'WAIT'},charts:[{caption:'short'}],events:[],frame:'5m',nowMs:f.now,details:'WAIT',textEnabled:false,delivery:{periodicDue:true}});
