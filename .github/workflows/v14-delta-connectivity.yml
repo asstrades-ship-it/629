@@ -1,0 +1,144 @@
+name: 629 MA chart verification
+on:
+  workflow_dispatch:
+    inputs:
+      incident:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  contain:
+    environment: production
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          TOKEN: ${{ secrets.CONTROL_TOKEN }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          async function api(path,body){
+            const r=await fetch('https://629.asstrades.workers.dev/'+path,{redirect:'error',method:body?'POST':'GET',headers:{authorization:'Bearer '+process.env.TOKEN,'content-type':'application/json'},body:body&&JSON.stringify(body)});
+            assert.equal(r.status,200);
+            return r.json();
+          }
+          const h=await api('health');
+          assert.equal(h.app,'629');
+          assert.equal(h.telegram,false);
+          assert.equal(h.autoOrders,false);
+          console.log('::notice::Scheduled Telegram muted, orders off');
+          NODE
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: b9fe2e3f8736fc3995c4440bb97cc1f7410808dd
+          persist-credentials: false
+      - name: Verify both markets before sending one TEST photo each
+        if: github.run_attempt == 1 && inputs.incident == '629-14ma'
+        env:
+          BOT: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          set -e
+          file=bulk03/v10/src/worker/production-entry.mjs
+          echo "d261936cf47f5fb9fc532d575a12a90cf64c0ea7b62eb4685670b70c26286406  $file" | sha256sum -c -
+          cp "$file" test629.mjs
+          echo 'export {loadCompletedCandles,telegramMonitor,monitorSettings};' >> test629.mjs
+          node --input-type=module <<'NODE'
+          import {loadCompletedCandles,telegramMonitor,monitorSettings,chart629} from './test629.mjs';
+          let stage='bot';
+          const verify=(x)=>{if(!x)throw Error('verification')};
+          const chat=process.env.CHAT.trim();
+          const call=async(method,body)=>{
+            const r=await fetch('https://api.telegram.org/bot'+process.env.BOT.trim()+'/'+method,{method:'POST',redirect:'error',body,signal:AbortSignal.timeout(20000)});
+            const d=await r.json();
+            if(!r.ok||!d.ok){console.log('::error::Telegram '+method+' status '+r.status);throw Error()}
+            return d.result;
+          };
+          try{
+            const bot=await call('getMe');
+            verify(bot.username.toLowerCase()==='asstradesbot');
+            const target=await call('getChat',new URLSearchParams({chat_id:chat}));
+            verify(String(target.id)===chat||('@'+target.username).toLowerCase()===chat.toLowerCase());
+            const wait=300000-Date.now()%300000;
+            if(wait<60000)await new Promise(done=>setTimeout(done,wait+15000));
+            const now=Date.now(),slot=Math.floor(now/300000)*300000;
+            const photos=[];
+            for(const market of ['BTCUSD','ETHUSD']){
+              stage=market+' ticker';
+              const r=await fetch('https://api.india.delta.exchange/v2/tickers/'+market,{redirect:'error'});
+              const ticker=(await r.json()).result;
+              verify(ticker.symbol===market&&Number(ticker.mark_price)>0);
+              const histories={},lines=['629 TEST • '+market+' • 14 MA lines • Solid 2px','Completed candles • IST • Orders OFF'];
+              const load=tf=>loadCompletedCandles(tf,{market,nowMs:now,fetchFn:(url,opts)=>{
+                const u=new URL(url);
+                verify(u.hostname==='api.india.delta.exchange'&&u.searchParams.get('symbol')===market&&u.searchParams.get('resolution')===tf);
+                return fetch(url,{...opts,redirect:'error'});
+              }});
+              stage=market+' 1m';
+              const minutes=await load('1m');
+              for(const [tf,span] of [['5m',300000],['15m',900000],['1h',3600000]]){
+                stage=market+' '+tf+' history';
+                const rows=await load(tf),c=rows.at(-1),closedAt=c.ts+span;
+                verify(closedAt===Math.floor(now/span)*span);
+                stage=market+' '+tf+' price';
+                verify(Math.abs(c.close/ticker.mark_price-1)<0.05);
+                const last=minutes.find(x=>x.ts===closedAt-60000);
+                verify(last&&last.close===c.close);
+                verify(rows.length>=260);
+                histories[tf]=rows;
+              }
+              stage=market+' 14 MA panels';
+              const settings=monitorSettings(JSON.stringify({layout:'vertical'}));
+              const monitor=telegramMonitor({market,histories,tf:'5m',nowMs:now,settings,changes:[],automatic:true});
+              const chart=monitor.report.charts[0];
+              verify(chart.market===market&&chart.panels.map(p=>p.tf).join(',')==='5m,15m,1h');
+              const colors=['#000000','#000000','#000000','#00FF00','#008000','#008000','#008000','#00FFFF','#00FFFF','#00FFFF','#FF00FF','#FF00FF','#FF00FF','#6A6AFF'];
+              for(const p of chart.panels){
+                const rows=histories[p.tf],c=rows.at(-1);
+                verify(c.close===p.close&&Object.keys(p.overlays).length===14);
+                for(const [i,[key,l]] of Object.entries(p.overlays).entries()){
+                  stage=market+' '+p.tf+' '+key;
+                  verify(l.enabled&&l.width===2&&l.style==='solid'&&l.color===colors[i]&&l.values.length===60);
+                  const ref=rows.map(r=>r[{C:'close',H:'high',L:'low'}[key.at(-1)]]);
+                  let value;
+                  if(key==='VWAPC'){
+                    const session=rows.filter(r=>Math.floor(r.ts/86400000)===Math.floor(c.ts/86400000));
+                    value=session.reduce((a,r)=>a+r.close*r.volume,0)/session.reduce((a,r)=>a+r.volume,0);
+                  }else{
+                    const n=Number(key.match(/[0-9]+/)[0]);
+                    value=key.startsWith('WMA')?ref.slice(-n).reduce((a,x,j)=>a+x*(j+1),0)*2/(n*(n+1)):
+                      ref.slice(n).reduce((a,x)=>a+2*(x-a)/(n+1),ref.slice(0,n).reduce((a,x)=>a+x,0)/n);
+                  }
+                  verify(Number.isFinite(value)&&Math.abs(l.values.at(-1)-value)<1e-7);
+                }
+                const stamp=new Date(p.closedAt+19800000).toISOString().slice(0,16).replace('T',' ');
+                lines.push(p.tf+' '+stamp+' Close '+c.close.toFixed(2)+' WMA12C '+p.overlays.WMA12C.values.at(-1).toFixed(2));
+              }
+              stage=market+' PNG';
+              const png=await chart629(chart);
+              const buf=Buffer.from(png);
+              verify(buf.readUInt32BE(16)===1440&&buf.readUInt32BE(20)===3240);
+              const {inflateSync}=await import('node:zlib');
+              const offset=buf.indexOf(Buffer.from('IDAT'));
+              const rgb=inflateSync(buf.subarray(offset+4,offset+4+buf.readUInt32BE(offset-4)));
+              for(let i=0;i<3;i++){
+                const panel=rgb.subarray(i*1080*4321,(i+1)*1080*4321);
+                for(const color of [...new Set(colors),'#0000FF','#FF0000','#FFFFFF'])
+                  verify(panel.includes(Buffer.from(color.slice(1).repeat(2),'hex')));
+              }
+              verify(png.byteLength<10000000&&png.byteLength>1000);
+              console.log('::notice::'+lines.join(' | '));
+              photos.push({market,png,caption:lines.join('\n')});
+            }
+            for(const {market,png,caption} of photos){
+              stage=market+' freshness';
+              verify(Date.now()<slot+285000);
+              const form=new FormData();
+              form.set('chat_id',chat);form.set('caption',caption);form.set('photo',new Blob([png],{type:'image/png'}),market+'.png');
+              stage=market+' sendPhoto';
+              const msg=await call('sendPhoto',form);
+              verify(msg.chat.id===target.id&&msg.photo?.length&&msg.caption===caption&&msg.message_id>0);
+              console.log('::notice::Confirmed '+market+' TEST message_id='+Number(msg.message_id)+' UTC='+new Date(msg.date*1000).toISOString());
+            }
+          }catch{console.log('::error::Stopped at '+stage);process.exitCode=1}
+          NODE
