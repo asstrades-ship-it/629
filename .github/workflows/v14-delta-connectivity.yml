@@ -1,5 +1,10 @@
 name: 629 Telegram incident
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      incident:
+        type: string
+        required: true
 permissions:
   contents: read
 jobs:
@@ -28,37 +33,83 @@ jobs:
           console.log('::notice::telegramOff='+(h.telegram===false)+' ordersOff='+(h.autoOrders===false)+' other preferences preserved');
           assert.equal(h.telegram,false);
           NODE
-      - if: always()
-        run: |
-          node --input-type=module <<'NODE'
-          const end=Date.parse('2026-12-22T13:35:00+05:30')/1000;
-          for(const symbol of ['BTCUSD','ETHUSD']){
-            const url='https://api.india.delta.exchange/v2/history/candles?'+new URLSearchParams({symbol,resolution:'5m',start:end-1800,end:end-1});
-            const {result}=await (await fetch(url)).json();
-            for(const c of result.filter(c=>[end-300,end-600].includes(+c.time))){
-              console.log('::notice::'+symbol+' close IST '+(+c.time===end-300?'13:35':'13:30')+' OHLC '+[c.open,c.high,c.low,c.close].map(Number).join(' '));
-            }
-          }
-          NODE
-      - if: always()
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: fa6c8eb04c6d22af206b94653793c432a2e374c2
+          persist-credentials: false
+      - name: Verify both markets before sending one TEST photo each
+        if: github.run_attempt == 1 && inputs.incident == '629-1335'
         env:
-          CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           BOT: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
+          set -e
+          file=bulk03/v10/src/worker/production-entry.mjs
+          echo "d57808813e35bbbf6d630df61fad3831a1c79bc83f71a6299a046e2bc3045744  $file" | sha256sum -c -
+          cp "$file" test629.mjs
+          echo 'export {loadCompletedCandles,hlcOverlays};' >> test629.mjs
           node --input-type=module <<'NODE'
-          import {createHash} from 'node:crypto';
-          const r=await fetch('https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/workers/scripts/629',{headers:{authorization:'Bearer '+process.env.CF},redirect:'error'});
-          console.log('::warning::content status '+r.status);
-          if(!r.ok)process.exit(1);
-          const raw=await r.text(), first=raw.split('\n')[0].trim();
-          const parts=first.startsWith('--')?raw.split(first).map(x=>x.replace(/^[\s\S]*?\r?\n\r?\n/,'').trim()):[raw.trim()];
-          const s=parts.sort((a,b)=>b.length-a.length)[0];
-          console.log('::warning::trimmed '+createHash('sha256').update(s).digest('hex')+' size '+s.length);
-          console.log('::warning::configured bot='+!!process.env.BOT+' chat='+!!process.env.CHAT);
-          const lines=s.split('\n');
-          const terms=/BTCUSD|ETHUSD|ASSTRADES|market|MARKETS|cache|Map|symbol|resolution|CLOUD|previous|settings|snapshot|eventKey|history|label|heading|caption|messages|push|telegram|charts|latest_snapshot|loadCompletedCandles|combinedPreview|fetch|marketPrice|start|end|tf|span|count|marketKey|\.set\(|\.get\(|\?\?|SELECT|WHERE|AND|account|slot|order by|limit|provider|candles|timeframe|scanCloud|scan\(|URLSearchParams|searchParams|formatIstTimestamp|scheduledReport629/gi;
-          for(const [a,b] of [[1340,1410],[1695,1790],[2200,2350],[2860,3110],[3140,3290]]){
-            console.log('::warning::'+lines.slice(a-1,b).flatMap((l,i)=>/BTCUSD|market|symbol|latest_snapshot|loadCompletedCandles|new Map|scan\(|settings.markets/.test(l)?[(i+a)+' '+(l.match(terms)||[]).join(' ')]:[]).join('; ').slice(0,1800));
-          }
+          import {loadCompletedCandles,hlcOverlays,chart629} from './test629.mjs';
+          let stage='bot';
+          const verify=(x)=>{if(!x)throw Error('verification')};
+          const chat=process.env.CHAT.trim();
+          const call=async(method,body)=>{
+            const r=await fetch('https://api.telegram.org/bot'+process.env.BOT.trim()+'/'+method,{method:'POST',redirect:'error',body,signal:AbortSignal.timeout(20000)});
+            const d=await r.json();
+            if(!r.ok||!d.ok){console.log('::error::Telegram '+method+' status '+r.status);throw Error()}
+            return d.result;
+          };
+          try{
+            const bot=await call('getMe');
+            verify(bot.username.toLowerCase()==='asstradesbot');
+            const target=await call('getChat',new URLSearchParams({chat_id:chat}));
+            verify(String(target.id)===chat||('@'+target.username).toLowerCase()===chat.toLowerCase());
+            const now=Date.now(),slot=Math.floor(now/300000)*300000;
+            const photos=[];
+            for(const market of ['BTCUSD','ETHUSD']){
+              stage=market+' ticker';
+              const r=await fetch('https://api.india.delta.exchange/v2/tickers/'+market,{redirect:'error'});
+              const ticker=(await r.json()).result;
+              verify(ticker.symbol===market&&Number(ticker.mark_price)>0);
+              const panels=[],lines=['629 TEST • '+market+' • Chart verification only','Completed candles • IST • Orders OFF'];
+              const load=tf=>loadCompletedCandles(tf,{market,nowMs:now,fetchFn:(url,opts)=>{
+                const u=new URL(url);
+                verify(u.hostname==='api.india.delta.exchange'&&u.searchParams.get('symbol')===market&&u.searchParams.get('resolution')===tf);
+                return fetch(url,{...opts,redirect:'error'});
+              }});
+              stage=market+' 1m';
+              const minutes=await load('1m');
+              for(const [tf,span] of [['5m',300000],['15m',900000],['1h',3600000]]){
+                stage=market+' '+tf+' history';
+                const rows=await load(tf),c=rows.at(-1),closedAt=c.ts+span;
+                verify(closedAt===Math.floor(now/span)*span);
+                stage=market+' '+tf+' price';
+                verify(Math.abs(c.close/ticker.mark_price-1)<0.05);
+                const last=minutes.find(x=>x.ts===closedAt-60000);
+                verify(last&&last.close===c.close);
+                const all=hlcOverlays(rows);
+                const overlays=Object.fromEntries(['WMA12H','WMA12C','WMA12L','EMA21C','EMA50C'].map(k=>[k,{...all[k],values:all[k].values.slice(-60)}]));
+                const w=rows.slice(-12).reduce((sum,x,i)=>sum+x.close*(i+1),0)/78;
+                verify(Math.abs(w-overlays.WMA12C.values.at(-1))<1e-6);
+                const stamp=new Date(closedAt+19800000).toISOString().slice(0,16).replace('T',' ');
+                lines.push(tf+' '+stamp+' Close '+c.close.toFixed(2)+' WMA12C '+w.toFixed(2));
+                panels.push({tf,closedAt,candles:rows.slice(-60),overlays});
+              }
+              stage=market+' PNG';
+              const png=await chart629({market,panels,compact:false});
+              verify(png.byteLength<10000000&&png.byteLength>1000);
+              console.log('::notice::'+lines.join(' | '));
+              photos.push({market,png,caption:lines.join('\n')});
+            }
+            for(const {market,png,caption} of photos){
+              stage=market+' freshness';
+              verify(Date.now()<slot+285000);
+              const form=new FormData();
+              form.set('chat_id',chat);form.set('caption',caption);form.set('photo',new Blob([png],{type:'image/png'}),market+'.png');
+              stage=market+' sendPhoto';
+              const msg=await call('sendPhoto',form);
+              verify(msg.chat.id===target.id&&msg.photo?.length&&msg.caption===caption&&msg.message_id>0);
+              console.log('::notice::Confirmed '+market+' TEST message_id='+Number(msg.message_id)+' UTC='+new Date(msg.date*1000).toISOString());
+            }
+          }catch{console.log('::error::Stopped at '+stage);process.exitCode=1}
           NODE
