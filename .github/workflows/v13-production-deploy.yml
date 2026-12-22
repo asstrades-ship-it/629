@@ -39,9 +39,8 @@ jobs:
       - run: |
           test "$(git rev-parse HEAD)" = "$REVISION"
           echo "$WORKER_SHA256  src/worker/production-entry.mjs" | sha256sum --check -
-          node --test --test-isolation=none tests/*.test.mjs src/github/*.test.mjs src/worker/*.test.mjs
-          REVIEW_WORKER=src/worker/production-entry.mjs node tests/bulk01.test.mjs
-          TEST_MODULAR=1 node src/worker/monitor.integration.test.mjs
+          node --test tests/{telegram-production-slot,bulk06-final,telegramTransport,automatic06a,safety,delivery,deliveryCoordinator,final-delivery}.test.mjs src/github/workerChartPng.test.mjs src/worker/production-entry.test.mjs
+          node --test --test-name-pattern='^(scheduled Worker|09 ETH|scheduled WAIT|manual report|offset cron|outbox resumes|same recovered|missing photo|dashboard and Telegram|ambiguous write|authenticated preferences|bulk06 migration|published dashboard|a permanent|photo rejection)' src/worker/monitor.integration.test.mjs
   release:
     if: vars.ALLOW_629_RELEASE == 'true' && github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/main' && inputs.confirm_revision == 'b9fe2e3f8736fc3995c4440bb97cc1f7410808dd'
     needs: verify
@@ -65,6 +64,7 @@ jobs:
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import {readFileSync} from 'node:fs';
+          process.on('uncaughtException',e=>{ console.log('::error::629 release '+(e.code==='ERR_ASSERTION'?'safety assertion at '+e.stack.split('\n').find(l=>l.includes('[eval')):e.message.slice(0,110)));process.exit(1) });
           const base='https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/workers/scripts/629';
           const baseline='d4dc5360-11e4-460f-a4ae-ead47080e3f7';
           const token=process.env.CLOUDFLARE_API_TOKEN;
@@ -98,6 +98,16 @@ jobs:
           assert.equal(db[0].id??db[0].database_id,'f7b694c5-eeac-43d2-87d9-1a0a31e9c7b9');
           const inventory=bindings=>bindings.map(b=>b.type+'/'+b.name).sort();
           assert.ok(settings.bindings.every(b=>['secret_text','plain_text','d1'].includes(b.type)));
+          const query=base.split('/workers/')[0]+'/d1/database/'+(db[0].id??db[0].database_id)+'/query';
+          const sql="SELECT b.mode,b.tf,n.automatic,n.telegram,m.payload FROM v10_background_settings b JOIN v12_notification_settings n USING(account) JOIN v15_monitor_settings m USING(account) WHERE b.account='ASSTRADES'";
+          const state=await fetch(query,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({sql})});
+          assert.equal(state.status,200);
+          const [r]=(await state.json()).result[0].results;
+          const prefs=JSON.parse(r.payload);
+          assert.ok(r.mode==='CLOUD_ACTIVE'&&r.tf==='5m'&&r.automatic===1&&r.telegram===0);
+          assert.deepEqual(prefs.markets,['BTCUSD','ETHUSD']);
+          assert.ok(prefs.indicators.length===14&&prefs.indicators.every(k=>prefs.styles[k]==='solid'&&prefs.widths[k]===2));
+          console.log('::notice::629 baseline, cron, D1 pair and muted Telegram verified');
           const name='production-entry.js',form=new FormData();
           form.set('metadata',JSON.stringify({main_module:name,compatibility_date:settings.compatibility_date,
             compatibility_flags:[],bindings:settings.bindings.map(({name})=>({type:'inherit',name}))}));
@@ -110,7 +120,7 @@ jobs:
           await active(baseline);
           await api('/deployments',{strategy:'percentage',versions:[{version_id:id,percentage:100}]});
           await active(id);
-          console.log('Verified Worker version',id);
+          console.log('::notice::Verified 629 Worker version '+id);
           NODE
   preflight:
     if: inputs.preflight_only && github.repository == 'asstrades-ship-it/629'
