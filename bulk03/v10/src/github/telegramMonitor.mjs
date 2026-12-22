@@ -378,7 +378,7 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
  ].join('\n');
  const retestEvent=events.some(e=>/\bRETEST\b|RETEST_/.test(e.message));
  const masterEvent=['BUY','SELL','EXIT','SL','TARGET'].includes(decision.action)||events.some(e=>/WMA12 CLOSE CROSSOVER/.test(e.message));
- if((manualStatus||(s.darkChart&&(masterEvent||retestEvent)))&&summaryPanels.some(p=>!p.missing)){
+ if((manualStatus||['BUY','SELL','EXIT','SL','TARGET'].includes(decision.action)||(s.darkChart&&(masterEvent||retestEvent)))&&summaryPanels.some(p=>!p.missing)){
   charts.push({pageNumber:3,summary:STATUS_TFS.map(tf=>summaryPanels.find(p=>p.tf===tf)??{tf,missing:true}),
    masterDetails:{scanner,theme:s.masterTheme,frame:s.signalTf,action:decision.action,reason:decision.reason,sharedDetails,
     studies:summaryPanels.filter(p=>p.maValues).map(p=>p.tf+' '+p.maValues.map(v=>v.name+'('+v.source+') '+fmt(v.price)).join(' | ')).join('\n'),
