@@ -26,7 +26,7 @@ export function mountMonitor(call,apply){
  const status=panel.querySelector('output'),fields=panel.querySelector('fieldset');
  const load=panel.querySelector('button'),save=panel.querySelector('#saveMonitor');
  const linePanel=document.getElementById('hlcPanel');
- const available=['AVWAP15M','AVWAP1H','AVWAP4H','VWAP_STANDARD',...['WMA12','WMA144','EMA21','EMA50','EMA200','VWAP'].flatMap(k=>['C','H','L'].map(suffix=>k+suffix))];let model;
+ const available=['AVWAP15M','AVWAP30M','AVWAP1H','AVWAP4H','VWAP_STANDARD',...['WMA12','WMA144','EMA21','EMA50','EMA200','VWAP'].flatMap(k=>['C','H','L'].map(suffix=>k+suffix))];let model;
  function section(title){
   const h=document.createElement('h4');h.textContent=title;fields.append(h);
  }
@@ -97,7 +97,7 @@ export function mountMonitor(call,apply){
   note.textContent='Leave all 26 off for WMA12 HIGH/LOW. Opposing active signals resolve to WAIT. Save to apply the selection to research reports.';
   fields.append(note);
   for(const {id,name} of STRATEGIES_26)option('strategies',[id],id+' '+name);
-  section('Indicators and line widths');
+  section('Indicator appearance');
   fields.append(linePanel);
   section('Separate images · decision timeframe');
   for(const name of [...available,...levelImages,'RSI14','ADX14','ATR14','VOLUME'])option('images',[name],'Photo · '+name);
@@ -112,12 +112,21 @@ export function mountMonitor(call,apply){
     for(const key of available){
      const box=document.getElementById('hlc-'+chartKey(key));
      if(box.checked)selected.push(key);
-     model.settings.widths[key]=Number(box.parentNode.querySelector('select').value);
+     const [width,style]=box.parentNode.querySelectorAll('select');
+     model.settings.widths[key]=Number(width.value);
+     if(model.settings.styles&&model.settings.colors){
+      model.settings.styles[key]=style.value;
+      model.settings.colors[key]=box.parentNode.querySelector('input[type=color]').value.toUpperCase();
+     }
     }
    }
    const data=await call('monitor',write?{interval:model.newInterval,telegram:model.telegram,mobile:model.mobile,settings:model.settings}:undefined);
    if(write&&JSON.stringify(model.settings.strategies)!==JSON.stringify(data.settings.strategies))
     throw Error('Strategy save could not be verified. Reload settings.');
+   if(write)for(const field of ['widths','colors','styles']){
+    if(Object.entries(model.settings[field]??{}).some(([key,value])=>data.settings[field]?.[key]!==value))
+     throw Error('Line settings did not match the saved version. Reload settings.');
+   }
    draw(data);
    apply(data);
    status.textContent=(write?'Saved and applied':'Loaded from Worker')+' · '+(data.settings.strategies.join(' + ')||'WMA12 HIGH/LOW');

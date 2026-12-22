@@ -24,7 +24,7 @@ const selectedIndicators=['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C',
 const marketPrice=(market,x)=>Number.isFinite(x)?x.toFixed(['XRPUSD','SOLUSD'].includes(market)?4:2):'WAIT DATA';
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'—';
 export function monitorSettings(raw){
- const defaults={...entryDefaults,markets:['BTCUSD','ETHUSD'],every5mStatus:true,buyEntry:true,sellEntry:true,retestEntry:true,directionAlerts:true,candleRecovery:true,directionInterval:15,imageMode:'change',rangeMode:'AUTO_ATR',rangeAtr:3,rangePercent:1,rangePoints:1000,masterTheme:'dark',layout:'grid',signalTf:'5m',night:false,nightStart:'22:00',nightEnd:'06:00',rr:3,volumeFilter:false,volumeMA:'SMA20',multiplier:1,images:[],strategies:[],details:true,alertFrames:STATUS_TFS,frames:STATUS_TFS,summary:true,widths:{},indicators:selectedIndicators,alerts:['status','cross','break','retest'],charts:true,master:true,volume:true,atr:true,levels:true};
+ const defaults={...entryDefaults,markets:['BTCUSD','ETHUSD'],every5mStatus:true,buyEntry:true,sellEntry:true,retestEntry:true,directionAlerts:true,candleRecovery:true,directionInterval:15,imageMode:'change',rangeMode:'AUTO_ATR',rangeAtr:3,rangePercent:1,rangePoints:1000,masterTheme:'dark',layout:'grid',signalTf:'5m',night:false,nightStart:'22:00',nightEnd:'06:00',rr:3,volumeFilter:false,volumeMA:'SMA20',multiplier:1,images:[],strategies:[],details:true,alertFrames:STATUS_TFS,frames:STATUS_TFS,summary:true,widths:{},colors:{},styles:{},indicators:selectedIndicators,alerts:['status','cross','break','retest'],charts:true,master:true,volume:false,atr:false,levels:false};
  const input=raw===undefined?{}:JSON.parse(raw);
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('INVALID_SETTINGS');
  for(const [key,value] of Object.entries(input)){
@@ -40,6 +40,12 @@ export function monitorSettings(raw){
   }
   if(key==='rangePercent'||key==='rangePoints'){
    if(!Number.isFinite(value)||value<=0||(key==='rangePercent'&&value>100))throw Error('INVALID_SETTINGS');
+   continue;
+  }
+  if(key==='colors'||key==='styles'){
+   const valid=x=>typeof x==='string'&&(key==='colors'?/^#[0-9a-f]{6}$/i.test(x):['solid','dashed','dotted'].includes(x));
+   if(!value||typeof value!=='object'||Array.isArray(value)||Object.entries(value).some(([name,x])=>!allLines.includes(name)||!valid(x)))
+    throw Error('INVALID_SETTINGS');
    continue;
   }
   if(key==='widths'){
@@ -273,7 +279,7 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
     const overlay=o[name];
     charts.push({tf:frame,candles:rows.slice(-60),closedAt:c.ts+span,volume:name==='VOLUME',
      study:name,plot:series?.slice(-60),caption:name+' • '+frame+' • '+formatIstTimestamp(c.ts+span),
-     overlays:overlay?{[name]:{...overlay,values:overlay.values.slice(-60),width:s.widths[name]??3}}:{}});
+     overlays:overlay?{[name]:{...overlay,values:overlay.values.slice(-60),color:s.colors?.[name]??overlay.color,style:s.styles?.[name]??'solid',width:Math.min(5,s.widths[name]??2)}}:{}});
    }
   }
   const channel=channelDirection(c.close,o.WMA12L?.values.at(-1),o.WMA12C?.values.at(-1),o.WMA12H?.values.at(-1),b.ema21.at(-1),entryDirection(histories['15m']?.filter(c=>c.ts+900000<=nowMs),vwapReference,nowMs),previousPlan?.side);
@@ -315,7 +321,7 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
   panels.push({channel,crosses:latestCross,detail:details,direction:displayDirection,signal:frame===s.signalTf?decision.action:'WATCH',tf:frame,closedAt:c.ts+RESOLUTION_MS[frame],close:c.close,above:displayAbove,below:displayBelow,total:displayValues.length,atr:s.atr?b.atr14.at(-1):null,phase:s.levels?state?.phase:null,
    candles:rows.slice(-60),volume:s.volume,volumeLine:s.volume?(s.volumeMA==='SMA20'?b.volSma20:b.volEma20).slice(-60):undefined,volumeMA:s.volumeMA,volumeStrength:volume.status==='OK'?volume.strength:null,volumeRatio:volume.status==='OK'?volume.ratio:null,
    levels:s.levels?[support,resistance].filter(Number.isFinite):[],
-   overlays:Object.fromEntries(s.indicators.map(k=>[k,{enabled:true,color:o[k].color,style:o[k].style,width:s.widths[k]??3,values:o[k].values.slice(-60)}])),
+   overlays:Object.fromEntries(s.indicators.map(k=>[k,{enabled:true,color:s.colors?.[k]??o[k].color,style:s.styles?.[k]??'solid',width:Math.min(5,s.widths[k]??2),values:o[k].values.slice(-60)}])),
    breakout:events.filter(e=>e.frame===frame&&/BREAK|BREAKOUT|BREAKDOWN/.test(e.message)).map(e=>e.message).join(' | '),
    retest:events.filter(e=>e.frame===frame&&/RETEST/.test(e.message)).map(e=>e.message).join(' | ')});
  }

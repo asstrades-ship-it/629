@@ -103,3 +103,70 @@ for(const market of ['BTCUSD','ETHUSD']){
   }
  });
 }
+
+const expectedLines={
+ WMA12H:'#000000',WMA12C:'#000000',WMA12L:'#000000',EMA21C:'#00FF00',
+ EMA50H:'#008000',EMA50C:'#008000',EMA50L:'#008000',
+ WMA144H:'#00FFFF',WMA144C:'#00FFFF',WMA144L:'#00FFFF',
+ EMA200H:'#FF00FF',EMA200C:'#FF00FF',EMA200L:'#FF00FF',VWAPC:'#6A6AFF'
+};
+function reference(rows,key){
+ if(key==='VWAPC'){
+  const day=Math.floor(rows.at(-1).ts/86400000);
+  const session=rows.filter(r=>Math.floor(r.ts/86400000)===day);
+  return session.reduce((s,r)=>s+r.close*r.volume,0)/session.reduce((s,r)=>s+r.volume,0);
+ }
+ const n=Number(key.match(/\d+/)[0]);
+ const x=rows.map(r=>r[{H:'high',C:'close',L:'low'}[key.at(-1)]]);
+ if(key.startsWith('WMA'))return x.slice(-n).reduce((s,v,i)=>s+v*(i+1),0)*2/(n*(n+1));
+ return x.slice(n).reduce((s,v)=>s+(v-s)*2/(n+1),x.slice(0,n).reduce((s,v)=>s+v,0)/n);
+}
+for(const market of ['BTCUSD','ETHUSD']){
+ test(market+' all regular panels use 14 accurate, solid 2px lines and UTC midnight VWAP',async()=>{
+  const data={};
+  for(const tf of ['5m','15m','1h']){
+   const span=RESOLUTION_MS[tf];
+   data[tf]=Array.from({length:500},(_,i)=>{
+    const c=(market==='BTCUSD'?44000:1440)+Math.sin(i)*5+i/1000;
+    return {ts:nowMs-(500-i)*span,open:c+Math.cos(i),high:c+2,low:c-3,close:c,volume:10+i%17};
+   });
+  }
+  const chart=scan(data,{market}).report.charts[0];
+  assert.equal(chart.market,market);
+  assert.deepEqual(chart.panels.map(p=>p.tf),['5m','15m','1h']);
+  for(const p of chart.panels){
+   assert.equal(p.closedAt,nowMs);
+   assert.deepEqual(Object.keys(p.overlays),Object.keys(expectedLines));
+   for(const [k,line] of Object.entries(p.overlays)){
+    assert.deepEqual([line.enabled,line.style,line.width,line.color],[true,'solid',2,expectedLines[k]]);
+    assert.equal(line.values.length,60);
+    assert.ok(line.values.every(Number.isFinite));
+    for(const offset of [0,1,59]){
+     const rows=data[p.tf].slice(0,500-offset);
+     assert.ok(Math.abs(line.values.at(-1-offset)-reference(rows,k))<1e-7,p.tf+' '+k);
+    }
+   }
+  }
+  const {chart629}=await import('../src/worker/production-entry.mjs');
+  const png=Buffer.from(await chart629({...chart,compact:false}));
+  assert.equal(png.readUInt32BE(16),1440);
+  assert.equal(png.readUInt32BE(20),3240);
+  assert.ok(png.length<10000000);
+ });
+}
+test('line settings apply only to the selected overlay',()=>{
+ const settings=monitorSettings(JSON.stringify({indicators:['WMA12H','EMA21C'],colors:{WMA12H:'#AB1234'},styles:{WMA12H:'dotted'},widths:{WMA12H:5}}));
+ const p=scan(histories(),{settings}).report.charts[0].panels[0];
+ assert.deepEqual(Object.keys(p.overlays),settings.indicators);
+ const {WMA12H:a,EMA21C:b}=p.overlays;
+ assert.deepEqual([a.width,a.color,a.style,b.width,b.style],[5,'#AB1234','dotted',2,'solid']);
+ for(const input of [{colors:{EMA21C:'bad'}},{styles:{WMA12C:'unknown'}},{widths:{unknown:1}}])
+  assert.throws(()=>monitorSettings(JSON.stringify(input)),/INVALID_SETTINGS/);
+});
+test('migration 0017 options are accepted by the deployed settings parser',()=>{
+ const input={every5mStatus:true,buyEntry:true,sellEntry:true,breakoutEntry:true,retestEntry:true,
+  indicators:Object.keys(expectedLines),markets:['BTCUSD','ETHUSD'],signalTf:'5m'};
+ const settings=monitorSettings(JSON.stringify(input));
+ assert.deepEqual(settings.indicators,input.indicators);
+ assert.ok(settings.every5mStatus&&settings.buyEntry&&settings.sellEntry);
+});

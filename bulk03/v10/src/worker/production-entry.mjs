@@ -1142,9 +1142,9 @@ __name(crossoversAt, "crossoversAt");
 function hlcOverlays(candles, b = computeIndicatorBundle(candles)) {
   const out = {};
   for (const [name, fn, n, key, color] of [["WMA12", calcWma, 12, "wma12", "#000000"], ["WMA144", calcWma, 144, "wma144", "#00FFFF"], ["EMA21", calcEma, 21, "ema21", "#00FF00"], ["EMA50", calcEma, 50, "ema50", "#008000"], ["EMA200", calcEma, 200, "ema200", "#FF00FF"]]) {
-    for (const [suffix, source, style] of [["H", "high", "dashed"], ["C", "close", "solid"], ["L", "low", "dotted"]]) out[name + suffix] = { values: suffix === "C" && b[key] ? b[key] : fn(candles.map((c) => c[source]), n), color, style };
+    for (const [suffix, source, style] of [["H", "high", "solid"], ["C", "close", "solid"], ["L", "low", "solid"]]) out[name + suffix] = { values: suffix === "C" && b[key] ? b[key] : fn(candles.map((c) => c[source]), n), color, style };
   }
-  for (const [suffix, source, style] of [["H", "high", "dashed"], ["C", "close", "solid"], ["L", "low", "dotted"]]) {
+  for (const [suffix, source, style] of [["H", "high", "solid"], ["C", "close", "solid"], ["L", "low", "solid"]]) {
     let day2 = null, pv = 0, v = 0;
     const values = candles.map((c) => {
       const d = getDailySessionStartMs(c.ts);
@@ -1166,7 +1166,7 @@ __name(hlcOverlays, "hlcOverlays");
 function overlayPreferences(overlays, saved = {}) {
   return Object.fromEntries(Object.entries(overlays).map(([key, v]) => {
     const p = saved[key] ?? {};
-    return [key, { ...v, enabled: typeof p.enabled === "boolean" ? p.enabled : key === "VWAP_STANDARD" || key.endsWith("C") && key !== "VWAPC", width: Number.isInteger(p.width) && p.width >= 1 && p.width <= 6 ? p.width : 3, style: ["solid", "dashed", "dotted"].includes(p.style) ? p.style : v.style }];
+    return [key, { ...v, enabled: typeof p.enabled === "boolean" ? p.enabled : /^(WMA12[HCL]|EMA21C|EMA50[HCL]|WMA144[HCL]|EMA200[HCL]|VWAPC)$/.test(key), width: Number.isInteger(p.width) && p.width >= 1 && p.width <= 5 ? p.width : 2, style: ["solid", "dashed", "dotted"].includes(p.style) ? p.style : v.style }];
   }));
 }
 __name(overlayPreferences, "overlayPreferences");
@@ -1221,7 +1221,7 @@ var allLines = ["VWAP_STANDARD", ...Object.keys(extraLines), ...keys, ...["WMA12
 var selectedIndicators = ["WMA12H","WMA12C","WMA12L","EMA21C","EMA50H","EMA50C","EMA50L","WMA144H","WMA144C","WMA144L","EMA200H","EMA200C","EMA200L","VWAPC"];
 var fmt = /* @__PURE__ */ __name((x) => Number.isFinite(x) ? x.toFixed(2) : "\u2014", "fmt");
 function monitorSettings(raw) {
-  const defaults = { ...entryDefaults, markets:["BTCUSD","ETHUSD"], layout: "grid", signalTf: "5m", night: false, nightStart: "22:00", nightEnd: "06:00", rr: 3, volumeFilter: false, volumeMA: "SMA20", multiplier: 1, images: [], strategies: [], details: true, alertFrames: STATUS_TFS, frames: STATUS_TFS, summary: true, widths: {}, indicators: selectedIndicators, alerts: ["status", "cross", "break", "retest"], charts: true, master: true, volume: true, atr: true, levels: true };
+  const defaults = { ...entryDefaults, markets:["BTCUSD","ETHUSD"], layout: "grid", signalTf: "5m", night: false, nightStart: "22:00", nightEnd: "06:00", rr: 3, volumeFilter: false, volumeMA: "SMA20", multiplier: 1, images: [], strategies: [], details: true, alertFrames: STATUS_TFS, frames: STATUS_TFS, summary: true, widths: {}, colors: {}, styles: {}, every5mStatus:true, buyEntry:true, sellEntry:true, indicators: selectedIndicators, alerts: ["status", "cross", "break", "retest"], charts: true, master: true, volume: false, atr: false, levels: false };
   const input = raw === void 0 ? {} : JSON.parse(raw);
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("INVALID_SETTINGS");
   for (const [key, value] of Object.entries(input)) {
@@ -1235,6 +1235,12 @@ function monitorSettings(raw) {
       if (typeof value !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) throw Error("INVALID_SETTINGS");
       continue;
     }
+  if(key==='colors'||key==='styles'){
+   const valid=x=>typeof x==='string'&&(key==='colors'?/^#[0-9a-f]{6}$/i.test(x):['solid','dashed','dotted'].includes(x));
+   if(!value||typeof value!=='object'||Array.isArray(value)||Object.entries(value).some(([name,x])=>!allLines.includes(name)||!valid(x)))
+    throw Error('INVALID_SETTINGS');
+   continue;
+  }
     if (key === "widths") {
       if (!value || typeof value !== "object" || Array.isArray(value) || Object.entries(value).some(([name, n]) => !allLines.includes(name) || !Number.isInteger(n) || n < 1 || n > 6)) throw Error("INVALID_SETTINGS");
       continue;
@@ -1468,8 +1474,8 @@ function scheduledReport629({market="BTCUSD",page,decision,previousAlert,charts,
  const wmaCrossEvent=information.some(e=>/WMA12 CLOSE CROSSOVER/.test(e.message));
  const messages=[],photos=[];
  // Page 1 follows the scan slot, independent of entry and summary events.
- const grid=settings.charts&&charts.find(c=>c.panels?.some(p=>groups[0].includes(p.tf)));
- if(grid){
+ const grid=settings.charts&&charts.find(c=>!c.mtfEvent&&c.panels?.some(p=>groups[0].includes(p.tf)));
+ if(grid&&(settings.every5mStatus!==false||entry||terminal||targetHit||wmaCrossEvent)){
   const heading=['629 '+market,headline??action,formatIstTimestamp(slot)].join(' • ');
   photos.push({...grid,caption:(heading+'\n'+grid.caption).slice(0,1024)});
  }
@@ -1598,7 +1604,8 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
       const volumeGate=evaluateVolumeFilter({enabled:s.volumeFilter,maType:s.volumeMA,multiplier:s.multiplier,
      volume:c.volume,volSma20:b.volSma20.at(-2),volEma20:b.volEma20.at(-2)});
     const primary=selectedEntry??primaryEntry({histories,tf:frame,nowMs,rr:s.rr,settings:s,bundle:b,overlays:o,bundles});
-   const signal=enabled?primary:null;
+   const permitted=primary.action==='BUY'?s.buyEntry:primary.action==='SELL'?s.sellEntry:true;
+   const signal=enabled&&permitted?primary:null;
    decision = reportPlan({ ...((product!==undefined||market!=="BTCUSD")?{market,product}:{}), rows, frame, nowMs, signal: first < rows.length && c.ts+span>(lastCloses[frame]??0) ? signal : null, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr,signalOnly:true });
     decision.masterTrend=primary.masterTrend;
     decision.warning=primary.warning;
@@ -1644,7 +1651,7 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
           study: name,
           plot: series?.slice(-60),
           caption: name + " \u2022 " + frame + " \u2022 " + formatIstTimestamp(c.ts + span),
-          overlays: overlay ? { [name]: { ...overlay, values: (displaySeries[name] ?? overlay.values).slice(-60), width: s.widths[name] ?? 3 } } : {}
+          overlays: overlay ? { [name]: { ...overlay, values: (displaySeries[name] ?? overlay.values).slice(-60), color:s.colors?.[name]??overlay.color,style:s.styles?.[name]??"solid",width:Math.min(5,s.widths[name]??2) } } : {}
         });
       }
     }
@@ -1700,12 +1707,12 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
       volumeStrength: volume.status === "OK" ? volume.strength : null,
       volumeRatio: volume.status === "OK" ? volume.ratio : null,
       levels: s.levels ? [support, resistance].filter(Number.isFinite) : [],
-      overlays: Object.fromEntries(s.indicators.map((k) => [k, { enabled: true, color: o[k].color, style: o[k].style, width: s.widths[k] ?? 3, values: (displaySeries[k] ?? o[k].values).slice(-60) }]))
+      overlays: Object.fromEntries(s.indicators.map((k) => [k, { enabled: true, color: s.colors?.[k] ?? o[k].color, style: s.styles?.[k] ?? "solid", width: Math.min(5,s.widths[k] ?? 2), values: (displaySeries[k] ?? o[k].values).slice(-60) }]))
     });
   }
   if (s.charts) for (const group of (automatic ? [groups[0]] : groups)) {
     const selected = group.map((t) => panels.find((p) => p.tf === t)).filter(Boolean);
-    if (selected.length) charts.push({ panels: selected, compact: s.layout === "grid", caption: selected.map((p) => p.tf).join(" / ") + " \u2022 Closed candles IST\n" + selected.map((p) => p.missing ? p.tf + " WAIT DATA — "+dataReasons[p.tf] : p.tf + " \u2022 " + formatIstTimestamp(p.closedAt) + " \u2022 " + marketPrice(p.close) + " \u2022 MA " + p.above + "/" + p.below + " \u2022 ATR " + fmt(p.atr) + " \u2022 " + (p.phase ?? "MA levels")).join("\n") });
+    if (selected.length) charts.push({ panels: selected, compact: s.layout === "grid", caption: selected.map((p) => p.tf).join(" / ") + " \u2022 Closed candles IST\n" + selected.map((p) => p.missing ? p.tf + " WAIT DATA — "+dataReasons[p.tf] : p.tf + " \u2022 " + formatIstTimestamp(p.closedAt) + " \u2022 " + marketPrice(p.close) + " \u2022 MA " + p.above + "/" + p.below + (s.atr?" \u2022 ATR " + fmt(p.atr):"") + " \u2022 " + (p.phase ?? "MA levels")).join("\n") });
   }
   const wmaCrossEvent=events.some(e=>/WMA12 CLOSE CROSSOVER/.test(e.message));
   // HOLD can still produce a new intermediate target. scheduledReport629
@@ -3009,7 +3016,7 @@ async function workerChartPng(chart) {
     for (const [name,o] of lines) {
       const a = o.values.slice(-rows.length), offset = rows.length - a.length;
       const color = /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((v) => parseInt(v, 16)) : ink;
-      const width = Number.isInteger(o.width) && o.width >= 1 && o.width <= 6 ? o.width : 3;
+      const width = Number.isInteger(o.width) && o.width >= 1 && o.width <= 5 ? o.width : 2;
       for (let i = 1; i < a.length; i++) {
         if (!Number.isFinite(a[i - 1]) || !Number.isFinite(a[i])) continue;
         if (!samePlotWindow(name,rows[i-1+offset].ts,rows[i+offset].ts)) continue;
@@ -3046,7 +3053,7 @@ async function workerChartPng(chart) {
       label(10, top + (compact ? 638 : 407), ist(p.closedAt), muted, 1);
       label(250, top + (compact ? 638 : 407), "O " + marketPrice(end.open) + " H " + marketPrice(end.high) + " L " + marketPrice(end.low) + " C " + marketPrice(end.close), muted, 1);
     }
-    if (!compact) Object.entries(p.overlays ?? {}).filter(([, o]) => o.enabled !== false && Array.isArray(o.values)).slice(0, 12).forEach(([k, o], i) => {
+    if (!compact) Object.entries(p.overlays ?? {}).filter(([, o]) => o.enabled !== false && Array.isArray(o.values)).slice(0, 15).forEach(([k, o], i) => {
       const v = o.values.at(-1), color = /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((x2) => parseInt(x2, 16)) : ink;
       const x = 10 + i % 3 * 236, y = top + 425 + Math.floor(i / 3) * 19;
       rect(x, y + 3, 10, 3, color);
@@ -3055,12 +3062,12 @@ async function workerChartPng(chart) {
     if (compact) {
       const ladder = [{ name: "CLOSE", value: end.close, color: blue }, ...Object.entries(p.overlays ?? {}).filter(([, o]) => o.enabled !== false && Array.isArray(o.values)).map(([name, o]) => ({ name, value: o.values.at(-1), color: /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((v) => parseInt(v, 16)) : ink }))].filter((o) => Number.isFinite(o.value)).sort((a, b) => b.value - a.value);
       rect(539, top + 48, 181, 450, [245, 248, 252]);
-      label(546,top+54,"PRICE / DIFF",ink,2);
+      label(546,top+54,chart.mtfEvent?"PRICE / DIFF":"PRICE / VS MA",ink,2);
       const pitch=Math.min(38,Math.floor(420/ladder.length));
       ladder.forEach((o,i)=>{
         const y=top+76+i*pitch,close=o.name==="CLOSE",d=o.value-end.close;
         const name=o.name.replace("VWAP_STANDARD","DAILY VWAP");
-        const price=marketPrice(o.value),diff=close?"":(d>0?"+":"")+marketPrice(d);
+        const price=marketPrice(o.value),diff=close?"":chart.mtfEvent?(d>0?"+":"")+marketPrice(d):d<0?"ABOVE":d>0?"BELOW":"EQUAL";
         const fg=close?[255,255,255]:ink;
         rect(540,y,177,pitch-2,close?[23,37,84]:[255,255,255]);
         if(!close)rect(541,y,5,pitch-2,o.color);
@@ -3255,7 +3262,7 @@ function reportLevels(rows) {
   return { support, resistance, event: current.close > resistance ? "Breakout above resistance" : current.close < support ? "Breakdown below support" : "Inside range" };
 }
 __name(reportLevels, "reportLevels");
-function makeReport(rows, tf, mode, now, market) {
+function makeReport(rows, tf, mode, now, market, settings) {
   const state = timeframeStatus(rows, tf, now);
   if (!state || rows.slice(-22).some((c, i, a) => i && c.ts - a[i - 1].ts !== RESOLUTION_MS[tf]))
     throw Error("INVALID_OR_STALE_HISTORY");
@@ -3265,7 +3272,12 @@ function makeReport(rows, tf, mode, now, market) {
   const fmt3 = /* @__PURE__ */ __name((n) => Number.isFinite(n) ? n.toFixed(['SOLUSD','XRPUSD'].includes(market)?4:2) : "N/A", "fmt");
   const average = b.volSma20.at(-2);
   const volume = average > 0 ? fmt3(end.volume / average) + "x prior SMA20" : "no baseline";
-  const overlays = Object.fromEntries(Object.entries(hlcOverlays(rows,b)).filter(([key]) => mode === "master" ? key === "VWAP_STANDARD" || key.endsWith("C") && key !== "VWAPC" : key === mode));
+  const inputs=hlcOverlays(rows,b);
+  const selected=mode==='master'?settings.indicators:[mode];
+  const overlays=Object.fromEntries(selected.filter(k=>inputs[k]).map(k=>[k,{
+    ...inputs[k],color:settings.colors[k]??inputs[k].color,style:settings.styles[k]??'solid',
+    width:Math.min(5,settings.widths[k]??2)
+  }]));
   const caption = [
     "629 " + market + " \xB7 " + tf + " \xB7 " + mode + " \xB7 research only",
     "Closed " + formatIstTimestamp(end.ts + RESOLUTION_MS[tf]),
@@ -3273,9 +3285,9 @@ function makeReport(rows, tf, mode, now, market) {
     "ATR14 " + fmt3(b.atr14.at(-1)) + " \xB7 RSI14 " + fmt3(b.rsi14.at(-1)) + " \xB7 ADX14 " + fmt3(state.adx),
     "Volume " + fmt3(end.volume) + " \xB7 " + volume,
     "S " + fmt3(support) + " \xB7 R " + fmt3(resistance) + " \xB7 " + event,
-    Object.entries(overlays).filter(([k]) => mode !== "master" || k === "VWAP_STANDARD" || k.endsWith("C") && k !== "VWAPC").map(([k, v]) => k + " " + fmt3(v.values.at(-1))).join(" \xB7 ")
+    Object.entries(overlays).map(([k, v]) => k + " " + fmt3(v.values.at(-1))).join(" \xB7 ")
   ].join("\n");
-  return { market, tf, closedAt: end.ts + RESOLUTION_MS[tf], atr: b.atr14.at(-1), volume: true, candles: rows.slice(-60), overlays, caption, levels: [support, resistance] };
+  return { market, tf, closedAt: end.ts + RESOLUTION_MS[tf], atr: settings.atr?b.atr14.at(-1):null, volume: settings.volume, candles: rows.slice(-60), overlays, caption, levels: settings.levels?[support,resistance]:[] };
 }
 __name(makeReport, "makeReport");
 async function sendReports(request, env, headers) {
@@ -3289,7 +3301,8 @@ async function sendReports(request, env, headers) {
   const receipts = [];
   try {
     const now = Date.now();
-    const charts = await Promise.all(frames.map(async (tf) => makeReport(await loadCompletedCandles(tf, { market, nowMs: now }), tf, mode, now, market)));
+    const settings=env.CONTROL_DB?await readMonitor(env):monitorSettings(env.ASSTRADES_ALERT_SETTINGS);
+    const charts = await Promise.all(frames.map(async (tf) => makeReport(await loadCompletedCandles(tf, { market, nowMs: now }), tf, mode, now, market, settings)));
     const transport = await cloudTransport(env, { telegram: true, mobile: false });
     const sender = createDeliverySenders({ ...transport, charts }).telegram;
     if (!sender) throw Error("NOT_CONFIGURED");

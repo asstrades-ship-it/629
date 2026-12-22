@@ -160,7 +160,7 @@ test('authenticated preferences persist and preserve automatic and mobile contro
   headers:{Authorization:'Bearer '+token},method:body?'POST':'GET',body:body&&JSON.stringify(body)
  }),env);
  assert.equal((await call(null,'bad')).status,401);
- const settings={summary:true,frames:['2h','4h'],indicators:['EMA21H'],widths:{EMA21H:6},strategies:['S02']};
+ const settings={summary:true,frames:['2h','4h'],indicators:['EMA21H'],colors:{EMA21H:'#4622FF'},styles:{EMA21H:'dashed'},widths:{EMA21H:5},strategies:['S02']};
  assert.equal((await call({settings,telegram:false})).status,200);
  const data=await (await call()).json();
  assert.equal(data.telegram,false);
@@ -171,7 +171,9 @@ test('authenticated preferences persist and preserve automatic and mobile contro
  const persisted=JSON.parse(db.db.prepare("SELECT payload FROM v15_monitor_settings WHERE account='ASSTRADES'").get().payload);
  assert.deepEqual(data.settings,persisted);
  if(!isProduction)assert.deepEqual(data.settings,await readMonitor(env));
- assert.equal(data.settings.widths.EMA21H,6);
+ assert.equal(data.settings.widths.EMA21H,5);
+ assert.deepEqual(data.settings.styles,settings.styles);
+ assert.deepEqual(data.settings.colors,settings.colors);
  assert.equal((await call({settings:{widths:{EMA21C:7}},telegram:true})).status,400);
  assert.deepEqual({...db.db.prepare('SELECT * FROM v12_notification_settings').get()},{account:'ASSTRADES',automatic:1,mobile:0,telegram:0});
  db.db.close();
@@ -181,7 +183,7 @@ test('dashboard and Telegram share all closed HLC values while ignoring an open 
  const nowMs=Date.UTC(2026,11,15,12);
  const rows=Array.from({length:500},(_,i)=>({ts:nowMs-(500-i)*300000,open:100+i,close:101+i,low:98+i,high:102+i,volume:10+i}));
  const indicators=['VWAP_STANDARD',...['EMA21','EMA50','EMA200','WMA12','WMA144','VWAP'].flatMap(k=>['H','C','L'].map(s=>k+s))];
- const settings=monitorSettings(JSON.stringify({frames:['5m'],indicators,widths:{EMA21H:6},summary:true}));
+ const settings=monitorSettings(JSON.stringify({frames:['5m'],indicators,widths:{EMA21H:5},atr:true,summary:true}));
  const report=telegramMonitor({histories:{'5m':rows},changes:[],nowMs,tf:'5m',settings});
  const chart=report.charts[0].panels[0];
  const browser=rows.map(c=>({t:c.ts,o:c.open,h:c.high,l:c.low,c:c.close,v:c.volume}));
@@ -193,8 +195,8 @@ test('dashboard and Telegram share all closed HLC values while ignoring an open 
   assert.deepEqual(chart.overlays[key].values,values.slice(-61,-1));
  }
  assert.equal(chart.atr,main.atr14.at(-2));
- assert.equal(chart.overlays.EMA21H.width,6);
- assert.equal(chart.overlays.EMA21C.width,3);
+ assert.equal(chart.overlays.EMA21H.width,5);
+ assert.equal(chart.overlays.EMA21C.width,2);
  assert.deepEqual(monitorSettings().indicators,['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
 });
 

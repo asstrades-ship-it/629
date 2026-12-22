@@ -642,7 +642,7 @@
         <div class="sub" id="mEma20PtsSub">—</div>
       </div>
       <div class="metric">
-        <div class="label"><span class="swatch" style="background:#006400;"></span>50 EMA (Both Sides)</div>
+        <div class="label"><span class="swatch" style="background:#008000;"></span>50 EMA (Both Sides)</div>
         <div class="value" id="mEma50Pts">—</div>
         <div class="sub" id="mEma50PtsSub">—</div>
       </div>
@@ -698,7 +698,7 @@
       <button type="button" class="ind-pill active" data-ind="wma12"><span class="swatch" style="background:#000000;border:1px solid #94a3b8;"></span>12 WMA</button>
       <button type="button" class="ind-pill active" data-ind="wma144"><span class="swatch" style="background:#00FFFF;"></span>144 WMA</button>
       <button type="button" class="ind-pill active" data-ind="ema21"><span class="swatch" style="background:#00FF00;"></span>21 EMA</button>
-      <button type="button" class="ind-pill active" data-ind="ema50"><span class="swatch" style="background:#006400;"></span>50 EMA</button>
+      <button type="button" class="ind-pill active" data-ind="ema50"><span class="swatch" style="background:#008000;"></span>50 EMA</button>
       <button type="button" class="ind-pill active" data-ind="ema200"><span class="swatch" style="background:#FF00FF;"></span>200 EMA</button>
       <button type="button" class="ind-pill active" data-ind="vwap"><span class="swatch" style="background:#6A6AFF;"></span>VWAP</button>
       <button type="button" class="ind-pill active" data-ind="orb1h"><span class="swatch" style="background:#f97316;"></span>ORB 1h (H/M/L)</button>
@@ -717,16 +717,21 @@
 #monitorSettings label{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 8px;background:#1e293b;color:white;border-radius:8px}
 #monitorSettings select{margin-left:auto;width:auto}
 #monitorSettings input{width:20px;height:20px;accent-color:#38bdf8}
+#hlcPanel{grid-column:1/-1;min-width:0}
+#hlcOptions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:6px}
+#hlcOptions>div{display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-height:42px}
+#hlcOptions input[type=color]{width:36px;height:32px;padding:1px}
+#hlcOptions select{min-width:0;width:auto;margin:0}
 #monitorSettings h4{grid-column:1/-1;margin:12px 0 4px}
 #monitorSettings output{display:block;margin:8px 0}
 </style>
 <details class="researchPanel"><summary>Session levels · 05:30 IST</summary><pre id="sessionStudies"></pre></details>
 <details class="researchPanel" id="research"><summary>Backtest strategies</summary></details>
 <details id="monitorSettings"><summary>Telegram charts and alert settings</summary>
-<p>Unlock alerts with the control password, then load settings. Saving also applies indicator widths and visibility to this chart.</p>
+<p>Unlock alerts with the control password, then load settings. Save and apply shares your line settings with Telegram. Load settings on another device to sync.</p>
 <button type="button">Load settings</button><output role="status"></output><fieldset disabled></fieldset>
 <button type="button" id="saveMonitor" disabled>Save and apply</button></details>
-<details id="hlcPanel"><!-- collapsed by default --><summary>HLC ON/OFF · Line width · Style</summary><div id="hlcOptions"></div></details><div class="chart-box" id="expandedChart"><div style="display:flex;align-items:center;gap:6px;padding:4px 8px;color:#172033"><button type="button" id="zoomInBtn" aria-label="Zoom chart in" style="color:#172033;background:#e2e8f0">+</button><button type="button" id="zoomOutBtn" aria-label="Zoom chart out" style="color:#172033;background:#e2e8f0">−</button><span id="chartZoomCount" style="font-size:11px"></span><button type="button" id="chartFullToggle" style="margin:4px 8px;font-size:12px">⛶ Full Screen Chart</button></div>
+<details id="hlcPanel"><!-- collapsed by default --><summary>MA lines · Colour · Style · Width</summary><div id="hlcOptions"></div></details><div class="chart-box" id="expandedChart"><div style="display:flex;align-items:center;gap:6px;padding:4px 8px;color:#172033"><button type="button" id="zoomInBtn" aria-label="Zoom chart in" style="color:#172033;background:#e2e8f0">+</button><button type="button" id="zoomOutBtn" aria-label="Zoom chart out" style="color:#172033;background:#e2e8f0">−</button><span id="chartZoomCount" style="font-size:11px"></span><button type="button" id="chartFullToggle" style="margin:4px 8px;font-size:12px">⛶ Full Screen Chart</button></div>
       <div class="chart-readout" id="chartReadout">Hover or touch chart to inspect OHLC, Volume &amp; Indicators</div>
       <canvas id="priceCanvas"></canvas>
     </div>
@@ -755,7 +760,7 @@
         <div class="sub" id="mEma20Diff">—</div>
       </div>
       <div class="metric">
-        <div class="label"><span class="swatch" style="background:#006400;"></span>50 EMA</div>
+        <div class="label"><span class="swatch" style="background:#008000;"></span>50 EMA</div>
         <div class="value" id="mEma50">—</div>
         <div class="sub" id="mEma50Diff">—</div>
       </div>
@@ -818,7 +823,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     wma12:  '#000000',
     wma144: '#00FFFF',
     ema21:  '#00FF00',
-    ema50:  '#006400',
+    ema50:  '#008000',
     ema200: '#FF00FF',
     vwap:   '#6A6AFF'
   };
@@ -935,6 +940,11 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     return ha;
   }
 
+  function lineDefaults(key){
+    const base=key.startsWith('avwap')?key:key.replace(/[hcl]$/,'');
+    return {enabled:/^(wma12[hl]?|wma144[hl]?|ema21|ema50[hl]?|ema200[hl]?|vwapc)$/.test(key),
+      color:LINE_COLORS[base],width:2,style:'solid'};
+  }
   const hlcPrefs=(()=>{try{const p=JSON.parse(localStorage.getItem('ASSTRADES_PRO_HLC')||'{}')||{};for(const s of ['','h','l']){if(p['ema20'+s]&&!p['ema21'+s])p['ema21'+s]=p['ema20'+s];delete p['ema20'+s];}if(p.ema21c){p.ema21=p.ema21c;delete p.ema21c;}return p;}catch{return {}}})();
   const referenceBySeries=new WeakMap();
   function fiveMinuteReference(sym,now=Date.now()){
@@ -1528,15 +1538,16 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     ctx.font = 'bold 10px Inter, sans-serif';
     for (const m of lineMeta) {
       if (!(hlcPrefs[m.key]?.enabled ?? state.showInd[m.key]) || !ind[m.key]) continue;
-      ctx.lineWidth=hlcPrefs[m.key]?.width||3;
+      ctx.lineWidth=hlcPrefs[m.key]?.width||2;
       ctx.setLineDash(hlcPrefs[m.key]?.style==="dashed"?[7,4]:hlcPrefs[m.key]?.style==="dotted"?[2,4]:[]);
-      ctx.strokeStyle = m.color;
+      ctx.strokeStyle = hlcPrefs[m.key]?.color??m.color;
       ctx.beginPath();
       let started = false;
       let lastVal = null;
       let lastX = null;
       let lastY = null;
       for (let i = 0; i < count; i++) {
+        if(i&&m.key.startsWith('vwap')&&Math.floor(slice[i-1].t/86400000)!==Math.floor(slice[i].t/86400000))started=false;
         const val = ind[m.key][startIdx + i];
         if (!Number.isFinite(val)) continue;
         const x = padLeft + i * stepX + stepX / 2;
@@ -1554,14 +1565,16 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       ctx.stroke();
 
       const inspectVal=ind[m.key][inspectGlobal];
-      legendValues.push({name:m.name,value:Number.isFinite(inspectVal)?formatPrice(inspectVal,state.symbol):'—',color:m.color});
+      const price=slice[inspectIndex].c;
+      const label=m.key.toUpperCase()+(/\d$/.test(m.key)&&!m.key.startsWith('avwap')?'C':'');
+      legendValues.push(label+' '+(Number.isFinite(inspectVal)?formatPrice(inspectVal,state.symbol)+' '+(price>inspectVal?'ABOVE':price<inspectVal?'BELOW':'EQUAL'):'WAIT DATA'));
     }
     ctx.setLineDash([]);
     ctx.setLineDash([]);
     ctx.restore();
     // Right-side MA labels: visible-window endpoint, collision avoidance.
     const tagIdx=Math.min(endIdx-1,candles.findLastIndex(c=>c.t+TF_CONFIG[state.tf].ms<=Date.now()));
-    const tags=lineKeys.filter(k=>(hlcPrefs[k]?.enabled??state.showInd[k])&&Number.isFinite(ind[k]?.[tagIdx])).map(k=>{const v=ind[k][tagIdx];const color=LINE_COLORS[k]??(k.startsWith('wma12')&&!k.startsWith('wma144')?'#000000':k.startsWith('wma144')?'#00FFFF':k.startsWith('ema21')?'#00FF00':k.startsWith('ema50')?'#006400':k.startsWith('ema200')?'#FF00FF':'#6A6AFF');return {v,color,y:priceToY(v)};});
+    const tags=lineKeys.filter(k=>(hlcPrefs[k]?.enabled??state.showInd[k])&&Number.isFinite(ind[k]?.[tagIdx])).map(k=>{const v=ind[k][tagIdx];const color=hlcPrefs[k]?.color??LINE_COLORS[k]??(k.startsWith('wma12')&&!k.startsWith('wma144')?'#000000':k.startsWith('wma144')?'#00FFFF':k.startsWith('ema21')?'#00FF00':k.startsWith('ema50')?'#008000':k.startsWith('ema200')?'#FF00FF':'#6A6AFF');return {v,color,y:priceToY(v)};});
     tags.push({v:slice[count-1].c,color:'#dc2626',y:priceToY(slice[count-1].c)});
     for(let i=tags.length-1;i>=0;i--)if(tags[i].y<padTop||tags[i].y>padTop+plotH)tags.splice(i,1);
     tags.sort((a,b)=>a.y-b.y);
@@ -1599,7 +1612,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       if (readoutEl) {
         readoutEl.textContent =
           `${state.hoverIndex===null?'LATEST':'INSPECT'} | ${dt} | O:${formatPrice(bar.o, state.symbol)} H:${formatPrice(bar.h, state.symbol)} L:${formatPrice(bar.l, state.symbol)} C:${formatPrice(bar.c, state.symbol)} | Vol:${formatVol(slice[idx].v)} | ` +
-          `21E:${formatPrice(ind.ema21[globalIdx], state.symbol)} 50E:${formatPrice(ind.ema50[globalIdx], state.symbol)} VWAP:${formatPrice(ind.vwap[globalIdx], state.symbol)}`;
+          legendValues.join(' | ');
       }
     }
   }
@@ -2130,9 +2143,11 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       for(const [name,pref] of Object.entries(hlcPrefs)){
         const key=name==='vwap'?'VWAP_STANDARD':name.startsWith('avwap')?name.toUpperCase():name.toUpperCase()+(/\d$/.test(name)?'C':'');
         pref.enabled=data.settings.indicators.includes(key);
-        pref.width=data.settings.widths[key]??3;
+        pref.width=Math.min(5,data.settings.widths?.[key]??2);
+        pref.style=data.settings.styles?.[key]??'solid';
+        pref.color=data.settings.colors?.[key]??lineDefaults(name).color;
         const box=document.getElementById('hlc-'+name);
-        if(box){box.checked=pref.enabled;box.parentNode.querySelector('select').value=pref.width;}
+        if(box)box.refresh();
         state.showInd[name]=pref.enabled;
         document.querySelector('.ind-pill[data-ind="'+name+'"]')?.classList.toggle('active',pref.enabled);
       }
@@ -2253,9 +2268,66 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     document.getElementById('installPwaBtn').style.display = 'none';
   });
 
-;(()=>{const root=document.getElementById('hlcOptions');if(!root)return;const actions=document.createElement('div'),status=document.createElement('p'),save=document.createElement('button'),reset=document.createElement('button');status.setAttribute('role','status');status.textContent='Indicator settings: Auto Save enabled';save.type=reset.type='button';save.textContent='SAVE & APPLY';reset.textContent='Reset Default';function persist(){try{const value=JSON.stringify(hlcPrefs);localStorage.setItem('ASSTRADES_PRO_HLC',value);if(localStorage.getItem('ASSTRADES_PRO_HLC')!==value)throw Error('Verification failed');status.textContent='✓ All indicator settings saved · '+new Date().toLocaleTimeString();}catch{status.textContent='Save failed — settings not confirmed';}renderAll();window.dispatchEvent(new Event('resize'));}save.onclick=persist;reset.onclick=()=>{if(!confirm('Reset all indicator visibility, width and style to defaults?'))return;for(const fn of resets)fn();persist();};const resets=[];actions.append(save,reset,status);root.closest('details').open=false;root.closest('details').append(actions);actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0';status.style.cssText='flex-basis:100%;font-size:12px;margin:0';for(const base of ['wma12','wma144','ema21','ema50','ema200','vwap','avwap15m','avwap30m','avwap1h','avwap4h'])for(const src of (base.startsWith('avwap')?['']:base==='vwap'?['','h','c','l']:['h','c','l'])){const key=src==='c'&&base!=='vwap'?base:base+src,p=hlcPrefs[key]??={enabled:(src===''&&(base==='vwap'||base.startsWith('avwap'))||src==='c'&&base!=='vwap'),width:3,style:src==='h'?'dashed':src==='l'?'dotted':'solid'};const row=document.createElement('div'),check=document.createElement('input'),w=document.createElement('select'),s=document.createElement('select');check.type='checkbox';check.id='hlc-'+key;check.checked=p.enabled;const pill=document.querySelector('.ind-pill[data-ind="'+key+'"]');if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}for(let i=1;i<=6;i++)w.add(new Option(i+'px',i));for(const v of ['solid','dashed','dotted'])s.add(new Option(v,v));w.value=p.width;s.value=p.style;const display=key==='vwap'?'Daily VWAP':key.startsWith('avwap')?key.toUpperCase():key.toUpperCase()+(/\d$/.test(key)?'C':'');
-check.setAttribute('aria-label',display);w.setAttribute('aria-label',display+' width');s.setAttribute('aria-label',display+' chart style');
-row.append(check,display+' ',w,s);root.append(row);check.onchange=w.onchange=s.onchange=()=>{Object.assign(p,{enabled:check.checked,width:Number(w.value),style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}persist();};resets.push(()=>{check.checked=(src===''&&(base==='vwap'||base.startsWith('avwap'))||src==='c'&&base!=='vwap');w.value=3;s.value=src==='h'?'dashed':src==='l'?'dotted':'solid';Object.assign(p,{enabled:check.checked,width:3,style:s.value});if(pill){state.showInd[key]=p.enabled;pill.classList.toggle('active',p.enabled);}});}})();
+  (() => {
+    const root=document.getElementById('hlcOptions');
+    const reset=document.createElement('button'),status=document.createElement('p');
+    reset.type='button';
+    reset.textContent='Reset line defaults';
+    status.setAttribute('role','status');
+    status.textContent='Edits save on this device. Use Save and apply to sync.';
+    root.after(reset,status);
+    const controls=[];
+    function persist(){
+      storageSet('ASSTRADES_PRO_HLC',JSON.stringify(hlcPrefs));
+      status.textContent='Saved locally. Use Save and apply to sync.';
+      renderAll();
+    }
+    for(const base of Object.keys(LINE_COLORS)){
+      const suffixes=base.startsWith('avwap')?['']:base==='vwap'?['','h','c','l']:['h','c','l'];
+      for(const suffix of suffixes){
+        const key=suffix==='c'&&base!=='vwap'?base:base+suffix;
+        const name=key==='vwap'?'VWAP standard':key.startsWith('avwap')?key.toUpperCase():base.toUpperCase()+suffix.toUpperCase();
+        const pref=hlcPrefs[key]={...lineDefaults(key),...hlcPrefs[key]};
+        pref.width=Math.min(5,pref.width);
+        const row=document.createElement('div');
+        function control(tag,label,type){
+          const el=document.createElement(tag);
+          if(type)el.type=type;
+          el.setAttribute('aria-label',name+label);
+          return el;
+        }
+        const check=control('input','','checkbox'),color=control('input',' colour','color');
+        const width=control('select',' width'),style=control('select',' chart style');
+        check.id='hlc-'+key;
+        for(let n=1;n<=5;n++)width.add(new Option(n+'px',n));
+        for(const v of ['solid','dashed','dotted'])style.add(new Option(v,v));
+        const pill=document.querySelector('.ind-pill[data-ind="'+key+'"]');
+        check.refresh=()=>{
+          check.checked=state.showInd[key]=pref.enabled;
+          color.value=pref.color;
+          width.value=pref.width;
+          style.value=pref.style;
+          pill?.classList.toggle('active',pref.enabled);
+          const swatch=pill?.querySelector('.swatch');
+          if(swatch)swatch.style.background=pref.color;
+        };
+        row.append(check,name+' ',color,width,style);
+        row.onchange=()=>{
+          Object.assign(pref,{enabled:check.checked,color:color.value.toUpperCase(),width:Number(width.value),style:style.value});
+          check.refresh();
+          persist();
+        };
+        check.refresh();
+        controls.push(()=>{Object.assign(pref,lineDefaults(key));check.refresh()});
+        root.append(row);
+      }
+    }
+    reset.onclick=()=>{
+      if(!confirm('Reset indicator colours, visibility, width and style?'))return;
+      controls.forEach(fn=>fn());
+      persist();
+    };
+  })();
 
   mountBacktest(()=>state.symbol,savedMonitor);
   // Bootstrap all series & start live polling
