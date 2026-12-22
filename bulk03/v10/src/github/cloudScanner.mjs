@@ -6,7 +6,7 @@ import {backgroundStore} from './backgroundStore.mjs';
 import {notificationChannels} from './backgroundSettings.mjs';
 
 // Worker-compatible research scanner. No filesystem, orders or direct delivery.
-export async function scanCloud({env,nowMs=Date.now(),fetchFn=fetch,previewFn=combinedPreview,market='BTCUSD',claimed=false}={}){
+export async function scanCloud({env,nowMs=Date.now(),fetchFn=fetch,previewFn=combinedPreview,market='BTCUSD',claimed=false,selected}={}){
  if(!env?.CONTROL_DB)throw Error('DB_UNAVAILABLE');
  const store=backgroundStore(env.CONTROL_DB);
  const safe=s=>s?.account==='ASSTRADES'&&s.mode==='CLOUD_ACTIVE'&&s.researchOnly===true&&s.autoOrders===false&&s.liveDelivery===false&&['5m','15m'].includes(s.tf);
@@ -16,7 +16,7 @@ export async function scanCloud({env,nowMs=Date.now(),fetchFn=fetch,previewFn=co
  const current=await store.read();
  if(!safe(current)||current.tf!==s.tf)return {scanned:false,reason:'SETTINGS_CHANGED'};
  let monitorOptions,invalid=false;
- try{monitorOptions=await readMonitor(env);}
+ try{monitorOptions=selected??await readMonitor(env);}
  catch{
   invalid=true;
   console.warn('ASSTRADES_INVALID_ALERT_SETTINGS_TELEGRAM_MUTED');

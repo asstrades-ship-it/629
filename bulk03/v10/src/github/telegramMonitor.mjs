@@ -3,7 +3,7 @@ import {commonVwap,applyCommonVwap} from '../engine/commonVwap.mjs';
 import {levelImages,levelStudy,studyLines,extraLines,quietTime,sessionStudies,studyText} from '../engine/studies.mjs';
 import {strategyEvents} from '../engine/selection.mjs';
 import {reportPlan,reportParts} from './reportPlan.mjs';
-import {STRATEGIES_26} from '../core/constants.mjs';
+import {MARKETS,STRATEGIES_26} from '../core/constants.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
 import {crossoversAt,latestMaCrosses} from '../engine/mtfCrossovers.mjs';
 import {STATUS_TFS,statusAt,statusTransition} from '../engine/mtfStatus.mjs';
@@ -44,7 +44,7 @@ export function monitorSettings(raw){
    if(!value||typeof value!=='object'||Array.isArray(value)||Object.entries(value).some(([name,n])=>!allLines.includes(name)||!Number.isInteger(n)||n<1||n>6))throw Error('INVALID_SETTINGS');
    continue;
   }
-  const choices=key==='markets'?['BTCUSD']:key==='images'?[...allLines,...levelImages,'RSI14','ADX14','ATR14','VOLUME']:key==='indicators'?allLines:key==='strategies'?STRATEGIES_26.map(s=>s.id):key==='frames'?STATUS_TFS:defaults[key];
+  const choices=key==='markets'?MARKETS:key==='images'?[...allLines,...levelImages,'RSI14','ADX14','ATR14','VOLUME']:key==='indicators'?allLines:key==='strategies'?STRATEGIES_26.map(s=>s.id):key==='frames'?STATUS_TFS:defaults[key];
   if(Array.isArray(choices)){
    if(!Array.isArray(value)||new Set(value).size!==value.length||value.some(v=>!choices.includes(v))||
       (key==='frames'&&(!value.length||value.length>10)))throw Error('INVALID_SETTINGS');

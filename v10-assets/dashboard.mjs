@@ -1,6 +1,6 @@
 import {applyCommonVwap} from './engine/commonVwap.mjs';
 import {levelImages,studyLines} from './engine/studies.mjs';
-import {STRATEGIES_26} from './core/constants.mjs';
+import {MARKETS,STRATEGIES_26} from './core/constants.mjs';
 import {hlcOverlays} from './engine/hlc.mjs';
 import {computeIndicatorBundle} from './engine/indicators.mjs';
 
@@ -78,7 +78,7 @@ export function mountMonitor(call,apply){
   // Never add controls to the saved payload that the connected Worker did not advertise.
   if(Array.isArray(s.markets)){
    section('Background markets');
-   option('markets',['BTCUSD'],'BTCUSD');
+   for(const m of MARKETS)option('markets',[m],m);
   }
   if(Object.hasOwn(s,'every5mStatus'))section('Automatic delivery rules');
   for(const [key,title] of Object.entries({every5mStatus:'Every 5M status',buyEntry:'BUY / LONG',sellEntry:'SELL / SHORT',directionAlerts:'Direction change',candleRecovery:'Candle recovery'}))if(Object.hasOwn(s,key))toggle(title,s[key],on=>s[key]=on);

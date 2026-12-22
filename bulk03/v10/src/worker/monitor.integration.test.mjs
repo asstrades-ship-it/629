@@ -506,3 +506,47 @@ test('missing photo receipt is quarantined even after a successful HTTP response
  assert.deepEqual(f.calls,['photo']);
  f.db.db.close();
 });
+
+test('09 selected markets share one slot, isolate histories, skip disabled markets and reject concurrent scans',async t=>{
+ const CONTROL_DB=database();
+ t.after(()=>CONTROL_DB.db.close());
+ CONTROL_DB.db.exec("UPDATE v12_notification_settings SET telegram=0;UPDATE v10_background_settings SET tf='5m'");
+ const env={CONTROL_DB,CONTROL_TOKEN:'a'.repeat(36),CLOUD_DELIVERY_READY:"true",CLOUD_SCAN_READY:'true',CLOUD_CRON_READY:'true'};
+ const {MARKETS}=await import('../core/constants.mjs');
+ const seen=new Set();
+ let now=Date.UTC(2026,11,15,18,27);
+ t.mock.method(Date,'now',()=>now);
+ t.mock.method(globalThis,'fetch',async url=>{
+  const u=new URL(url);
+  assert.equal(u.hostname,'api.india.delta.exchange');
+  const market=u.searchParams.get('symbol'),tf=u.searchParams.get('resolution');
+  if(!tf)return Response.json({success:false});
+  const end=+u.searchParams.get('end'),step=RESOLUTION_MS[tf]/1000;
+  seen.add(market);
+  const close=100+MARKETS.indexOf(market);
+  const result=Array.from({length:500},(_,i)=>({symbol:market,time:end-(500-i)*step,open:close,high:close+1,low:close-1,close,volume:5}));
+  return Response.json({success:true,result});
+ });
+ const run=()=>worker.scheduled({},env,{waitUntil(){}});
+ const select=markets=>env.ASSTRADES_ALERT_SETTINGS=JSON.stringify({markets,charts:false,summary:false,alertFrames:['5m']});
+ select([]);
+ assert.equal((await run()).scanned,false);
+ assert.equal(seen.size,0);
+ select(['ETHUSD','SOLUSD']);
+ const concurrent=await Promise.all([run(),run()]);
+ assert.equal(concurrent.filter(x=>x.scanned).length,1);
+ assert.deepEqual([...seen],['ETHUSD','SOLUSD']);
+ now+=300000;
+ select(MARKETS);
+ const result=await run();
+ assert.equal(result.markets.length,7);
+ for(const [i,r] of result.markets.entries()){
+  assert.ok(r.published,r.market+' '+r.reason);
+  assert.equal(r.snapshot.market,MARKETS[i]);
+  assert.equal(r.snapshot.price,100+i);
+  assert.equal(r.snapshot.autoOrders,false);
+  assert.equal(r.diagnostics.cpuMs,null);
+ }
+ assert.equal(CONTROL_DB.db.prepare('SELECT count(*) n FROM v10_latest_snapshot').get().n,7);
+ assert.equal(CONTROL_DB.db.prepare('SELECT count(*) n FROM v10_background_claims').get().n,2);
+});

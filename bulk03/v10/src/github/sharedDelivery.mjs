@@ -1,10 +1,19 @@
+import {MARKETS} from '../core/constants.mjs';
 import {chartUrl} from './chartUrl.mjs';
 import {decisionText} from './strategyDecision.mjs';
 import {mobilePushPayload} from './mobilePush.mjs';
 import {validateSharedSnapshot} from './sharedAlertSnapshot.mjs';
 export function planSharedDelivery(snapshot,previous,{monitor,nowMs=Date.now()}={}){
- if(!['BTCUSD','ETHUSD'].includes(snapshot?.market)||!validateSharedSnapshot(snapshot,{market:snapshot?.market,tf:snapshot?.tf,nowMs})||!['5m','15m'].includes(snapshot.tf))throw Error('INVALID_SNAPSHOT');
- const push=mobilePushPayload(snapshot);
+ if(!MARKETS.includes(snapshot?.market)||!validateSharedSnapshot(snapshot,{market:snapshot?.market,tf:snapshot?.tf,nowMs})||!['5m','15m'].includes(snapshot.tf))throw Error('INVALID_SNAPSHOT');
+ if(snapshot.market!=='BTCUSD'){
+   if(previous?.account==='ASSTRADES'&&previous.market===snapshot.market&&previous.tf===snapshot.tf&&previous.candleTs>=snapshot.candleTs)return [];
+   const r=monitor?.report;
+   if(!r||r.silent||(!r.messages?.length&&!r.charts?.length))return [];
+   if(r.charts?.some(c=>c.market!==snapshot.market))throw Error('MARKET_MISMATCH');
+   const key=r.eventKey??(snapshot.tf+':'+snapshot.candleTs);
+   return [{channel:'telegram',id:'ASSTRADES-V10:'+snapshot.market+':'+key+':telegram',messages:r.messages??[]}];
+  }
+  const push=mobilePushPayload(snapshot);
  const comparable=previous?.account==='ASSTRADES'&&previous.market===snapshot.market&&previous.tf===snapshot.tf;
  if(comparable&&previous.candleTs>=snapshot.candleTs)return [];
  if(monitor?.report?.silent===true)return [];

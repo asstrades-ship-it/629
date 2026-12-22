@@ -1,3 +1,4 @@
+import {MARKETS} from '../core/constants.mjs';
 export const deliverySchema = `CREATE TABLE IF NOT EXISTS v10_delivery_ledger (
  account TEXT NOT NULL CHECK(account='ASSTRADES'),
  event_id TEXT NOT NULL,
@@ -10,7 +11,7 @@ export function deliveryLedger(db,provider='GITHUB'){
  if(!['GITHUB','CLOUD'].includes(provider))throw Error('INVALID_PROVIDER');
  return {
  async claim(event,tf,now=Date.now()){
- if(!['telegram','push'].includes(event.channel)||typeof event.id!=='string'||!event.id.startsWith('ASSTRADES-V10:BTCUSD:')||event.id.length>512||!['5m','15m'].includes(tf))throw Error('INVALID_EVENT');
+ if(!['telegram','push'].includes(event.channel)||typeof event.id!=='string'||!MARKETS.some(m=>event.id.startsWith('ASSTRADES-V10:'+m+':'))||event.id.length>512||!['5m','15m'].includes(tf))throw Error('INVALID_EVENT');
  const r=await db.prepare("INSERT OR IGNORE INTO v10_delivery_ledger(account,event_id,channel,state,updated_at) SELECT 'ASSTRADES',?,?,'CLAIMED',? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?").bind(event.id,event.channel,now,provider+'_ACTIVE',tf).run();
  return r.meta?.changes===1;
  },

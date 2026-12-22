@@ -6,7 +6,7 @@ function deliveryLedger(db, provider = "GITHUB") {
   if (!["GITHUB", "CLOUD"].includes(provider)) throw Error("INVALID_PROVIDER");
   return {
     async claim(event, tf, now = Date.now()) {
-      if (!["telegram", "push"].includes(event.channel) || typeof event.id !== "string" || !event.id.startsWith("ASSTRADES-V10:BTCUSD:") || event.id.length > 512 || !["5m", "15m"].includes(tf)) throw Error("INVALID_EVENT");
+      if (!["telegram", "push"].includes(event.channel) || typeof event.id !== "string" || !MARKETS.some(m=>event.id.startsWith('ASSTRADES-V10:'+m+':')) || event.id.length > 512 || !["5m", "15m"].includes(tf)) throw Error("INVALID_EVENT");
       const r = await db.prepare("INSERT OR IGNORE INTO v10_delivery_ledger(account,event_id,channel,state,updated_at) SELECT 'ASSTRADES',?,?,'CLAIMED',? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?").bind(event.id, event.channel, now, provider + "_ACTIVE", tf).run();
       return r.meta?.changes === 1;
     },
@@ -1156,7 +1156,7 @@ var groups = [["1m", "3m", "5m", "15m"], ["30m", "1h", "2h", "4h"], ["6h", "1d"]
 var allLines = [...Object.keys(extraLines), ...keys, ...["WMA12", "WMA144", "EMA21", "EMA50", "EMA200", "VWAP"].flatMap((k) => [k + "H", k + "L"]), "VWAPC"];
 var fmt = /* @__PURE__ */ __name((x) => Number.isFinite(x) ? x.toFixed(2) : "\u2014", "fmt");
 function monitorSettings(raw) {
-  const defaults = { ...entryDefaults, layout: "grid", signalTf: "5m", night: false, nightStart: "22:00", nightEnd: "06:00", rr: 3, volumeFilter: false, volumeMA: "SMA20", multiplier: 1, images: [], strategies: [], details: true, alertFrames: STATUS_TFS, frames: groups[0], summary: false, widths: {}, indicators: [...keys, "AVWAP15M", "AVWAP30M", "AVWAP1H", "AVWAP4H"], alerts: ["status", "cross", "break", "retest"], charts: true, master: true, volume: true, atr: true, levels: true };
+  const defaults = { ...entryDefaults, markets:["BTCUSD"], layout: "grid", signalTf: "5m", night: false, nightStart: "22:00", nightEnd: "06:00", rr: 3, volumeFilter: false, volumeMA: "SMA20", multiplier: 1, images: [], strategies: [], details: true, alertFrames: STATUS_TFS, frames: groups[0], summary: false, widths: {}, indicators: [...keys, "AVWAP15M", "AVWAP30M", "AVWAP1H", "AVWAP4H"], alerts: ["status", "cross", "break", "retest"], charts: true, master: true, volume: true, atr: true, levels: true };
   const input = raw === void 0 ? {} : JSON.parse(raw);
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("INVALID_SETTINGS");
   for (const [key, value] of Object.entries(input)) {
@@ -1174,7 +1174,7 @@ function monitorSettings(raw) {
       if (!value || typeof value !== "object" || Array.isArray(value) || Object.entries(value).some(([name, n]) => !allLines.includes(name) || !Number.isInteger(n) || n < 1 || n > 6)) throw Error("INVALID_SETTINGS");
       continue;
     }
-    const choices = key === "images" ? [...allLines, ...levelImages, "RSI14", "ADX14", "ATR14", "VOLUME"] : key === "indicators" ? allLines : key === "strategies" ? STRATEGIES_26.map((s) => s.id) : key === "frames" ? STATUS_TFS : defaults[key];
+    const choices = key==="markets"?MARKETS:key === "images" ? [...allLines, ...levelImages, "RSI14", "ADX14", "ATR14", "VOLUME"] : key === "indicators" ? allLines : key === "strategies" ? STRATEGIES_26.map((s) => s.id) : key === "frames" ? STATUS_TFS : defaults[key];
     if (Array.isArray(choices)) {
       if (!Array.isArray(value) || new Set(value).size !== value.length || value.some((v) => !choices.includes(v)) || key === "frames" && (!value.length || value.length > 10)) throw Error("INVALID_SETTINGS");
     } else if (typeof value !== "boolean") throw Error("INVALID_SETTINGS");
@@ -3005,7 +3005,7 @@ function createDeliverySenders({botToken,chatId,subscription,sendNotification,re
  if(botToken&&chatId){
  const client=telegramClient({botToken,chatId,fetchFn,renderChart});
  senders.telegram=async event=>{
- if(event.channel!=='telegram'||!event.id.startsWith('ASSTRADES-V10:BTCUSD:')||!Array.isArray(event.messages)||(!event.messages.length&&!charts?.length))throw Error('INVALID_EVENT');
+ if(event.channel!=='telegram'||!MARKETS.some(m=>event.id.startsWith('ASSTRADES-V10:'+m+':'))||!Array.isArray(event.messages)||(!event.messages.length&&!charts?.length))throw Error('INVALID_EVENT');
  const testing=testMode||event.messages.some(m=>typeof m==='string'&&m.startsWith('RESEARCH TEST'));
  if(charts?.length&&typeof renderChart!=='function')throw Error('INVALID_EVENT');
  await client.verify();
@@ -3159,30 +3159,30 @@ function validateSharedSnapshot(s, { market, tf, nowMs = Date.now(), maxAgeMs = 
 __name(validateSharedSnapshot, "validateSharedSnapshot");
 
 // src/github/cloudScanner.mjs
-async function scanCloud({ env, nowMs = Date.now(), fetchFn = fetch, previewFn = combinedPreview } = {}) {
+async function scanCloud({ env, nowMs = Date.now(), fetchFn = fetch, previewFn = combinedPreview, market="BTCUSD", claimed=false, selected } = {}) {
   if (!env?.CONTROL_DB) throw Error("DB_UNAVAILABLE");
   const store = backgroundStore(env.CONTROL_DB);
   const safe = /* @__PURE__ */ __name((s2) => s2?.account === "ASSTRADES" && s2.mode === "CLOUD_ACTIVE" && s2.researchOnly === true && s2.autoOrders === false && s2.liveDelivery === false && ["5m", "15m"].includes(s2.tf), "safe");
   const s = await store.read();
   if (!safe(s)) return { scanned: false, reason: "INACTIVE" };
-  if (!await store.claim("CLOUD", nowMs)) return { scanned: false, reason: "ALREADY_CLAIMED_OR_STOPPED" };
+  if (!claimed && !await store.claim("CLOUD", nowMs)) return { scanned: false, reason: "ALREADY_CLAIMED_OR_STOPPED" };
   const current = await store.read();
   if (!safe(current) || current.tf !== s.tf) return { scanned: false, reason: "SETTINGS_CHANGED" };
   let monitorOptions, invalid = false;
   try {
-    monitorOptions = await readMonitor(env);
+    monitorOptions = selected??await readMonitor(env);
   } catch {
     invalid = true;
     console.warn("ASSTRADES_INVALID_ALERT_SETTINGS_TELEGRAM_MUTED");
     monitorOptions = monitorSettings();
   }
-  const prior = await env.CONTROL_DB.prepare("SELECT generated_at,payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market='BTCUSD' AND tf=?").bind(s.tf).first();
+  const prior = await env.CONTROL_DB.prepare("SELECT generated_at,payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market=? AND tf=?").bind(market,s.tf).first();
   const previous = prior ? JSON.parse(prior.payload) : null;
-  if(previous&&(previous.account!=="ASSTRADES"||previous.market!=="BTCUSD"||previous.tf!==s.tf||
+  if(previous&&(previous.account!=="ASSTRADES"||previous.market!==market||previous.tf!==s.tf||
      previous.autoOrders!==false||previous.researchOnly!==true||previous.liveDelivery!==false))throw Error("INVALID_SNAPSHOT");
   const saved = previous?.fastCloses;
   const lastCloses = {...Object.fromEntries(["1m", "3m"].map((frame) => [frame, saved?.[frame] ?? prior?.generated_at ?? nowMs - 3e5])),...saved};
-  const preview = await previewFn({ automatic:true, market: "BTCUSD", tf: s.tf, nowMs, fetchFn, monitorOptions, lastCloses, previousAlert:previous?.alertState, previousPlan: previous?.researchPlan });
+  const preview = await previewFn({ automatic:true, market, tf: s.tf, nowMs, fetchFn, monitorOptions, lastCloses, previousAlert:previous?.alertState, previousPlan: previous?.researchPlan });
   const snapshot = sharedAlertSnapshot(preview, nowMs);
   if (preview.monitor) {
     if (invalid) preview.monitor.muted = true;
@@ -3198,7 +3198,7 @@ async function scanCloud({ env, nowMs = Date.now(), fetchFn = fetch, previewFn =
     snapshot.summary = preview.monitor.text;
     snapshot.mtfSummary = "";
   }
-  if (!validateSharedSnapshot(snapshot, { market: "BTCUSD", tf: s.tf, nowMs: Date.now() })) throw Error("INVALID_SNAPSHOT");
+  if (!validateSharedSnapshot(snapshot, { market, tf: s.tf, nowMs: Date.now() })) throw Error("INVALID_SNAPSHOT");
   const final = await store.read();
   if (!safe(final) || final.tf !== s.tf) return { scanned: false, reason: "SETTINGS_CHANGED_AFTER_SCAN" };
   const channels = notificationChannels(final, await store.readNotifications(), "CLOUD");
@@ -3225,7 +3225,15 @@ __name(mobilePushPayload, "mobilePushPayload");
 
 // src/github/sharedDelivery.mjs
 function planSharedDelivery(snapshot, previous, { monitor, nowMs = Date.now() } = {}) {
-  if (!validateSharedSnapshot(snapshot, { market: "BTCUSD", tf: snapshot?.tf, nowMs }) || !["5m", "15m"].includes(snapshot.tf)) throw Error("INVALID_SNAPSHOT");
+  if (!MARKETS.includes(snapshot?.market)||!validateSharedSnapshot(snapshot, { market: snapshot.market, tf: snapshot?.tf, nowMs }) || !["5m", "15m"].includes(snapshot.tf)) throw Error("INVALID_SNAPSHOT");
+  if(snapshot.market!=='BTCUSD'){
+   if(previous?.account==='ASSTRADES'&&previous.market===snapshot.market&&previous.tf===snapshot.tf&&previous.candleTs>=snapshot.candleTs)return [];
+   const r=monitor?.report;
+   if(!r||r.silent||(!r.messages?.length&&!r.charts?.length))return [];
+   if(r.charts?.some(c=>c.market!==snapshot.market))throw Error('MARKET_MISMATCH');
+   const key=r.eventKey??(snapshot.tf+':'+snapshot.candleTs);
+   return [{channel:'telegram',id:'ASSTRADES-V10:'+snapshot.market+':'+key+':telegram',messages:r.messages??[]}];
+  }
   const push = mobilePushPayload(snapshot);
   const status = /* @__PURE__ */ __name((s) => JSON.stringify([s?.marketZone, s?.signal?.action ?? s?.signal]), "status");
   const comparable = previous?.account === "ASSTRADES" && previous.market === snapshot.market && previous.tf === snapshot.tf;
@@ -3303,12 +3311,21 @@ async function cloudScheduled(controller, env, ctx, { scan = scanCloud, log = co
           if (pending) recovery = await drain(db, await transportFactory(env, { telegram: true, mobile: false }), Date.now(), env);
         }
       }
-      const result = await scan({ env });
-      if (!result.scanned) {
-        log.log(JSON.stringify({ component: "ASSTRADES_CLOUD_CRON", stage, reason: result.reason }));
-        return result;
-      }
-      stage = "PUBLISH";
+      const nowMs=Date.now();
+   const selected=scan===scanCloud?await readMonitor(env):null;
+   const markets=selected?.markets??['BTCUSD'];
+   if(!markets.length)return {scanned:false,reason:'NO_MARKETS'};
+   if(selected&&!await backgroundStore(env.CONTROL_DB).claim('CLOUD',nowMs))
+    return {scanned:false,reason:'ALREADY_CLAIMED_OR_STOPPED'};
+   const outcomes=[];
+   for(const market of markets){
+    const start=Date.now();
+    stage='SCAN';
+    try{
+     const result=await scan({env,market,claimed:!!selected,selected,nowMs});
+     const scanMs=Date.now()-start;
+     if(!result.scanned){outcomes.push({...result,market});continue;}
+stage = "PUBLISH";
       const store = backgroundStore(env.CONTROL_DB);
       const settings = await store.read();
       if (settings.mode !== "CLOUD_ACTIVE" || settings.tf !== result.snapshot.tf) return { scanned: false, reason: "SETTINGS_CHANGED_BEFORE_PUBLISH" };
@@ -3320,7 +3337,7 @@ async function cloudScheduled(controller, env, ctx, { scan = scanCloud, log = co
       const response = await snapshotApi(new Request("https://629.asstrades.workers.dev/background/snapshot", { method: "POST", headers: { Authorization: "Bearer " + env.CONTROL_TOKEN, "Content-Type": "application/json" }, body: JSON.stringify(result.snapshot) }), env, "CLOUD", result.expectedGeneration, report);
       if (!response.ok) {
         log.error(JSON.stringify({ component: "ASSTRADES_CLOUD_CRON", stage, status: response.status }));
-        return { scanned: true, published: false, reason: "PUBLISH_REJECTED" };
+        outcomes.push({market,scanned:true,published:false,reason:"PUBLISH_REJECTED"});continue;
       }
       stage = "DELIVERY";
       let delivery = { sent: false, reason: planned?.eventOnly&&planned.silent ? "NO_CHANGE" : "TRANSPORT_NOT_READY" };
@@ -3336,7 +3353,18 @@ async function cloudScheduled(controller, env, ctx, { scan = scanCloud, log = co
       }
       if (recovery) log.log(JSON.stringify({ component: "ASSTRADES_RECOVERY", status: recovery.status }));
       log.log(JSON.stringify({ component: "ASSTRADES_CLOUD_CRON", scanned: true, published: true, sent: delivery.sent === true, reason: delivery.reason ?? null, results: (delivery.results ?? []).map((r) => ({ channel: r.channel, status: r.status, errorCode: r.errorCode ?? null })), autoOrders: false }));
-      return { ...result, published: true, delivery };
+           const diagnostics={market,scanMs,elapsedMs:Date.now()-start,plannedImages:result.monitor?.report?.charts?.length??0,
+       timing:'wall_ms',cpuMs:null,memoryBytes:null};
+     log.log(JSON.stringify({component:'629_MARKET_SCAN',...diagnostics}));
+     outcomes.push({...result,market,published:true,delivery,diagnostics});
+    }catch(e){
+     const reason=e.waitReason??'MARKET_SCAN_FAILED';
+     log.error(JSON.stringify({component:'ASSTRADES_MARKET_SCAN_FAILED',market,stage,reason}));
+     if(markets.length===1)throw e;
+     outcomes.push({market,scanned:false,reason});
+    }
+   }
+   return outcomes.length===1?outcomes[0]:{scanned:outcomes.some(x=>x.scanned),markets:outcomes,autoOrders:false};
     } catch (e) {
       const msg = String(e?.message ?? "");
       const reason = /^(UPSTREAM_HTTP_\d{3}|INVALID_OR_STALE_HISTORY|INVALID_SNAPSHOT|DB_UNAVAILABLE|INVALID_SETTINGS|UNSUPPORTED_TF)$/.test(msg) ? msg : "ERROR_" + (e?.name === "TimeoutError" ? "TIMEOUT" : e?.name === "TypeError" ? "TYPE" : "OTHER");

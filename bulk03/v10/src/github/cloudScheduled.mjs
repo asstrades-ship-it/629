@@ -23,14 +23,21 @@ export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=cons
      if(pending)recovery=await drain(db,await transportFactory(env,{telegram:true,mobile:false}),Date.now(),env);
     }
    }
-   const markets=scan===scanCloud?(await readMonitor(env)).markets.filter(m=>m==='BTCUSD'):['BTCUSD'];
+   const nowMs=Date.now();
+   const selected=scan===scanCloud?await readMonitor(env):null;
+   const markets=selected?.markets??['BTCUSD'];
+   if(!markets.length)return {scanned:false,reason:'NO_MARKETS'};
+   if(selected&&!await backgroundStore(env.CONTROL_DB).claim('CLOUD',nowMs))
+    return {scanned:false,reason:'ALREADY_CLAIMED_OR_STOPPED'};
    const outcomes=[];
-   if(scan===scanCloud){const store=backgroundStore(env.CONTROL_DB);if(!await store.claim('CLOUD',Date.now()))return {scanned:false,reason:'ALREADY_CLAIMED_OR_STOPPED'};}
    for(const market of markets){
-   try{
-   const result=await scan({env,market,claimed:scan===scanCloud});
-   if(!result.scanned){log.log(JSON.stringify({component:'ASSTRADES_CLOUD_CRON',stage,reason:result.reason}));outcomes.push(result);continue;}
-   stage='PUBLISH';
+    const start=Date.now();
+    stage='SCAN';
+    try{
+     const result=await scan({env,market,claimed:!!selected,selected,nowMs});
+     const scanMs=Date.now()-start;
+     if(!result.scanned){outcomes.push({...result,market});continue;}
+stage='PUBLISH';
    const store=backgroundStore(env.CONTROL_DB);
    const settings=await store.read();
    if(settings.mode!=='CLOUD_ACTIVE'||settings.tf!==result.snapshot.tf)return {scanned:false,reason:'SETTINGS_CHANGED_BEFORE_PUBLISH'};
@@ -53,10 +60,17 @@ export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=cons
    }
    if(recovery)log.log(JSON.stringify({component:'ASSTRADES_RECOVERY',status:recovery.status}));
    log.log(JSON.stringify({component:'ASSTRADES_CLOUD_CRON',scanned:true,published:true,sent:delivery.sent===true,reason:delivery.reason??null,results:(delivery.results??[]).map(r=>({channel:r.channel,status:r.status,errorCode:r.errorCode??null})),autoOrders:false}));
-   outcomes.push({...result,published:true,delivery});
-   }catch(e){log.error(JSON.stringify({component:'ASSTRADES_MARKET_SCAN_FAILED',market,stage}));outcomes.push({market,scanned:false,reason:'MARKET_SCAN_FAILED'});}
+        const diagnostics={market,scanMs,elapsedMs:Date.now()-start,plannedImages:result.monitor?.report?.charts?.length??0,
+       timing:'wall_ms',cpuMs:null,memoryBytes:null};
+     log.log(JSON.stringify({component:'629_MARKET_SCAN',...diagnostics}));
+     outcomes.push({...result,market,published:true,delivery,diagnostics});
+    }catch(e){
+     const reason=e.waitReason??'MARKET_SCAN_FAILED';
+     log.error(JSON.stringify({component:'ASSTRADES_MARKET_SCAN_FAILED',market,stage,reason}));
+     outcomes.push({market,scanned:false,reason});
+    }
    }
-   return outcomes.length===1?outcomes[0]:{scanned:outcomes.some(x=>x.scanned),markets:outcomes};
+   return outcomes.length===1?outcomes[0]:{scanned:outcomes.some(x=>x.scanned),markets:outcomes,autoOrders:false};
   }catch(e){
    const msg=String(e?.message??'');
    const reason=/^(UPSTREAM_HTTP_\d{3}|INVALID_OR_STALE_HISTORY|INVALID_SNAPSHOT|DB_UNAVAILABLE|INVALID_SETTINGS|UNSUPPORTED_TF)$/.test(msg)?msg:('ERROR_'+(e?.name==='TimeoutError'?'TIMEOUT':e?.name==='TypeError'?'TYPE':'OTHER'));
