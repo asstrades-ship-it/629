@@ -160,7 +160,7 @@ jobs:
             });
             if(tf!=='1h'&&CONTROL)await check('Worker '+market+' '+tf,async()=>{
               const d=await read(base+'/background/connectivity?market='+market+'&tf='+tf,CONTROL,{});
-              return [d.ok&&d.market===market&&d.tf===tf&&d.lastOpen===(end-span)*1000,'lastOpen='+Number(d.lastOpen)+' expected='+(end-span)*1000];
+              return [d.ok&&d.market===market&&d.tf===tf&&d.lastOpen===(end-span)*1000,'ok='+(d.ok===true)+' marketMatch='+(d.market===market)+' tfMatch='+(d.tf===tf)+' lastOpen='+Number(d.lastOpen)+' expected='+(end-span)*1000];
             });
           }
           if(CF){
@@ -173,7 +173,12 @@ jobs:
               const d=await read(account+'/workers/scripts/629/deployments',CF);
               const v=d.result.deployments[0].versions;
               const ok=v.length===1&&v[0].percentage===100&&v[0].version_id==='90f915e4-d9e6-416e-8f0e-5922bfd07223';
-              return [ok,'matches='+ok];
+              const id=v[0].version_id;
+              const settings=(await read(account+'/workers/scripts/629/settings',CF)).result;
+              const db=settings.bindings.find(b=>b.name==='CONTROL_DB'&&b.type==='d1');
+              const dbOk=(db?.id??db?.database_id)==='f7b694c5-eeac-43d2-87d9-1a0a31e9c7b9';
+              const latest=(await read(account+'/workers/scripts/629/versions',CF)).result.items[0].id===id;
+              return [ok&&dbOk&&latest,'active='+(/^[0-9a-f-]{36}$/.test(id)?id:'unknown')+' single='+(v.length===1&&v[0].percentage===100)+' latest='+latest+' db='+dbOk+' compatibility='+(settings.compatibility_date==='2026-12-13')];
             });
             await check('D1',async()=>{
               const sql="SELECT b.mode,b.tf,n.automatic,n.telegram,json_extract(m.payload,'$.markets') markets FROM v10_background_settings b JOIN v12_notification_settings n USING(account) LEFT JOIN v15_monitor_settings m USING(account) WHERE b.account='ASSTRADES'";
