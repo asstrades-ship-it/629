@@ -59,13 +59,9 @@ jobs:
            stage='settings';
            const [m]=await sql("SELECT payload FROM v15_monitor_settings WHERE account='ASSTRADES'");
            const prefs=JSON.parse(m?.payload??'{}');
-           notice('monitor row='+!!m+' keys='+Object.keys(prefs).filter(x=>/^[a-z0-9]+$/i.test(x)).join(',')+' selected lines='+prefs.indicators?.length+' widths='+Object.keys(prefs.widths??{}).length);
            const tables=await sql("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('v16_telegram_outbox','v10_latest_snapshot','v10_background_events','v10_background_claims','d1_migrations')");
-           notice('tables '+tables.map(x=>x.name));
            stage='snapshot';
            const snapshots=await sql("SELECT market,generated_at,json_extract(payload,'$.price') price,json_extract(payload,'$.candleTs') ts,json_extract(payload,'$.market') label FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market IN ('BTCUSD','ETHUSD') AND tf='5m'");
-           notice('5m '+JSON.stringify(snapshots));
-           if(tables.some(t=>t.name==='v16_telegram_outbox'))notice('outbox '+JSON.stringify(await sql("SELECT state,COUNT(*) AS count,MAX(created) AS newest FROM v16_telegram_outbox WHERE account='ASSTRADES' GROUP BY state")));
            stage='verify release';
            assert.equal(id,'f4242640-f5b6-4893-9815-22b0b5d44a96');
            const markets=['BTCUSD','ETHUSD'];
@@ -73,10 +69,9 @@ jobs:
            assert.ok(prefs.indicators.length===14&&prefs.indicators.every(k=>prefs.styles[k]==='solid'&&prefs.widths[k]===2));
            assert.ok(health.scanner==='CLOUD_ACTIVE'&&health.cloudReady&&health.deliveryReady&&n.automatic===1);
            const deployed=Date.parse((await cf('/deployments')).deployments[0].created_on);
-           notice('deployed '+deployed);
            const outbox=await sql("SELECT substr(id,15,6) market,id,state,created,part,attempts FROM v16_telegram_outbox WHERE account='ASSTRADES' AND created>? ORDER BY created DESC LIMIT 6",[deployed]);
            notice('receipts '+JSON.stringify(outbox));
-           if(MODE==='enable'||MODE==='verify'){
+           if(MODE==='verify'){
             stage='live monitor';
             const config=await ctl('/background/monitor');
             assert.deepEqual(config.settings.markets,markets);
@@ -105,24 +100,35 @@ jobs:
                assert.ok(snap?.generated_at>deployed&&snap.label===market&&snap.generated_at>Date.now()-360000);
                const prior=bars.find(x=>Number(x.time)*1000===snap.ts);
                assert.ok(prior&&+prior.close===+snap.price&&snap.ts===Math.floor(snap.generated_at/300000)*300000-300000);
-               notice('post-release '+market+' scheduled price confirmed '+snap.price);
               }
              }
-            }
-            if(MODE==='enable'){
-             stage='activation';
-             assert.ok(!health.telegram&&n.telegram===0&&n.mobile===1);
-             assert.equal((await cf('/deployments')).deployments[0].versions[0].version_id,id);
-             const [r]=await sql("UPDATE v12_notification_settings SET telegram=1 WHERE account='ASSTRADES' AND automatic=1 AND mobile=1 AND telegram=0 AND EXISTS(SELECT 1 FROM v10_background_settings WHERE account='ASSTRADES' AND mode='CLOUD_ACTIVE' AND tf='5m') AND EXISTS(SELECT 1 FROM v15_monitor_settings WHERE account='ASSTRADES' AND payload=?) AND NOT EXISTS(SELECT 1 FROM v16_telegram_outbox WHERE account='ASSTRADES' AND state IN ('READY','SENDING')) RETURNING automatic,mobile,telegram",[m.payload]);
-             assert.ok(r?.telegram===1);
             }
             const h=await ctl('/health');
             assert.ok(h.telegram===true&&h.autoOrders===false&&h.scanner==='CLOUD_ACTIVE');
             notice('629 Telegram active orders off '+new Date().toISOString());
            }
            stage='analytics';
-           const stamp=new Date(Date.now()-1200000).toISOString();
-           const stats=await call(root+'/graphql',{query:'{viewer{accounts(filter:{accountTag:"'+account+'"}){workersInvocationsAdaptive(limit:30,filter:{scriptName:"629",datetime_geq:"'+stamp+'"}){dimensions{status datetimeMinute} sum{requests errors} quantiles{cpuTimeP50 cpuTimeP99}}}}}'});
-           notice('metrics '+JSON.stringify(stats.data?.viewer?.accounts?.[0]?.workersInvocationsAdaptive??stats.errors?.[0]?.message).slice(0,1800));
+           const query=async query=>{
+             const res=await call(root+'/graphql',{query});
+             if(res.errors?.length)throw Error(res.errors[0].message);
+             return res.data;
+           };
+           const t=new Date(deployed).toISOString();
+           const sample=async(dim='')=>(await query('{viewer{accounts(filter:{accountTag:"'+account+'"}){workersInvocationsAdaptive(limit:80,filter:{scriptName:"629",datetime_geq:"'+t+'"}){dimensions{status datetimeMinute '+dim+'} sum{requests errors} quantiles{cpuTimeP50 cpuTimeP99}}}}}')).viewer.accounts[0].workersInvocationsAdaptive;
+           let stats;
+           try{stats=await sample('requestSource')}catch{stats=await sample()}
+           notice('scheduled minutes '+JSON.stringify(stats.filter(x=>new Date(x.dimensions.datetimeMinute).getUTCMinutes()%5===2).slice(-6)));
+           if(MODE==='inspect'){
+             try{
+              const types=(await query('{__schema{types{name}}}')).__schema.types.filter(t=>/WorkersInvocationsAdaptive.*Quantiles/i.test(t.name));
+              for(const t of types.slice(0,1)){
+               const f=await query('{__type(name:"'+t.name+'"){fields{name description}}}');
+               notice('CPU schema '+JSON.stringify(f.__type.fields.filter(x=>/cpuTimeP50/.test(x.name))));
+              }
+             }catch(e){notice('schema '+e.message.slice(0,100))}
+             const plan=await fetch(base+'/workers/account-settings',{headers:{Authorization:'Bearer '+CF},redirect:'error'});
+             const d=await plan.json();
+             notice('Workers account plan HTTP '+plan.status+' usageModel '+String(d.result?.default_usage_model)+' limits '+JSON.stringify(d.result?.limits));
+           }
           }catch(e){console.log('::error::'+stage+' '+e.message.slice(0,145));process.exitCode=1}
           NODE
