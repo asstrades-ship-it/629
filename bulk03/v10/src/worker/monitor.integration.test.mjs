@@ -211,24 +211,28 @@ test('manual production test route requires credentials and uses encoded common 
  if(isProduction)assert.equal(env.CONTROL_DB.db.prepare('SELECT COUNT(*) n FROM v10_latest_snapshot').get().n,0);
 });
 
-test('manual report verifies photo receipts and rejects incomplete responses',async t=>{
+for(const market of ['BTCUSD','ETHUSD'])
+test('manual report verifies photo receipts and rejects incomplete responses '+market,async t=>{
  const env={CONTROL_TOKEN:'t'.repeat(36),TELEGRAM_BOT_TOKEN:' 123:abc ',TELEGRAM_CHAT_ID:'fixture'};
  let confirmed=true;
  t.mock.method(globalThis,'fetch',async(url,opts)=>{
   const u=new URL(url);
   if(u.hostname==='api.india.delta.exchange'&&u.pathname.startsWith('/v2/products/'))return Response.json({success:true,result:productFixture(u.pathname.split('/').at(-1))});
   if(u.hostname==='api.india.delta.exchange'){
+   assert.equal(u.searchParams.get('symbol'),market);
    const end=Number(u.searchParams.get('end'));
    return Response.json({success:true,result:Array.from({length:500},(_,i)=>({
     time:end-300*(500-i),open:1000+i,high:1002+i,close:1001+i,low:999+i,volume:40
    }))});
   }
   assert.equal(opts.redirect,'manual');
+  if(u.pathname.endsWith('sendPhoto'))assert.match(opts.body.get('caption'),new RegExp(market));
+  if(u.pathname.endsWith('sendMessage'))assert.match(JSON.parse(opts.body).text,new RegExp(market));
   const result=u.pathname.endsWith('sendPhoto')&&confirmed?
    {message_id:13,photo:[{file_id:'fixture',width:720,height:420}]}:{username:'ASSTRADESbot',message_id:1};
   return Response.json({ok:true,result});
  });
- const call=()=>worker.fetch(new Request('https://example.com/background/telegram-report?mode=master&tf=5m',{method:'POST',headers:{Authorization:'Bearer '+env.CONTROL_TOKEN}}),env);
+ const call=()=>worker.fetch(new Request('https://example.com/background/telegram-report?mode=master&tf=5m'+(market==='ETHUSD'?'&market=ETHUSD':''),{method:'POST',headers:{Authorization:'Bearer '+env.CONTROL_TOKEN}}),env);
  assert.deepEqual((await (await call()).json()).receipts,[13]);
  confirmed=false;
  assert.equal((await call()).status,503);
@@ -580,4 +584,49 @@ test('09 stale lease recovers and disabled market outbox stays unsent',async t=>
  await worker.scheduled({},env).catch(e=>assert.match(e.message,/CLOUD_SCAN_FAILED/));
  assert.equal(f.db.db.prepare('SELECT count(*) n FROM v10_background_events WHERE event_id=?').get(id).n,0);
  assert.equal(f.db.db.prepare('SELECT count(*) n FROM v10_background_claims').get().n,1);
+});
+
+if(isProduction)test('09 ETH scheduled product outage blocks entry, then fresh SELL and photo use the same market',async t=>{
+ const CONTROL_DB=database();
+ t.after(()=>CONTROL_DB.db.close());
+ CONTROL_DB.db.exec("UPDATE v10_background_settings SET tf='5m'");
+ const env={CONTROL_DB,CONTROL_TOKEN:'x'.repeat(32),CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true',
+ TELEGRAM_BOT_TOKEN:'123:fixture',TELEGRAM_CHAT_ID:'42',ASSTRADES_ALERT_SETTINGS:JSON.stringify({markets:['ETHUSD'],summary:true,charts:false})};
+ let now=Date.UTC(2026,11,15,18,27),valid=false;
+ const sent=[];
+ t.mock.method(Date,'now',()=>now);
+ t.mock.method(globalThis,'fetch',async(url,opts)=>{
+  const u=new URL(url);
+  if(u.hostname==='api.india.delta.exchange'){
+   if(u.pathname==='/v2/products/ETHUSD'){
+    const product=productFixture('ETHUSD');
+    if(!valid)delete product.minimum_order_size;
+    return Response.json({success:true,result:product});
+   }
+   assert.equal(u.searchParams.get('symbol'),'ETHUSD');
+   const frame=u.searchParams.get('resolution'),end=+u.searchParams.get('end'),step=RESOLUTION_MS[frame]/1000;
+   const result=Array.from({length:500},(_,i)=>{
+    const close=1800-((frame==='1d'?200:frame==='5m'?0:-20)+.2*i-(i===498?1.6:0));
+    return {time:end-(500-i)*step,open:close+.02,high:close+.06,low:close-.06,close,volume:100+i};
+   });
+   return Response.json({success:true,result});
+  }
+  assert.equal(u.hostname,'api.telegram.org');
+  if(u.pathname.endsWith('sendMessage'))sent.push(JSON.parse(opts.body).text);
+  if(u.pathname.endsWith('sendPhoto'))sent.push(opts.body.get('caption'));
+  return Response.json({ok:true,result:{username:'ASSTRADESbot',message_id:1,photo:[{file_id:'mock',width:1440,height:1760}]}});
+ });
+ const run=()=>worker.scheduled({},env);
+ const blocked=await run();
+ assert.equal(blocked.snapshot.signal.reason,'INVALID_PRODUCT_DATA');
+ assert.equal(blocked.snapshot.researchPlan,null);
+ assert.deepEqual(sent,[]);
+ valid=true;now+=300000;
+ const ok=await run();
+ assert.equal(ok.snapshot.signal.action,'SELL');
+ assert.equal(ok.snapshot.researchPlan.spec.market,'ETHUSD');
+ assert.equal(sent.length,2);
+ for(const text of sent){assert.match(text,/ETHUSD/);assert.match(text,/FRESH SELL/);assert.doesNotMatch(text,/BTCUSD/)}
+ assert.equal((await run()).scanned,false);
+ assert.equal(sent.length,2);
 });

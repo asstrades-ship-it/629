@@ -3145,19 +3145,19 @@ function reportLevels(rows) {
   return { support, resistance, event: current.close > resistance ? "Breakout above resistance" : current.close < support ? "Breakdown below support" : "Inside range" };
 }
 __name(reportLevels, "reportLevels");
-function makeReport(rows, tf, mode, now) {
+function makeReport(rows, tf, mode, now, market) {
   const state = timeframeStatus(rows, tf, now);
   if (!state || rows.slice(-22).some((c, i, a) => i && c.ts - a[i - 1].ts !== RESOLUTION_MS[tf]))
     throw Error("INVALID_OR_STALE_HISTORY");
   const b = computeIndicatorBundle(rows);
   const { support, resistance, event } = reportLevels(rows);
   const end = rows.at(-1);
-  const fmt3 = /* @__PURE__ */ __name((n) => Number.isFinite(n) ? n.toFixed(2) : "N/A", "fmt");
+  const fmt3 = /* @__PURE__ */ __name((n) => Number.isFinite(n) ? n.toFixed(['SOLUSD','XRPUSD'].includes(market)?4:2) : "N/A", "fmt");
   const average = b.volSma20.at(-2);
   const volume = average > 0 ? fmt3(end.volume / average) + "x prior SMA20" : "no baseline";
-  const overlays = Object.fromEntries(Object.entries(hlcOverlays(rows)).filter(([key]) => mode === "master" ? key === "VWAP_STANDARD" || key.endsWith("C") && key !== "VWAPC" : key === mode));
+  const overlays = Object.fromEntries(Object.entries(hlcOverlays(rows,b)).filter(([key]) => mode === "master" ? key === "VWAP_STANDARD" || key.endsWith("C") && key !== "VWAPC" : key === mode));
   const caption = [
-    "629 BTCUSD \xB7 " + tf + " \xB7 " + mode + " \xB7 research only",
+    "629 " + market + " \xB7 " + tf + " \xB7 " + mode + " \xB7 research only",
     "Closed " + formatIstTimestamp(end.ts + RESOLUTION_MS[tf]),
     state.status + " \xB7 Close " + fmt3(end.close),
     "ATR14 " + fmt3(b.atr14.at(-1)) + " \xB7 RSI14 " + fmt3(b.rsi14.at(-1)) + " \xB7 ADX14 " + fmt3(state.adx),
@@ -3165,27 +3165,29 @@ function makeReport(rows, tf, mode, now) {
     "S " + fmt3(support) + " \xB7 R " + fmt3(resistance) + " \xB7 " + event,
     Object.entries(overlays).filter(([k]) => mode !== "master" || k === "VWAP_STANDARD" || k.endsWith("C") && k !== "VWAPC").map(([k, v]) => k + " " + fmt3(v.values.at(-1))).join(" \xB7 ")
   ].join("\n");
-  return { tf, closedAt: end.ts + RESOLUTION_MS[tf], atr: b.atr14.at(-1), volume: true, candles: rows.slice(-60), overlays, caption, levels: [support, resistance] };
+  return { market, tf, closedAt: end.ts + RESOLUTION_MS[tf], atr: b.atr14.at(-1), volume: true, candles: rows.slice(-60), overlays, caption, levels: [support, resistance] };
 }
 __name(makeReport, "makeReport");
 async function sendReports(request, env, headers) {
   const reply = /* @__PURE__ */ __name((body, status = 200) => Response.json({ account: "ASSTRADES", autoOrders: false, ...body }, { headers, status }), "reply");
   const q = new URL(request.url).searchParams;
+  const market=q.get('market')??'BTCUSD';
+  if(!MARKETS.includes(market))return reply({ok:false,reason:'INVALID_SETTINGS'},400);
   const frames = q.getAll("tf"), mode = q.get("mode");
   if (!frames.length || frames.length > STATUS_TFS.length || new Set(frames).size !== frames.length || frames.some((t) => !STATUS_TFS.includes(t)) || !["master", "WMA12C", "WMA144C", "EMA21C", "EMA50C", "EMA200C", "VWAP_STANDARD"].includes(mode))
     return reply({ ok: false, reason: "INVALID_SETTINGS" }, 400);
   const receipts = [];
   try {
     const now = Date.now();
-    const charts = await Promise.all(frames.map(async (tf) => makeReport(await loadCompletedCandles(tf, { nowMs: now }), tf, mode, now)));
+    const charts = await Promise.all(frames.map(async (tf) => makeReport(await loadCompletedCandles(tf, { market, nowMs: now }), tf, mode, now, market)));
     const transport = await cloudTransport(env, { telegram: true, mobile: false });
     const sender = createDeliverySenders({ ...transport, charts }).telegram;
     if (!sender) throw Error("NOT_CONFIGURED");
     await sender({
       channel: "telegram",
-      id: "ASSTRADES-V10:BTCUSD:report",
+      id: "ASSTRADES-V10:"+market+":report",
       receipts,
-      messages: ["RESEARCH TEST \u2014 NOT A LIVE SIGNAL\n629 BTCUSD \xB7 " + mode + "\n" + charts.map((c, i) => frames[i] + " \xB7 " + c.caption.split("\n")[2]).join("\n")]
+      messages: ["RESEARCH TEST \u2014 NOT A LIVE SIGNAL\n629 " + market + " \xB7 " + mode + "\n" + charts.map((c, i) => frames[i] + " \xB7 " + c.caption.split("\n")[2]).join("\n")]
     });
     if (receipts.length !== frames.length) throw Error("PHOTO_FAILED");
     return reply({ ok: true, receipts });
@@ -3509,9 +3511,11 @@ function withV13Controls(existing) {
       if (typeof env.CONTROL_TOKEN !== "string" || env.CONTROL_TOKEN.length < 32 || request.headers.get("Authorization") !== "Bearer " + env.CONTROL_TOKEN) return reply({ ok: false }, 401);
       const tf = new URL(request.url).searchParams.get("tf") || "5m";
       if (!["5m", "15m"].includes(tf)) return reply({ ok: false }, 400);
+      const market=new URL(request.url).searchParams.get('market')??'BTCUSD';
+      if(!MARKETS.includes(market))return reply({ok:false},400);
       try {
-        const rows = await loadCompletedCandles(tf);
-        return reply({ ok: true, account: "ASSTRADES", market: "BTCUSD", tf, count: rows.length, lastOpen: rows.at(-1).ts, diagnosticOnly: true });
+        const rows = await loadCompletedCandles(tf,{market});
+        return reply({ ok: true, account: "ASSTRADES", market, tf, count: rows.length, lastOpen: rows.at(-1).ts, diagnosticOnly: true });
       } catch (e) {
         const reason = /^(UPSTREAM_HTTP_\d{3}|INVALID_OR_STALE_HISTORY)$/.test(e.message) ? e.message : "FETCH_FAILED";
         return reply({ ok: false, tf, reason, diagnosticOnly: true }, 503);

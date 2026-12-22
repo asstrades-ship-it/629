@@ -1,3 +1,4 @@
+import {MARKETS} from '../core/constants.mjs';
 import {sendReports,sendCurrentStatus} from "../github/manualReports.mjs";
 import {cloudTransport} from "../github/cloudTransport.mjs";
 import {createDeliverySenders} from "../github/deliverySenders.mjs";
@@ -15,7 +16,9 @@ export function withV13Controls(existing){
    if(typeof env.CONTROL_TOKEN!=='string'||env.CONTROL_TOKEN.length<32||request.headers.get('Authorization')!=='Bearer '+env.CONTROL_TOKEN)return reply({ok:false},401);
    const tf=new URL(request.url).searchParams.get('tf')||'5m';
    if(!['5m','15m'].includes(tf))return reply({ok:false},400);
-   try{const rows=await loadCompletedCandles(tf);return reply({ok:true,account:'ASSTRADES',market:'BTCUSD',tf,count:rows.length,lastOpen:rows.at(-1).ts,diagnosticOnly:true});}
+   const market=new URL(request.url).searchParams.get('market')??'BTCUSD';
+      if(!MARKETS.includes(market))return reply({ok:false},400);
+      try{const rows=await loadCompletedCandles(tf,{market});return reply({ok:true,account:'ASSTRADES',market,tf,count:rows.length,lastOpen:rows.at(-1).ts,diagnosticOnly:true});}
    catch(e){const reason=/^(UPSTREAM_HTTP_\d{3}|INVALID_OR_STALE_HISTORY)$/.test(e.message)?e.message:'FETCH_FAILED';return reply({ok:false,tf,reason,diagnosticOnly:true},503);}
   }
   if(!paths.has(new URL(request.url).pathname))return existing.fetch(request,env,ctx);

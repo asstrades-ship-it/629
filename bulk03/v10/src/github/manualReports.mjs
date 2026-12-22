@@ -1,3 +1,5 @@
+import {MARKETS} from '../core/constants.mjs';
+import {loadProduct09} from './product09.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
 import {timeframeStatus,STATUS_TFS} from '../engine/mtfStatus.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
@@ -22,20 +24,20 @@ function reportLevels(rows) {
     : current.close < support ? 'Breakdown below support' : 'Inside range'};
 }
 
-function makeReport(rows, tf, mode, now) {
+function makeReport(rows, tf, mode, now, market) {
   const state = timeframeStatus(rows, tf, now);
   if (!state || rows.slice(-22).some((c,i,a)=>i && c.ts-a[i-1].ts!==RESOLUTION_MS[tf]))
     throw Error('INVALID_OR_STALE_HISTORY');
   const b = computeIndicatorBundle(rows);
   const {support,resistance,event} = reportLevels(rows);
   const end = rows.at(-1);
-  const fmt = n => Number.isFinite(n) ? n.toFixed(2) : 'N/A';
+  const fmt = n => Number.isFinite(n) ? n.toFixed(['SOLUSD','XRPUSD'].includes(market)?4:2) : 'N/A';
   const average = b.volSma20.at(-2);
   const volume = average > 0 ? fmt(end.volume/average)+'x prior SMA20' : 'no baseline';
-  const overlays = Object.fromEntries(Object.entries(hlcOverlays(rows))
+  const overlays = Object.fromEntries(Object.entries(hlcOverlays(rows,b))
     .filter(([key])=>mode==='master' ? (key==='VWAP_STANDARD'||(key.endsWith('C')&&key!=='VWAPC')) : key===mode));
   const caption = [
-    'ASSTRADES BTCUSD · '+tf+' · '+mode+' · research only',
+    'ASSTRADES '+market+' · '+tf+' · '+mode+' · research only',
     'Closed '+formatIstTimestamp(end.ts+RESOLUTION_MS[tf]),
     state.status+' · Close '+fmt(end.close),
     'ATR14 '+fmt(b.atr14.at(-1))+' · RSI14 '+fmt(b.rsi14.at(-1))+' · ADX14 '+fmt(state.adx),
@@ -44,12 +46,14 @@ function makeReport(rows, tf, mode, now) {
     Object.entries(overlays).filter(([k])=>mode!=='master'||k==='VWAP_STANDARD'||(k.endsWith('C')&&k!=='VWAPC'))
       .map(([k,v])=>k+' '+fmt(v.values.at(-1))).join(' · ')
   ].join('\n');
-  return {tf,closedAt:end.ts+RESOLUTION_MS[tf],atr:b.atr14.at(-1),volume:true,candles:rows.slice(-60), overlays, caption, levels:[support,resistance]};
+  return {market,tf,closedAt:end.ts+RESOLUTION_MS[tf],atr:b.atr14.at(-1),volume:true,candles:rows.slice(-60), overlays, caption, levels:[support,resistance]};
 }
 
 export async function sendReports(request,env,headers) {
   const reply = (body,status=200)=>Response.json({account:'ASSTRADES',autoOrders:false,...body},{headers,status});
   const q = new URL(request.url).searchParams;
+  const market=q.get('market')??'BTCUSD';
+  if(!MARKETS.includes(market))return reply({ok:false,reason:'INVALID_SETTINGS'},400);
   const frames = q.getAll('tf'), mode = q.get('mode');
   if (!frames.length || frames.length>STATUS_TFS.length || new Set(frames).size!==frames.length ||
       frames.some(t=>!STATUS_TFS.includes(t)) || !['master','WMA12C','WMA144C','EMA21C','EMA50C','EMA200C','VWAP_STANDARD'].includes(mode))
@@ -58,12 +62,12 @@ export async function sendReports(request,env,headers) {
   try {
     const now = Date.now();
     const charts = await Promise.all(frames.map(async tf =>
-      makeReport(await loadCompletedCandles(tf,{nowMs:now}),tf,mode,now)));
+      makeReport(await loadCompletedCandles(tf,{market,nowMs:now}),tf,mode,now,market)));
     const transport = await cloudTransport(env,{telegram:true,mobile:false});
     const sender = createDeliverySenders({...transport, charts}).telegram;
     if (!sender) throw Error('NOT_CONFIGURED');
-    await sender({channel:'telegram',id:'ASSTRADES-V10:BTCUSD:report',receipts,
-      messages:['RESEARCH TEST — NOT A LIVE SIGNAL\nASSTRADES BTCUSD · '+mode+'\n'+
+    await sender({channel:'telegram',id:'ASSTRADES-V10:'+market+':report',receipts,
+      messages:['RESEARCH TEST — NOT A LIVE SIGNAL\nASSTRADES '+market+' · '+mode+'\n'+
         charts.map((c,i)=>frames[i]+' · '+c.caption.split('\n')[2]).join('\n')]});
     if(receipts.length!==frames.length) throw Error('PHOTO_FAILED');
     return reply({ok:true,receipts});
@@ -86,7 +90,7 @@ export async function sendCurrentStatus(request,env,headers){
   for(const market of settings.markets??['BTCUSD']){
    const receipts=[];
    try{
-    const preview=await combinedPreview({market,tf:'5m',monitorOptions:settings,nowMs:Date.now()});
+    const preview=await combinedPreview({market,product:await loadProduct09(market),tf:'5m',monitorOptions:settings,nowMs:Date.now()});
     const monitor=preview.monitor;
     if(!monitor?.charts?.length)throw Error('NO_CHARTS');
     const message='TEST • ASSTRADES '+market+' CURRENT STATUS — RESEARCH ONLY — NOT A NEW ENTRY\n'+String(monitor.text??preview.text??'WAIT DATA').slice(0,3500);
