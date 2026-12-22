@@ -20,14 +20,18 @@ function sizeAlertTrade(input){
  let target=result.target;
  if(net(target)<rr*loss)target=Math.round(target/tick+d)*tick;
  if(!(target>0&&net(target)>=rr*loss))return null;
- return {...result,target};
+ const cap=Math.min(spec.positionLimit??Infinity,(spec.notionalLimit??Infinity)/(entry*spec.contractSizeUsd));
+ const qty=Math.min(result.qty,Math.floor(cap/spec.lotSize)*spec.lotSize);
+ if(!Number.isSafeInteger(qty)||qty<(spec.minimum??spec.lotSize))return null;
+ return {qty,target,plannedRiskInr:loss*qty*spec.contractSizeUsd*input.fx,estimatedNetRR:net(target)/loss};
 }
-function alertSizing(side,entry,stop,rr){
+// Compatibility for legacy BTC-only offline callers. Scheduled calls supply validated metadata.
+const legacyBtc09={lotSize:1,tickSize:0.5,contractSizeUsd:0.001,marginRate:0.05,feeRate:0.0005,slippagePct:0.0002,fundingRatePer8h:0.0001};
+function alertSizing(side,entry,stop,rr,spec=legacyBtc09){
  const long=side==='BUY';
- const spec={lotSize:1,tickSize:0.5,contractSizeUsd:0.001,marginRate:0.05,feeRate:0.0005,slippagePct:0.0002,fundingRatePer8h:0.0001};
  return sizeAlertTrade({side:long?'LONG':'SHORT',entry,stop,budget:500,capital:10000,spec,fx:85,rr});
 }
-export function reportPlan({previous,rows,frame,signal,atr,rr,nowMs=Date.now()}){
+export function reportPlan({market,product,previous,rows,frame,signal,atr,rr,nowMs=Date.now()}){
  const bar=rows?.at(-1);
  if(!bar)return {action:'WAIT',reason:'WAIT_DATA',plan:previous??null};
  const span=RESOLUTION_MS[frame],closed=bar.ts+span;
@@ -47,13 +51,17 @@ export function reportPlan({previous,rows,frame,signal,atr,rr,nowMs=Date.now()})
  }
  if(closed!==Math.floor(nowMs/span)*span)return {action:'WAIT',reason:'WAIT_DATA'};
  if(!signal||signal.action==='WAIT')return {action:'WAIT',reason:signal?.reason??'NO_SIGNAL'};
- const entry=bar.close,long=signal.action==='BUY',stop=Math.round((entry+(long?-1:1)*1.5*atr)*2)/2;
+ const spec=market===undefined?legacyBtc09:product;
+ if(market!==undefined&&(!spec?.ok||spec.market!==market))return {action:'WAIT',reason:'INVALID_PRODUCT_DATA'};
+ if(!['BUY','SELL'].includes(signal.action))return {action:'WAIT',reason:'NO_SIGNAL'};
+ const entry=bar.close,long=signal.action==='BUY',tick=spec.tickSize;
+ const stop=Number((Math.round((entry+(long?-1:1)*1.5*atr)/tick)*tick).toPrecision(14));
  const distance=long?entry-stop:stop-entry;
  if(!Number.isFinite(atr)||atr<=0||!Number.isFinite(entry)||entry<=0||
     !Number.isFinite(stop)||stop<=0||!Number.isFinite(distance)||distance<=0)return {action:'WAIT',reason:'INVALID_STOP'};
- const sizing=alertSizing(signal.action,entry,stop,rr);
+ const sizing=alertSizing(signal.action,entry,stop,rr,spec);
  if(!sizing)return {action:'WAIT',reason:'RISK_LIMIT'};
- return {action:signal.action,plan:{side:signal.action,entry,stop,target:sizing.target,rr,frame,closed}};
+ return {action:signal.action,plan:{side:signal.action,entry,stop,target:sizing.target,rr,frame,closed,...(market?{market,spec,qty:sizing.qty,plannedRiskInr:sizing.plannedRiskInr,estimatedNetRR:sizing.estimatedNetRR}:{})}};
 }
 
 export function reportParts({market="BTCUSD",strategies,decision,charts,events,frame,nowMs,details,delivery,page}){

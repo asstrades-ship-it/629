@@ -1,3 +1,4 @@
+import {loadProduct09} from './product09.mjs';
 import {readMonitor} from './monitorStore.mjs';
 import {monitorSettings} from './telegramMonitor.mjs';
 import {combinedPreview} from './combinedPreview.mjs';
@@ -30,7 +31,8 @@ export async function scanCloud({env,nowMs=Date.now(),fetchFn=fetch,previewFn=co
     previous.autoOrders!==false||previous.researchOnly!==true||previous.liveDelivery!==false))throw Error('INVALID_SNAPSHOT');
  const saved=previous?.fastCloses;
  const lastCloses={...Object.fromEntries(['1m','3m'].map(frame=>[frame,saved?.[frame]??prior?.generated_at??nowMs-300000])),...saved};
- const preview=await previewFn({market,tf:s.tf,nowMs,fetchFn,monitorOptions,lastCloses,previousPlan:previous?.researchPlan,previousDirection:previous?.directionCheckpoint??null,previousMissed:previous?.missedEntry??null});
+ const product=await loadProduct09(market,fetchFn);
+ const preview=await previewFn({market,product,tf:s.tf,nowMs,fetchFn,monitorOptions,lastCloses,previousPlan:previous?.researchPlan,previousDirection:previous?.directionCheckpoint??null,previousMissed:previous?.missedEntry??null});
  const snapshot=sharedAlertSnapshot(preview,nowMs);
  if(preview.monitor){
   if(invalid)preview.monitor.muted=true;

@@ -1,3 +1,4 @@
+import {productFixture} from '../../tests/product09.fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -46,6 +47,7 @@ test('scheduled Worker publishes once, authenticates bot and uploads only enable
  const photos=[],messages=[],calls=[];
  t.mock.method(globalThis,'fetch',async (url,opts)=>{
   const u=new URL(url);
+  if(u.hostname==='api.india.delta.exchange'&&u.pathname.startsWith('/v2/products/'))return Response.json({success:true,result:productFixture(u.pathname.split('/').at(-1))});
   if(u.hostname==='api.india.delta.exchange'){
    const frame=u.searchParams.get('resolution'),end=Number(u.searchParams.get('end')),step=RESOLUTION_MS[frame]/1000;
    const result=Array.from({length:500},(_,i)=>{
@@ -191,6 +193,7 @@ test('manual production test route requires credentials and uses encoded common 
  }
  t.mock.method(globalThis,'fetch',async(url,options)=>{
   const u=new URL(url);
+  if(u.hostname==='api.india.delta.exchange'&&u.pathname.startsWith('/v2/products/'))return Response.json({success:true,result:productFixture(u.pathname.split('/').at(-1))});
   if(u.hostname==='api.india.delta.exchange'){
    const end=Number(u.searchParams.get('end')),step=RESOLUTION_MS[u.searchParams.get('resolution')]/1000;
    return Response.json({success:true,result:Array.from({length:500},(_,i)=>({
@@ -213,6 +216,7 @@ test('manual report verifies photo receipts and rejects incomplete responses',as
  let confirmed=true;
  t.mock.method(globalThis,'fetch',async(url,opts)=>{
   const u=new URL(url);
+  if(u.hostname==='api.india.delta.exchange'&&u.pathname.startsWith('/v2/products/'))return Response.json({success:true,result:productFixture(u.pathname.split('/').at(-1))});
   if(u.hostname==='api.india.delta.exchange'){
    const end=Number(u.searchParams.get('end'));
    return Response.json({success:true,result:Array.from({length:500},(_,i)=>({
@@ -263,6 +267,7 @@ test('offset cron recovers intermediate closes across partial and failed scans w
  t.mock.method(Date,'now',()=>now);
  t.mock.method(globalThis,'fetch',async(url,opts)=>{
   const u=new URL(url);
+  if(u.hostname==='api.india.delta.exchange'&&u.pathname.startsWith('/v2/products/'))return Response.json({success:true,result:productFixture(u.pathname.split('/').at(-1))});
   if(u.hostname==='api.telegram.org'){
    if(u.pathname.endsWith('/sendMessage'))messages.push(JSON.parse(opts.body).text);
    return Response.json({ok:true,result:{username:'ASSTRADESbot',message_id:1}});
@@ -428,6 +433,7 @@ test(pageOne?'scheduled WAIT sends Page 1 once per five-minute slot through the 
  const calls=[];
  t.mock.method(globalThis,'fetch',async(url,opts)=>{
   const u=new URL(url);
+  if(u.hostname==='api.india.delta.exchange'&&u.pathname.startsWith('/v2/products/'))return Response.json({success:true,result:productFixture(u.pathname.split('/').at(-1))});
   if(u.hostname==='api.india.delta.exchange'){
    const step=RESOLUTION_MS[u.searchParams.get('resolution')]/1000,end=Number(u.searchParams.get('end'));
    return Response.json({success:true,result:Array.from({length:500},(_,i)=>({time:end-(500-i)*step,open:100,high:101,low:99,close:100,volume:5}))});
@@ -518,6 +524,7 @@ test('09 selected markets share one slot, isolate histories, skip disabled marke
  t.mock.method(Date,'now',()=>now);
  t.mock.method(globalThis,'fetch',async url=>{
   const u=new URL(url);
+  if(u.hostname==='api.india.delta.exchange'&&u.pathname.startsWith('/v2/products/'))return Response.json({success:true,result:productFixture(u.pathname.split('/').at(-1))});
   assert.equal(u.hostname,'api.india.delta.exchange');
   const market=u.searchParams.get('symbol'),tf=u.searchParams.get('resolution');
   if(!tf)return Response.json({success:false});

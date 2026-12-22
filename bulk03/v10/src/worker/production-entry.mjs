@@ -907,6 +907,43 @@ __name(validateCandles, "validateCandles");
 
 // src/github/reportPlan.mjs
 // Live estimates only. Delta India GST applies to both commissions, not notional or funding.
+
+// Public data only. An integer order-size type does not establish a product's minimum order.
+function product09(market,p){
+ const n=x=>typeof x==='number'||typeof x==='string'&&/^\d+(\.\d+)?$/.test(x)?Number(x):NaN;
+ const reject=detail=>({ok:false,market,reason:'INVALID_PRODUCT_DATA',detail});
+ if(!MARKETS.includes(market)||p?.symbol!==market||p.contract_type!=='perpetual_futures'||
+    p.state!=='live'||p.trading_status!=='operational'||p.notional_type!=='vanilla'||p.is_quanto!==false||
+    p.product_specs?.only_reduce_only_orders_allowed!==false||p.underlying_asset?.symbol!==market.slice(0,-3)||
+    p.contract_unit_currency!==p.underlying_asset.symbol||p.quoting_asset?.symbol!=='USD'||p.settling_asset?.symbol!=='USD')
+  return reject('UNSUPPORTED_OR_INACTIVE_PRODUCT');
+ const value=n(p.contract_value),tick=n(p.tick_size),fee=n(p.taker_commission_rate),maker=n(p.maker_commission_rate);
+ const initial=n(p.initial_margin)/100,maintenance=n(p.maintenance_margin)/100;
+ const leverage=n(p.default_leverage),limit=n(p.position_size_limit),notional=n(p.position_notional_limit);
+ const tier=n(p.max_leverage_notional),interval=n(p.product_specs.rate_exchange_interval),annual=n(p.annualized_funding);
+ if(![value,tick,fee,initial,maintenance,leverage,limit,notional,tier,interval].every(v=>Number.isFinite(v)&&v>0)||
+    !Number.isFinite(maker)||maker<0||maker>=1||fee>=1||!Number.isFinite(annual)||annual<0||
+    maintenance>=initial||initial>1||leverage<1||initial*leverage>1.000001||!Number.isSafeInteger(limit)||
+    86400%interval!==0)return reject('INVALID_MARGIN_FEE_OR_CONTRACT');
+ const lotSize=n(p.lot_size??p.quantity_step),minimum=n(p.minimum_order_size??p.min_order_size);
+ const precision=n(p.quantity_precision??0); // Delta v2 derivatives size is integer contracts.
+ if(!Number.isSafeInteger(lotSize)||lotSize<1||!Number.isSafeInteger(minimum)||minimum<1||
+    minimum%lotSize||minimum>limit||precision!==0)return reject('MISSING_OR_INVALID_LOT_OR_MINIMUM');
+ return {ok:true,market,unit:p.contract_unit_currency,contractSizeUsd:value,tickSize:tick,lotSize,minimum,
+  quantityPrecision:precision,positionLimit:limit,notionalLimit:Math.min(tier,notional),
+  marginRate:Math.max(.05,initial,1/leverage),maximumLeverage:1/initial,feeRate:fee,makerRate:maker,
+  slippagePct:.0002,fundingIntervalSeconds:interval,fundingRatePer8h:annual/100/365/3};
+}
+async function loadProduct09(market,fetchFn=fetch){
+ try{
+  if(!MARKETS.includes(market))throw Error();
+  const r=await fetchFn('https://api.india.delta.exchange/v2/products/'+market,
+   {redirect:'error',signal:AbortSignal.timeout(8000),headers:{Accept:'application/json'}});
+  if(!r.ok)throw Error();
+  const body=await r.json();
+  return product09(market,body.success===true?body.result:null);
+ }catch{return {ok:false,market,reason:'INVALID_PRODUCT_DATA',detail:'PRODUCT_UNAVAILABLE'}}
+}
 function sizeAlertTrade(input){
  const {entry,stop,side,rr,spec}=input;
  const d=side==='LONG'?1:-1, tick=spec.tickSize, feeRate=spec.feeRate*1.18;
@@ -923,14 +960,18 @@ function sizeAlertTrade(input){
  let target=result.target;
  if(net(target)<rr*loss)target=Math.round(target/tick+d)*tick;
  if(!(target>0&&net(target)>=rr*loss))return null;
- return {...result,target};
+ const cap=Math.min(spec.positionLimit??Infinity,(spec.notionalLimit??Infinity)/(entry*spec.contractSizeUsd));
+ const qty=Math.min(result.qty,Math.floor(cap/spec.lotSize)*spec.lotSize);
+ if(!Number.isSafeInteger(qty)||qty<(spec.minimum??spec.lotSize))return null;
+ return {qty,target,plannedRiskInr:loss*qty*spec.contractSizeUsd*input.fx,estimatedNetRR:net(target)/loss};
 }
-function alertSizing(side,entry,stop,rr){
+// Compatibility for legacy BTC-only offline callers. Scheduled calls supply validated metadata.
+const legacyBtc09={lotSize:1,tickSize:0.5,contractSizeUsd:0.001,marginRate:0.05,feeRate:0.0005,slippagePct:0.0002,fundingRatePer8h:0.0001};
+function alertSizing(side,entry,stop,rr,spec=legacyBtc09){
  const long=side==='BUY';
- const spec={lotSize:1,tickSize:0.5,contractSizeUsd:0.001,marginRate:0.05,feeRate:0.0005,slippagePct:0.0002,fundingRatePer8h:0.0001};
  return sizeAlertTrade({side:long?'LONG':'SHORT',entry,stop,budget:500,capital:10000,spec,fx:85,rr});
 }
-function reportPlan({previous,rows,frame,signal,atr,rr,nowMs=Date.now()}){
+function reportPlan({market,product,previous,rows,frame,signal,atr,rr,nowMs=Date.now()}){
  const bar=rows?.at(-1);
  if(!bar)return {action:'WAIT',reason:'WAIT_DATA',plan:previous??null};
  const span=RESOLUTION_MS[frame],closed=bar.ts+span;
@@ -950,13 +991,17 @@ function reportPlan({previous,rows,frame,signal,atr,rr,nowMs=Date.now()}){
  }
  if(closed!==Math.floor(nowMs/span)*span)return {action:'WAIT',reason:'WAIT_DATA'};
  if(!signal||signal.action==='WAIT')return {action:'WAIT',reason:signal?.reason??'NO_SIGNAL'};
- const entry=bar.close,long=signal.action==='BUY',stop=Math.round((entry+(long?-1:1)*1.5*atr)*2)/2;
+ const spec=market===undefined?legacyBtc09:product;
+ if(market!==undefined&&(!spec?.ok||spec.market!==market))return {action:'WAIT',reason:'INVALID_PRODUCT_DATA'};
+ if(!['BUY','SELL'].includes(signal.action))return {action:'WAIT',reason:'NO_SIGNAL'};
+ const entry=bar.close,long=signal.action==='BUY',tick=spec.tickSize;
+ const stop=Number((Math.round((entry+(long?-1:1)*1.5*atr)/tick)*tick).toPrecision(14));
  const distance=long?entry-stop:stop-entry;
  if(!Number.isFinite(atr)||atr<=0||!Number.isFinite(entry)||entry<=0||
     !Number.isFinite(stop)||stop<=0||!Number.isFinite(distance)||distance<=0)return {action:'WAIT',reason:'INVALID_STOP'};
- const sizing=alertSizing(signal.action,entry,stop,rr);
+ const sizing=alertSizing(signal.action,entry,stop,rr,spec);
  if(!sizing)return {action:'WAIT',reason:'RISK_LIMIT'};
- return {action:signal.action,plan:{side:signal.action,entry,stop,target:sizing.target,rr,frame,closed}};
+ return {action:signal.action,plan:{side:signal.action,entry,stop,target:sizing.target,rr,frame,closed,...(market?{market,spec,qty:sizing.qty,plannedRiskInr:sizing.plannedRiskInr,estimatedNetRR:sizing.estimatedNetRR}:{})}};
 }
 
 function reportParts({market="BTCUSD",strategies,decision,charts,events,frame,nowMs,details,delivery,page}){
@@ -1255,7 +1300,7 @@ function progress629(decision,saved,rows,frame,strategy){
  state.rr=plan.rr;
  state.targets=[1,2,3,5].map(rr=>{
   const old=same&&saved.targets?.find(t=>t.rr===rr);
-  const price=rr===plan.rr?plan.target:old?.price??alertSizing(side,entry,stop,rr)?.target;
+  const price=rr===plan.rr?plan.target:old?.price??(plan.spec||!plan.market||plan.market==='BTCUSD'?alertSizing(side,entry,stop,rr,plan.spec)?.target:undefined);
   return {rr,price,...(old?.hitAt?{hitAt:old.hitAt}:{}),hit:old?.hit||Number.isFinite(price)&&state.best>=sign*(price-entry)};
  });
  const end=decision.closed??Infinity;
@@ -1418,7 +1463,7 @@ function scheduledReport629({market="BTCUSD",page,decision,previousAlert,charts,
  return {eventOnly:true,silent:false,eventKey,eventClose,headline,body,messages,charts:photos,fallback:''};
 }
 
-function telegramMonitor({market="BTCUSD", automatic=false, alertLevels=[], previousAlert, histories, changes, nowMs, bundles, overlaysByFrame, vwapReference = commonVwap(histories["5m"] ?? [], nowMs), tf, settings: s, lastCloses = {}, previousPlan, baseDecision }) {
+function telegramMonitor({market="BTCUSD", product, automatic=false, alertLevels=[], previousAlert, histories, changes, nowMs, bundles, overlaysByFrame, vwapReference = commonVwap(histories["5m"] ?? [], nowMs), tf, settings: s, lastCloses = {}, previousPlan, baseDecision }) {
   const marketPrice=v=>Number.isFinite(v)?v.toFixed(['XRPUSD','SOLUSD'].includes(market)?4:2):'WAIT DATA';
   const panels = [], summaryPanels = [], charts = [], lines = ["629 "+market+" \u2022 completed candles"], events = [];
   const session = sessionStudies({ ...histories, "1d": histories.annual ?? histories["1d"] }, nowMs);
@@ -1485,7 +1530,7 @@ function telegramMonitor({market="BTCUSD", automatic=false, alertLevels=[], prev
     const primary=primaryEntry({histories,tf:frame,nowMs,rr:s.rr,settings:s,bundle:b,overlays:o,bundles,
       selected:s.strategies.length?(selected??{action:'WAIT',reason:'NO_SIGNAL'}):null});
    const signal=enabled?primary:null;
-   decision = reportPlan({ rows, frame, nowMs, signal: first < rows.length && c.ts+span>(lastCloses[frame]??0) ? signal : null, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr });
+   decision = reportPlan({ ...((product!==undefined||market!=="BTCUSD")?{market,product}:{}), rows, frame, nowMs, signal: first < rows.length && c.ts+span>(lastCloses[frame]??0) ? signal : null, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr });
       if(c.ts+span===Math.floor(nowMs/span)*span)fastCloses[frame]=c.ts+span;
       decision.checks=primary.checks;
       decision.obstacles=primary.obstacles;
@@ -2377,7 +2422,7 @@ function dashboardText(d) {
 __name(dashboardText, "dashboardText");
 
 // src/github/combinedPreview.mjs
-async function combinedPreview({ automatic=false, market = "BTCUSD", tf = "15m", chartType = "candle", preferences = {}, monitorOptions, lastCloses, previousPlan, previousAlert, fetchFn = fetch, nowMs = Date.now() } = {}) {
+async function combinedPreview({ product, automatic=false, market = "BTCUSD", tf = "15m", chartType = "candle", preferences = {}, monitorOptions, lastCloses, previousPlan, previousAlert, fetchFn = fetch, nowMs = Date.now() } = {}) {
   if (!["BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD", "XAUTUSD", "SLVONUSD", "OILUSD"].includes(market) || !["5m", "15m", "30m", "1h"].includes(tf) || !["candle", "ha"].includes(chartType)) throw Error("INVALID_SETTINGS");
   const referenceRows=[];
   const load=t=>loadCompletedCandles(t,{market,fetchFn,nowMs,referenceRows});
@@ -2472,7 +2517,7 @@ async function combinedPreview({ automatic=false, market = "BTCUSD", tf = "15m",
     const entries=independentEntries(rows,frame,nowMs,frameOverlays(frame)).map(e=>({...e,...smartMaPlan({...e,atr,levels,missing})}));
     monitorDecision={...strategyDecision(entries,currentStatus(frame)?.status??'WAIT DATA'),frame,captionPlan:entries.find(x=>x.strategy==='WMA12C')};
   }
-  return { ...monitorOptions ? { monitor: telegramMonitor({ market, automatic, bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, lastCloses, previousPlan, previousAlert, alertLevels:levels, baseDecision:monitorDecision, settings: monitorOptions }) } : {}, snapshot, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent)].join("\n"), text: dashboardText(snapshot) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
+  return { ...monitorOptions ? { monitor: telegramMonitor({ market, product, automatic, bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, lastCloses, previousPlan, previousAlert, alertLevels:levels, baseDecision:monitorDecision, settings: monitorOptions }) } : {}, snapshot, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent)].join("\n"), text: dashboardText(snapshot) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
 }
 __name(combinedPreview, "combinedPreview");
 // Delta may repeat a page boundary. Only identical closed observations can coalesce.
@@ -3118,7 +3163,7 @@ async function sendCurrentStatus(request,env,headers){
     if(saved&&(saved.account!=='ASSTRADES'||saved.market!==market||saved.tf!==tf||
        saved.autoOrders!==false||saved.liveDelivery!==false||saved.researchOnly!==true))throw Error('INVALID_SNAPSHOT');
     // Explicit preview only. Do not claim a slot, enqueue an alert or save trade progress.
-    const {monitor}=await combinedPreview({market,tf,automatic:true,monitorOptions:{...settings,manualStatus:true,charts:false,summary:true},
+    const {monitor}=await combinedPreview({market,product:await loadProduct09(market),tf,automatic:true,monitorOptions:{...settings,manualStatus:true,charts:false,summary:true},
       previousPlan:saved?.researchPlan,previousAlert:saved?.alertState,nowMs:Date.now()});
     const chart=monitor.charts.find(c=>c.page&&c.summary?.length===10);
     if(!chart)throw Error('NO_SUMMARY');
@@ -3182,7 +3227,8 @@ async function scanCloud({ env, nowMs = Date.now(), fetchFn = fetch, previewFn =
      previous.autoOrders!==false||previous.researchOnly!==true||previous.liveDelivery!==false))throw Error("INVALID_SNAPSHOT");
   const saved = previous?.fastCloses;
   const lastCloses = {...Object.fromEntries(["1m", "3m"].map((frame) => [frame, saved?.[frame] ?? prior?.generated_at ?? nowMs - 3e5])),...saved};
-  const preview = await previewFn({ automatic:true, market, tf: s.tf, nowMs, fetchFn, monitorOptions, lastCloses, previousAlert:previous?.alertState, previousPlan: previous?.researchPlan });
+  const product=await loadProduct09(market,fetchFn);
+  const preview = await previewFn({ automatic:true, product, market, tf: s.tf, nowMs, fetchFn, monitorOptions, lastCloses, previousAlert:previous?.alertState, previousPlan: previous?.researchPlan?{...previous.researchPlan,market}:null });
   const snapshot = sharedAlertSnapshot(preview, nowMs);
   if (preview.monitor) {
     if (invalid) preview.monitor.muted = true;
