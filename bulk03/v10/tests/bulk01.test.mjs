@@ -68,6 +68,18 @@ for(const action of ['BUY','SELL','WAIT','SL','TARGET','EXIT']){
   assert.deepEqual(calls,['getMe',...report.messages.map(()=>'sendMessage'),...report.charts.map(()=>'sendPhoto')]);
  });
 }
+for(const side of ['BUY','SELL']){
+ test(side+' always includes detailed Telegram text when the optional text toggle is disabled',()=>{
+  const {decision,report}=scan(side);
+  const forced=api.reportParts({market:'BTCUSD',decision,charts:report.charts,events:[],frame:'5m',nowMs,textEnabled:false});
+  assert.equal(forced.messages.length,1);
+  assert.ok(forced.messages[0].startsWith('SIGNAL ALERT — FRESH '+side+' — AUTO ORDERS OFF'));
+  assert.ok(forced.messages[0].includes('Entry:'));
+  assert.ok(forced.messages[0].includes('SL:'));
+  assert.ok(forced.messages[0].includes('Target:'));
+  assert.equal(forced.charts.length,3);
+ });
+}
 test('manual test labels both text and photos, including photos-only WAIT',async()=>{
  const seen=[];
  const sender=api.createDeliverySenders({testMode:true,botToken:'fixture',chatId:'1',charts:[{caption:'629'}],
