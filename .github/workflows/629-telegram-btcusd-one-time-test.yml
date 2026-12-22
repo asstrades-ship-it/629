@@ -61,7 +61,7 @@ jobs:
           assert.equal(pages[1].hd,true);
           assert.equal(pages[1].panels.length,10);
           assert.deepEqual(pages[1].panels.map(p=>p.tf),settings.frames);
-          assert.ok(pages[1].panels.every(p=>!p.missing&&p.candles?.length>=200),'HD MTF page has missing timeframe data');
+          assert.ok(pages[1].panels.every(p=>!p.missing&&p.candles?.length===60),'HD MTF page has missing or incomplete chart panels');
           assert.ok(pages.slice(0,2).every(p=>p.panels.every(panel=>
             Object.keys(panel.overlays??{}).length===14 &&
             HD_INDICATORS.every(name=>panel.overlays[name]?.values?.length===60)
