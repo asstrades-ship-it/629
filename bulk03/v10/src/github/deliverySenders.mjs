@@ -10,7 +10,8 @@ export function createDeliverySenders({botToken,chatId,subscription,sendNotifica
  if(charts?.length&&typeof renderChart!=='function')throw Error('INVALID_EVENT');
  await client.verify();
  for(const message of event.messages){
- if(typeof message!=='string'||!['RESEARCH TEST — NOT A LIVE SIGNAL','AUTOMATIC RESEARCH — NOT A LIVE SIGNAL'].some(prefix=>message.startsWith(prefix))||message.length>4096)throw Error('INVALID_MESSAGE');
+ const allowed=/^(?:RESEARCH TEST — NOT A LIVE SIGNAL|AUTOMATIC RESEARCH — NOT A LIVE SIGNAL|SIGNAL ALERT — FRESH (?:BUY|SELL) — AUTO ORDERS OFF|TRADE MANAGEMENT ALERT — (?:EXIT|SL|TARGET) — NOT A NEW ENTRY — AUTO ORDERS OFF)/;
+ if(typeof message!=='string'||!allowed.test(message)||message.length>4096)throw Error('INVALID_MESSAGE');
  const receipt=await client.text(testing?message.replace(/^AUTOMATIC RESEARCH/,'RESEARCH TEST'):message);
  if(!confirmed(receipt))throw Error('TEXT_UNCONFIRMED');
  }
