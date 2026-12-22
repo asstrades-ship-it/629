@@ -118,6 +118,24 @@ jobs:
            let stats;
            try{stats=await sample('requestSource')}catch{stats=await sample()}
            notice('scheduled minutes '+JSON.stringify(stats.filter(x=>new Date(x.dimensions.datetimeMinute).getUTCMinutes()%5===2).slice(-6)));
+           if(MODE==='receipts'){
+            stage='outbox readback';
+            const [r]=await sql("SELECT COUNT(*) total, SUM(CASE WHEN state='DONE' THEN 1 ELSE 0 END) delivered,COUNT(DISTINCT substr(id,15,6)) markets FROM v16_telegram_outbox WHERE account='ASSTRADES' AND created>?",[deployed]);
+            const summary=await sql("SELECT market,generated_at, json_extract(payload,'$.signal.action') signal, json_extract(payload,'$.price') price,json_extract(payload,'$.candleTs') candle,json_extract(payload,'$.autoOrders') orders FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market IN ('BTCUSD','ETHUSD') AND tf='5m'");
+            notice('snapshots '+JSON.stringify(summary)+' counts '+JSON.stringify(r));
+            const settings=await cf('/settings');
+            notice('Worker CPU configuration '+JSON.stringify(settings.limits??'default')+' usage_model='+String(settings.usage_model));
+            const dim=(await query('{__schema{types{name}}}')).__schema.types.find(t=>/WorkersInvocationsAdaptive.*Dimensions$/i.test(t.name));
+            if(dim){
+             const fields=(await query('{__type(name:"'+dim.name+'"){fields{name}}}')).__type.fields;
+             notice('Metric dimensions '+fields.map(x=>x.name).join(','));
+            }
+            const plan=await fetch(base+'/subscriptions',{headers:{Authorization:'Bearer '+CF},redirect:'error'});
+            if(plan.ok){
+             const plans=(await plan.json()).result.filter(p=>/workers/i.test(p.rate_plan?.id??''));
+             notice('Workers plans '+JSON.stringify(plans.map(p=>p.rate_plan.id)));
+            }else notice('Workers subscription verification HTTP '+plan.status);
+           }
            if(MODE==='inspect'){
              try{
               const types=(await query('{__schema{types{name}}}')).__schema.types.filter(t=>/WorkersInvocationsAdaptive.*Quantiles/i.test(t.name));
