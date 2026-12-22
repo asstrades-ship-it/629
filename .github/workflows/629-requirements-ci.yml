@@ -1,0 +1,37 @@
+name: 629 Offline Requirements CI
+on:
+  push:
+    branches: [629-bulk06-entry-exit]
+    paths:
+      - 'bulk03/v10/**'
+      - '.github/workflows/629-requirements-ci.yml'
+permissions:
+  contents: read
+jobs:
+  offline-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: bulk03/v10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: bulk03/v10/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build Cloudflare Worker bundle
+        run: npm run build:worker
+      - name: Verify generated Worker bundle
+        run: npm run check:worker
+      - name: Full offline regression suite
+        run: node --test --test-isolation=none tests/*.test.mjs src/github/*.test.mjs src/worker/*.test.mjs
+      - name: Production Worker integration (isolated D1 and mocked transports)
+        run: node src/worker/monitor.integration.test.mjs
+      - name: Modular Worker integration (isolated D1 and mocked transports)
+        run: TEST_MODULAR=1 node src/worker/monitor.integration.test.mjs

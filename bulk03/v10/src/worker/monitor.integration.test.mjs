@@ -148,13 +148,14 @@ test('bulk06 migration changes monitor defaults while preserving execution and n
  const db=database();
  db.db.exec(readFileSync(new URL('../../migrations/0015_monitor.sql',import.meta.url),'utf8'));
  db.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(JSON.stringify({
-  markets:['BTCUSD'],indicators:['EMA21C'],strategies:['S02'],rr:5,images:['EMA21C']
+  markets:['ETHUSD'],indicators:['EMA21C'],strategies:['S02'],rr:5,images:['EMA21C']
  }));
  db.db.exec(readFileSync(new URL('../../migrations/0017_bulk06_monitor_defaults.sql',import.meta.url),'utf8'));
  const settings=JSON.parse(db.db.prepare("SELECT payload FROM v15_monitor_settings WHERE account='ASSTRADES'").get().payload);
- assert.deepEqual(settings.markets,['BTCUSD','ETHUSD']);
- assert.deepEqual(settings.indicators,['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
- assert.deepEqual(settings.strategies,[]);
+ assert.deepEqual(settings.markets,['ETHUSD'],'Explicit saved market selection must survive default migration.');
+ assert.deepEqual(settings.indicators,['EMA21C'],'Saved indicator ON/OFF selection must survive default migration.');
+ assert.deepEqual(settings.strategies,['S02'],'Saved strategy selection must survive default migration.');
+ assert.deepEqual(settings.images,['EMA21C'],'Saved image selection must survive default migration.');
  assert.equal(settings.signalTf,'5m');
  assert.equal(settings.rr,5);
  assert.deepEqual(settings.images,[]);
