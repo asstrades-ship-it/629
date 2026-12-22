@@ -319,7 +319,8 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
    levels:[support,resistance].filter(Number.isFinite),nearestSupports,nearestResistances,
    overlays:reportOverlays,breakout,breakdown,retest,alignment:indicatorAlignment});
  }
- if(s.charts){
+ const signalAlert=['BUY','SELL'].includes(decision.action);
+ if(s.charts||signalAlert){
   const selected=mainFrames.filter(frame=>s.frames.includes(frame)).map(frame=>panels.find(p=>p.tf===frame)).filter(Boolean);
   if(selected.some(p=>!p.missing)){
    const stamps=selected.map(p=>p.missing?p.tf+' • WAIT DATA — '+dataReasons[p.tf]:
@@ -328,7 +329,7 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
     caption:['Image 1 • Main Chart',selected.map(p=>p.tf).join(' / ')+' • Closed candles IST',...stamps].join('\n')});
   }
  }
- if(s.hdChart){
+ if(s.hdChart||signalAlert){
   const selected=STATUS_TFS.map(t=>panels.find(p=>p.tf===t)??{tf:t,missing:true});
   charts.push({pageNumber:2,panels:selected,compact:true,hd:true,
    caption:'Image 2 • 629 HD MTF • '+market+' • '+STATUS_TFS.join(' / ')});
@@ -378,7 +379,7 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
  ].join('\n');
  const retestEvent=events.some(e=>/\bRETEST\b|RETEST_/.test(e.message));
  const masterEvent=['BUY','SELL','EXIT','SL','TARGET'].includes(decision.action)||events.some(e=>/WMA12 CLOSE CROSSOVER/.test(e.message));
- if((manualStatus||['BUY','SELL','EXIT','SL','TARGET'].includes(decision.action)||(s.darkChart&&(masterEvent||retestEvent)))&&summaryPanels.some(p=>!p.missing)){
+ if((manualStatus||signalAlert||(s.darkChart&&(masterEvent||retestEvent)))&&summaryPanels.some(p=>!p.missing)){
   charts.push({pageNumber:3,summary:STATUS_TFS.map(tf=>summaryPanels.find(p=>p.tf===tf)??{tf,missing:true}),
    masterDetails:{scanner,theme:s.masterTheme,frame:s.signalTf,action:decision.action,reason:decision.reason,sharedDetails,
     studies:summaryPanels.filter(p=>p.maValues).map(p=>p.tf+' '+p.maValues.map(v=>v.name+'('+v.source+') '+fmt(v.price)).join(' | ')).join('\n'),
