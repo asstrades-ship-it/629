@@ -11,7 +11,18 @@ jobs:
           CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'NODE'
-          const r=await fetch('https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/workers/scripts/529',{method:'GET',redirect:'error',headers:{Authorization:'Bearer '+process.env.CF}});
-          const s=r.ok?await r.text():'';
-          console.log('::notice::529 read status '+r.status+' maTextHD='+s.includes('maTextHD')+' MA INFORMATION='+/MA INFORMATION/i.test(s));
+          const base='https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/workers/scripts';
+          const get=path=>fetch(base+path,{method:'GET',redirect:'error',headers:{Authorization:'Bearer '+process.env.CF}});
+          const r=await get('');
+          console.log('::notice::inventory HTTP '+r.status);
+          if(!r.ok)process.exit(1);
+          const {result}=await r.json();
+          for(const {id} of result){
+            if(!/^[a-z0-9_-]+$/i.test(id))continue;
+            console.log('::notice::Worker '+id);
+            if(!/529|629|asstrades|delta|btc|ema|alert|trading|chart|monitor/i.test(id))continue;
+            const res=await get('/'+id);
+            const s=res.ok?await res.text():'';
+            console.log('::warning::'+id+' status '+res.status+' maTextHD='+s.includes('maTextHD')+' MA INFORMATION='+/MA[ _-]*INFORMATION/i.test(s));
+          }
           NODE
