@@ -29,7 +29,7 @@ function database(){
  }};
 }
 
-for(const side of (isProduction?['BUY','SELL']:['SELL']))for(const pages of (isProduction?[[1,2,3]]:[[2]]))
+for(const side of (isProduction?['BUY','SELL']:['SELL']))for(const pages of [[1,2,3]])
 test('scheduled Worker publishes '+side+' once, authenticates bot and uploads only enabled PNGs ('+pages.join(', ')+')',async t=>{
  const CONTROL_DB=database();
  // Pin the clock so the second idempotency check cannot cross a five-minute candle boundary.
@@ -111,15 +111,20 @@ test('scheduled Worker publishes '+side+' once, authenticates bot and uploads on
    }
   }
  }else{
-  assert.equal(photos.length,1);
-  assert.ok(photos[0][0].includes('1m / 3m / 5m / 15m'));
-  assert.deepEqual([photos[0][1].readUInt32BE(16),photos[0][1].readUInt32BE(20)],[2160,4050]);
-  assert.ok(photos[0][1].length<10_000_000);
-  assert.deepEqual(result.monitor.charts.map(c=>c.panels.map(p=>p.tf))[0],['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d']);
-  assert.deepEqual(Object.keys(result.monitor.charts[0].panels[2].overlays),['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
+  assert.equal(photos.length,3);
+  assert.deepEqual(result.monitor.charts.map(c=>c.pageNumber),[1,2,3]);
+  const sizes=photos.map(([,png])=>[png.readUInt32BE(16),png.readUInt32BE(20)]);
+  assert.deepEqual(sizes[0],[1440,1080]);
+  assert.deepEqual(sizes[1],[2160,4050]);
+  assert.equal(sizes[2][0],720);
+  assert.ok(sizes[2][1]>1760);
+  assert.ok(photos.every(([,png])=>png.length<10_000_000&&png.subarray(0,8).toString('hex')==='89504e470d0a1a0a'));
+  assert.ok(photos.every(([caption])=>caption.includes('BTCUSD')));
+  assert.deepEqual(result.monitor.charts[1].panels.map(p=>p.tf),['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d']);
+  assert.deepEqual(Object.keys(result.monitor.charts[1].panels[2].overlays),['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
+  assert.equal(result.monitor.charts[2].summary.length,10);
   assert.match(result.monitor.text,/OHLC .*INDICATORS: .*WMA12H.*NEAREST SUPPORTS .*NEAREST RESISTANCES .*CROSSOVERS .*BREAKOUT .*BREAKDOWN .*RETEST/s);
   assert.match(result.monitor.text,/IST/);
-  assert.equal(photos[0][1].subarray(0,8).toString('hex'),'89504e470d0a1a0a');
  }
  assert.equal((await worker.scheduled({},env)).scanned,false);
  assert.equal(photos.length,pages.length);
