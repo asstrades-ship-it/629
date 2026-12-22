@@ -99,6 +99,7 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
           const base=process.env.CF_BASE, token=process.env.CLOUDFLARE_API_TOKEN;
           assert.ok(token,'Cloudflare credential is not configured');
           async function get(path){
@@ -151,7 +152,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PREVIOUS_VERSION: ${{ needs.production-preflight.outputs.previous_version }}
           EXPECTED_BINDINGS: ${{ needs.production-preflight.outputs.baseline_bindings }}
-          EXPECTED_SETTINGS: ${{ needs.production-preflight.outputs.baseline_settings }}
+          EXPECTED_SETTINGS_HASH: ${{ needs.production-preflight.outputs.baseline_settings_hash }}
         run: |
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
@@ -183,8 +184,9 @@ jobs:
           const sql="SELECT b.mode,b.tf,n.automatic,n.telegram,m.payload FROM v10_background_settings b JOIN v12_notification_settings n USING(account) JOIN v15_monitor_settings m USING(account) WHERE b.account='ASSTRADES'";
           const q=await fetch('https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/d1/database/'+process.env.EXPECTED_D1+'/query',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({sql}),redirect:'error'});
           assert.equal(q.status,200);const jr=await q.json();assert.equal(jr.success,true);
-          const before=JSON.parse(Buffer.from(process.env.EXPECTED_SETTINGS,'base64').toString());
-          assert.deepEqual(jr.result?.[0]?.results?.[0],before,'D1/Telegram configuration changed after preflight');
+          const before=jr.result?.[0]?.results?.[0];
+          assert.ok(before,'D1 settings row missing');
+          assert.equal(createHash('sha256').update(JSON.stringify(before)).digest('hex'),process.env.EXPECTED_SETTINGS_HASH,'D1/Telegram configuration changed after preflight');
           const form=new FormData();
           form.set('metadata',JSON.stringify({main_module:'production-entry.mjs',compatibility_date:settings.compatibility_date,compatibility_flags:settings.compatibility_flags??[],bindings:settings.bindings.map(x=>({type:'inherit',name:x.name}))}));
           form.set('production-entry.mjs',new Blob([file],{type:'application/javascript+module'}),'production-entry.mjs');
