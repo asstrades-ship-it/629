@@ -3,6 +3,9 @@ name: 629 pinned production Worker
 on:
   workflow_dispatch:
     inputs:
+      preflight_only:
+        type: boolean
+        default: false
       confirm_revision:
         description: Full approved 40-character repair commit (blank runs tests only)
         type: string
@@ -22,6 +25,7 @@ defaults:
     shell: bash
 jobs:
   verify:
+    if: inputs.preflight_only != true
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -107,4 +111,67 @@ jobs:
           await api('/deployments',{strategy:'percentage',versions:[{version_id:id,percentage:100}]});
           await active(id);
           console.log('Verified Worker version',id);
+          NODE
+  preflight:
+    if: inputs.preflight_only && github.repository == 'asstrades-ship-it/629'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    environment: production
+    steps:
+      - name: Verify 629 production state without writes
+        env:
+          CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CONTROL: ${{ secrets.CONTROL_TOKEN }}
+          OPT_IN: ${{ vars.ALLOW_629_RELEASE }}
+        run: |
+          node --input-type=module <<'NODE'
+          const base='https://629.asstrades.workers.dev';
+          const account='https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5';
+          const {CF,CONTROL,OPT_IN}=process.env;
+          const check=async(label,fn)=>{
+            try {
+              const [ok,msg]=await fn();
+              console.log('::notice::'+label+' '+msg);
+              if(!ok)process.exitCode=1;
+            } catch {console.log('::error::'+label+' unavailable');process.exitCode=1}
+          };
+          async function read(url,key,body){
+            const r=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(15000),
+              headers:key?{authorization:'Bearer '+key,'Content-Type':'application/json'}:{},
+              method:body?'POST':'GET',body:body&&JSON.stringify(body)});
+            if(!r.ok)throw Error();
+            return r.json();
+          }
+          await check('bindings',async()=>[CF&&CONTROL&&OPT_IN==='true','CF='+!!CF+' CONTROL='+!!CONTROL+' release='+ (OPT_IN==='true')]);
+          await check('health',async()=>{
+            const h=await read(base+'/health');
+            return [h.app==='629'&&h.autoOrders===false&&h.researchOnly===true,'ordersOff='+(h.autoOrders===false)+' telegram='+(h.telegram===true)+' cloud='+(h.scanner==='CLOUD_ACTIVE')];
+          });
+          for(const market of ['BTCUSD','ETHUSD'])for(const tf of ['5m','15m','1h']){
+            const span={'5m':300,'15m':900,'1h':3600}[tf],end=Math.floor(Date.now()/1000/span)*span;
+            await check(market+' '+tf,async()=>{
+              const d=await read('https://api.india.delta.exchange/v2/history/candles?'+new URLSearchParams({symbol:market,resolution:tf,start:end-260*span,end:end-1}));
+              const rows=d.result.sort((a,b)=>a.time-b.time),bar=rows.at(-1);
+              const w=rows.slice(-12).reduce((s,c,i)=>s+(i+1)*Number(c.close),0)/78;
+              return [rows.length>=200&&+bar.time===end-span&&rows.every((c,i)=>+c.close>0&&(!i||c.time-rows[i-1].time===span)&&(!c.symbol||c.symbol===market)),
+                'close='+Number(bar.close)+' WMA12C='+w.toFixed(2)+' IST='+new Date((end+19800)*1000).toISOString().slice(0,16)];
+            });
+            if(tf!=='1h'&&CONTROL)await check('Worker '+market+' '+tf,async()=>{
+              const d=await read(base+'/background/connectivity?market='+market+'&tf='+tf,CONTROL,{});
+              return [d.ok&&d.market===market&&d.tf===tf&&d.lastOpen===(end-span)*1000,'lastOpen='+Number(d.lastOpen)+' expected='+(end-span)*1000];
+            });
+          }
+          if(CF){
+            await check('cron',async()=>{
+              const d=await read(account+'/workers/scripts/629/schedules',CF);
+              const ok=d.result.schedules.length===1&&d.result.schedules[0].cron==='2-59/5 * * * *';
+              return [ok,'matches='+ok];
+            });
+            await check('D1',async()=>{
+              const sql="SELECT b.mode,b.tf,n.automatic,n.telegram,json_extract(m.payload,'$.markets') markets FROM v10_background_settings b JOIN v12_notification_settings n USING(account) JOIN v15_monitor_settings m USING(account) WHERE b.account='ASSTRADES'";
+              const d=await read(account+'/d1/database/f7b694c5-eeac-43d2-87d9-1a0a31e9c7b9/query',CF,{sql});
+              const [r]=d.result[0].results;
+              return [d.success&&d.result[0].results.length===1,'active='+(r.mode==='CLOUD_ACTIVE')+' five='+(r.tf==='5m')+' automatic='+!!r.automatic+' telegram='+!!r.telegram+' pair='+(r.markets==='["BTCUSD","ETHUSD"]')];
+            });
+          }
           NODE
