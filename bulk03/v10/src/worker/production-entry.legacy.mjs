@@ -92,7 +92,7 @@ function telegramClient({ botToken, chatId, fetchFn = fetch, renderChart }) {
       const rateLimited = code === 429, serverFailure = code >= 500;
       throw Object.assign(Error(response.ok ? "TELEGRAM_REJECTED" : "TELEGRAM_HTTP_FAILURE"), {
         uncertain: method !== "getMe" && (!data || data?.ok !== false || serverFailure),
-        retry: rateLimited,
+        retry: rateLimited || method === 'getMe' && serverFailure,
         delay: Math.max(0, Number(data?.parameters?.retry_after) || 0) * 1e3
       });
     }
