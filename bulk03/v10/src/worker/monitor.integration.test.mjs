@@ -32,6 +32,8 @@ function database(){
 for(const pages of (isProduction?[[2],[3],[1,2,3]]:[[2]]))
 test('scheduled Worker publishes once, authenticates bot and uploads only enabled PNGs ('+pages.join(', ')+')',async t=>{
  const CONTROL_DB=database();
+ // Pin the clock so the second idempotency check cannot cross a five-minute candle boundary.
+ t.mock.method(Date,'now',()=>Date.UTC(2026,11,22,16,50,30));
  const env={CONTROL_DB,CONTROL_TOKEN:'x'.repeat(32),CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true',TELEGRAM_BOT_TOKEN:' 123:fixture ',TELEGRAM_CHAT_ID:'42',ASSTRADES_ALERT_SETTINGS:JSON.stringify({markets:['BTCUSD']})};
  if(isProduction){
   CONTROL_DB.db.exec("UPDATE v10_background_settings SET tf='5m'");
