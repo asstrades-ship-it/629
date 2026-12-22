@@ -1,13 +1,14 @@
 import {MARKETS} from '../core/constants.mjs';
-import {loadProduct09} from './product09.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
 import {timeframeStatus,STATUS_TFS} from '../engine/mtfStatus.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {computeIndicatorBundle} from '../engine/indicators.mjs';
 import {hlcOverlays} from '../engine/hlc.mjs';
-import {loadCompletedCandles} from './combinedPreview.mjs';
+import {combinedPreview,loadCompletedCandles} from './combinedPreview.mjs';
 import {cloudTransport} from './cloudTransport.mjs';
 import {createDeliverySenders} from './deliverySenders.mjs';
+import {readMonitor} from './monitorStore.mjs';
+import {telegramClient,confirmed} from './telegramClient.mjs';
 function reportLevels(rows) {
   const current = rows.at(-1), previous = rows.at(-2);
   const range = window => ({
@@ -32,21 +33,17 @@ function makeReport(rows, tf, mode, now, market) {
   const {support,resistance,event} = reportLevels(rows);
   const end = rows.at(-1);
   const fmt = n => Number.isFinite(n) ? n.toFixed(['SOLUSD','XRPUSD'].includes(market)?4:2) : 'N/A';
-  const average = b.volSma20.at(-2);
-  const volume = average > 0 ? fmt(end.volume/average)+'x prior SMA20' : 'no baseline';
   const overlays = Object.fromEntries(Object.entries(hlcOverlays(rows,b))
     .filter(([key])=>mode==='master' ? (key==='VWAP_STANDARD'||(key.endsWith('C')&&key!=='VWAPC')) : key===mode));
   const caption = [
     'ASSTRADES '+market+' · '+tf+' · '+mode+' · research only',
     'Closed '+formatIstTimestamp(end.ts+RESOLUTION_MS[tf]),
     state.status+' · Close '+fmt(end.close),
-    'ATR14 '+fmt(b.atr14.at(-1))+' · RSI14 '+fmt(b.rsi14.at(-1))+' · ADX14 '+fmt(state.adx),
-    'Volume '+fmt(end.volume)+' · '+volume,
     'S '+fmt(support)+' · R '+fmt(resistance)+' · '+event,
     Object.entries(overlays).filter(([k])=>mode!=='master'||k==='VWAP_STANDARD'||(k.endsWith('C')&&k!=='VWAPC'))
       .map(([k,v])=>k+' '+fmt(v.values.at(-1))).join(' · ')
   ].join('\n');
-  return {market,tf,closedAt:end.ts+RESOLUTION_MS[tf],atr:b.atr14.at(-1),volume:true,candles:rows.slice(-60), overlays, caption, levels:[support,resistance]};
+  return {market,tf,closedAt:end.ts+RESOLUTION_MS[tf],atr:b.atr14.at(-1),volume:false,candles:rows.slice(-60), overlays, caption, levels:[support,resistance]};
 }
 
 export async function sendReports(request,env,headers) {
@@ -81,29 +78,37 @@ export async function sendCurrentStatus(request,env,headers){
  const reply=(body,status=200)=>Response.json({account:'ASSTRADES',autoOrders:false,...body},{headers,status});
  const results=[];
  try{
-  const {readMonitor}=await import('./monitorStore.mjs');
-  const {combinedPreview}=await import('./combinedPreview.mjs');
-  const {telegramClient,confirmed}=await import('./telegramClient.mjs');
   const settings=await readMonitor(env);
   const client=telegramClient(await cloudTransport(env,{telegram:true,mobile:false}));
   await client.verify();
-  for(const market of settings.markets??['BTCUSD']){
+  const nowMs=Date.now();
+  for(const market of settings.markets){
    const receipts=[];
    try{
-    const preview=await combinedPreview({market,product:await loadProduct09(market),tf:'5m',monitorOptions:settings,nowMs:Date.now()});
-    const monitor=preview.monitor;
-    if(!monitor?.charts?.length)throw Error('NO_CHARTS');
-    const message='TEST • ASSTRADES '+market+' CURRENT STATUS — RESEARCH ONLY — NOT A NEW ENTRY\n'+String(monitor.text??preview.text??'WAIT DATA').slice(0,3500);
-    const msg=await client.text(message);
+    let chart;
+    try{
+     const {monitor}=await combinedPreview({market,tf:settings.signalTf,nowMs,manualStatus:true,
+      monitorOptions:{...settings,charts:false,hdChart:false}});
+     chart=monitor?.charts.find(c=>c.pageNumber===3);
+    }catch(e){
+     if(!(e instanceof TypeError||['TimeoutError','AbortError'].includes(e.name)||
+      /^(UPSTREAM_HTTP_\d{3}|INVALID_OR_STALE_HISTORY|MARKET_MISMATCH)$/.test(e.message)))throw e;
+    }
+    const caption='TEST • '+market+' CURRENT STATUS';
+    const message=['TEST • AUTOMATIC RESEARCH — NOT A LIVE SIGNAL',
+     chart?.masterDetails.sharedDetails??(market+' • WAIT DATA • Image 3 unavailable for '+settings.signalTf+' closed candles.'),
+     'Auto orders OFF'].join('\n');
+    const msg=await client.text(message.slice(0,4096));
     if(!confirmed(msg))throw Error('NO_RECEIPT');
     receipts.push(msg.message_id);
-    for(const chart of monitor.charts.slice(0,3)){
-     const photo=await client.photo({...chart,caption:'TEST • '+market+' CURRENT STATUS\n'+String(chart.caption??'').slice(0,900)});
+    if(chart){
+     const photo=await client.photo({...chart,caption:[caption,chart.caption,
+      chart.masterDetails.sharedDetails].join('\n').slice(0,1024)});
      if(!confirmed(photo,true))throw Error('NO_RECEIPT');
      receipts.push(photo.message_id);
     }
-    results.push({market,ok:true,receipts});
-   }catch{results.push({market,ok:false,receipts});}
+    results.push({market,ok:true,receipts,...(!chart?{reason:'SUMMARY_UNAVAILABLE'}:{})});
+   }catch{results.push({market,ok:false,receipts,reason:'DELIVERY_FAILED'});}
   }
   return reply({ok:results.length>0&&results.every(r=>r.ok),results},results.length>0&&results.every(r=>r.ok)?200:503);
  }catch{return reply({ok:false,results,reason:'STATUS_FAILED'},503);}

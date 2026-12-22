@@ -83,12 +83,13 @@ test('WMA12 close crossover remains informational and produces the ten-timeframe
  const primary=primaryEntry({histories:data,tf:'5m',nowMs});
  assert.equal(primary.action,'WAIT');
  assert.equal(primary.closeCrossover,'ABOVE');
- const settings=monitorSettings(JSON.stringify({alerts:['cross'],alertFrames:['5m']}));
+ const settings=monitorSettings(JSON.stringify({alerts:['cross'],alertFrames:['5m'],darkChart:true}));
  const monitor=telegramMonitor({market:'BTCUSD',histories:data,tf:'5m',nowMs,settings,changes:[],automatic:true});
  assert.match(monitor.report.messages.join('\n'),/WMA12 CLOSE CROSSOVER ABOVE.*information only/);
- const eventChart=monitor.report.charts.find(c=>c.mtfEvent);
+ const eventChart=monitor.report.charts.find(c=>c.hd);
  assert.deepEqual(eventChart.panels.map(p=>p.tf),STATUS_TFS);
- assert.ok(monitor.report.charts.some(c=>Array.isArray(c.summary)));
+ assert.deepEqual(monitor.report.charts.map(c=>c.pageNumber),[1,2,3]);
+ assert.equal(monitor.report.charts[2].summary.length,10);
 });
 
 test('WMA signal-only plan bypasses product and lot sizing but preserves directional barriers',()=>{
@@ -104,18 +105,23 @@ test('WMA signal-only plan bypasses product and lot sizing but preserves directi
  }
 });
 
-test('every-five-minute regular chart bundles 5m, 15m and 1h without WAIT text',async()=>{
+test('quiet five-minute WAIT sends only the Main Chart and preserves the ten-frame HD preview',async()=>{
  const data=histories();
  const settings=monitorSettings(JSON.stringify({frames:['5m','15m','1h'],summary:false}));
  const monitor=telegramMonitor({market:'ETHUSD',histories:data,tf:'5m',nowMs,settings,changes:[],
   previousDirection:{direction:'MIXED',stamp:nowMs-900000,bucket:-1}});
- const chart=monitor.report.charts[0];
- assert.deepEqual(chart.panels.map(p=>p.tf),['5m','15m','1h']);
+ assert.deepEqual(monitor.report.charts.map(c=>c.pageNumber),[1]);
+ assert.deepEqual(monitor.report.charts[0].panels.map(p=>p.tf),['5m','15m','1h']);
+ const chart=monitor.charts.find(c=>c.pageNumber===2);
+ assert.deepEqual(chart.panels.map(p=>p.tf),STATUS_TFS);
  assert.equal(chart.market,'ETHUSD');
  assert.deepEqual(monitor.report.messages,[]);
  assert.equal(monitor.report.silent,false);
+ const main=Buffer.from(await workerChartPng(monitor.report.charts[0]));
+ assert.deepEqual([main.readUInt32BE(16),main.readUInt32BE(20)],[1440,1080]);
  const png=Buffer.from(await workerChartPng(chart));
- assert.equal(png.readUInt32BE(16),1440);
+ assert.equal(png.readUInt32BE(16),2160);
+ assert.equal(png.readUInt32BE(20),4050);
 });
 
 test('WMA event image has ten closed timeframe panels and mocked Telegram gets image plus text',async()=>{
@@ -124,7 +130,7 @@ test('WMA event image has ten closed timeframe panels and mocked Telegram gets i
  const settings=monitorSettings();
  const monitor=telegramMonitor({market:'BTCUSD',histories:data,tf:'5m',nowMs,settings,changes:[]});
  assert.equal(monitor.decision.action,'BUY');
- const eventChart=monitor.report.charts.find(c=>c.mtfEvent);
+ const eventChart=monitor.report.charts.find(c=>c.hd);
  assert.deepEqual(eventChart.panels.map(p=>p.tf),STATUS_TFS);
  const calls=[];
  const sender=createDeliverySenders({botToken:'1:fixture',chatId:'42',testMode:true,charts:[eventChart],
@@ -136,7 +142,7 @@ test('WMA event image has ten closed timeframe panels and mocked Telegram gets i
     assert.match(form.get('caption'),/BTCUSD/);
    }
    return Response.json({ok:true,result:{username:'ASSTRADESbot',message_id:calls.length,
-    photo:method==='sendPhoto'?[{file_id:'fixture',width:1440,height:2700}]:undefined}});
+    photo:method==='sendPhoto'?[{file_id:'fixture',width:2160,height:4050}]:undefined}});
   }}).telegram;
  await sender({id:'ASSTRADES-V10:BTCUSD:fixture',channel:'telegram',
   messages:monitor.report.messages,receipts:[]});

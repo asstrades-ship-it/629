@@ -10,7 +10,9 @@ import {maCrossovers} from '../src/engine/mtfCrossovers.mjs';
 import {STRATEGIES_26} from '../src/core/constants.mjs';
 import {STRATEGIES_26 as dashboardIds} from '../../../v10-assets/core/constants.mjs';
 import {completedIndicators,mountMonitor} from '../../../v10-assets/dashboard.mjs';
+import {commonVwap as browserVwap} from '../../../v10-assets/engine/commonVwap.mjs';
 import * as modular from '../src/github/monitorStore.mjs';
+import {monitorSettings as currentSettings,telegramMonitor as currentMonitor} from '../src/github/telegramMonitor.mjs';
 
 const read=name=>readFileSync(new URL(name,import.meta.url),'utf8');
 const source=read('../src/worker/production-entry.mjs');
@@ -25,8 +27,8 @@ const ui=rows=>rows.map(({ts:t,open:o,high:h,low:l,close:c,volume:v})=>({t,o,h,l
 function monitor(bars,options={},extra={}){
  const nowMs=extra.nowMs??start+bars.length*step;
  const histories=extra.histories??{'5m':bars,'15m':flat15m(nowMs)};
- return api.telegramMonitor({nowMs,tf:'5m',histories,changes:[],
-  settings:api.monitorSettings(JSON.stringify({frames:['5m'],...options})),...extra});
+ return currentMonitor({nowMs,tf:'5m',histories,changes:[],
+  settings:currentSettings(JSON.stringify({frames:['5m'],...options})),...extra});
 }
 function flat15m(nowMs){
  const span=900000,end=Math.floor(nowMs/span)*span;
@@ -76,8 +78,7 @@ for(const [name,worker] of Object.entries({standalone:api,modular})){
   assert.equal(db.prepare("SELECT payload FROM v15_monitor_settings WHERE account='SECOND'").get().payload,'untouched');
  });
 }
-test('dashboard checkbox toggles survive a Worker reload and reach all report photos',async t=>{
- const {call}=fixture(t,api);
+test('dashboard checkbox toggles survive a Worker reload and reach the HD report',async t=>{
  const controls={},labels={};
  const element=()=>({add(){},replaceChildren(){},append(box,title){
   if(box?.type==='checkbox')labels[title.slice(0,3)]=box;
@@ -87,8 +88,15 @@ test('dashboard checkbox toggles survive a Worker reload and reach all report ph
  const previous=Object.getOwnPropertyDescriptors(globalThis);
  t.after(()=>{for(const key of ['document','Option'])if(previous[key])Object.defineProperty(globalThis,key,previous[key]);else delete globalThis[key]});
  globalThis.Option=class {};
- globalThis.document={createElement:element,getElementById:id=>id==='monitorSettings'?panel:{checked:true,parentNode:{querySelector:()=>({value:'3'})}}};
+ globalThis.document={createElement:element,getElementById:id=>id==='monitorSettings'?panel:{
+  checked:true,parentNode:{querySelectorAll:()=>[{value:'2'},{value:'solid'}],querySelector:()=>({value:'#000000'})}
+ }};
  let saved;
+ let data={settings:currentSettings(),interval:'5m',mobile:true,telegram:true};
+ const call=async(_,body)=>{
+  if(body){saved=body.settings;data={...data,...body,settings:body.settings};}
+  return data;
+ };
  const reload=mountMonitor(call,data=>saved=data.settings);
  await reload();
  const toggle=id=>{labels[id].checked=!labels[id].checked;labels[id].onchange()};
@@ -115,7 +123,7 @@ test('empty selection respects WMA12 HIGH/LOW, signal timeframe and volume thres
  const baseDecision={decision:'BUY',frame:'5m'};
  const options={volumeFilter:true};
  const result=monitor(rows,options,{tf:'15m',baseDecision});
- assert.ok(['WMA12H','WMA12L'].every(k=>Object.hasOwn(result.charts[0].panels[0].overlays,k)));
+ assert.ok(['WMA12H','WMA12L'].every(k=>Object.hasOwn(result.charts.find(c=>c.hd).panels.find(p=>p.tf==='5m').overlays,k)));
  assert.equal(result.decision.action,'WAIT');
  const breakout=[...rows.slice(0,-1),row(287,90340)];
  const gates={...options,trend1m:false,trend3m:false};
@@ -139,6 +147,7 @@ test('05:30 IST reset, no carry across AVWAP boundaries or forming bars',()=>{
 test('chart and standalone monitor use identical volume-weighted completed 5m observations',()=>{
  const base=rows.map((c,i)=>({...c,volume:i%3+1}));
  const now=start+288*step,ref=commonVwap(base,now);
+ assert.deepEqual(browserVwap(base,now),ref);
  const higher=Array.from({length:240},(_,i)=>row(i-144,89000,900000));
  const b=applyCommonVwap(computeIndicatorBundle(higher),ref,higher,900000,now);
  const chart=completedIndicators(ui([...higher,row(96,1,900000)]),900000,now,ref);
@@ -149,10 +158,14 @@ test('chart and standalone monitor use identical volume-weighted completed 5m ob
  }
  assert.equal(b.avwap15m[144],90000+8/6);
  const result=monitor(base,{frames:['15m']},{histories:{'5m':base,'15m':[...higher,row(96,1,900000)]}});
- const panel=result.charts[0].panels[0];
+ const panel=result.charts.find(c=>c.hd).panels.find(p=>p.tf==='15m');
  assert.equal(panel.closedAt,now);
  assert.deepEqual(panel.overlays.VWAPC.values,hlcOverlays(higher,b).VWAPC.values.slice(-60));
- assert.equal(panel.total,8);
+ assert.equal(panel.total,14);
+ assert.equal(panel.total,Object.keys(panel.overlays).length);
+ const summary=monitor(base,{frames:['15m']},{manualStatus:true,histories:{'5m':base,'15m':higher}})
+  .charts.find(c=>c.pageNumber===3).summary.find(p=>p.tf==='15m');
+ assert.equal(summary.total,8);
  assert.equal(panel.direction,'MIXED');
 });
 test('ATR14 requires 14 true ranges, then follows Wilder smoothing and excludes live bars',()=>{
@@ -170,12 +183,21 @@ test('ATR14 requires 14 true ranges, then follows Wilder smoothing and excludes 
 test('Master MA separates fresh and historical directions and ignores missing VWAP',()=>{
  const bars=rows.map((c,i)=>row(i,i<240?90000-i:89000+(i-240)*50));
  const result=monitor(bars);
- const panel=result.charts[0].panels[0];
+ const panel=result.charts.find(c=>c.hd).panels.find(p=>p.tf==='5m');
  assert.ok(panel.crosses.length);
  assert.ok(panel.crosses.every(e=>e.fresh===(e.closedAt===panel.closedAt)));
  const falling=[...rows.slice(0,-1),row(287,85000)];
- assert.equal(monitor(rows).charts[0].panels[0].direction,'LONG');
- assert.equal(monitor(rows.slice(1),{},{nowMs:start+288*step}).charts[0].panels[0].direction,'LONG');
+ for(const bars of [rows,rows.slice(1)]){
+  const p=monitor(bars,{},{nowMs:start+288*step}).charts.find(c=>c.hd).panels.find(p=>p.tf==='5m');
+  const values=Object.values(p.overlays).map(o=>o.values.at(-1)).filter(Number.isFinite);
+  assert.equal(p.above,values.filter(v=>p.close>v).length);
+  assert.equal(p.below,values.filter(v=>p.close<v).length);
+  assert.equal(p.direction,'MIXED');
+ }
+ const narrow=rows.map(c=>({...c,high:c.close+1,low:c.close-1}));
+ assert.equal(monitor(narrow).charts.find(c=>c.hd).panels.find(p=>p.tf==='5m').direction,'LONG');
+ assert.equal(monitor(rows.slice(1),{},{nowMs:start+288*step}).charts.find(c=>c.hd)
+  .panels.find(p=>p.tf==='5m').overlays.VWAPC.values.at(-1),null);
  const minute=falling.map((c,i)=>({...c,ts:start+i*60000}));
  const events=maCrossovers('BTCUSD','1m',minute,start+288*60000);
  assert.ok(events.length);

@@ -26,3 +26,16 @@ test('compact MTF event image supports all ten timeframe panels',async()=>{
  assert.equal(png.readUInt32BE(16),1440);
  assert.equal(png.readUInt32BE(20),2700);
 });
+
+test('HD report requires all ten ordered panels and renders at Telegram-safe 2160px width',async()=>{
+ const names=['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC'];
+ const panel={candles:[{open:10,high:12,low:9,close:11,ts:1},{open:11,high:12,low:8,close:9,ts:2}],overlays:Object.fromEntries(names.map(name=>[name,{enabled:true,style:'solid',color:'#008000',values:[10,9]}]))};
+ const timeframes=['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d'];
+ const png=Buffer.from(await workerChartPng({compact:true,hd:true,panels:timeframes.map(tf=>({...panel,tf}))}));
+ assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[2160,4050]);
+ assert.ok(png.length<10_000_000);
+ const raw=inflateSync(png.subarray(41,41+png.readUInt32BE(33)));
+ const blankRow=75*(2160*3+1);
+ assert.deepEqual([...raw.subarray(blankRow+1,blankRow+4)],[255,255,255]);
+ await assert.rejects(workerChartPng({compact:true,hd:true,panels:timeframes.slice(1).map(tf=>({...panel,tf}))}),/INVALID_HD_LAYOUT/);
+});

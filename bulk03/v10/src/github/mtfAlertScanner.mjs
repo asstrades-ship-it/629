@@ -40,5 +40,5 @@ export async function scanMtf({market='BTCUSD',timeframes=STATUS_TFS,ledger,fetc
 export function formatMtfEvent(e){
  const f=n=>Number.isFinite(n)?n.toFixed(2):'Unavailable';
  const names={wma12:'WMA12',wma144:'WMA144',ema21:'EMA21',ema50:'EMA50',ema200:'EMA200',dailyVwap:'VWAP'};
- return ['ASSTRADES PRO | '+e.market+' | '+e.tf,new Date(e.ts+RESOLUTION_MS[e.tf]).toLocaleString('en-GB',{timeZone:'Asia/Kolkata'})+' IST (closed)',e.pair?names[e.pair[0]]+' crossed '+e.direction+' '+names[e.pair[1]]:e.previousStatus+' → '+e.status,'Price: USD '+f(e.price),...(e.pair?e.pair.map((p,i)=>names[p]+': '+f(e.values[i])):['WMA12: '+f(e.wma12),'EMA21: '+f(e.ema21),'ADX: '+f(e.adx)]),'Entry: WAIT — independent indicator event'].join('\n');
+ return ['ASSTRADES PRO | '+e.market+' | '+e.tf,new Date(e.ts+RESOLUTION_MS[e.tf]).toLocaleString('en-GB',{timeZone:'Asia/Kolkata'})+' IST (closed)',e.pair?names[e.pair[0]]+' crossed '+e.direction+' '+names[e.pair[1]]:e.previousStatus+' → '+e.status,'Price: USD '+f(e.price),...(e.pair?e.pair.map((p,i)=>names[p]+': '+f(e.values[i])):['WMA12: '+f(e.wma12),'EMA21: '+f(e.ema21)]),'Entry: WAIT — independent indicator event'].join('\n');
 }

@@ -29,20 +29,21 @@ function database(){
  }};
 }
 
-for(const summaryOnly of (isProduction?[false,true]:[false]))
-test('scheduled Worker publishes once, authenticates bot and uploads only enabled PNGs'+(summaryOnly?' (summary only)':''),async t=>{
+for(const pages of (isProduction?[[2],[3],[1,2,3]]:[[2]]))
+test('scheduled Worker publishes once, authenticates bot and uploads only enabled PNGs ('+pages.join(', ')+')',async t=>{
  const CONTROL_DB=database();
  const env={CONTROL_DB,CONTROL_TOKEN:'x'.repeat(32),CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true',TELEGRAM_BOT_TOKEN:' 123:fixture ',TELEGRAM_CHAT_ID:'42',ASSTRADES_ALERT_SETTINGS:JSON.stringify({markets:['BTCUSD']})};
  if(isProduction){
   CONTROL_DB.db.exec("UPDATE v10_background_settings SET tf='5m'");
-  if(summaryOnly){
-   CONTROL_DB.db.exec(readFileSync(new URL('../../migrations/0015_monitor.sql',import.meta.url),'utf8'));
-   CONTROL_DB.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(JSON.stringify({markets:['BTCUSD'],charts:false,summary:true}));
-  }
+  CONTROL_DB.db.exec(readFileSync(new URL('../../migrations/0015_monitor.sql',import.meta.url),'utf8'));
+  CONTROL_DB.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(JSON.stringify({markets:['BTCUSD'],charts:pages.includes(1),hdChart:pages.includes(2),darkChart:pages.includes(3),telegramText:true}));
  }
  else{
   CONTROL_DB.db.exec(readFileSync(new URL('../../migrations/0015_monitor.sql',import.meta.url),'utf8'));
-  CONTROL_DB.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(JSON.stringify({every5mStatus:true}));
+  CONTROL_DB.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(JSON.stringify({markets:['BTCUSD'],every5mStatus:true,charts:false,hdChart:true,darkChart:false,telegramText:true}));
+ }
+ if(pages.length===3){
+  CONTROL_DB.db.exec(readFileSync(new URL('../../migrations/0016_telegram_outbox.sql',import.meta.url),'utf8'));
  }
  const photos=[],messages=[],calls=[];
  t.mock.method(globalThis,'fetch',async (url,opts)=>{
@@ -79,34 +80,50 @@ test('scheduled Worker publishes once, authenticates bot and uploads only enable
  assert.equal(messages.length,result.monitor.decision.action==='WAIT'?0:1);
  assert.ok(messages.every(m=>m.length<=4096));
  if(isProduction){
-  assert.deepEqual(calls,summaryOnly?['getMe','sendMessage','sendPhoto']:['getMe','sendMessage','sendPhoto','sendPhoto','sendPhoto']);
-  assert.match(messages[0],/FRESH SELL/);
-  assert.match(photos[0][0],/FRESH SELL/);
-  assert.equal(photos[0][1].subarray(0,8).toString('hex'),'89504e470d0a1a0a');
-  if(summaryOnly){
-   assert.equal(photos[0][1].readUInt32BE(16),1440);
-   assert.equal(photos[0][1].readUInt32BE(20),1760);
-   assert.equal(result.monitor.charts.length,1);
-   assert.equal(result.monitor.charts[0].summary.length,10);
-  }else{
-   assert.equal(photos[0][1].readUInt32BE(16),2880);
-   assert.equal(photos[0][1].readUInt32BE(20),2640);
-   assert.equal(result.monitor.charts.length,3);
-   assert.deepEqual(result.monitor.charts[0].panels.map(p=>p.tf),['5m','15m','1h']);
-   assert.deepEqual(result.monitor.charts[1].panels.map(p=>p.tf),['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d']);
-   assert.match(photos[0][0],/5m \/ 15m \/ 1h/);
+  assert.deepEqual(calls,['getMe','sendMessage',...pages.map(()=>'sendPhoto')]);
+  assert.match(messages[0],/SELL \/ SHORT/);
+  assert.deepEqual(result.monitor.charts.map(c=>c.pageNumber),pages);
+  for(const [i,[caption,png]] of photos.entries()){
+   const page=pages[i],chart=result.monitor.charts[i];
+   assert.match(caption,/SELL \/ SHORT/);
+   assert.match(caption,/FRESH SELL/);
+   assert.match(caption,/BTCUSD/);
+   assert.ok(caption.includes('Image '+page));
+   assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+   assert.ok(png.length<10_000_000);
+   const width=png.readUInt32BE(16),height=png.readUInt32BE(20);
+   if(page===1){
+    assert.deepEqual([width,height],[1440,1080]);
+    assert.deepEqual(chart.panels.map(p=>p.tf),['5m','15m','1h']);
+    assert.match(caption,/5m • .* IST • \d+\.\d{2}/);
+   }else if(page===2){
+    assert.deepEqual([width,height],[2160,4050]);
+    assert.deepEqual(chart.panels.map(p=>p.tf),['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d']);
+    assert.match(caption,/1m \/ 3m \/ 5m/);
+   }else{
+    assert.equal(width,720);
+    assert.ok(height>1760);
+    assert.equal(chart.summary.length,10);
+   }
   }
  }else{
   assert.equal(photos.length,1);
-  assert.ok(photos[0][0].includes('1m / 3m / 5m / 15m'+' •'));
-  assert.equal(photos[0][1].readUInt32BE(20),1080);
-  assert.match(result.monitor.text,/Volume .*\nRSI14 .*\nATR14 .*\nSupport .*Resistance/);
+  assert.ok(photos[0][0].includes('1m / 3m / 5m / 15m'));
+  assert.deepEqual([photos[0][1].readUInt32BE(16),photos[0][1].readUInt32BE(20)],[2160,4050]);
+  assert.ok(photos[0][1].length<10_000_000);
+  assert.deepEqual(result.monitor.charts.map(c=>c.panels.map(p=>p.tf))[0],['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d']);
+  assert.deepEqual(Object.keys(result.monitor.charts[0].panels[2].overlays),['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
+  assert.match(result.monitor.text,/OHLC .*INDICATORS: .*WMA12H.*NEAREST SUPPORTS .*NEAREST RESISTANCES .*CROSSOVERS .*BREAKOUT .*BREAKDOWN .*RETEST/s);
+  assert.match(result.monitor.text,/IST/);
   assert.equal(photos[0][1].subarray(0,8).toString('hex'),'89504e470d0a1a0a');
- assert.match(photos[0][0],/ IST/);
  }
  assert.equal((await worker.scheduled({},env)).scanned,false);
- assert.equal(photos.length,isProduction?(summaryOnly?1:3):1);
- assert.equal(CONTROL_DB.db.prepare('SELECT state FROM v10_delivery_ledger').get().state,'SENT');
+ assert.equal(photos.length,pages.length);
+ if(pages.length===3){
+  const outbox=CONTROL_DB.db.prepare('SELECT state,part FROM v16_telegram_outbox').get();
+  assert.equal(outbox.state,'DONE');
+  assert.equal(outbox.part,4);
+ }else assert.equal(CONTROL_DB.db.prepare('SELECT state FROM v10_delivery_ledger').get().state,'SENT');
  CONTROL_DB.db.close();
 });
 
@@ -115,7 +132,7 @@ test('frozen choppy range breaks then retests, settings suppress charts and filt
  const rows=Array.from({length:240},(_,i)=>({ts:nowMs-(240-i)*300000,open:100,high:102,low:98,close:100+(i%2),volume:10}));
  Object.assign(rows.at(-2),{close:105,high:106});
  Object.assign(rows.at(-1),{open:105,low:102,high:107,close:106});
- const run=alerts=>telegramMonitor({histories:{'5m':rows},tf:'5m',nowMs,changes:[],settings:monitorSettings(JSON.stringify({frames:['5m'],charts:false,summary:false,indicators:['EMA21C'],alerts}))});
+ const run=alerts=>telegramMonitor({histories:{'5m':rows},tf:'5m',nowMs,changes:[],settings:monitorSettings(JSON.stringify({frames:['5m'],charts:false,hdChart:false,darkChart:false,telegramText:false,indicators:['EMA21C'],alerts}))});
  const report=run(['retest']);
  assert.match(report.text,/RETEST_BUY/);
  assert.equal(report.triggered,true);
@@ -146,6 +163,9 @@ test('bulk06 migration changes monitor defaults while preserving execution and n
  assert.equal(settings.buyEntry,true);
  assert.equal(settings.sellEntry,true);
  assert.equal(settings.every5mStatus,true);
+ assert.equal(settings.hdChart,true);
+ assert.equal(settings.darkChart,false);
+ assert.equal(settings.telegramText,true);
  assert.equal(db.db.prepare('SELECT tf FROM v10_background_settings').get().tf,'5m');
  assert.equal(db.db.prepare('SELECT mode FROM v10_background_settings').get().mode,'CLOUD_ACTIVE');
  assert.deepEqual({...db.db.prepare('SELECT * FROM v12_notification_settings').get()},{account:'ASSTRADES',automatic:1,mobile:0,telegram:1});
@@ -160,7 +180,7 @@ test('authenticated preferences persist and preserve automatic and mobile contro
   headers:{Authorization:'Bearer '+token},method:body?'POST':'GET',body:body&&JSON.stringify(body)
  }),env);
  assert.equal((await call(null,'bad')).status,401);
- const settings={summary:true,frames:['2h','4h'],indicators:['EMA21H'],colors:{EMA21H:'#4622FF'},styles:{EMA21H:'dashed'},widths:{EMA21H:5},strategies:['S02']};
+ const settings={summary:true,frames:['2h','4h'],indicators:['EMA21H'],colors:{EMA21H:'#4622FF'},styles:{EMA21H:'dashed'},widths:{EMA21H:5},strategies:['S02'],hdChart:false,darkChart:true,telegramText:false};
  assert.equal((await call({settings,telegram:false})).status,200);
  const data=await (await call()).json();
  assert.equal(data.telegram,false);
@@ -174,18 +194,21 @@ test('authenticated preferences persist and preserve automatic and mobile contro
  assert.equal(data.settings.widths.EMA21H,5);
  assert.deepEqual(data.settings.styles,settings.styles);
  assert.deepEqual(data.settings.colors,settings.colors);
+ assert.equal(persisted.hdChart,false);
+ assert.equal(persisted.darkChart,true);
+ assert.equal(persisted.telegramText,false);
  assert.equal((await call({settings:{widths:{EMA21C:7}},telegram:true})).status,400);
  assert.deepEqual({...db.db.prepare('SELECT * FROM v12_notification_settings').get()},{account:'ASSTRADES',automatic:1,mobile:0,telegram:0});
  db.db.close();
 });
 
-test('dashboard and Telegram share all closed HLC values while ignoring an open price spike',()=>{
+test('HD dashboard and Telegram share the exact closed-candle indicator values',()=>{
  const nowMs=Date.UTC(2026,11,15,12);
  const rows=Array.from({length:500},(_,i)=>({ts:nowMs-(500-i)*300000,open:100+i,close:101+i,low:98+i,high:102+i,volume:10+i}));
- const indicators=['VWAP_STANDARD',...['EMA21','EMA50','EMA200','WMA12','WMA144','VWAP'].flatMap(k=>['H','C','L'].map(s=>k+s))];
- const settings=monitorSettings(JSON.stringify({frames:['5m'],indicators,widths:{EMA21H:5},atr:true,summary:true}));
+ const indicators=['WMA12H','WMA12C','WMA12L','WMA144H','WMA144C','WMA144L','EMA21C','EMA50H','EMA50C','EMA50L','EMA200H','EMA200C','EMA200L','VWAPC'];
+ const settings=monitorSettings(JSON.stringify({frames:['5m'],indicators,widths:{EMA21C:5},hdChart:true}));
  const report=telegramMonitor({histories:{'5m':rows},changes:[],nowMs,tf:'5m',settings});
- const chart=report.charts[0].panels[0];
+ const chart=report.charts.find(c=>c.pageNumber===2).panels.find(p=>p.tf==='5m');
  const browser=rows.map(c=>({t:c.ts,o:c.open,h:c.high,l:c.low,c:c.close,v:c.volume}));
  browser.push({t:nowMs,c:1e8});
  const main=completedIndicators(browser,300000,nowMs);
@@ -194,9 +217,8 @@ test('dashboard and Telegram share all closed HLC values while ignoring an open 
   assert.equal(values.at(-1),null);
   assert.deepEqual(chart.overlays[key].values,values.slice(-61,-1));
  }
- assert.equal(chart.atr,main.atr14.at(-2));
- assert.equal(chart.overlays.EMA21H.width,5);
- assert.equal(chart.overlays.EMA21C.width,2);
+ assert.equal(chart.overlays.EMA21C.width,5);
+ assert.equal(chart.overlays.EMA21H,undefined);
  assert.deepEqual(monitorSettings().indicators,['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
 });
 
@@ -236,7 +258,7 @@ test('manual production test route requires credentials and uses encoded common 
  assert.equal((await call('bad')).status,401);
  const response=await call(env.CONTROL_TOKEN);
  assert.equal(response.status,200,await response.text());
- assert.deepEqual(calls,isProduction?['getMe','sendMessage','sendPhoto']:['getMe','sendMessage']);
+ assert.deepEqual(calls,['getMe','sendMessage']);
  if(isProduction)assert.equal(env.CONTROL_DB.db.prepare('SELECT COUNT(*) n FROM v10_latest_snapshot').get().n,0);
 });
 
@@ -267,15 +289,17 @@ test('manual report verifies photo receipts and rejects incomplete responses '+m
  assert.equal((await call()).status,503);
 });
 
-test('optional chart groups, all strategy settings and original indicator colors',()=>{
+test('HD chart always has ten timeframes and exactly fourteen default indicator overlays',()=>{
  const nowMs=Date.UTC(2026,11,15,12);
- const settings=monitorSettings(JSON.stringify({frames:['2h','4h'],summary:true,strategies:Array.from({length:26},(_,i)=>'S'+String(i+1).padStart(2,'0'))}));
+ const settings=monitorSettings(JSON.stringify({frames:['2h','4h'],hdChart:true,strategies:Array.from({length:26},(_,i)=>'S'+String(i+1).padStart(2,'0'))}));
  const histories=Object.fromEntries(settings.frames.map(tf=>[tf,Array.from({length:500},(_,i)=>({
   ts:nowMs-(500-i)*RESOLUTION_MS[tf],open:1000+i,high:1002+i,low:999+i,close:1001+i,volume:10
  }))]));
  const {charts}=telegramMonitor({histories,changes:[],tf:'5m',nowMs,settings});
- assert.deepEqual(charts[0].panels.map(p=>p.tf),['2h','4h']);
- assert.deepEqual(Object.values(charts[0].panels[0].overlays).map(v=>v.color),['#000000','#000000','#000000','#00FF00','#008000','#008000','#008000','#00FFFF','#00FFFF','#00FFFF','#FF00FF','#FF00FF','#FF00FF','#6A6AFF']);
+ assert.equal(charts.length,1);
+ assert.deepEqual(charts[0].panels.map(p=>p.tf),['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d']);
+ assert.deepEqual(Object.keys(charts[0].panels[6].overlays),['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
+ assert.deepEqual(Object.values(charts[0].panels[6].overlays).map(v=>v.color),['#000000','#000000','#000000','#00FF00','#008000','#008000','#008000','#00FFFF','#00FFFF','#00FFFF','#FF00FF','#FF00FF','#FF00FF','#6A6AFF']);
 });
 
 test('published dashboard calculation modules match the Worker source',()=>{
@@ -292,7 +316,7 @@ test('offset cron recovers intermediate closes across partial and failed scans w
  CONTROL_DB.db.exec("UPDATE v10_background_settings SET tf='5m'");
  const env={CONTROL_DB,CONTROL_TOKEN:'a'.repeat(36),CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true',
   TELEGRAM_BOT_TOKEN:'fixture',TELEGRAM_CHAT_ID:'42',ASSTRADES_ALERT_SETTINGS:JSON.stringify({
-   markets:['BTCUSD'],frames:['1m','3m'],alertFrames:['1m','3m'],alerts:[],strategies:['S10'],charts:false,summary:false,details:false
+   markets:['BTCUSD'],frames:['1m','3m'],alertFrames:['1m','3m'],alerts:[],strategies:['S10'],hdChart:false,darkChart:false,telegramText:false,details:false
   })};
  const start=Date.UTC(2026,11,15,18,27);
  const minute=60000;
@@ -333,8 +357,7 @@ test('offset cron recovers intermediate closes across partial and failed scans w
  assert.equal((await snapshotApi(stale,env,'CLOUD',start)).status,409);
  now=start+10*minute;
  missing='5m';
- if(isProduction)await assert.rejects(run(),/CLOUD_SCAN_FAILED/);
- else assert.equal((await run()).scanned,false);
+ assert.equal((await run()).scanned,false);
  now=start+15*minute;
  missing='';
  const recovered=await run();
@@ -373,14 +396,15 @@ test('intermediate status and MA crossings match independent completed-prefix sc
  assert.equal(telegramMonitor({...args,lastCloses:result.fastCloses}).triggered,false);
 });
 
-test('long panels and master summary can be disabled independently',()=>{
+test('HD panels and dark summary outputs can be disabled independently',()=>{
  const nowMs=Date.UTC(2026,11,15,12);
  const histories=Object.fromEntries(['5m','2h','4h'].map(tf=>[tf,Array.from({length:220},(_,i)=>({
   ts:nowMs-(220-i)*RESOLUTION_MS[tf],open:100,high:102,low:98,close:101,volume:10
  }))]));
  const charts=input=>telegramMonitor({histories,nowMs,tf:'5m',settings:monitorSettings(JSON.stringify(input)),changes:[]}).charts;
- assert.ok(charts({frames:['5m']}).length<=1);
- assert.deepEqual(charts({summary:false,frames:['5m','2h','4h']}).at(-1).panels.map(p=>p.tf),['2h','4h']);
+ assert.equal(charts({frames:['5m'],charts:false,hdChart:false,darkChart:false}).length,0);
+ assert.deepEqual(charts({frames:['5m'],charts:true,hdChart:false,darkChart:false}).map(c=>c.pageNumber),[1]);
+ assert.deepEqual(charts({frames:['5m','2h','4h'],charts:false,hdChart:true,darkChart:false})[0].panels.map(p=>p.tf),['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d']);
 });
 
 import {drain,enqueue} from '../github/telegramOutbox.mjs';
@@ -441,7 +465,7 @@ test('ambiguous write and abandoned in-flight claim are quarantined',async()=>{
 
 test('WAIT sends only images, never sends fallback text after definite rejection, respects delivery switch',async()=>{
  const f=outboxFixture();
- const job=reportParts({decision:{action:'WAIT'},charts:[{caption:'short'}],events:[],frame:'5m',nowMs:f.now,details:'WAIT',delivery:{periodicDue:true}});
+ const job=reportParts({decision:{action:'WAIT'},charts:[{caption:'short'}],events:[],frame:'5m',nowMs:f.now,details:'WAIT',textEnabled:false,delivery:{periodicDue:true}});
  assert.deepEqual(job.messages,[]);
  f.add(job);
  f.db.db.exec('UPDATE v12_notification_settings SET telegram=0');
@@ -459,10 +483,8 @@ test(pageOne?'scheduled WAIT sends Page 1 once per five-minute slot through the 
  const db=database();
  db.db.exec("UPDATE v10_background_settings SET tf='5m'");
  db.db.exec(readFileSync(new URL('../../migrations/0016_telegram_outbox.sql',import.meta.url),'utf8'));
- if(!pageOne){
-  db.db.exec(readFileSync(new URL('../../migrations/0015_monitor.sql',import.meta.url),'utf8'));
-  db.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(JSON.stringify({markets:['BTCUSD'],charts:false,summary:false}));
- }
+ db.db.exec(readFileSync(new URL('../../migrations/0015_monitor.sql',import.meta.url),'utf8'));
+ db.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(JSON.stringify({markets:['BTCUSD'],charts:pageOne,hdChart:false,darkChart:false,telegramText:pageOne}));
  const env={CONTROL_DB:db,CONTROL_TOKEN:'t'.repeat(36),TELEGRAM_BOT_TOKEN:' 123:abc ',TELEGRAM_CHAT_ID:'fixture',CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true',ASSTRADES_ALERT_SETTINGS:JSON.stringify({markets:['BTCUSD']})};
  const calls=[];
  t.mock.method(globalThis,'fetch',async(url,opts)=>{
@@ -476,9 +498,10 @@ test(pageOne?'scheduled WAIT sends Page 1 once per five-minute slot through the 
   if(u.pathname.endsWith('/sendPhoto')){
    const caption=opts.body.get('caption');
    assert.match(caption,/WAIT/);
+   assert.match(caption,/Image 1 • Main Chart/);
    assert.match(caption,/5m \/ 15m \/ 1h/);
    const png=Buffer.from(await opts.body.get('photo').arrayBuffer());
-   assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[2880,2640]);
+   assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[1440,1080]);
   }
   calls.push(u.pathname.split('/').at(-1));
   return Response.json({ok:true,result:{username:'asstradesbot',message_id:calls.length,photo:[{file_id:'id',width:720,height:1260}]}});
@@ -621,7 +644,7 @@ if(isProduction)test('09 ETH WMA signal survives product-sizing outage and text/
  t.after(()=>CONTROL_DB.db.close());
  CONTROL_DB.db.exec("UPDATE v10_background_settings SET tf='5m'");
  const env={CONTROL_DB,CONTROL_TOKEN:'x'.repeat(32),CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true',
- TELEGRAM_BOT_TOKEN:'123:fixture',TELEGRAM_CHAT_ID:'42',ASSTRADES_ALERT_SETTINGS:JSON.stringify({markets:['ETHUSD'],summary:true,charts:false})};
+ TELEGRAM_BOT_TOKEN:'123:fixture',TELEGRAM_CHAT_ID:'42',ASSTRADES_ALERT_SETTINGS:JSON.stringify({markets:['ETHUSD'],summary:true,charts:false,darkChart:false})};
  let now=Date.UTC(2026,11,15,18,27);
  const sent=[];
  t.mock.method(Date,'now',()=>now);
@@ -653,7 +676,7 @@ if(isProduction)test('09 ETH WMA signal survives product-sizing outage and text/
  assert.equal(result.snapshot.researchPlan.qty,undefined);
  assert.ok(result.monitor.dataReasons.product);
  assert.equal(sent.length,2);
- for(const text of sent){assert.match(text,/ETHUSD/);assert.match(text,/FRESH SELL/);assert.doesNotMatch(text,/BTCUSD/)}
+ for(const text of sent){assert.match(text,/ETHUSD/);assert.match(text,/SELL \/ SHORT/);assert.doesNotMatch(text,/BTCUSD/)}
  assert.equal((await run()).scanned,false);
  assert.equal(sent.length,2);
 });

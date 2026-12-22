@@ -1,43 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createHash} from 'node:crypto';
 import {reportPlan,reportParts} from '../src/github/reportPlan.mjs';
 import {loadCompletedCandles} from '../src/github/combinedPreview.mjs';
+import {monitorSettings,telegramMonitor} from '../src/github/telegramMonitor.mjs';
+import {createDeliverySenders} from '../src/github/deliverySenders.mjs';
+import {STRATEGIES_26} from '../src/core/constants.mjs';
+import {strategyDecision} from '../src/github/strategyDecision.mjs';
 const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
 const source=read('../src/worker/production-entry.mjs');
-// Expose private functions only in the in-memory test copy.
-const api=await import('data:text/javascript;base64,'+Buffer.from(source+
- '\nexport {reportPlan,reportParts,monitorSettings,telegramMonitor,loadCompletedCandles,STRATEGIES_26,strategyDecision,createDeliverySenders};').toString('base64'));
+const api={reportPlan,reportParts,monitorSettings,telegramMonitor,loadCompletedCandles,STRATEGIES_26,strategyDecision,createDeliverySenders};
 const nowMs=Date.UTC(2026,11,15,12),span=300000,frame='5m';
-const charts=[{caption:'fast'},{caption:'slow'},{caption:'Master Summary'}];
+const charts=[{market:'BTCUSD',caption:'HD',panels:Array(10)}];
 const row=(offset,close=90000)=>({ts:nowMs-offset*span,open:close,high:close+10,low:close-10,close,volume:10});
 const plan=(side,atr,close)=>({frame,rows:[row(1,close)],signal:{action:side},atr,rr:3,nowMs});
 const parts=decision=>api.reportParts({decision,charts,events:[],frame,nowMs});
 
-test('reviewed interpolated renderer and original WMA12C selection are pinned',()=>{
- for(const [from,to,expected] of [
-  ['workerChartPng','workerWebPush','cbd0765f72bdd080a4353a97f3245eb1d2768a183896ea7a28637edccadd0159'],
-  ['strategyDecision','combinedPreview','53a0455844030dc99905588f862bccd831e8ee167cf01a0bc3321761ae1434f4']
- ]){
-  const at=name=>source.indexOf('// src/github/'+name+'.mjs');
-  assert.equal(createHash('sha256').update(source.slice(at(from),at(to))).digest('hex'),expected);
- }
+test('monitor defaults keep exactly fourteen indicators and WMA12C remains informational',()=>{
+ assert.deepEqual(api.monitorSettings().indicators,['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
  assert.deepEqual(api.monitorSettings().strategies,[]);
  assert.equal(api.STRATEGIES_26.length,26);
  for(const {id} of api.STRATEGIES_26)assert.deepEqual(api.monitorSettings(JSON.stringify({strategies:[id]})).strategies,[id]);
  assert.equal(api.strategyDecision([{strategy:'WMA12C',side:'BUY',status:'RESEARCH_CANDIDATE'}],'BULLISH').decision,'BUY');
 });
-test('production alert, history and outbox functions match reviewed modular sources',()=>{
- for(const fn of [reportPlan,reportParts,loadCompletedCandles])assert.ok(source.includes(fn.toString()),fn.name);
- for(const [name,start,end] of [
-  ['telegramOutbox','const ttl=',null],['combinedPreview','function addCompletedBar','export async function loadCompletedCandles'],
-  ['deliverySenders','export function createDeliverySenders',' if(subscription&&']
- ]){
-  const text=read('../src/github/'+name+'.mjs');
-  const block=text.slice(text.indexOf(start),end?text.indexOf(end):undefined).replaceAll('export ','').trim();
-  assert.ok(source.includes(block),name);
- }
+test('production Worker is a self-contained generated adapter bundle',()=>{
+ assert.match(read('../src/worker/production-entry.source.mjs'),/withV13Controls/);
+ assert.match(source,/629 HD MTF/);
+ assert.doesNotMatch(source,/^import\s/m);
 });
 for(const side of ['BUY','SELL']){
  test(side+' rejects zero, wrong-side and nonfinite risk after tick rounding',()=>{
@@ -66,10 +55,9 @@ for(const side of ['BUY','SELL']){
   assert.equal(decision.closed,event==='EXIT'?nowMs:nowMs-span);
   const report=parts(decision),message=report.messages[0];
   assert.equal(report.messages.length,1);
-  assert.equal(report.charts.length,3);
+  assert.equal(report.charts.length,1);
   assert.ok(message.includes(side==='BUY'?'BUY / LONG':'SELL / SHORT'));
   for(const key of ['entry','stop','target'])assert.ok(message.includes(previous[key].toFixed(2)));
-  assert.ok(message.includes('Estimated net RR: 1:3'));
   assert.ok(message.includes('Entry candle close: 2026-12-15 17:15:00 IST'));
   const time=event==='EXIT'?'17:30:00 IST':'17:25:00 IST';
   assert.ok(message.includes('Candle close: 2026-12-15 '+time));
@@ -88,9 +76,9 @@ test('WAIT stays photo-only under noisy events and no-photo configuration stays 
 test('missing frame groups do not invent secondary or Master Summary images',()=>{
  const histories={'5m':Array.from({length:250},(_,i)=>row(250-i))};
  const result=api.telegramMonitor({histories,settings:api.monitorSettings(),tf:frame,nowMs,changes:[]});
- assert.equal(result.report.charts.length,0);
- assert.equal(result.report.silent,true);
- const chart=result.charts.find(c=>c.panels);
+ assert.deepEqual(result.report.charts.map(c=>c.pageNumber),[1]);
+ assert.ok(result.report.charts[0].panels.every(p=>p.missing||p.tf==='5m'));
+ const chart=result.charts.find(c=>c.hd);
  assert.ok(chart.panels.every(p=>p.missing||p.tf==='5m'));
 });
 test('completed history accepts identical duplicates, ignores current bar, rejects conflicts and malformed series',async()=>{
@@ -129,7 +117,8 @@ test('dashboard round trip starts with exactly the requested indicator lines',as
  elements.fieldset=element();
  const enabled=new Set(['wma12h','wma12','wma12l','ema21','ema50h','ema50','ema50l','wma144h','wma144','wma144l','ema200h','ema200','ema200l','vwapc']);
  const document={createElement:element,getElementById:id=>id==='monitorSettings'?panel:
-  {checked:id.startsWith('hlc-')?enabled.has(id.slice(4)):true,parentNode:{querySelector:()=>({value:'3'})}}};
+  {checked:id.startsWith('hlc-')?enabled.has(id.slice(4)):true,
+   parentNode:{querySelectorAll:()=>[{value:'3'},{value:'solid'}],querySelector:()=>({value:'#000000'})}}};
  const previous=Object.getOwnPropertyDescriptors(globalThis);
  globalThis.document=document;
  globalThis.Option=class {};

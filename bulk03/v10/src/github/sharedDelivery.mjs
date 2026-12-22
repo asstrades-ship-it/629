@@ -3,16 +3,25 @@ import {chartUrl} from './chartUrl.mjs';
 import {decisionText} from './strategyDecision.mjs';
 import {mobilePushPayload} from './mobilePush.mjs';
 import {validateSharedSnapshot} from './sharedAlertSnapshot.mjs';
+export function matchesTelegramMarket(market,report){
+ if(!MARKETS.includes(market)||!Array.isArray(report?.messages)||!Array.isArray(report?.charts))return false;
+ const labelled=text=>{
+  if(typeof text!=='string')return false;
+  const symbols=text.toUpperCase().match(/\b[A-Z0-9]+USD\b/g)??[];
+  return symbols.length>0&&symbols.every(symbol=>symbol===market);
+ };
+ return report.messages.every(labelled)&&report.charts.every(c=>c?.market===market&&labelled(c.caption));
+}
 export function planSharedDelivery(snapshot,previous,{monitor,nowMs=Date.now()}={}){
  if(!MARKETS.includes(snapshot?.market)||!validateSharedSnapshot(snapshot,{market:snapshot?.market,tf:snapshot?.tf,nowMs})||!['5m','15m'].includes(snapshot.tf))throw Error('INVALID_SNAPSHOT');
+ if(previous?.account==='ASSTRADES'&&previous.market===snapshot.market&&previous.tf===snapshot.tf&&previous.candleTs>=snapshot.candleTs)return [];
+ const report=monitor?.report;
+ if(report&&!matchesTelegramMarket(snapshot.market,report))throw Error('MARKET_MISMATCH');
  if(snapshot.market!=='BTCUSD'){
-   if(previous?.account==='ASSTRADES'&&previous.market===snapshot.market&&previous.tf===snapshot.tf&&previous.candleTs>=snapshot.candleTs)return [];
-   const r=monitor?.report;
-   if(!r||r.silent||(!r.messages?.length&&!r.charts?.length))return [];
-   if(r.charts?.some(c=>c.market!==snapshot.market))throw Error('MARKET_MISMATCH');
-   const key=r.eventKey??(snapshot.tf+':'+snapshot.candleTs);
-   return [{channel:'telegram',id:'ASSTRADES-V10:'+snapshot.market+':'+key+':telegram',messages:r.messages??[]}];
-  }
+  if(!report||report.silent||(!report.messages?.length&&!report.charts?.length))return [];
+  const key=report.eventKey??(snapshot.tf+':'+snapshot.candleTs);
+  return [{channel:'telegram',id:'ASSTRADES-V10:'+snapshot.market+':'+key+':telegram',messages:report.messages??[]}];
+ }
   const push=mobilePushPayload(snapshot);
  const comparable=previous?.account==='ASSTRADES'&&previous.market===snapshot.market&&previous.tf===snapshot.tf;
  if(comparable&&previous.candleTs>=snapshot.candleTs)return [];

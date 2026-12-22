@@ -90,10 +90,11 @@ test('informational retests carry independent completed times without an entry m
  assert.equal(report.body.split('RETEST').length,2);
 });
 test('dashboard caches only fresh Delta candles by market and frame and clears missing data',async()=>{
+ const {historyBarsForVwap}=await import('../../../v10-assets/engine/hlc.mjs');
  const html=readFileSync(new URL('../../../index.html',import.meta.url),'utf8');
  const state={candlesByKey:{},deltaCandleKeys:{},lastDataSuccess:{}};
  const extract=(a,b)=>html.slice(html.indexOf(a),html.indexOf(b,html.indexOf(a)));
- const get=Function('state','fetch','Date','TF_CONFIG',extract('function getSeriesKey','function getAnchorATRs')+
+ const get=Function('state','fetch','Date','TF_CONFIG','historyBarsForVwap',extract('function getSeriesKey','function getAnchorATRs')+
   extract('function candleFeedFresh','function renderMasterMA')+extract('async function fetchLiveCandles','function applyLiveSpotPrice')+';return fetchLiveCandles');
  let calls=0,time=nowMs;
  const fetchFrame=get(state,async url=>{
@@ -101,7 +102,7 @@ test('dashboard caches only fresh Delta candles by market and frame and clears m
   const market=new URL(url).searchParams.get('symbol');
   if(calls>2)return Response.json({success:true,symbol:'ETHUSD',result:[]});
   return fixture(market).fetchFn(url);
- },{now:()=>time},{'1m':{ms:60000},'1d':{ms:86400000}});
+ },{now:()=>time},{'1m':{ms:60000},'1d':{ms:86400000}},historyBarsForVwap);
  for(const m of ['BTCUSD','ETHUSD'])for(let i=0;i<2;i++)assert.equal(await fetchFrame(m,'1m'),true);
  assert.equal(calls,2);
  time+=60000;

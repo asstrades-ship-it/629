@@ -1,7 +1,6 @@
 import {historyWait09} from './wait09.mjs';
 import {commonVwap,applyCommonVwap} from '../engine/commonVwap.mjs';
 import {getDailySessionStartMs} from '../core/istTime.mjs';
-import {annualHistory} from '../engine/studies.mjs';
 import {telegramMonitor} from './telegramMonitor.mjs';
 import {strategyDecision} from './strategyDecision.mjs';
 import {waitRange,formatWaitRange} from '../engine/waitRange.mjs';
@@ -9,15 +8,15 @@ import {collectMaLevels,independentEntries,smartMaPlan} from '../engine/smartMaT
 import {STATUS_TFS,timeframeStatus,statusTransition} from '../engine/mtfStatus.mjs';
 import {crossoversAt} from '../engine/mtfCrossovers.mjs';
 import {formatMtfEvent} from './mtfAlertScanner.mjs';
-import {hlcOverlays,overlayPreferences} from '../engine/hlc.mjs';
+import {historyBarsForVwap,hlcOverlays,overlayPreferences} from '../engine/hlc.mjs';
 import {dashboardSnapshot,heikinAshi} from '../engine/dashboardSnapshot.mjs';
 import {dashboardText} from './dashboardText.mjs';
 import {validateCandles,RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {calcAtr,computeIndicatorBundle} from '../engine/indicators.mjs';
-export async function combinedPreview({product,market='BTCUSD',tf='15m',chartType='candle',preferences={},monitorOptions,lastCloses,previousPlan,previousDirection,previousMissed,fetchFn=fetch,nowMs=Date.now()}={}){
+export async function combinedPreview({product,market='BTCUSD',tf='15m',chartType='candle',preferences={},monitorOptions,lastCloses,previousPlan,previousDirection,previousMissed,manualStatus=false,fetchFn=fetch,nowMs=Date.now()}={}){
  if(!['BTCUSD','ETHUSD','SOLUSD','XRPUSD','XAUTUSD','SLVONUSD','OILUSD'].includes(market)||!['5m','15m','30m','1h'].includes(tf)||!['candle','ha'].includes(chartType))throw Error('INVALID_SETTINGS');
- const referenceRows=[],dataReasons={};
- const load=t=>loadCompletedCandles(t,{market,fetchFn,nowMs,referenceRows});
+ const referenceRows=[],dataReasons={},vwapHistory=new Map();
+ const load=t=>loadCompletedCandles(t,{market,fetchFn,nowMs,referenceRows,vwapHistory});
  const candles=await load(tf),mtf={},histories={[tf]:candles};
  for(const t of STATUS_TFS){
   try{histories[t]=t===tf?candles:await load(t);}
@@ -27,7 +26,7 @@ export async function combinedPreview({product,market='BTCUSD',tf='15m',chartTyp
   // Only share calculations within this request and exact closed timeframe.
   const bundles=new Map(), overlaysByFrame=new Map();
   function frameOverlays(t){
-    if(!overlaysByFrame.has(t))overlaysByFrame.set(t,hlcOverlays(histories[t],projected(t)));
+    if(!overlaysByFrame.has(t))overlaysByFrame.set(t,hlcOverlays(histories[t],projected(t),{span:RESOLUTION_MS[t],sessionRows:vwapHistory.get(t)}));
     return overlaysByFrame.get(t);
   }
   function projected(t){
@@ -63,9 +62,6 @@ export async function combinedPreview({product,market='BTCUSD',tf='15m',chartTyp
  const planLines=['WMA12C','EMA21C'].map(k=>{const p=plans.find(x=>x.strategy===k);return p?k+' '+p.side+' | Market '+entryMarket+' | Decision '+(['CHOPPY','MIXED','WAIT DATA'].includes(entryMarket)||p.status!=='RESEARCH_CANDIDATE'?'WAIT':'RESEARCH CANDIDATE')+' | Candidate plan '+p.status+' | Entry '+p.entry.toFixed(2)+' | SL '+p.sl.toFixed(2)+' | '+p.fixed.map(x=>x.rr+'R '+x.price.toFixed(2)).join(' | ')+' | Next MA '+(p.nearestObstacle? p.nearestObstacle.tf+' '+p.nearestObstacle.indicator+' '+p.nearestObstacle.price.toFixed(2):'Unavailable'):k+': WAIT — no fresh crossover | Market '+entryMarket;});
  const overlays=overlayPreferences(frameOverlays(tf),preferences);
  const hlcText=Object.entries(overlays).filter(([,v])=>v.enabled).map(([k,v])=>{const n=v.values.at(-1);return k+' '+(Number.isFinite(n)?n.toFixed(2)+' | '+(snapshot.candle.close>n?'ABOVE':snapshot.candle.close<n?'BELOW':'AT'):'Unavailable');}).join('\n');
- if(monitorOptions&&histories['1d']){
-  try{histories.annual=await annualHistory(histories['1d'],market,nowMs,fetchFn);}catch{histories.annual=histories['1d'];}
- }
  const baseDecision=strategyDecision(plans,entryMarket);
   // The reporting interval and the saved decision timeframe are independent.
   let monitorDecision=baseDecision;
@@ -75,7 +71,7 @@ export async function combinedPreview({product,market='BTCUSD',tf='15m',chartTyp
     const entries=independentEntries(rows,frame,nowMs,frameOverlays(frame)).map(e=>({...e,...smartMaPlan({...e,atr,levels,missing})}));
     monitorDecision={...strategyDecision(entries,timeframeStatus(rows,frame,nowMs)?.status??'WAIT DATA'),frame};
   }
- return {...(monitorOptions?{monitor:telegramMonitor({dataReasons,market,product,bundles,overlaysByFrame,vwapReference,histories,changes,nowMs,tf,lastCloses,previousPlan,previousDirection,previousMissed,baseDecision:monitorDecision,settings:monitorOptions})}:{}),snapshot,plans,changes,ranges,finalDecision:baseDecision,mtfText:['MTF STATUS',...statusLines,'WAIT RANGE DETAILS',...ranges.map(formatWaitRange),'INDEPENDENT ENTRY PLANS',...planLines,'LATEST CANDLE CHANGES',...changes.map(formatMtfEvent)].join('\n'),text:dashboardText(snapshot)+'\nENABLED HLC OVERLAYS\n'+hlcText,chart:{overlays:Object.fromEntries(Object.entries(overlays).map(([k,v])=>[k,{...v,values:v.values.slice(-60)}])),type:chartType,candles:(chartType==='ha'?heikinAshi(candles):candles).slice(-60),series:Object.fromEntries(Object.entries(snapshot.series).map(([k,v])=>[k,v.slice(-60)]))},liveDelivery:false};
+ return {...(monitorOptions?{monitor:telegramMonitor({dataReasons,market,product,bundles,overlaysByFrame,vwapReference,histories,changes,nowMs,tf,lastCloses,previousPlan,previousDirection,previousMissed,manualStatus,baseDecision:monitorDecision,settings:monitorOptions})}:{}),snapshot,plans,changes,ranges,finalDecision:baseDecision,mtfText:['MTF STATUS',...statusLines,'WAIT RANGE DETAILS',...ranges.map(formatWaitRange),'INDEPENDENT ENTRY PLANS',...planLines,'LATEST CANDLE CHANGES',...changes.map(formatMtfEvent)].join('\n'),text:dashboardText(snapshot)+'\nENABLED HLC OVERLAYS\n'+hlcText,chart:{overlays:Object.fromEntries(Object.entries(overlays).map(([k,v])=>[k,{...v,values:v.values.slice(-60)}])),type:chartType,candles:(chartType==='ha'?heikinAshi(candles):candles).slice(-60),series:Object.fromEntries(Object.entries(snapshot.series).map(([k,v])=>[k,v.slice(-60)]))},liveDelivery:false};
 }
 
 // Delta may repeat a page boundary. Only identical closed observations can coalesce.
@@ -98,18 +94,25 @@ function addCompletedBar(history, candle, end, span) {
   history.set(ts,row);
 }
 
-export async function loadCompletedCandles(t, { market = "BTCUSD", fetchFn = fetch, nowMs = Date.now(), referenceRows } = {}) {
+export async function loadCompletedCandles(t, { market = "BTCUSD", fetchFn = fetch, nowMs = Date.now(), referenceRows,vwapHistory } = {}) {
   const span = RESOLUTION_MS[t];
   if (!span) throw Error("UNSUPPORTED_TF");
   const end = Math.floor(nowMs / span) * span;
   // Two UTC days cover the previous completed daily session even at 23:55 UTC.
-  const count=t==="5m" && referenceRows ? 576 : 500;
+  const minimum=t==="5m"&&referenceRows?576:500;
+  const count=vwapHistory?historyBarsForVwap(span,end,minimum):minimum;
   const u = new URL("https://api.india.delta.exchange/v2/history/candles");
   for (const [k, v] of Object.entries({ symbol: market, resolution: t, start: (end - count * span) / 1e3, end: end / 1e3 })) u.searchParams.set(k, v);
   const r = await fetchFn(u.toString(), { headers: { Accept: "application/json", "User-Agent": "ASSTRADES-Delta-Monitor/14.0" }, signal: AbortSignal.timeout(12e3) });
   if (!r.ok) throw Error("UPSTREAM_HTTP_" + r.status);
-  const body = await r.json();
-  if (body.success !== true || !Array.isArray(body.result)) throw Error("INVALID_OR_STALE_HISTORY");
+  let body;
+  try {
+    body = await r.json();
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new Error("INVALID_OR_STALE_HISTORY", { cause: error });
+  }
+  if (body?.success !== true || !Array.isArray(body.result)) throw Error("INVALID_OR_STALE_HISTORY");
   const history = new Map();
   if(body.symbol!=null&&body.symbol!==market)throw Error('MARKET_MISMATCH');
   for (const candle of body.result){
@@ -117,10 +120,11 @@ export async function loadCompletedCandles(t, { market = "BTCUSD", fetchFn = fet
     addCompletedBar(history,candle,end,span);
   }
   const rows = [...history.values()].sort((a,b)=>a.ts-b.ts);
-  const d = validateCandles(rows, { timeframe: t, nowMs });
+  const d = validateCandles(rows.slice(-minimum), { timeframe: t, nowMs });
   if (!d.ok || d.candles.length < 200 || d.candles.at(-1).ts !== end - span)
     throw Object.assign(Error("INVALID_OR_STALE_HISTORY"),{waitReason:historyWait09(rows,span,end)??'INVALID OHLCV'});
   if(t==="5m" && referenceRows)referenceRows.push(...d.candles);
+  if(vwapHistory&&count>minimum)vwapHistory.set(t,rows);
   return d.candles.slice(-500);
 }
 

@@ -65,7 +65,8 @@ test('old ambiguous writes survive cleanup, cannot be enqueued or sent again',as
  CREATE TABLE v12_notification_settings(account TEXT,automatic INTEGER,telegram INTEGER);
  INSERT INTO v12_notification_settings VALUES('ASSTRADES',1,1);`);
  const store={prepare(sql){const q=db.prepare(sql);return {bind:(...args)=>({run:()=>q.run(...args),first:()=>q.get(...args)})}}};
- const enqueue=()=>api.enqueue(store,{market:'BTCUSD',tf:'5m',generatedAt:1,candleTs:1},{}).run();
+ const enqueue=()=>api.enqueue(store,{market:'BTCUSD',tf:'5m',generatedAt:1,candleTs:1},
+  {eventKey:'5m:1',messages:['ASSTRADES BTCUSD TEST'],charts:[]}).run();
  assert.equal(enqueue().changes,1);
  db.exec("UPDATE v16_telegram_outbox SET state='SENDING',part=1");
  for(const now of [172800000,345600000]){

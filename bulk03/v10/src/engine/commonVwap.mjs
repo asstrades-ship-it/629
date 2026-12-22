@@ -13,7 +13,7 @@ export function commonVwap(rows,nowMs){
    if(!s||s.anchor!==anchor)s=states[key]={anchor,next:anchor,pv:0,vol:0,valid:true};
    if(c.ts!==s.next||![c.high,c.low,c.close,c.volume].every(Number.isFinite)||c.volume<0)s.valid=false;
    s.next=c.ts+fiveMinutes;
-   s.pv+=(c.high+c.low+c.close)/3*c.volume;s.vol+=c.volume;
+   s.pv+=c.close*c.volume;s.vol+=c.volume;
    values[key]=s.valid&&s.vol>0?s.pv/s.vol:null;
   }
   out.set(c.ts+fiveMinutes,values);

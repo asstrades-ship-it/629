@@ -1,7 +1,7 @@
 import {anchorWait09,historyWait09} from './wait09.mjs';
 import {evaluateVolumeFilter} from '../engine/volumeFilter.mjs';
 import {commonVwap,applyCommonVwap} from '../engine/commonVwap.mjs';
-import {levelImages,levelStudy,studyLines,extraLines,quietTime,sessionStudies,studyText} from '../engine/studies.mjs';
+import {levelImages,studyLines,extraLines,quietTime} from '../engine/studies.mjs';
 import {strategyEvents} from '../engine/selection.mjs';
 import {reportPlan,reportParts} from './reportPlan.mjs';
 import {MARKETS,STRATEGIES_26} from '../core/constants.mjs';
@@ -15,16 +15,16 @@ import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {collectMaLevels,independentEntries,smartMaPlan,primaryEntry,entryDefaults} from '../engine/smartMaTargets.mjs';
 import {strategyDecision} from './strategyDecision.mjs';
 import {timeframeStatus} from '../engine/mtfStatus.mjs';
-import {volumeStrength} from './volumeStrength.mjs';
 
 const keys=['WMA12C','WMA144C','EMA21C','EMA50C','EMA200C','VWAPC'];
-const groups=[['5m','15m','1h']];
 const allLines=['AVWAP30M','VWAP_STANDARD',...Object.keys(extraLines),...keys,...['WMA12','WMA144','EMA21','EMA50','EMA200','VWAP'].flatMap(k=>[k+'H',k+'L']),'VWAPC'];
 const selectedIndicators=['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC'];
+export const HD_INDICATORS=Object.freeze([...selectedIndicators]);
+const mainFrames=['5m','15m','1h'];
 const marketPrice=(market,x)=>Number.isFinite(x)?x.toFixed(['XRPUSD','SOLUSD'].includes(market)?4:2):'WAIT DATA';
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'—';
 export function monitorSettings(raw){
- const defaults={...entryDefaults,markets:['BTCUSD','ETHUSD'],every5mStatus:true,buyEntry:true,sellEntry:true,retestEntry:true,directionAlerts:true,candleRecovery:true,directionInterval:15,imageMode:'change',rangeMode:'AUTO_ATR',rangeAtr:3,rangePercent:1,rangePoints:1000,masterTheme:'dark',layout:'grid',signalTf:'5m',night:false,nightStart:'22:00',nightEnd:'06:00',rr:3,volumeFilter:false,volumeMA:'SMA20',multiplier:1,images:[],strategies:[],details:true,alertFrames:STATUS_TFS,frames:STATUS_TFS,summary:true,widths:{},colors:{},styles:{},indicators:selectedIndicators,alerts:['status','cross','break','retest'],charts:true,master:true,volume:false,atr:false,levels:false};
+ const defaults={...entryDefaults,markets:['BTCUSD','ETHUSD'],every5mStatus:true,buyEntry:true,sellEntry:true,retestEntry:true,directionAlerts:true,candleRecovery:true,directionInterval:15,imageMode:'change',rangeMode:'AUTO_ATR',rangeAtr:3,rangePercent:1,rangePoints:1000,masterTheme:'dark',layout:'grid',signalTf:'5m',night:false,nightStart:'22:00',nightEnd:'06:00',rr:3,volumeFilter:false,volumeMA:'SMA20',multiplier:1,images:[],strategies:[],details:true,alertFrames:STATUS_TFS,frames:STATUS_TFS,summary:true,widths:{},colors:{},styles:{},indicators:selectedIndicators,alerts:['status','cross','break','retest'],charts:true,hdChart:true,darkChart:false,telegramText:true,master:true,volume:false,atr:false,levels:false};
  const input=raw===undefined?{}:JSON.parse(raw);
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('INVALID_SETTINGS');
  for(const [key,value] of Object.entries(input)){
@@ -59,6 +59,8 @@ export function monitorSettings(raw){
   }else if(typeof value!=='boolean')throw Error('INVALID_SETTINGS');
  }
  const config={...defaults,...input};
+ // Legacy saved preferences used "summary" for the Image 3 switch.
+ config.darkChart=input.darkChart??input.summary??defaults.darkChart;
  if(config.night&&config.nightStart===config.nightEnd)throw Error('INVALID_SETTINGS');
  return config;
 }
@@ -166,33 +168,34 @@ export function entryDirection(rows,reference,nowMs){
  if(!Number.isFinite(p)||!v.every(Number.isFinite))return 'WAIT';
  return v.every(x=>p>x)?'BUY':v.every(x=>p<x)?'SELL':'MIXED';
 }
-export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,overlaysByFrame,vwapReference,histories,changes,nowMs,tf,settings:s,lastCloses={},previousPlan,baseDecision,previousDirection,previousMissed}){
+export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,overlaysByFrame,vwapReference,histories,changes,nowMs,tf,settings:s,lastCloses={},previousPlan,baseDecision,previousDirection,previousMissed,manualStatus=false}){
  vwapReference??=commonVwap(histories['5m']??[],nowMs);
  const panels=[],summaryPanels=[],charts=[],lines=['ASSTRADES '+market+' • completed candles'],events=[];
- const session=sessionStudies({...histories,'1d':histories.annual??histories['1d']},nowMs);
  let decision={action:'WAIT',reason:'WAIT_DATA',plan:previousPlan??null};
  const fastCloses={...lastCloses};
  let missedEntry=previousMissed??null;
+ let latest5mClose;
  const fresh=(frame,ts)=>ts+RESOLUTION_MS[frame]>Math.floor(nowMs/RESOLUTION_MS[tf])*RESOLUTION_MS[tf]-RESOLUTION_MS[tf];
  function change(e){
   if(!e||!s.alertFrames.includes(e.tf)||!s.alerts.includes(e.pair?'cross':'status')||
      e.ts+RESOLUTION_MS[e.tf]<=(lastCloses[e.tf]??0))return;
   const message=e.pair
    ?e.pair.join(' / ')+' crossed '+e.direction+' | close '+fmt(e.price)+' | '+e.pair[0]+' '+fmt(e.values?.[0])+' | '+e.pair[1]+' '+fmt(e.values?.[1])
-   :e.previousStatus+' → '+e.status+' | close '+fmt(e.price)+' | WMA12 '+fmt(e.wma12)+' | EMA21 '+fmt(e.ema21)+' | ADX14 '+fmt(e.adx);
+   :e.previousStatus+' → '+e.status+' | close '+fmt(e.price)+' | WMA12 '+fmt(e.wma12)+' | EMA21 '+fmt(e.ema21);
   events.push({frame:e.tf,close:e.ts+RESOLUTION_MS[e.tf],message});
  }
  // Fast frames are evaluated below, including their newest candle exactly once.
  for(const e of changes)if(!fastFrames.includes(e.tf)&&fresh(e.tf,e.ts))change(e);
- for(const frame of new Set([...s.frames,...fastFrames,s.signalTf,...s.alertFrames,...(s.summary?STATUS_TFS:[])])){
-  const visible=s.frames.includes(frame),span=RESOLUTION_MS[frame];
+ const summarize=s.summary||s.darkChart||manualStatus;
+ for(const frame of new Set([...s.frames,...fastFrames,s.signalTf,...s.alertFrames,...(summarize||s.hdChart?STATUS_TFS:[])])){
+  const visible=s.frames.includes(frame)||s.hdChart,span=RESOLUTION_MS[frame];
   const source=histories[frame];
   const rows=source?.at(-1)?.ts+span<=nowMs?source:source?.filter(c=>c.ts+span<=nowMs);
   const issue=dataReasons[frame]??historyWait09(rows,span,Math.floor(nowMs/span)*span);
   if(issue){
    dataReasons[frame]=issue;
    if(frame===s.signalTf)decision.reason='WAIT DATA — '+issue;
-   if(s.summary)summaryPanels.push({tf:frame,missing:true,reason:issue});
+   if(summarize)summaryPanels.push({tf:frame,missing:true,reason:issue});
    if(visible){
     lines.push(frame+' WAIT DATA — '+issue);
     panels.push({tf:frame,missing:true});
@@ -200,6 +203,7 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
    continue;
   }
   const c=rows.at(-1),b=bundles?.get(frame)??applyCommonVwap(computeIndicatorBundle(rows),vwapReference,rows,span,nowMs);
+  if(frame==='5m')latest5mClose=c.ts+span;
   let first=fresh(frame,c.ts)&&c.ts+span>(lastCloses[frame]??0)?rows.length-1:rows.length;
   if(fastFrames.includes(frame)){
    const after=lastCloses[frame]??c.ts;
@@ -215,8 +219,8 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
    }
    fastCloses[frame]=Math.max(after,c.ts+span);
   }
-  if(!visible&&frame!==s.signalTf&&!s.alertFrames.includes(frame)&&!s.summary)continue;
-  const o={...(overlaysByFrame?.get(frame)??hlcOverlays(rows,b)),...studyLines(b)};
+  if(!visible&&frame!==s.signalTf&&!s.alertFrames.includes(frame)&&!summarize)continue;
+  const o={...(overlaysByFrame?.get(frame)??hlcOverlays(rows,b,{span})),...studyLines(b)};
   o.AVWAP30M={color:'#2563EB',style:'solid',values:b.avwap30m};
   const emit=(i,message)=>{
    const close=rows[i].ts+span;
@@ -265,22 +269,6 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
    decision.checks=primary.checks;
    if(decision.plan||['EXIT','SL','TARGET'].includes(decision.action))missedEntry=null;
    if(missedEntry)lines.push('PENDING MISSED '+missedEntry.side+' WAIT FOR RETEST');
-   for(const name of s.images){
-    if(levelImages.includes(name)){
-     const values=levelStudy(name,session,{support,resistance});
-     const entries=Object.entries(values??{}).filter(([,v])=>Number.isFinite(v));
-     const description=entries.map(([key,v])=>key+' '+fmt(v)).join(' · ')||'WAIT DATA';
-     charts.push({tf:frame,study:name,candles:rows.slice(-60),closedAt:c.ts+span,
-      levels:entries.map(([,v])=>v),missing:!entries.length,
-      caption:name+' • '+frame+' • '+formatIstTimestamp(c.ts+span)+'\n'+description});
-     continue;
-    }
-    const series={RSI14:b.rsi14,ADX14:b.adx14,ATR14:b.atr14,VOLUME:s.volumeMA==='SMA20'?b.volSma20:b.volEma20}[name];
-    const overlay=o[name];
-    charts.push({tf:frame,candles:rows.slice(-60),closedAt:c.ts+span,volume:name==='VOLUME',
-     study:name,plot:series?.slice(-60),caption:name+' • '+frame+' • '+formatIstTimestamp(c.ts+span),
-     overlays:overlay?{[name]:{...overlay,values:overlay.values.slice(-60),color:s.colors?.[name]??overlay.color,style:s.styles?.[name]??'solid',width:Math.min(5,s.widths[name]??2)}}:{}});
-   }
   }
   const channel=channelDirection(c.close,o.WMA12L?.values.at(-1),o.WMA12C?.values.at(-1),o.WMA12H?.values.at(-1),b.ema21.at(-1),entryDirection(histories['15m']?.filter(c=>c.ts+900000<=nowMs),vwapReference,nowMs),previousPlan?.side);
   const displayValues=[...keys,'AVWAP1H','AVWAP4H'].map(k=>o[k]?.values.at(-1)).filter(Number.isFinite);
@@ -294,47 +282,57 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
   const maLevels=[...keys,'AVWAP1H','AVWAP4H'].map(name=>({name,value:o[name]?.values.at(-1)})).filter(x=>Number.isFinite(x.value));
   const maSupport=maLevels.filter(x=>x.value<c.close).sort((a,b)=>b.value-a.value)[0]??null;
   const maResistance=maLevels.filter(x=>x.value>c.close).sort((a,b)=>a.value-b.value)[0]??null;
-  if(s.summary)summaryPanels.push({tf:frame,channel,maSupport,maResistance,closedAt:c.ts+span,close:c.close,above:displayAbove,below:displayBelow,total:displayValues.length,direction:displayDirection,maStates:[...keys,'AVWAP1H','AVWAP4H'].map(k=>{const v=o[k]?.values.at(-1);return !Number.isFinite(v)?'MISSING':c.close>v?'ABOVE':c.close<v?'BELOW':'EQUAL'}),maValues:s.indicators.map(name=>({name,source:name.endsWith('H')?'high':name.endsWith('L')?'low':'close',price:o[name]?.values.at(-1)})),rsi:b.rsi14.at(-1),adx:b.adx14.at(-1),volumeInfo:s.volume?volumeStrength(rows,{tf:frame,nowMs,volumeMA:s.volumeMA}):null,signal:frame===s.signalTf?decision.action:'WATCH',atr:s.atr?b.atr14.at(-1):null,phase:s.levels?state?.phase:null});
+  if(summarize)summaryPanels.push({tf:frame,candleColor:c.close>c.open?"BLUE":c.close<c.open?"RED":"DOJI",channel,maSupport,maResistance,closedAt:c.ts+span,close:c.close,above:displayAbove,below:displayBelow,total:displayValues.length,direction:displayDirection,maStates:[...keys,'AVWAP1H','AVWAP4H'].map(k=>{const v=o[k]?.values.at(-1);return !Number.isFinite(v)?'MISSING':c.close>v?'ABOVE':c.close<v?'BELOW':'EQUAL'}),maValues:HD_INDICATORS.map(name=>({name,source:name.endsWith('H')?'high':name.endsWith('L')?'low':'close',price:o[name]?.values.at(-1)})),signal:frame===s.signalTf?decision.action:'WATCH',atr:s.atr?b.atr14.at(-1):null,phase:state?.phase??null});
   if(!visible)continue;
-  const volume=volumeStrength(rows,{tf:frame,nowMs,volumeMA:s.volumeMA});
-  const baseline=(s.volumeMA==='SMA20'?b.volSma20:b.volEma20).at(-2);
-  const indicatorDetails=s.indicators.map(name=>{
+  const latestCross=latestMaCrosses(rows,b,span);
+  const indicatorDetails=HD_INDICATORS.map(name=>{
    const source=name.endsWith('H')?'high':name.endsWith('L')?'low':name==='VWAPC'?'close':'close';
-   return name+' source '+source+' '+fmt(price(name));
+   const value=price(name);
+   return name+' source '+source+' '+fmt(value)+' Δ '+fmt(value-c.close);
   }).join(' · ');
-  const levelDetails=s.indicators.map(name=>({name,value:price(name)})).filter(x=>Number.isFinite(x.value));
+  const levelDetails=HD_INDICATORS.map(name=>({name,value:price(name)})).filter(x=>Number.isFinite(x.value));
   const nearestSupports=levelDetails.filter(x=>x.value<c.close).sort((a,b)=>b.value-a.value).slice(0,3);
   const nearestResistances=levelDetails.filter(x=>x.value>c.close).sort((a,b)=>a.value-b.value).slice(0,3);
+  const indicatorAbove=levelDetails.filter(x=>x.value<c.close).length;
+  const indicatorBelow=levelDetails.filter(x=>x.value>c.close).length;
+  const indicatorAlignment=indicatorAbove===HD_INDICATORS.length?'LONG':indicatorBelow===HD_INDICATORS.length?'SHORT':'MIXED';
+  const frameEvents=events.filter(e=>e.frame===frame);
+  const eventText=(pattern)=>frameEvents.filter(e=>pattern.test(e.message)).map(e=>e.message).join(' | ');
+  const breakout=eventText(/\bBREAKOUT\b/);
+  const breakdown=eventText(/\bBREAKDOWN\b/);
+  const retest=eventText(/\bRETEST\b|RETEST_/);
+  const activePhase=state?.phase??'NONE';
   const details=[
    'WMA12 CHANNEL: '+channel,
-   frame+' • '+formatIstTimestamp(c.ts+RESOLUTION_MS[frame])+' • '+marketPrice(market,c.close),
-   s.master&&'Master MA • price above '+above+' / below '+below+' of '+values.length,
-  'INDICATORS: '+indicatorDetails,
-   s.volume&&'Volume '+fmt(c.volume)+' '+(volume.status==='OK'?fmt(volume.ratio)+'× '+volume.strength:''),
-   'RSI14 '+fmt(b.rsi14.at(-1))+' · ADX14 '+fmt(b.adx14.at(-1))+' · '+s.volumeMA+' '+fmt(baseline)+' × '+s.multiplier,
-   s.atr&&'ATR14 '+fmt(b.atr14.at(-1)),
-  s.levels&&'Nearest supports '+nearestSupports.map(x=>x.name+' '+fmt(x.value)).join(' / ')+' | nearest resistances '+nearestResistances.map(x=>x.name+' '+fmt(x.value)).join(' / '),
-  s.levels&&'Support '+fmt(support)+' / Resistance '+fmt(resistance)+' • '+(state?.phase??'MA levels')
+   frame+' • '+formatIstTimestamp(c.ts+RESOLUTION_MS[frame])+' • '+marketPrice(market,c.close)+' • OHLC '+fmt(c.open)+' / '+fmt(c.high)+' / '+fmt(c.low)+' / '+fmt(c.close),
+   'MA ALIGNMENT '+indicatorAlignment+' • price above '+indicatorAbove+' / below '+indicatorBelow+' of '+HD_INDICATORS.length,
+   'INDICATORS: '+indicatorDetails,
+   'NEAREST SUPPORTS '+nearestSupports.map(x=>x.name+' '+fmt(x.value)+' Δ '+fmt(x.value-c.close)).join(' / '),
+   'NEAREST RESISTANCES '+nearestResistances.map(x=>x.name+' '+fmt(x.value)+' Δ +'+fmt(x.value-c.close)).join(' / '),
+   'CROSSOVERS '+(latestCross.slice(0,3).map(x=>(x.fresh?'FRESH ':'HISTORICAL ')+x.pair+' '+x.direction+' '+formatIstTimestamp(x.closedAt)).join(' | ')||'NONE'),
+   'BREAKOUT '+(breakout|| (activePhase==='BREAKOUT'?'ACTIVE':'NONE'))+' • BREAKDOWN '+(breakdown|| (activePhase==='BREAKDOWN'?'ACTIVE':'NONE'))+' • RETEST '+(retest|| (/^RETEST_/.test(activePhase)?activePhase:'NONE'))
   ].filter(Boolean).join('\n');
   lines.push(details);
-  const latestCross=latestMaCrosses(rows,b,span);
-  panels.push({channel,crosses:latestCross,detail:details,direction:displayDirection,signal:frame===s.signalTf?decision.action:'WATCH',tf:frame,closedAt:c.ts+RESOLUTION_MS[frame],close:c.close,above:displayAbove,below:displayBelow,total:displayValues.length,atr:s.atr?b.atr14.at(-1):null,phase:s.levels?state?.phase:null,
-   candles:rows.slice(-60),volume:s.volume,volumeLine:s.volume?(s.volumeMA==='SMA20'?b.volSma20:b.volEma20).slice(-60):undefined,volumeMA:s.volumeMA,volumeStrength:volume.status==='OK'?volume.strength:null,volumeRatio:volume.status==='OK'?volume.ratio:null,
-   levels:s.levels?[support,resistance].filter(Number.isFinite):[],
-   overlays:Object.fromEntries(s.indicators.map(k=>[k,{enabled:true,color:s.colors?.[k]??o[k].color,style:s.styles?.[k]??'solid',width:Math.min(5,s.widths[k]??2),values:o[k].values.slice(-60)}])),
-   breakout:events.filter(e=>e.frame===frame&&/BREAK|BREAKOUT|BREAKDOWN/.test(e.message)).map(e=>e.message).join(' | '),
-   retest:events.filter(e=>e.frame===frame&&/RETEST/.test(e.message)).map(e=>e.message).join(' | ')});
+  const reportOverlays=Object.fromEntries(HD_INDICATORS.map(k=>[k,{enabled:true,color:s.colors?.[k]??o[k].color,style:'solid',width:Math.min(5,s.widths[k]??2),values:o[k].values.slice(-60)}]));
+  panels.push({channel,crosses:latestCross,detail:details,direction:indicatorAlignment,signal:frame===s.signalTf?decision.action:'WATCH',tf:frame,closedAt:c.ts+RESOLUTION_MS[frame],close:c.close,above:indicatorAbove,below:indicatorBelow,total:HD_INDICATORS.length,atr:s.atr?b.atr14.at(-1):null,phase:activePhase,
+   candles:rows.slice(-60),volume:false,
+   levels:[support,resistance].filter(Number.isFinite),nearestSupports,nearestResistances,
+   overlays:reportOverlays,breakout,breakdown,retest,alignment:indicatorAlignment});
  }
- const reportGroups=[...groups];
- if(s.frames.length<STATUS_TFS.length){
-  const extra=s.frames.filter(frame=>!groups[0].includes(frame));
-  for(let i=0;i<extra.length;i+=4)reportGroups.push(extra.slice(i,i+4));
+ if(s.charts){
+  const selected=mainFrames.filter(frame=>s.frames.includes(frame)).map(frame=>panels.find(p=>p.tf===frame)).filter(Boolean);
+  if(selected.some(p=>!p.missing)){
+   const stamps=selected.map(p=>p.missing?p.tf+' • WAIT DATA — '+dataReasons[p.tf]:
+    p.tf+' • '+formatIstTimestamp(p.closedAt)+' • '+marketPrice(market,p.close));
+   charts.push({pageNumber:1,panels:selected,compact:s.layout==='grid',
+    caption:['Image 1 • Main Chart',selected.map(p=>p.tf).join(' / ')+' • Closed candles IST',...stamps].join('\n')});
+  }
  }
- if(s.charts)for(const group of reportGroups){
-  const selected=group.map(t=>panels.find(p=>p.tf===t)).filter(Boolean);
-  if(selected.length)charts.push({panels:selected,compact:s.layout==='grid',caption:selected.map(p=>p.tf).join(' / ')+' • Closed candles IST\n'+selected.map(p=>p.missing?p.tf+' WAIT DATA — '+dataReasons[p.tf]:p.tf+' • '+formatIstTimestamp(p.closedAt)+' • '+marketPrice(market,p.close)+' • MA '+p.above+'/'+p.below+' • ATR '+fmt(p.atr)+' • '+(p.phase??'MA levels')).join('\n')});
+ if(s.hdChart){
+  const selected=STATUS_TFS.map(t=>panels.find(p=>p.tf===t)??{tf:t,missing:true});
+  charts.push({pageNumber:2,panels:selected,compact:true,hd:true,
+   caption:'Image 2 • 629 HD MTF • '+market+' • '+STATUS_TFS.join(' / ')});
  }
- const studies=studyText(session);
  const reference=summaryPanels.find(p=>p.tf===s.signalTf);
  const hourly=summaryPanels.find(p=>p.tf==='1h');
  const range=s.rangeMode==='AUTO_ATR'?(Number.isFinite(hourly?.atr)&&hourly.atr>0?hourly.atr*s.rangeAtr:null):s.rangeMode==='PERCENTAGE'?(Number.isFinite(reference?.close)?reference.close*s.rangePercent/100:null):s.rangePoints;
@@ -343,30 +341,63 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
   lines.push(market+' WAIT — INVALID PRODUCT DATA • '+product.detail.replaceAll('_',' '));
  }
  for(const grid of charts.filter(x=>x.panels)){
-  const notes=grid.panels.filter(x=>!x.missing&&dataReasons[x.tf]).map(x=>x.tf+' WAIT DATA — '+dataReasons[x.tf]);
+  const notes=grid.panels.filter(x=>dataReasons[x.tf]&&(grid.pageNumber!==1||!x.missing))
+   .map(x=>x.tf+' WAIT DATA — '+dataReasons[x.tf]);
   if(decision.reason==='INVALID_PRODUCT_DATA')notes.unshift('WAIT — INVALID PRODUCT DATA');
   if(notes.length)grid.caption=(grid.caption+'\n'+notes.join('\n')).slice(0,1024);
  }
  const scanner={mode:s.rangeMode,range:Number.isFinite(range)&&range>0?range:null,reference:Number.isFinite(reference?.close)?reference.close:null,closedAt:reference?.closedAt??null};
+ const signalPanel=panels.find(p=>p.tf===s.signalTf);
+ const signalRows=histories[s.signalTf]?.filter(c=>c.ts+RESOLUTION_MS[s.signalTf]<=nowMs)??[];
+ const current=signalRows.at(-1);
+ const plan=decision.completedPlan??decision.plan;
+ const signal=['BUY','SELL'].includes(decision.action)?decision.action:'WAIT';
+ const direction=plan?.side==='BUY'?1:plan?.side==='SELL'?-1:0;
+ const risk=plan?Math.abs(plan.entry-plan.stop):null;
+ const activeRows=plan?signalRows.filter(c=>c.ts+RESOLUTION_MS[s.signalTf]>plan.closed):[];
+ const targetStatus=([1,2,3,5]).map(r=>{
+  const target=plan&&risk>0?plan.entry+direction*risk*r:null;
+  const hit=Number.isFinite(target)&&activeRows.some(c=>direction>0?c.high>=target:c.low<=target);
+  return 'T'+r+' '+(Number.isFinite(target)?fmt(target)+' '+(hit?'HIT':'PENDING'):'N/A');
+ }).join(' | ');
+ const slHit=!!plan&&activeRows.some(c=>direction>0?c.low<=plan.stop:c.high>=plan.stop);
+ const crossDetails=(signalPanel?.crosses??[]).slice(0,3).map(x=>(x.fresh?'FRESH ':'HISTORICAL ')+x.pair+' '+x.direction+' '+formatIstTimestamp(x.closedAt)).join(' | ')||'NONE';
+ const breakoutDetails=signalPanel?.breakout|| (signalPanel?.phase==='BREAKOUT'?'ACTIVE':'NONE');
+ const breakdownDetails=signalPanel?.breakdown|| (signalPanel?.phase==='BREAKDOWN'?'ACTIVE':'NONE');
+ const retestDetails=signalPanel?.retest|| (/^RETEST_/.test(signalPanel?.phase??'')?signalPanel.phase:'NONE');
+ const sharedDetails=[
+  'MARKET '+market+' • '+s.signalTf+' • '+(current?formatIstTimestamp(current.ts+RESOLUTION_MS[s.signalTf]):'WAIT DATA'),
+  'SIGNAL '+signal+' • STATUS '+decision.action+' • ENTRY '+(plan?fmt(plan.entry):'WAIT')+' • CURRENT '+fmt(current?.close),
+  'ORIGINAL SL '+(plan?fmt(plan.stop):'N/A')+' • SL HIT '+(slHit||decision.action==='SL'?'YES':'NO'),
+  targetStatus,
+  'TARGET HIT '+([1,2,3,5].some(r=>{const target=plan&&risk>0?plan.entry+direction*risk*r:null;return Number.isFinite(target)&&activeRows.some(c=>direction>0?c.high>=target:c.low<=target);})||decision.action==='TARGET'?'YES':'NO'),
+  'CROSSOVER '+crossDetails,
+  'BREAKOUT '+breakoutDetails,
+  'BREAKDOWN '+breakdownDetails,
+  'RETEST '+retestDetails
+ ].join('\n');
  const retestEvent=events.some(e=>/\bRETEST\b|RETEST_/.test(e.message));
  const masterEvent=['BUY','SELL','EXIT','SL','TARGET'].includes(decision.action)||events.some(e=>/WMA12 CLOSE CROSSOVER/.test(e.message));
- if(s.summary&&(masterEvent||retestEvent))charts.push({summary:STATUS_TFS.map(tf=>summaryPanels.find(p=>p.tf===tf)??{tf,missing:true}),masterDetails:{scanner,theme:s.masterTheme,frame:s.signalTf,action:decision.action,reason:decision.reason,studies:[s.levels?studies:'',...summaryPanels.filter(p=>p.maValues).map(p=>p.tf+' '+p.maValues.map(v=>v.name+'('+v.source+') '+fmt(v.price)).join(' | '))].filter(Boolean).join('\n'),events:events.slice(-5).map(e=>e.frame+' '+formatIstTimestamp(e.close)+' '+e.message)},caption:'Master Summary • Research'});
- if(s.charts&&masterEvent)charts.push({panels:STATUS_TFS.map(tf=>panels.find(p=>p.tf===tf)??{tf,missing:true}),compact:true,mtfEvent:true,caption:'629 MTF Event • '+market+' • '+STATUS_TFS.join(' / ')});
+ if((manualStatus||(s.darkChart&&(masterEvent||retestEvent)))&&summaryPanels.some(p=>!p.missing)){
+  charts.push({pageNumber:3,summary:STATUS_TFS.map(tf=>summaryPanels.find(p=>p.tf===tf)??{tf,missing:true}),
+   masterDetails:{scanner,theme:s.masterTheme,frame:s.signalTf,action:decision.action,reason:decision.reason,sharedDetails,
+    studies:summaryPanels.filter(p=>p.maValues).map(p=>p.tf+' '+p.maValues.map(v=>v.name+'('+v.source+') '+fmt(v.price)).join(' | ')).join('\n'),
+    events:events.slice(-5).map(e=>e.frame+' '+formatIstTimestamp(e.close)+' '+e.message)},
+   caption:'Image 3 • Master Summary • Research'});
+ }
  for(const chart of charts)chart.market=market;
  const close=histories[s.signalTf]?.findLast(c=>c.ts+RESOLUTION_MS[s.signalTf]<=nowMs)?.ts+RESOLUTION_MS[s.signalTf];
- const delivery=directionDelivery({vwapReference,rows:histories['15m'],nowMs,settings:s,previous:previousDirection??null});
- if(delivery){
-  if(!s.directionAlerts){delivery.directionChanged=false;delivery.periodicDue=false;}
-  const latest5=histories['5m']?.at(-1)?.ts+RESOLUTION_MS['5m'];
-  if(s.every5mStatus&&Number.isFinite(latest5)&&latest5<=nowMs&&latest5>(lastCloses['5m']??0)){
-   delivery.periodicDue=true;
-   fastCloses['5m']=latest5;
-  }
+ const delivery=directionDelivery({vwapReference,rows:histories['15m'],nowMs,settings:s,previous:previousDirection??null})??{};
+ if(!s.directionAlerts){delivery.directionChanged=false;delivery.periodicDue=false;}
+ if(s.every5mStatus&&latest5mClose>(lastCloses['5m']??0)){
+  delivery.periodicDue=true;
+  delivery.statusClose=latest5mClose;
+  fastCloses['5m']=latest5mClose;
  }
- const report=reportParts({market,strategies:s.strategies,delivery,decision,charts,events,frame:s.signalTf,nowMs:Number.isFinite(close)?close:nowMs,details:lines.join('\n')});
+ const report=reportParts({market,strategies:s.strategies,delivery,decision,charts,events,frame:s.signalTf,nowMs:Number.isFinite(close)?close:nowMs,details:lines.join('\n'),sharedDetails,textEnabled:s.telegramText});
  const triggers=events.sort((a,b)=>a.close-b.close).map(e=>e.frame+' '+formatIstTimestamp(e.close)+' • '+e.message);
  const fastEvents=events.filter(e=>fastFrames.includes(e.frame));
  const latest=fastEvents.at(-1);
  const fastSummary=latest?fastEvents.length+' fast candle event(s) • '+latest.frame+' '+formatIstTimestamp(latest.close)+' • '+latest.message:null;
- return {dataReasons,report,decision,missedEntry,nextDirection:delivery?.nextState,muted:quietTime(s,nowMs),charts,fastCloses,fastSummary,details:s.details,triggered:triggers.length>0,text:[...(s.strategies.length?[s.strategies.join(' + ')]:[]),s.signalTf+' • '+decision.action+' • '+(decision.reason??decision.price??''),...triggers,...lines].join('\n\n')};
+ return {dataReasons,report,decision,missedEntry,nextDirection:delivery?.nextState,muted:quietTime(s,nowMs),charts,fastCloses,fastSummary,details:s.details,triggered:triggers.length>0,text:[...(s.strategies.length?[s.strategies.join(' + ')]:[]),s.signalTf+' • '+decision.action,...triggers,...lines].join('\n\n')};
 }

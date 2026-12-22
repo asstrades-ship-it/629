@@ -797,6 +797,7 @@ import {mountBacktest,chartPlan} from './v10-assets/research.mjs';
 import {calcAtr} from './v10-assets/engine/indicators.mjs';
 import {anchorWait09} from './v10-assets/wait09.mjs';
 import {commonVwap} from './v10-assets/engine/commonVwap.mjs';
+import {historyBarsForVwap} from './v10-assets/engine/hlc.mjs';
 import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
 (function () {
   'use strict';
@@ -954,7 +955,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     return referenceBySeries.get(source);
   }
   function computeIndicators(candles,tf=state.tf,sym=state.symbol,now=Date.now()) {
-    return completedIndicators(candles,TF_CONFIG[tf].ms,now,fiveMinuteReference(sym,now));
+    return completedIndicators(candles,TF_CONFIG[tf].ms,now,fiveMinuteReference(sym,now),state.vwapHistory?.[getSeriesKey(sym,tf)]);
   }
 
   function getClosed15mTrend(sym) {
@@ -1895,7 +1896,8 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const key = getSeriesKey(sym, tf);
     const resSec = tfSecMap[tf] || 300;
     const nowSec = Math.floor(Date.now() / 1000);
-    const count=tf==="5m"?576:500;
+    const minimum=tf==="5m"?576:500;
+    const count=historyBarsForVwap(resSec*1000,(nowSec-nowSec%resSec)*1000,minimum);
     const startSec = nowSec - resSec * count - nowSec % resSec;
     if (state.deltaCandleKeys[key] && candleFeedFresh(ensureSeries(sym,tf),tf)) return true;
     let failure='CANDLE SOURCE UNAVAILABLE';
@@ -1935,9 +1937,11 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
         const unique = [...new Map(parsed.map(c=>[c.t,c])).values()].filter(c=>c.t+resSec*1000<=nowSec*1000).slice(-count);
         failure=!unique.length?'INSUFFICIENT CANDLE HISTORY':!candleFeedFresh(unique,tf)?'STALE API RESPONSE':
           unique.length<200?'INSUFFICIENT INDICATOR WARM-UP ('+unique.length+'/200)':'MISSING COMPLETED CANDLE';
-        if(payload.success===false||unique.some((c,i)=>i&&tf!=='1M'&&c.t-unique[i-1].t!==resSec*1000))continue;
+        if(unique.slice(-minimum).some((c,i,a)=>i&&tf!=='1M'&&c.t-a[i-1].t!==resSec*1000))continue;
         if (['1M','1w'].includes(tf) ? unique.length>=20 : unique.length>=200 && candleFeedFresh(unique,tf)) {
           if(tf==='5m')(state.referenceRows??={})[sym]=unique;
+          if(count>minimum)(state.vwapHistory??={})[key]=unique;
+          else delete state.vwapHistory?.[key];
           delete state.waitReasons?.[key];
           state.candlesByKey[key] = unique.slice(-500);
           state.deltaCandleKeys[key] = url.startsWith('https://api.india.delta.exchange/') && unique.length>=200;
@@ -1953,6 +1957,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
 
     (state.waitReasons??={})[key]=failure;
     if(tf==='5m')delete state.referenceRows?.[sym];
+    delete state.vwapHistory?.[key];
     state.deltaCandleKeys[key] = false;
     delete state.candlesByKey[key];
     return false;

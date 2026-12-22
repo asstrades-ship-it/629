@@ -180,5 +180,53 @@ test('dashboard current-status route requires master auth and marks every manual
  assert.deepEqual(reply.results.map(r=>r.market),['BTCUSD','ETHUSD']);
  assert.deepEqual(reply.results.map(r=>r.receipts),[[1,2],[3,4]]);
  assert.equal(sent.length,4);
- for(const part of sent)assert.match(part,/^TEST — NOT LIVE ENTRY.*WMA12 Breakout and Retest.*5m/s);
+ assert.equal(sent.filter(part=>part.includes('AUTOMATIC RESEARCH')).length,2);
+ assert.equal(sent.filter(part=>part.includes('CURRENT STATUS')).length,2);
+ assert.ok(sent.every(part=>part.startsWith('TEST •')));
+ for(const market of ['BTCUSD','ETHUSD']){
+  assert.ok(sent.some(part=>part.includes('MARKET '+market+' • 5m')));
+  assert.ok(sent.some(part=>part.includes(market+' CURRENT STATUS')));
+ }
+});
+
+for (const [condition, unavailable] of [
+ ['upstream 503', () => Response.json({error:'unavailable'}, {status:503})],
+ ['malformed candle JSON', () => new Response('<html>unavailable</html>')],
+])
+test('manual TEST falls back to confirmed market-labelled text when Image 3 is unavailable: '+condition,async t=>{
+ const sent=[];
+ t.mock.method(globalThis,'fetch',async(url,opts)=>{
+  const u=new URL(url);
+  if(u.hostname==='api.india.delta.exchange'){
+   const market=u.searchParams.get('symbol');
+   if(market==='ETHUSD')return unavailable();
+   assert.equal(market,'BTCUSD');
+   const tf=u.searchParams.get('resolution');
+   const span=parseInt(tf)*({m:60,h:3600,d:86400}[tf.at(-1)]);
+   const end=Number(u.searchParams.get('end'));
+   return Response.json({success:true,result:Array.from({length:300},(_,i)=>
+    ({time:end-(300-i)*span,open:92000,high:92100,low:91900,close:92000,volume:5}))});
+  }
+  assert.equal(u.hostname,'api.telegram.org');
+  if(u.pathname.endsWith('/getMe'))return Response.json({ok:true,result:{username:'asstradesbot'}});
+  const photo=opts.body instanceof FormData;
+  sent.push({photo,text:photo?opts.body.get('caption'):JSON.parse(opts.body).text});
+  return Response.json({ok:true,result:{message_id:sent.length,chat:{id:42},
+   ...(photo?{photo:[{width:720,height:540,file_id:'fixture'}]}:{})}});
+ });
+ const env={CONTROL_TOKEN:token,TELEGRAM_BOT_TOKEN:'fixture',TELEGRAM_CHAT_ID:'42',
+  CONTROL_DB:{prepare:()=>({first:()=>null})}};
+ const response=await worker.fetch(new Request(base+'/background/current-status',
+  {method:'POST',headers:{Authorization:'Bearer '+token}}),env);
+ assert.equal(response.status,200);
+ assert.deepEqual((await response.json()).results,[
+  {market:'BTCUSD',ok:true,receipts:[1,2]},
+  {market:'ETHUSD',ok:true,receipts:[3],reason:'SUMMARY_UNAVAILABLE'}
+ ]);
+ assert.equal(sent.length,3);
+ assert.ok(sent.every(part=>part.text.startsWith('TEST •')));
+ assert.equal(sent.filter(part=>part.photo).length,1);
+ assert.match(sent[1].text,/BTCUSD.*\nImage 3/);
+ assert.match(sent[2].text,/ETHUSD • WAIT DATA • Image 3 unavailable/);
+ assert.doesNotMatch(sent[2].text,/BTCUSD/);
 });

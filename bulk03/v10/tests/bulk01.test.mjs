@@ -13,7 +13,7 @@ const api=file?await import('data:text/javascript;base64,'+Buffer.from(readFileS
  '\nexport {telegramMonitor,monitorSettings,reportPlan,reportParts,workerChartPng,createDeliverySenders};').toString('base64')):
  {...monitor,...plans,...renderer,...transport};
 const nowMs=Date.UTC(2026,11,15,12);
-const settings=api.monitorSettings(file?undefined:JSON.stringify({every5mStatus:true}));
+const settings=api.monitorSettings(file?undefined:JSON.stringify({every5mStatus:true,charts:true,hdChart:true,darkChart:true}));
 function scan(action,previousPlan){
  const histories=Object.fromEntries(settings.alertFrames.map(tf=>{
   const span=RESOLUTION_MS[tf],end=Math.floor(nowMs/span)*span;
@@ -34,13 +34,18 @@ for(const action of ['BUY','SELL','WAIT','SL','TARGET','EXIT']){
   assert.equal(decision.action,action);
   assert.equal(report.charts.length,action==='WAIT'?1:3);
   assert.equal(report.messages.length,action==='WAIT'?0:1);
+  if(!file)assert.deepEqual(report.charts.map(c=>c.pageNumber),action==='WAIT'?[1]:[1,2,3]);
   if(action==='WAIT')assert.equal(report.fallback,'');
   else{
    const body=report.messages[0],plan=previous??decision.plan;
    assert.ok(body.includes(plan.side==='BUY'?'BUY / LONG':'SELL / SHORT'));
    for(const [label,key] of [['Entry','entry'],['SL','stop'],['Target','target']])
     assert.ok(body.includes(label+': '+plan[key].toFixed(2)));
-   assert.ok(body.includes('Estimated net RR: 1:3'));
+   if(file)assert.ok(body.includes('Estimated net RR: 1:3'));
+   else if(!previous){
+    const multiple=Math.abs(plan.target-plan.entry)/Math.abs(plan.entry-plan.stop);
+    assert.ok(Math.abs(multiple-3)<1e-10);
+   }
    assert.ok(body.includes('Auto orders OFF'));
    assert.ok(body.includes(['SL','TARGET'].includes(action)?'17:25:00 IST':'17:30:00 IST'));
   }

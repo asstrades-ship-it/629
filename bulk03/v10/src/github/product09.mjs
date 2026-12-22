@@ -30,7 +30,8 @@ export async function loadProduct09(market,fetchFn=fetch){
  try{
   if(!MARKETS.includes(market))throw Error();
   const r=await fetchFn('https://api.india.delta.exchange/v2/products/'+market,
-   {redirect:'error',signal:AbortSignal.timeout(8000),headers:{Accept:'application/json'}});
+   // workerd supports manual redirects. The status check rejects redirect responses.
+   {redirect:'manual',signal:AbortSignal.timeout(8000),headers:{Accept:'application/json'}});
   if(!r.ok)throw Error();
   const body=await r.json();
   return product09(market,body.success===true?body.result:null);

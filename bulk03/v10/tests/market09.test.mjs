@@ -10,8 +10,9 @@ const worker=await import('data:text/javascript;base64,'+Buffer.from(source+'\ne
 const nowMs=Date.UTC(2026,11,22),frame='5m';
 for(const [i,market] of MARKETS.entries()){
  test(market+' public product identity, tick, lot, margin, two-sided GST and net 3R/5R',async()=>{
-  const raw=productFixture(market),product=await loadProduct09(market,async url=>{
+  const raw=productFixture(market),product=await loadProduct09(market,async (url,options)=>{
    assert.equal(url,'https://api.india.delta.exchange/v2/products/'+market);
+   assert.equal(options.redirect,'manual');
    return Response.json({success:true,result:raw});
   });
   assert.ok(product.ok);
@@ -49,6 +50,7 @@ test('invalid or incomplete public product cannot grant entry',async()=>{
  for(const v of [{symbol:'BTCUSD'},{quantity_precision:2},{contract_value:0},{state:'expired'},{minimum_order_size:2,lot_size:3}])
   assert.equal(product09('ETHUSD',{...p,...v}).ok,false);
  assert.equal((await loadProduct09('ETHUSD',async()=>new Response(null,{status:503}))).ok,false);
+ assert.equal((await loadProduct09('ETHUSD',async()=>Response.redirect('https://api.india.delta.exchange/v2/products/BTCUSD'))).ok,false);
 });
 
 import {anchorWait09,historyWait09} from '../src/github/wait09.mjs';
@@ -77,5 +79,6 @@ test('missing chart stays a placeholder while its caption identifies the reason'
  const monitor=telegramMonitor({market:'OILUSD',settings,histories:{},changes:[],tf:'5m',nowMs});
  const grid=monitor.charts.find(c=>c.panels?.some(p=>p.tf==='4h'));
  assert.deepEqual(grid.panels.find(p=>p.tf==='4h'),{tf:'4h',missing:true});
+ assert.match(grid.caption,/629 HD MTF/);
  assert.match(grid.caption,/4h WAIT DATA — INSUFFICIENT CANDLE HISTORY/);
 });

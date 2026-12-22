@@ -20,6 +20,9 @@ SET payload=json_set(
  '$.alerts',json('["status","cross","break","retest"]'),
  '$.charts',json('true'),
  '$.summary',json('true'),
+ '$.hdChart',json('true'),
+ '$.darkChart',json('false'),
+ '$.telegramText',json('true'),
  '$.master',json('true'),
  '$.levels',json('true'),
  '$.details',json('true')

@@ -72,18 +72,19 @@ export function reportPlan({market,product,previous,rows,frame,signal,atr,rr,sig
  return {action:signal.action,plan:{side:signal.action,entry,stop,target:sizing.target,rr,frame,closed,...(market?{market,spec,qty:sizing.qty,plannedRiskInr:sizing.plannedRiskInr,estimatedNetRR:sizing.estimatedNetRR}:{})}};
 }
 
-export function reportParts({market="BTCUSD",strategies,decision,charts,events=[],frame,nowMs,details,delivery,page}){
+export function reportParts({market="BTCUSD",strategies,decision,charts,events=[],frame,nowMs,details,delivery,page,sharedDetails='',textEnabled=true}){
  const {action}=decision;
  const plan=decision.completedPlan??decision.plan;
  const actionable=['BUY','SELL','EXIT','SL','TARGET'].includes(action);
- const stamp=formatIstTimestamp(decision.closed??(actionable?plan?.closed:null)??nowMs);
+ const stamp=formatIstTimestamp(decision.closed??(actionable?plan?.closed:delivery?.statusClose)??nowMs);
  const side=plan?.side==='BUY'?'🔵 BUY / LONG':plan?.side==='SELL'?'🔴 SELL / SHORT':'';
- const label=action==='BUY'||action==='SELL'?side:action;
+ const label=action==='BUY'||action==='SELL'?'FRESH '+action+' • '+side:action;
  const ids=strategies?.join('+')||'WMA12 HIGH/LOW';
  const names=page?.strategy??'';
  const title='629 '+market+' • '+frame+' • '+label+' • '+ids+(names&&names!==ids&&names.length<=160?' / '+names:'');
  const photos=charts.map(c=>{
-  const heading=String(c.caption??'').split('\n')[0].replace(' • Research','').slice(0,100);
+  const fullCaption=String(c.caption??'').replace(' • Research','');
+  const heading=c.pageNumber?fullCaption.slice(0,880):fullCaption.split('\n')[0].slice(0,100);
   let caption=[title,stamp,heading].filter(Boolean).join('\n');
   const reasons=page?.reasons??(actionable?[decision.reason]:[]);
   const unique=[...new Set(reasons.filter(Boolean))];
@@ -100,22 +101,30 @@ export function reportParts({market="BTCUSD",strategies,decision,charts,events=[
    .sort((a,b)=>a.close-b.close);
   const wmaCross=infoEvents.some(e=>/WMA12 CLOSE CROSSOVER/.test(e.message));
   const periodic=!!delivery&&(delivery.directionChanged||delivery.periodicDue);
-  const selectedPhotos=wmaCross||periodic?photos:[];
-  const messages=infoEvents.length?[[ 'AUTOMATIC RESEARCH — NOT A LIVE SIGNAL','629 '+market+' • '+frame+' • INFORMATION ONLY',
-   ...infoEvents.map(e=>e.frame+' '+formatIstTimestamp(e.close)+' • '+e.message)].join('\n').slice(0,3900)]:[];
+  const retest=infoEvents.some(e=>/\bRETEST\b|RETEST_/.test(e.message));
+  const main=photos.find(c=>c.pageNumber===1);
+  let selectedPhotos=[];
+  if(wmaCross||retest)selectedPhotos=photos;
+  else if(main&&(periodic||infoEvents.length))selectedPhotos=[main];
+  else if(periodic)selectedPhotos=photos;
+  const messages=textEnabled&&infoEvents.length
+   ?[['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL',sharedDetails||('629 '+market+' • '+frame+' • INFORMATION ONLY'),
+     ...infoEvents.map(e=>e.frame+' '+formatIstTimestamp(e.close)+' • '+e.message)].join('\n').slice(0,3900)]
+   :[];
   const eventClose=infoEvents.at(-1)?.close;
-  const eventKey=Number.isSafeInteger(eventClose)?[frame,eventClose-RESOLUTION_MS[frame],'INFO'].join(':'):undefined;
+  const eventKey=Number.isSafeInteger(eventClose)?[frame,eventClose-RESOLUTION_MS[frame],'INFO'].join(':'):
+   Number.isSafeInteger(delivery?.statusClose)?['5m',delivery.statusClose-RESOLUTION_MS['5m'],'PAGE1'].join(':'):undefined;
   const silent=!messages.length&&!selectedPhotos.length;
   return {messages,charts:selectedPhotos,fallback:'',silent,eventKey,eventClose};
  }
- const lines=['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL',title,'Candle close: '+stamp];
+ const lines=['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL',title,'Candle close: '+stamp,sharedDetails].filter(Boolean);
  if(decision.completedPlan){
   lines.push(side+' • '+action+' level: '+decision.price.toFixed(2));
   lines.push('Entry candle close: '+formatIstTimestamp(plan.closed));
  }
  else lines.push('ENTRY CONFIRMED');
  if(plan)lines.push('Entry: '+plan.entry.toFixed(2),'SL: '+plan.stop.toFixed(2),
-  'Target: '+plan.target.toFixed(2),'Estimated net RR: 1:'+plan.rr);
+  'Target: '+plan.target.toFixed(2));
  lines.push('Auto orders OFF');
  const updates=[];
  for(const event of [...events].sort((a,b)=>a.close-b.close)){
@@ -128,6 +137,6 @@ export function reportParts({market="BTCUSD",strategies,decision,charts,events=[
  const eventKey=Number.isSafeInteger(eventClose)
   ? [frame,eventClose-RESOLUTION_MS[frame],...(decision.completedPlan?[action]:[])].join(':')
   : undefined;
- return {eventKey,messages:[lines.join('\n').slice(0,3900)],charts:charts.map((c,i)=>({...c,
-  caption:[title,'Event close: '+stamp,context.slice(i*650,(i+1)*650),c.caption].filter(Boolean).join('\n').slice(0,1000)})),fallback:'',silent:false};
+ return {eventKey,messages:textEnabled?[lines.join('\n').slice(0,3900)]:[],charts:charts.map((c,i)=>({...c,
+  caption:[title,'Event close: '+stamp,c.caption,context.slice(i*650,(i+1)*650)].filter(Boolean).join('\n').slice(0,1000)})),fallback:'',silent:false};
 }

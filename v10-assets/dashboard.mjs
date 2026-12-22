@@ -8,14 +8,16 @@ export function chartKey(key){
  return key==='VWAP_STANDARD'?'vwap':(key==='VWAPC'?key:key.replace(/C$/,'')).toLowerCase();
 }
 
-export function completedIndicators(candles,span,now=Date.now(),reference){
- const rows=candles.filter(c=>c.t+span<=now).slice(-500)
+export function completedIndicators(candles,span,now=Date.now(),reference,vwapHistory=candles){
+ const completed=series=>series.filter(c=>c.t+span<=now)
   .map(({t,o,h,l,c,v})=>({ts:t,open:o,high:h,low:l,close:c,volume:v}));
+ const history=completed(candles),rows=history.slice(-500);
  if(!rows.length)return {};
  const b=computeIndicatorBundle(rows);
  if(reference)applyCommonVwap(b,reference,rows,span,now);
  const series={avwap30m:b.avwap30m,volSma20:b.volSma20,volEma20:b.volEma20,rsi14:b.rsi14,adx14:b.adx14,atr14:b.atr14};
- for(const [name,line] of Object.entries({...hlcOverlays(rows,b),...studyLines(b)}))series[chartKey(name)]=line.values;
+ const sessionRows=vwapHistory===candles?history:completed(vwapHistory);
+ for(const [name,line] of Object.entries({...hlcOverlays(rows,b,{span,sessionRows}),...studyLines(b)}))series[chartKey(name)]=line.values;
  const offset=candles.findIndex(c=>c.t===rows[0].ts);
  for(const key in series)series[key]=Array(offset).fill(null).concat(series[key],Array(candles.length-offset-rows.length).fill(null));
  return series;
@@ -85,9 +87,9 @@ export function mountMonitor(call,apply){
   field('Chart layout','layout',['grid','vertical'],'grid');
   section('Alert timeframes');
   for(const frame of frames)option('alertFrames',[frame],frame);
-  section('Images and report content');
-  for(const [key,title] of Object.entries({charts:'Candle images',summary:'Master Summary image',master:'Master MA counts',volume:'Volume',atr:'ATR14',levels:'Support and resistance',details:'Full dashboard appendix'}))
-   toggle(title,s[key],on=>s[key]=on);
+  section('Telegram outputs');
+  for(const [key,title] of Object.entries({charts:'Image 1 · Main Chart',hdChart:'Image 2 · HD Chart',darkChart:'Image 3 · Master Summary',telegramText:'Telegram Text'}))
+   if(Object.hasOwn(s,key))toggle(title,s[key],on=>s[key]=on);
   section('Chart groups');
   for(const group of [['1m','3m','5m','15m'],['30m','1h','2h','4h'],['6h','1d']])option('frames',group,group.join(' / '));
   section('Alert types');

@@ -8,10 +8,15 @@
     "node": ">=20.0.0"
   },
   "scripts": {
+    "build:worker": "esbuild src/worker/production-entry.source.mjs --bundle --format=esm --platform=browser --target=es2022 --outfile=src/worker/production-entry.mjs",
+    "check:worker": "node scripts/check-worker-bundle.mjs",
     "test": "node --test tests/*.test.mjs",
     "scan:github": "node src/github/githubScannerCli.mjs",
     "research:batch": "node src/research/cli.mjs",
     "research:ui": "node src/research/server.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12"
   },
   "license": "UNLICENSED"
 }
