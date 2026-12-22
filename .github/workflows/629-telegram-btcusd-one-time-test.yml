@@ -1,0 +1,178 @@
+name: 629 BTCUSD One-Time Telegram Test
+on:
+  push:
+    branches: [629-bulk06-entry-exit]
+    paths: ['.github/workflows/629-telegram-btcusd-one-time-test.yml']
+permissions:
+  contents: write
+concurrency:
+  group: 629-btcusd-telegram-one-time-test
+  cancel-in-progress: false
+jobs:
+  send-one-approved-test:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: bulk03/v10/package-lock.json
+      - name: Install locked dependencies
+        working-directory: bulk03/v10
+        run: npm ci --no-audit --no-fund
+      - name: Build and validate exactly three BTCUSD HD pages
+        working-directory: bulk03/v10
+        env:
+          AUTO_ORDERS: 'false'
+          TELEGRAM_LIVE: 'false'
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {combinedPreview} from './src/github/combinedPreview.mjs';
+          import {monitorSettings,HD_INDICATORS} from './src/github/telegramMonitor.mjs';
+          import {loadProduct09} from './src/github/product09.mjs';
+          import {workerChartPng} from './src/github/workerChartPng.mjs';
+          assert.equal(process.env.AUTO_ORDERS,'false');
+          assert.equal(process.env.TELEGRAM_LIVE,'false');
+          const settings=monitorSettings();
+          assert.deepEqual(settings.markets,['BTCUSD']);
+          assert.equal(settings.indicators.length,14);
+          assert.equal(settings.frames.length,10);
+          const product=await loadProduct09('BTCUSD');
+          assert.equal(product.ok,true,'BTCUSD Delta product validation failed');
+          const result=await combinedPreview({
+            market:'BTCUSD',tf:'15m',product,monitorOptions:settings,
+            manualStatus:true,nowMs:Date.now()
+          });
+          assert.equal(result.liveDelivery,false);
+          assert.equal(result.snapshot.account,'ASSTRADES');
+          assert.equal(result.snapshot.autoOrders,false);
+          assert.equal(result.snapshot.researchOnly,true);
+          const pages=result.monitor?.charts??[];
+          assert.deepEqual(pages.map(p=>p.pageNumber),[1,2,3],'Expected Main Chart, 10-timeframe HD MTF and Master Summary pages');
+          assert.equal(pages[0].panels.length,3);
+          assert.deepEqual(pages[0].panels.map(p=>p.tf),['5m','15m','1h']);
+          assert.equal(pages[1].hd,true);
+          assert.equal(pages[1].panels.length,10);
+          assert.deepEqual(pages[1].panels.map(p=>p.tf),settings.frames);
+          assert.ok(pages[1].panels.every(p=>!p.missing&&p.candles?.length>=200),'HD MTF page has missing timeframe data');
+          assert.ok(pages.slice(0,2).every(p=>p.panels.every(panel=>
+            Object.keys(panel.overlays??{}).length===14 &&
+            HD_INDICATORS.every(name=>panel.overlays[name]?.values?.length===60)
+          )),'A chart panel is missing one or more of the 14 approved indicators');
+          assert.equal(pages[2].summary.length,10);
+          assert.ok(pages[2].summary.every(p=>!p.missing),'Master summary has missing timeframe data');
+          assert.ok(pages[2].masterDetails);
+          const images=[];
+          for(const page of pages){
+            const png=Buffer.from(await workerChartPng(page));
+            assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+            assert.ok(png.length>1000&&png.length<10_000_000,'PNG outside Telegram photo size limits');
+            images.push({page:page.pageNumber,png,caption:page.caption});
+          }
+          const text=result.monitor.text;
+          assert.ok(typeof text==='string'&&text.length>100,'Detailed monitor text missing');
+          console.log('THREE_PAGE_TEST_RENDER_OK '+JSON.stringify(images.map(x=>({page:x.page,bytes:x.png.length,width:x.png.readUInt32BE(16),height:x.png.readUInt32BE(20)}))));
+          await import('node:fs').then(({writeFileSync})=>writeFileSync('/tmp/629-telegram-test.json',JSON.stringify({
+            text,images:images.map(x=>({page:x.page,caption:x.caption,png:x.png.toString('base64')}))
+          })));
+          JS
+      - name: Verify Telegram bot and destination, then claim one-time lock
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const token=process.env.TELEGRAM_BOT_TOKEN,chat=process.env.TELEGRAM_CHAT_ID;
+          assert.ok(/^\d+:[A-Za-z0-9_-]+$/.test(token??''),'Telegram bot secret missing or invalid');
+          assert.ok(/^-?\d+$/.test(chat??''),'Telegram chat secret missing or invalid');
+          assert.equal(process.env.GITHUB_REPOSITORY,'asstrades-ship-it/629');
+          assert.equal(process.env.GITHUB_REF_NAME,'629-bulk06-entry-exit');
+          const api='https://api.telegram.org/bot'+token+'/';
+          async function telegram(method,body){
+            const r=await fetch(api+method,{method:'POST',headers:{'Content-Type':'application/json'},
+              body:JSON.stringify(body??{}),redirect:'error',signal:AbortSignal.timeout(15000)});
+            const d=await r.json();
+            if(!r.ok||d.ok!==true)throw new Error('TELEGRAM_'+method+'_VERIFY_FAILED');
+            return d.result;
+          }
+          const bot=await telegram('getMe');
+          assert.equal(bot.username?.toLowerCase(),'asstradesbot','Unexpected Telegram bot identity');
+          const destination=await telegram('getChat',{chat_id:chat});
+          assert.equal(String(destination.id),String(chat),'Telegram destination mismatch');
+          const marker='.github/test-ledger/telegram-btcusd-approved-once.json';
+          const headers={Authorization:'Bearer '+process.env.GITHUB_TOKEN,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'};
+          const url='https://api.github.com/repos/'+process.env.GITHUB_REPOSITORY+'/contents/'+marker;
+          const existing=await fetch(url+'?ref='+encodeURIComponent(process.env.GITHUB_REF_NAME),{headers,redirect:'error'});
+          if(existing.status===200)throw new Error('TELEGRAM_TEST_ALREADY_CLAIMED_NO_RESEND');
+          if(existing.status!==404)throw new Error('TELEGRAM_TEST_LOCK_READ_FAILED_'+existing.status);
+          const claim={claimedAt:new Date().toISOString(),runId:process.env.GITHUB_RUN_ID,market:'BTCUSD',purpose:'one approved TEST only'};
+          const write=await fetch(url,{method:'PUT',headers:{...headers,'Content-Type':'application/json'},
+            body:JSON.stringify({message:'Lock one approved BTCUSD Telegram TEST; never resend automatically',
+              branch:process.env.GITHUB_REF_NAME,content:Buffer.from(JSON.stringify(claim,null,2)+'\n').toString('base64')}),
+            redirect:'error'});
+          const saved=await write.json();
+          if(!write.ok||!saved.content?.sha)throw new Error('TELEGRAM_TEST_LOCK_CREATE_FAILED_'+write.status);
+          console.log('TELEGRAM_IDENTITY_VERIFIED_AND_ONE_TIME_LOCK_CREATED');
+          JS
+      - name: Send exactly three HD images and detailed TEST text once
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const token=process.env.TELEGRAM_BOT_TOKEN,chat=process.env.TELEGRAM_CHAT_ID;
+          const data=JSON.parse(readFileSync('/tmp/629-telegram-test.json','utf8'));
+          const api='https://api.telegram.org/bot'+token+'/';
+          const images=data.images;
+          assert.equal(images.length,3);
+          const form=new FormData();
+          form.set('chat_id',chat);
+          form.set('media',JSON.stringify(images.map((p,i)=>({
+            type:'photo',media:'attach://page'+(i+1),
+            caption:'ASSTRADES 629 | BTCUSD | ONE-TIME TEST — NOT A LIVE ALERT | Image '+(i+1)+'/3 | '+['Main Chart','10-Timeframe HD MTF','Master Summary'][i]
+          }))));
+          images.forEach((p,i)=>form.set('page'+(i+1),new Blob([Buffer.from(p.png,'base64')],{type:'image/png'}),'629-btcusd-test-page-'+(i+1)+'.png'));
+          // No retries: an uncertain result must never create duplicate test messages.
+          const photoResponse=await fetch(api+'sendMediaGroup',{method:'POST',body:form,redirect:'error',signal:AbortSignal.timeout(60000)});
+          const photoData=await photoResponse.json();
+          if(!photoResponse.ok||photoData.ok!==true||!Array.isArray(photoData.result)||photoData.result.length!==3){
+            console.error('TELEGRAM_IMAGE_GROUP_FAILED_OR_UNCERTAIN');
+            throw new Error('NO_AUTOMATIC_RETRY');
+          }
+          const imageReceipts=photoData.result.map((m,i)=>({page:i+1,messageId:m.message_id,photo:!!m.photo?.length}));
+          assert.ok(imageReceipts.every(x=>Number.isSafeInteger(x.messageId)&&x.photo));
+          const chunks=[];let chunk='';
+          const lines=('ASSTRADES 629 | BTCUSD | ONE-TIME TELEGRAM TEST — NOT A LIVE ALERT — AUTO ORDERS OFF\n\n'+data.text).split('\n');
+          for(const line of lines){
+            if(chunk.length+line.length+1>3800){chunks.push(chunk);chunk='';}
+            chunk+=(chunk?'\n':'')+line;
+          }
+          if(chunk)chunks.push(chunk);
+          const textReceipts=[];
+          for(let i=0;i<chunks.length;i++){
+            const body={chat_id:chat,text:'TEST DETAILS '+(i+1)+'/'+chunks.length+'\n'+chunks[i]};
+            const r=await fetch(api+'sendMessage',{method:'POST',headers:{'Content-Type':'application/json'},
+              body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(30000)});
+            const d=await r.json();
+            if(!r.ok||d.ok!==true||!Number.isSafeInteger(d.result?.message_id)){
+              console.error('TELEGRAM_TEXT_DELIVERY_FAILED_OR_UNCERTAIN_AFTER_IMAGE_GROUP');
+              throw new Error('NO_AUTOMATIC_RETRY');
+            }
+            textReceipts.push(d.result.message_id);
+          }
+          console.log('TELEGRAM_TEST_RECEIPTS '+JSON.stringify({market:'BTCUSD',imagePages:imageReceipts,textMessageIds:textReceipts,autoOrders:false,liveAlerts:false}));
+          JS
