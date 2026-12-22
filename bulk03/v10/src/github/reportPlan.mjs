@@ -138,6 +138,6 @@ export function reportParts({market="BTCUSD",strategies,decision,charts,events=[
  const eventKey=Number.isSafeInteger(eventClose)
   ? [frame,eventClose-RESOLUTION_MS[frame],...(decision.completedPlan?[action]:[])].join(':')
   : undefined;
- return {eventKey,messages:textEnabled?[lines.join('\n').slice(0,3900)]:[],charts:charts.map((c,i)=>({...c,
+ return {eventKey,messages:(textEnabled||['BUY','SELL'].includes(action))?[lines.join('\n').slice(0,3900)]:[],charts:charts.map((c,i)=>({...c,
   caption:[title,'Event close: '+stamp,c.caption,context.slice(i*650,(i+1)*650)].filter(Boolean).join('\n').slice(0,1000)})),fallback:'',silent:false};
 }
