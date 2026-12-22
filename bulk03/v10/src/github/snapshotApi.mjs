@@ -1,3 +1,4 @@
+import {MARKETS} from '../core/constants.mjs';
 import {enqueue} from './telegramOutbox.mjs';
 export async function snapshotApi(request,env,provider='GITHUB',expectedGeneration,report){
  if(!['GITHUB','CLOUD'].includes(provider))return Response.json({ok:false},{status:400});
@@ -11,7 +12,7 @@ export async function snapshotApi(request,env,provider='GITHUB',expectedGenerati
  try{
  if(request.method==='GET'){
  const tf=url.searchParams.get('tf'),market=url.searchParams.get('market')??'BTCUSD';
- if(!['BTCUSD','ETHUSD'].includes(market))return json({ok:false},400);
+ if(!MARKETS.includes(market))return json({ok:false},400);
  if(!['5m','15m'].includes(tf))return json({ok:false},400);
  const row=await db.prepare("SELECT payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market=? AND tf=? AND generated_at>=?").bind(market,tf,Date.now()-900000).first();
  const stored=row?JSON.parse(row.payload):null;
@@ -24,9 +25,9 @@ export async function snapshotApi(request,env,provider='GITHUB',expectedGenerati
  if(typeof env.CONTROL_TOKEN!=='string'||env.CONTROL_TOKEN.length<32||request.headers.get('Authorization')!=='Bearer '+env.CONTROL_TOKEN)return json({ok:false},401);
  const raw=await request.text();if(raw.length>200000)return json({ok:false},413);
  const s=JSON.parse(raw),now=Date.now(),span={'5m':300000,'15m':900000}[s.tf];
- if(s.version!==1||s.account!=='ASSTRADES'||!['BTCUSD','ETHUSD'].includes(s.market)||!span||s.researchOnly!==true||s.autoOrders!==false||s.liveDelivery!==false||!Number.isFinite(s.price)||!Number.isInteger(s.candleTs)||s.candleTs%span!==0||s.candleTs+span>now||now-s.candleTs>span*3||!Number.isInteger(s.generatedAt)||s.generatedAt>now||now-s.generatedAt>900000)return json({ok:false,error:'INVALID_SNAPSHOT'},400);
+ if(s.version!==1||s.account!=='ASSTRADES'||!MARKETS.includes(s.market)||!span||s.researchOnly!==true||s.autoOrders!==false||s.liveDelivery!==false||!Number.isFinite(s.price)||!Number.isInteger(s.candleTs)||s.candleTs%span!==0||s.candleTs+span>now||now-s.candleTs>span*3||!Number.isInteger(s.generatedAt)||s.generatedAt>now||now-s.generatedAt>900000)return json({ok:false,error:'INVALID_SNAPSHOT'},400);
  const fields=['version','account','market','tf','candleTs','generatedAt','price','marketZone','signal','plans','ranges','changes','summary','mtfSummary','chart','researchOnly','autoOrders','liveDelivery'];
- if(s.fastCloses)fields.push('fastCloses','researchPlan','finalDecision','directionCheckpoint','missedEntry');
+ if(s.fastCloses)fields.push('fastCloses','alertState','entryFrame','entryChecks','entryStrategies','researchPlan','finalDecision','directionCheckpoint','missedEntry');
  // Reject concurrent scans that calculated overlapping events from the same checkpoint.
  const guard=expectedGeneration===undefined?'':` AND (SELECT generated_at FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market=? AND tf=?) IS ?`;
  const args=expectedGeneration===undefined?[]:[s.market,s.tf,expectedGeneration];

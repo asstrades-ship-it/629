@@ -1786,11 +1786,12 @@ async function snapshotApi(request, env, provider = "GITHUB", expectedGeneration
   const db = env.CONTROL_DB;
   try {
     if (request.method === "GET") {
-      const tf = url.searchParams.get("tf");
+      const tf = url.searchParams.get("tf"), market=url.searchParams.get("market")??"BTCUSD";
+      if(!MARKETS.includes(market))return json({ok:false},400);
       if (!["5m", "15m"].includes(tf)) return json({ ok: false }, 400);
-      const row = await db.prepare("SELECT payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market='BTCUSD' AND tf=? AND generated_at>=?").bind(tf, Date.now() - 9e5).first();
+      const row = await db.prepare("SELECT payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market=? AND tf=? AND generated_at>=?").bind(market, tf, Date.now() - 9e5).first();
       const stored=row?JSON.parse(row.payload):null;
-      if(stored?.account!=='ASSTRADES'||stored.market!=="BTCUSD"||stored.tf!==tf||
+      if(stored?.account!=='ASSTRADES'||stored.market!==market||stored.tf!==tf||
          stored.autoOrders!==false||stored.researchOnly!==true||stored.liveDelivery!==false)
         return json({ok:false,error:'WAIT_DATA'},404);
       return json(stored);
@@ -1800,13 +1801,13 @@ async function snapshotApi(request, env, provider = "GITHUB", expectedGeneration
     const raw = await request.text();
     if (raw.length > 2e5) return json({ ok: false }, 413);
     const s = JSON.parse(raw), now = Date.now(), span = { "5m": 3e5, "15m": 9e5 }[s.tf];
-    if (s.version !== 1 || s.account !== "ASSTRADES" || s.market !== "BTCUSD" || !span || s.researchOnly !== true || s.autoOrders !== false || s.liveDelivery !== false || !Number.isFinite(s.price) || !Number.isInteger(s.candleTs) || s.candleTs % span !== 0 || s.candleTs + span > now || now - s.candleTs > span * 3 || !Number.isInteger(s.generatedAt) || s.generatedAt > now || now - s.generatedAt > 9e5) return json({ ok: false, error: "INVALID_SNAPSHOT" }, 400);
+    if (s.version !== 1 || s.account !== "ASSTRADES" || !MARKETS.includes(s.market) || !span || s.researchOnly !== true || s.autoOrders !== false || s.liveDelivery !== false || !Number.isFinite(s.price) || !Number.isInteger(s.candleTs) || s.candleTs % span !== 0 || s.candleTs + span > now || now - s.candleTs > span * 3 || !Number.isInteger(s.generatedAt) || s.generatedAt > now || now - s.generatedAt > 9e5) return json({ ok: false, error: "INVALID_SNAPSHOT" }, 400);
     const fields = ["version", "account", "market", "tf", "candleTs", "generatedAt", "price", "marketZone", "signal", "plans", "ranges", "changes", "summary", "mtfSummary", "chart", "researchOnly", "autoOrders", "liveDelivery"];
-    if (s.fastCloses) fields.push("fastCloses", "alertState", "researchPlan", "finalDecision");
-    const guard = expectedGeneration === void 0 ? "" : ` AND (SELECT generated_at FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market='BTCUSD' AND tf=?) IS ?`;
-    const args = expectedGeneration === void 0 ? [] : [s.tf, expectedGeneration];
+    if (s.fastCloses) fields.push("fastCloses", "alertState", "entryFrame", "entryStrategies", "entryChecks", "researchPlan", "finalDecision");
+    const guard = expectedGeneration === void 0 ? "" : ` AND (SELECT generated_at FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market=? AND tf=?) IS ?`;
+    const args = expectedGeneration === void 0 ? [] : [s.market, s.tf, expectedGeneration];
     const payload = JSON.stringify(Object.fromEntries(fields.filter((k) => Object.hasOwn(s, k)).map((k) => [k, s[k]])));
-    const publish = db.prepare("INSERT INTO v10_latest_snapshot(account,market,tf,candle_ts,generated_at,payload) SELECT 'ASSTRADES','BTCUSD',?,?,?,? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?" + guard + " ON CONFLICT(account,market,tf) DO UPDATE SET candle_ts=excluded.candle_ts,generated_at=excluded.generated_at,payload=excluded.payload WHERE excluded.candle_ts>v10_latest_snapshot.candle_ts OR (excluded.candle_ts=v10_latest_snapshot.candle_ts AND excluded.generated_at>v10_latest_snapshot.generated_at)").bind(s.tf, s.candleTs, s.generatedAt, payload, provider + "_ACTIVE", s.tf, ...args);
+    const publish = db.prepare("INSERT INTO v10_latest_snapshot(account,market,tf,candle_ts,generated_at,payload) SELECT 'ASSTRADES',?,?,?,?,? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?" + guard + " ON CONFLICT(account,market,tf) DO UPDATE SET candle_ts=excluded.candle_ts,generated_at=excluded.generated_at,payload=excluded.payload WHERE excluded.candle_ts>v10_latest_snapshot.candle_ts OR (excluded.candle_ts=v10_latest_snapshot.candle_ts AND excluded.generated_at>v10_latest_snapshot.generated_at)").bind(s.market, s.tf, s.candleTs, s.generatedAt, payload, provider + "_ACTIVE", s.tf, ...args);
     const r = report && provider === "CLOUD" ? (await db.batch([publish, enqueue(db, s, report)]))[0] : await publish.run();
     return r.meta?.changes === 1 ? json({ ok: true }) : json({ ok: false, error: "STOPPED_OR_STALE" }, 409);
   } catch {

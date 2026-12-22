@@ -1811,7 +1811,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const planField=(key,value)=>document.getElementById('plan'+key).textContent=value;
     for(const n of [1,2])document.getElementById('planTp'+n+'Price').previousElementSibling.textContent=
       selected?'Net target 1:'+(n===1?3:5):'Target '+n+' ('+n+'R)';
-    if(isDeltaLive&&state.symbol==='BTCUSD'){
+    if(isDeltaLive&&(state.symbol==='BTCUSD'||window.alertSnapshot629?.market===state.symbol)){
       // Use the same verified completed snapshot as Telegram, independent of chart visibility.
       const snapshot=window.alertSnapshot629;
       const fresh=snapshot?.market===state.symbol&&snapshot.entryFrame&&Date.now()-snapshot.generatedAt<=(snapshot.tf==='5m'?300000:900000);
@@ -1819,7 +1819,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       const signal=fresh?snapshot.signal:null;
       const priceText=n=>Number.isFinite(n)?formatPrice(n,state.symbol):'—';
       const label=plan&&signal?.action==='WAIT'?'RUNNING '+plan.side:signal?.action??'WAIT DATA';
-      planField('ContextText',fresh?'Background BTCUSD '+snapshot.entryFrame+' · '+(snapshot.entryStrategies?.join(' + ')||'WMA12 HIGH/LOW'):'Waiting for a current BTCUSD alert snapshot');
+      planField('ContextText',fresh?'Background '+state.symbol+' '+snapshot.entryFrame+' · '+(snapshot.entryStrategies?.join(' + ')||'WMA12 HIGH/LOW'):'Waiting for a current alert snapshot');
       planField('SignalBadge',label);
       document.getElementById('planSignalBadge').className='plan-badge '+({BUY:'long',SELL:'short'}[signal?.action]??'wait');
       planField('EntryPrice',priceText(plan?.entry));
@@ -1836,7 +1836,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     }else if(isDeltaLive&&selected){
       const p=chartPlan(closed,state.symbol,prefs,fiveMinuteReference(state.symbol),TF_CONFIG[state.tf].ms);
       const priceText=n=>Number.isFinite(n)?formatPrice(n,state.symbol):'—';
-      planField('ContextText','Chart · '+state.tf+' · Background BTCUSD '+prefs.signalTf+' · '+prefs.strategies.join(' + ')+' · research only');
+      planField('ContextText','Chart · '+state.tf+' · Local '+state.symbol+' '+prefs.signalTf+' · '+prefs.strategies.join(' + ')+' · research only');
       planField('SignalBadge',p.action);
       document.getElementById('planSignalBadge').className='plan-badge '+({BUY:'long',SELL:'short'}[p.action]??'wait');
       planField('EntryPrice',priceText(p.entry));
@@ -2264,7 +2264,7 @@ row.append(check,display+' ',w,s);root.append(row);check.onchange=w.onchange=s.o
 (()=>{const get=id=>document.getElementById(id);let seq=0;
 async function refresh(){const n=++seq,market=get('sharedMarket').value,tf=get('sharedTf').value;
 get('sharedStatus').textContent='Loading research snapshot';get('sharedText').textContent='';
-try{if(market!=='BTCUSD'||!['5m','15m'].includes(tf))throw Error('Background snapshot currently BTCUSD 5m/15m only');const res=await fetch('https://629.asstrades.workers.dev/background/snapshot?tf='+encodeURIComponent(tf),{cache:'no-store'});if(!res.ok)throw Error('HTTP_'+res.status);const s=await res.json();if(n!==seq)return;
+try{if(!['5m','15m'].includes(tf))throw Error('Background snapshot 5m/15m only');const res=await fetch('https://629.asstrades.workers.dev/background/snapshot?tf='+encodeURIComponent(tf)+'&market='+encodeURIComponent(market),{cache:'no-store'});if(!res.ok)throw Error('HTTP_'+res.status);const s=await res.json();if(n!==seq)return;
 const now=Date.now(),span=tf==='5m'?300000:900000;if(!Number.isFinite(s.candleTs)||s.candleTs%span!==0||s.candleTs+span>now||now-(s.candleTs+span)>span+60000)throw Error('CANDLE_STALE');
 if(s.version!==1||s.account!=='ASSTRADES'||s.market!==market||s.tf!==tf||s.researchOnly!==true||s.autoOrders!==false||s.liveDelivery!==false||!Number.isFinite(s.generatedAt)||s.generatedAt>Date.now()||Date.now()-s.generatedAt>900000)throw Error('Invalid or stale');
 window.alertSnapshot629=s;
