@@ -66,7 +66,7 @@ jobs:
           import assert from 'node:assert/strict';
           import {readFileSync} from 'node:fs';
           const base='https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/workers/scripts/629';
-          const baseline='90f915e4-d9e6-416e-8f0e-5922bfd07223';
+          const baseline='d4dc5360-11e4-460f-a4ae-ead47080e3f7';
           const token=process.env.CLOUDFLARE_API_TOKEN;
           assert.ok(token);
           async function api(path,body){
@@ -172,7 +172,7 @@ jobs:
             await check('Worker baseline',async()=>{
               const d=await read(account+'/workers/scripts/629/deployments',CF);
               const v=d.result.deployments[0].versions;
-              const ok=v.length===1&&v[0].percentage===100&&v[0].version_id==='90f915e4-d9e6-416e-8f0e-5922bfd07223';
+              const ok=v.length===1&&v[0].percentage===100&&v[0].version_id==='d4dc5360-11e4-460f-a4ae-ead47080e3f7';
               const id=v[0].version_id;
               const settings=(await read(account+'/workers/scripts/629/settings',CF)).result;
               const db=settings.bindings.find(b=>b.name==='CONTROL_DB'&&b.type==='d1');
