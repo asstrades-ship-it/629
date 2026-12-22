@@ -1504,6 +1504,27 @@ function scheduledReport629({market="BTCUSD",page,decision,previousAlert,charts,
 }
 
 function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=false, alertLevels=[], previousAlert, histories, changes, nowMs, bundles, overlaysByFrame, vwapReference = commonVwap(histories["5m"] ?? [], nowMs), tf, settings: s, lastCloses = {}, previousPlan, baseDecision }) {
+  let selectedEntry;
+  // One persisted plan per market. Keep its frame through exit, otherwise
+  // prefer the configured five-minute entry when both bars trigger together.
+  if(automatic && tf==='5m' && s.signalTf==='5m' && ['BTCUSD','ETHUSD'].includes(market)){
+    const slot=Math.floor(nowMs/300000)*300000;
+    if(previousPlan?.frame==='15m'){
+      s={...s,signalTf:'15m'};
+    }else if(!previousPlan && slot%900000===0 && s.alertFrames.includes('15m')
+      && slot>(lastCloses['15m']??0) && !dataReasons['15m'] && !dataReasons['5m']){
+      const candidate=frame=>primaryEntry({histories,tf:frame,nowMs,settings:s,rr:s.rr,
+        bundle:bundles?.get(frame),overlays:overlaysByFrame?.get(frame),bundles});
+      selectedEntry=candidate('5m');
+      if(selectedEntry.action==='WAIT' && selectedEntry.reason!=='WAIT_DATA'){
+        const fifteen=candidate('15m');
+        if(fifteen.plan){
+          selectedEntry=fifteen;
+          s={...s,signalTf:'15m'};
+        }
+      }
+    }
+  }
   const marketPrice=v=>Number.isFinite(v)?v.toFixed(['XRPUSD','SOLUSD'].includes(market)?4:2):'WAIT DATA';
   const panels = [], summaryPanels = [], charts = [], lines = ["629 "+market+" \u2022 completed candles"], events = [];
   const session = sessionStudies({ ...histories, "1d": histories.annual ?? histories["1d"] }, nowMs);
@@ -1576,7 +1597,7 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
     if (frame === s.signalTf) {
       const volumeGate=evaluateVolumeFilter({enabled:s.volumeFilter,maType:s.volumeMA,multiplier:s.multiplier,
      volume:c.volume,volSma20:b.volSma20.at(-2),volEma20:b.volEma20.at(-2)});
-    const primary=primaryEntry({histories,tf:frame,nowMs,rr:s.rr,settings:s,bundle:b,overlays:o,bundles});
+    const primary=selectedEntry??primaryEntry({histories,tf:frame,nowMs,rr:s.rr,settings:s,bundle:b,overlays:o,bundles});
    const signal=enabled?primary:null;
    decision = reportPlan({ ...((product!==undefined||market!=="BTCUSD")?{market,product}:{}), rows, frame, nowMs, signal: first < rows.length && c.ts+span>(lastCloses[frame]??0) ? signal : null, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr,signalOnly:true });
     decision.masterTrend=primary.masterTrend;
@@ -1687,7 +1708,9 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
     if (selected.length) charts.push({ panels: selected, compact: s.layout === "grid", caption: selected.map((p) => p.tf).join(" / ") + " \u2022 Closed candles IST\n" + selected.map((p) => p.missing ? p.tf + " WAIT DATA — "+dataReasons[p.tf] : p.tf + " \u2022 " + formatIstTimestamp(p.closedAt) + " \u2022 " + marketPrice(p.close) + " \u2022 MA " + p.above + "/" + p.below + " \u2022 ATR " + fmt(p.atr) + " \u2022 " + (p.phase ?? "MA levels")).join("\n") });
   }
   const wmaCrossEvent=events.some(e=>/WMA12 CLOSE CROSSOVER/.test(e.message));
-  const mtfEvent=(pageContext?.evaluated&&['BUY','SELL'].includes(decision.action))||
+  // HOLD can still produce a new intermediate target. scheduledReport629
+  // only queues this chart when a milestone has not already been reported.
+  const mtfEvent=!!decision.plan||(pageContext?.evaluated&&['BUY','SELL'].includes(decision.action))||
    ['SL','TARGET','EXIT'].includes(decision.action)||wmaCrossEvent;
   if(automatic&&s.charts&&mtfEvent){
    const eventPanels=STATUS_TFS.map(frame=>panels.find(p=>p.tf===frame)??{tf:frame,missing:true});
@@ -3359,7 +3382,7 @@ async function scanCloud({ env, nowMs = Date.now(), fetchFn = fetch, previewFn =
     if (invalid) preview.monitor.muted = true;
     snapshot.fastCloses = preview.monitor.fastCloses;
     snapshot.alertState = preview.monitor.alertState??previous?.alertState??null;
-    snapshot.entryFrame=monitorOptions.signalTf;
+    snapshot.entryFrame=preview.monitor.decision.plan?.frame??preview.monitor.decision.completedPlan?.frame??monitorOptions.signalTf;
   snapshot.entryStrategies=monitorOptions.strategies;
   snapshot.entryChecks=preview.monitor.decision.checks??{};
     snapshot.researchPlan = preview.monitor.decision.plan ?? null;
