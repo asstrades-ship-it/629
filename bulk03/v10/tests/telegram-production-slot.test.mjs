@@ -24,7 +24,7 @@ const source=readFileSync(new URL('../src/worker/production-entry.mjs',import.me
 const {telegramMonitor,monitorSettings,matchesTelegramMarket}=await import('data:text/javascript;base64,'+
  Buffer.from(source+'\nexport {telegramMonitor,monitorSettings,matchesTelegramMarket}').toString('base64'));
 function scan(data,extra={}){
- return telegramMonitor({market:'ETHUSD',histories:data,tf:'5m',nowMs,settings:monitorSettings(),changes:[],automatic:true,...extra});
+ return telegramMonitor({market:'ETHUSD',histories:data,tf:'5m',nowMs,settings:monitorSettings(JSON.stringify({darkChart:true})),changes:[],automatic:true,...extra});
 }
 for(const side of ['BUY','SELL'])for(const frame of ['5m','15m']){
  test('scheduled '+frame+' '+side+' with ten event panels',()=>{
