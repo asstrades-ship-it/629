@@ -13,9 +13,12 @@ export function telegramClient({botToken,chatId,fetchFn=fetch,renderChart}){
   }
   if(!response.ok||data?.ok!==true){
    const code=Number(data?.error_code??response.status);
-   const rejected=data?.ok===false;
+   const rateLimited=code===429,serverFailure=code>=500;
    throw Object.assign(Error(response.ok?'TELEGRAM_REJECTED':'TELEGRAM_HTTP_FAILURE'),{
-    uncertain:!rejected&&method!=='getMe',retry:code===429||code>=500,
+    // Only an explicit 429 rejection is safe to retry. Network loss and 5xx
+    // responses may follow acceptance, so quarantine the current part.
+    uncertain:method!=='getMe'&&(!data||data?.ok!==false||serverFailure),
+    retry:rateLimited,
     delay:Math.max(0,Number(data?.parameters?.retry_after)||0)*1000
    });
   }
