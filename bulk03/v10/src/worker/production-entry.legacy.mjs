@@ -1049,7 +1049,8 @@ function reportParts({market="BTCUSD",strategies,decision,charts,events=[],frame
   const silent=!messages.length&&!selectedPhotos.length;
   return {messages,charts:selectedPhotos,fallback:'',silent,eventKey,eventClose};
  }
- const lines=['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL',title,'Candle close: '+stamp];
+ const alertHeading=['BUY','SELL'].includes(action)?'SIGNAL ALERT — FRESH '+action+' — AUTO ORDERS OFF':'TRADE MANAGEMENT ALERT — '+action+' — NOT A NEW ENTRY — AUTO ORDERS OFF';
+ const lines=[alertHeading,title,'Candle close: '+stamp];
  if(decision.completedPlan){
   lines.push(side+' • '+action+' level: '+decision.price.toFixed(2));
   lines.push('Entry candle close: '+formatIstTimestamp(plan.closed));
@@ -1496,7 +1497,8 @@ function scheduledReport629({market="BTCUSD",page,decision,previousAlert,charts,
  if(summary)photos.push({...summary,caption:caption.slice(0,1024)});
  if(entry||terminal||targetHit){
   const p=completedPlan??plan;
-  messages.push(['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL','629 '+market+' • '+frame,...lines,
+  const alertHeading=entry?'SIGNAL ALERT — FRESH '+action+' — AUTO ORDERS OFF':'TRADE MANAGEMENT ALERT — '+action+' — NOT A NEW ENTRY — AUTO ORDERS OFF';
+  messages.push([alertHeading,'629 '+market+' • '+frame,...lines,
    p.side==='BUY'?'BUY / LONG':'SELL / SHORT',page.strategy,...entryPrices629(trade),
    ...(action==='SL'?['Exit price: '+decision.price,
     'Final points: '+((decision.price-p.entry)*(p.side==='BUY'?1:-1)).toFixed(2)]:[]),
@@ -3220,7 +3222,8 @@ function createDeliverySenders({botToken,chatId,subscription,sendNotification,re
  if(charts?.length&&typeof renderChart!=='function')throw Error('INVALID_EVENT');
  await client.verify();
  for(const message of event.messages){
- if(typeof message!=='string'||!['RESEARCH TEST — NOT A LIVE SIGNAL','AUTOMATIC RESEARCH — NOT A LIVE SIGNAL'].some(prefix=>message.startsWith(prefix))||message.length>4096)throw Error('INVALID_MESSAGE');
+ const allowed=/^(?:RESEARCH TEST — NOT A LIVE SIGNAL|AUTOMATIC RESEARCH — NOT A LIVE SIGNAL|SIGNAL ALERT — FRESH (?:BUY|SELL) — AUTO ORDERS OFF|TRADE MANAGEMENT ALERT — (?:EXIT|SL|TARGET) — NOT A NEW ENTRY — AUTO ORDERS OFF)/;
+ if(typeof message!=='string'||!allowed.test(message)||message.length>4096)throw Error('INVALID_MESSAGE');
  const receipt=await client.text(testing?message.replace(/^AUTOMATIC RESEARCH/,'RESEARCH TEST'):message);
  if(!confirmed(receipt))throw Error('TEXT_UNCONFIRMED');
  }
