@@ -132,8 +132,8 @@ jobs:
           await get('/versions/'+previous);
           coreOutput('previous_version',previous);
           coreOutput('baseline_bindings',settings.bindings.map(x=>x.type+'/'+x.name).sort().join(','));
-          coreOutput('baseline_settings',Buffer.from(JSON.stringify(row)).toString('base64'));
-          function coreOutput(k,v){process.stdout.write('::add-mask::'+v+'\n');process.stdout.write('::set-output name='+k+'::'+v+'\n');}
+          coreOutput('baseline_settings_hash',createHash('sha256').update(JSON.stringify(row)).digest('hex'));
+          function coreOutput(k,v){appendFileSync(process.env.GITHUB_OUTPUT,k+'='+v+'\\n');}
           console.log('::notice::Read-only baseline validated: active Worker, D1, binding inventory and five-minute cron. No production writes performed.');
           NODE
 
