@@ -119,6 +119,7 @@ jobs:
     environment: production
     steps:
       - name: Verify 629 production state without writes
+        working-directory: .
         env:
           CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CONTROL: ${{ secrets.CONTROL_TOKEN }}
