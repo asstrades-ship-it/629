@@ -6,6 +6,7 @@ on:
       - 'bulk03/v10/**'
       - 'v10-assets/**'
       - '.github/workflows/629-requirements-ci.yml'
+      - '.github/workflows/629-candidate-release.yml'
 permissions:
   contents: read
 jobs:
