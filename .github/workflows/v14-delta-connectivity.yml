@@ -1,0 +1,74 @@
+name: 629 release checks
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: asstrades-production-deploy
+  cancel-in-progress: false
+jobs:
+  check:
+    if: github.repository == 'asstrades-ship-it/629' && vars.ALLOW_629_RELEASE == 'true'
+    environment: production
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: b9fe2e3f8736fc3995c4440bb97cc1f7410808dd
+          persist-credentials: false
+      - env:
+          CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CONTROL: ${{ secrets.CONTROL_TOKEN }}
+          MODE: ${{ inputs.mode }}
+        working-directory: bulk03/v10
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          import {createHash} from 'node:crypto';
+          const {CF,CONTROL,MODE}=process.env;
+          const notice=s=>console.log('::notice::'+s);
+          const account='0be91e3375cc677d3efbb96d8f97d4a5',root='https://api.cloudflare.com/client/v4',base=root+'/accounts/'+account,script=base+'/workers/scripts/629',db='f7b694c5-eeac-43d2-87d9-1a0a31e9c7b9',host='https://629.asstrades.workers.dev';
+          async function call(url,body,key=CF){
+           const r=await fetch(url,{method:body?'POST':'GET',redirect:'error',headers:{Authorization:'Bearer '+key,'content-type':'application/json'},body:body&&JSON.stringify(body),signal:AbortSignal.timeout(20000)});
+           const d=await r.json();
+           if(!r.ok||d.success===false||d.ok===false)throw Error('HTTP '+r.status+' code '+Number(d.errors?.[0]?.code)+' '+String(d.errors?.[0]?.message??'').slice(0,110));
+           return d;
+          }
+          const cf=async path=>(await call(script+path)).result;
+          const ctl=(path,body)=>call(host+path,body,CONTROL);
+          async function sql(q,params=[]){
+           const res=(await call(base+'/d1/database/'+db+'/query',{sql:q,params})).result;
+           assert.ok(res.every(r=>r.success));return res.at(-1).results;
+          }
+          let stage='baseline';
+          try{
+           const v=(await cf('/deployments')).deployments[0].versions;
+           assert.equal(v.length,1);assert.equal(v[0].percentage,100);
+           const id=v[0].version_id;
+           assert.deepEqual((await cf('/schedules')).schedules.map(s=>s.cron),['2-59/5 * * * *']);
+           const bindings=(await cf('/settings')).bindings;
+           assert.ok(bindings.some(b=>b.type==='d1'&&b.name==='CONTROL_DB'&&(b.id??b.database_id)===db));
+           const health=await ctl('/health');assert.ok(health.autoOrders===false&&health.researchOnly&&health.app==='629');
+           const [n]=await sql("SELECT automatic,mobile,telegram FROM v12_notification_settings WHERE account='ASSTRADES'");
+           notice('active='+id+' channels='+JSON.stringify(n)+' scan='+health.cloudReady+' delivery='+health.deliveryReady+' ordersOff=true');
+           stage='settings';
+           const [m]=await sql("SELECT payload FROM v15_monitor_settings WHERE account='ASSTRADES'");
+           const prefs=JSON.parse(m?.payload??'{}');
+           notice('monitor row='+!!m+' keys='+Object.keys(prefs).filter(x=>/^[a-z0-9]+$/i.test(x)).join(',')+' selected lines='+prefs.indicators?.length+' widths='+Object.keys(prefs.widths??{}).length);
+           const tables=await sql("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('v16_telegram_outbox','v10_latest_snapshot','v10_background_events','v10_background_claims','d1_migrations')");
+           notice('tables '+tables.map(x=>x.name));
+           stage='snapshot';
+           const snapshots=await sql("SELECT market,generated_at,json_extract(payload,'$.price') price,json_extract(payload,'$.candleTs') ts,json_extract(payload,'$.market') label FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market IN ('BTCUSD','ETHUSD') AND tf='5m'");
+           notice('5m '+JSON.stringify(snapshots));
+           if(tables.some(t=>t.name==='v16_telegram_outbox'))notice('outbox '+JSON.stringify(await sql("SELECT state,COUNT(*) AS count,MAX(created) AS newest FROM v16_telegram_outbox WHERE account='ASSTRADES' GROUP BY state")));
+           stage='analytics';
+           const stamp=new Date(Date.now()-1800000).toISOString();
+           const stats=await call(root+'/graphql',{query:'{viewer{accounts(filter:{accountTag:"'+account+'"}){workersInvocationsAdaptive(limit:30,filter:{scriptName:"629",datetime_geq:"'+stamp+'"}){dimensions{status} sum{requests errors} quantiles{cpuTimeP50 cpuTimeP99}}}}}'});
+           notice('metrics '+JSON.stringify(stats.data?.viewer?.accounts?.[0]?.workersInvocationsAdaptive??stats.errors?.[0]?.message).slice(0,550));
+          }catch(e){console.log('::error::'+stage+' '+e.message.slice(0,145));process.exitCode=1}
+          NODE
