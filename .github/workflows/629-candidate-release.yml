@@ -116,6 +116,8 @@ jobs:
           assert.equal(versions[0].percentage,100,'Production baseline is not 100 percent');
           const previous=versions[0].version_id;
           assert.match(previous,/^[0-9a-f-]{36}$/i);
+          const latest=await get('/versions');
+          assert.equal(latest.items?.[0]?.id,previous,'Latest uploaded version differs from active version; refusing inherited bindings');
           const schedules=await get('/schedules');
           assert.deepEqual(schedules.schedules.map(x=>x.cron),[process.env.EXPECTED_CRON],'Production cron differs from the preserved five-minute schedule');
           const settings=await get('/settings');
@@ -179,6 +181,7 @@ jobs:
           }
           const current=(await api('/deployments')).deployments[0].versions;
           assert.equal(current.length,1);assert.equal(current[0].version_id,previous);assert.equal(current[0].percentage,100,'Production changed after preflight; refusing release');
+          assert.equal((await api('/versions')).items?.[0]?.id,previous,'Latest uploaded version changed after preflight; refusing inherited bindings');
           const settings=await api('/settings');
           assert.equal(settings.compatibility_date,'2026-12-13');
           assert.equal(settings.bindings.map(x=>x.type+'/'+x.name).sort().join(','),process.env.EXPECTED_BINDINGS,'Binding inventory changed after preflight');
