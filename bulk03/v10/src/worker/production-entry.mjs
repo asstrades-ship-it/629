@@ -1490,7 +1490,7 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
    if(s.summary)summaryPanels.push({tf:frame,missing:true,reason:issue});
    if(visible){
     lines.push(frame+' WAIT DATA — '+issue);
-    panels.push({tf:frame,missing:true,reason:issue});
+    panels.push({tf:frame,missing:true});
    }
    continue;
   }
@@ -1632,7 +1632,7 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
   }
   if (s.charts) for (const group of (automatic ? [groups[0]] : groups)) {
     const selected = group.map((t) => panels.find((p) => p.tf === t)).filter(Boolean);
-    if (selected.length) charts.push({ panels: selected, compact: s.layout === "grid", caption: selected.map((p) => p.tf).join(" / ") + " \u2022 Closed candles IST\n" + selected.map((p) => p.missing ? p.tf + " WAIT DATA — "+p.reason : p.tf + " \u2022 " + formatIstTimestamp(p.closedAt) + " \u2022 " + marketPrice(p.close) + " \u2022 MA " + p.above + "/" + p.below + " \u2022 ATR " + fmt(p.atr) + " \u2022 " + (p.phase ?? "MA levels")).join("\n") });
+    if (selected.length) charts.push({ panels: selected, compact: s.layout === "grid", caption: selected.map((p) => p.tf).join(" / ") + " \u2022 Closed candles IST\n" + selected.map((p) => p.missing ? p.tf + " WAIT DATA — "+dataReasons[p.tf] : p.tf + " \u2022 " + formatIstTimestamp(p.closedAt) + " \u2022 " + marketPrice(p.close) + " \u2022 MA " + p.above + "/" + p.below + " \u2022 ATR " + fmt(p.atr) + " \u2022 " + (p.phase ?? "MA levels")).join("\n") });
   }
  if(product?.ok===false){
   dataReasons.product=product.detail;

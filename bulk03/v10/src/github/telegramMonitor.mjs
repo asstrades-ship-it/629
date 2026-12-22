@@ -185,7 +185,7 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
    if(s.summary)summaryPanels.push({tf:frame,missing:true,reason:issue});
    if(visible){
     lines.push(frame+' WAIT DATA — '+issue);
-    panels.push({tf:frame,missing:true,reason:issue});
+    panels.push({tf:frame,missing:true});
    }
    continue;
   }
@@ -301,7 +301,7 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
  }
  if(s.charts)for(const group of groups){
   const selected=group.map(t=>panels.find(p=>p.tf===t)).filter(Boolean);
-  if(selected.length)charts.push({panels:selected,compact:s.layout==='grid',caption:selected.map(p=>p.tf).join(' / ')+' • Closed candles IST\n'+selected.map(p=>p.missing?p.tf+' WAIT DATA — '+p.reason:p.tf+' • '+formatIstTimestamp(p.closedAt)+' • '+marketPrice(market,p.close)+' • MA '+p.above+'/'+p.below+' • ATR '+fmt(p.atr)+' • '+(p.phase??'MA levels')).join('\n')});
+  if(selected.length)charts.push({panels:selected,compact:s.layout==='grid',caption:selected.map(p=>p.tf).join(' / ')+' • Closed candles IST\n'+selected.map(p=>p.missing?p.tf+' WAIT DATA — '+dataReasons[p.tf]:p.tf+' • '+formatIstTimestamp(p.closedAt)+' • '+marketPrice(market,p.close)+' • MA '+p.above+'/'+p.below+' • ATR '+fmt(p.atr)+' • '+(p.phase??'MA levels')).join('\n')});
  }
  const studies=studyText(session);
  const reference=summaryPanels.find(p=>p.tf===s.signalTf);

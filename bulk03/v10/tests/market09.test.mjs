@@ -70,3 +70,12 @@ test('WAIT DATA distinguishes stale, missing, insufficient and zero volume and a
  await assert.rejects(load(rows.slice(-83)),e=>e.waitReason.includes('83/200'));
  assert.equal((await load(rows)).length,201);
 });
+
+test('missing chart stays a placeholder while its caption identifies the reason',async()=>{
+ const {telegramMonitor,monitorSettings}=await import('../src/github/telegramMonitor.mjs');
+ const settings=monitorSettings(JSON.stringify({frames:['4h'],alertFrames:['5m']}));
+ const monitor=telegramMonitor({market:'OILUSD',settings,histories:{},changes:[],tf:'5m',nowMs});
+ const grid=monitor.charts.find(c=>c.panels?.some(p=>p.tf==='4h'));
+ assert.deepEqual(grid.panels.find(p=>p.tf==='4h'),{tf:'4h',missing:true});
+ assert.match(grid.caption,/4h WAIT DATA — INSUFFICIENT CANDLE HISTORY/);
+});
