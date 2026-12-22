@@ -21,8 +21,8 @@ function trigger(rows,side){
 
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../src/worker/production-entry.mjs',import.meta.url),'utf8');
-const {telegramMonitor,monitorSettings}=await import('data:text/javascript;base64,'+
- Buffer.from(source+'\nexport {telegramMonitor,monitorSettings}').toString('base64'));
+const {telegramMonitor,monitorSettings,matchesTelegramMarket}=await import('data:text/javascript;base64,'+
+ Buffer.from(source+'\nexport {telegramMonitor,monitorSettings,matchesTelegramMarket}').toString('base64'));
 function scan(data,extra={}){
  return telegramMonitor({market:'ETHUSD',histories:data,tf:'5m',nowMs,settings:monitorSettings(),changes:[],automatic:true,...extra});
 }
@@ -88,3 +88,18 @@ test('intermediate T1 includes all ten frames only on first delivery',()=>{
  const again=scan(data,{previousPlan,previousAlert:m.alertState,lastCloses:m.fastCloses});
  assert.ok(!again.report.charts.some(c=>c.mtfEvent));
 });
+for(const market of ['BTCUSD','ETHUSD']){
+ test(market+' rejects swapped Telegram labels, mixed text and untagged legacy charts',()=>{
+  const data=histories();
+  trigger(data['5m'],'SELL');
+  const {report}=scan(data,{market});
+  const other=market==='ETHUSD'?'BTCUSD':'ETHUSD';
+  assert.ok(matchesTelegramMarket(market,report));
+  assert.ok(!matchesTelegramMarket(other,report));
+  assert.ok(!matchesTelegramMarket(market,{...report,messages:[market+' '+other]}));
+  const chart=report.charts[0];
+  for(const change of [{market:other},{market:undefined},{caption:'629 '+other},{caption:''}]){
+   assert.ok(!matchesTelegramMarket(market,{...report,charts:[{...chart,...change}]}));
+  }
+ });
+}

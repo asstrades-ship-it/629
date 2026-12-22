@@ -1860,7 +1860,19 @@ async function hasOutbox(db){
 }
 // Runs inside the same D1 batch as the guarded publication. A rejected
 // publication must never enqueue a report.
+// Check both newly planned sends and queued reports from older Workers.
+function matchesTelegramMarket(market,report){
+ if(!['BTCUSD','ETHUSD'].includes(market))return false;
+ const labelled=text=>{
+  if(typeof text!=='string')return false;
+  const symbols=text.toUpperCase().match(/\b[A-Z0-9]+USD\b/g)??[];
+  return symbols.length>0&&symbols.every(symbol=>symbol===market);
+ };
+ return Array.isArray(report?.messages)&&report.messages.every(labelled)&&
+  Array.isArray(report.charts)&&report.charts.every(c=>c?.market===market&&labelled(c.caption));
+}
 function enqueue(db,s,report){
+ if(!matchesTelegramMarket(s.market,report))throw Error('MARKET_MISMATCH');
  // Preserve scan keys for periodic WAIT reports. A delayed or
  // cross-frame event needs the original signal identity across recovery scans.
  const key=report.eventKey??(s.tf+':'+s.candleTs);
@@ -1888,7 +1900,7 @@ async function drain(db,transport,now=Date.now(),env={}){
  if(!row)return result('EMPTY');
  const {id}=row;
  const job=JSON.parse(row.payload),client=telegramClient(transport);
- if(job.charts?.some(c=>c.market&&c.market!==id.split(':')[1]))return result('MARKET_MISMATCH');
+ if(!matchesTelegramMarket(id.split(':')[1],job))return result('MARKET_MISMATCH');
  const parts=[...job.messages,...job.charts];
  // Legacy text fallbacks must never run after a rejected WAIT photo.
  if(row.fallback||row.part>=parts.length){
@@ -2957,7 +2969,7 @@ async function workerChartPng(chart) {
       label(176, top + 8, signal, signal === "BUY" || signal === "SELL" ? white : ink, 2);
       rect(275, top + 4, 205, 22, [220, 230, 240]);
       label(280, top + 9, phase, ink, 1);
-      label(490, top + 7, "C " + marketPrice(end.close), ink, 2);
+      label(490, top + 7, (chart.market??"") + " " + marketPrice(end.close), ink, 2);
       if (Number.isFinite(p.closedAt)) label(490, top + 29, ist(p.closedAt), muted, 1);
       if (Number.isFinite(p.atr)) label(10, top + 30, "ATR " + fmt2(p.atr), muted, 1);
     }
@@ -3545,6 +3557,8 @@ async function cloudScheduled(controller, env, ctx, { scan = scanCloud, log = co
       const channels = result.channels??notificationChannels(settings, await store.readNotifications(), "CLOUD");
       const muted2 = result.monitor?.muted;
       const planned=result.monitor?.report;
+      if(result.snapshot.market!==market || (planned&&!matchesTelegramMarket(market,planned)))
+        throw Error('MARKET_MISMATCH');
       const hasTelegram=!planned?.eventOnly||planned.messages.length||planned.charts.length;
       const report = queued && hasTelegram && env.CLOUD_DELIVERY_READY==="true" && channels.telegram && !muted2 && !result.monitor?.report?.silent ? result.monitor?.report : null;
       const response = await snapshotApi(new Request("https://629.asstrades.workers.dev/background/snapshot", { method: "POST", headers: { Authorization: "Bearer " + env.CONTROL_TOKEN, "Content-Type": "application/json" }, body: JSON.stringify(result.snapshot) }), env, "CLOUD", result.expectedGeneration, report);
