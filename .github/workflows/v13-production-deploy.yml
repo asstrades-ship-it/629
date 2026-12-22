@@ -188,3 +188,79 @@ jobs:
             });
           }
           NODE
+  delta-alert-check:
+    if: inputs.preflight_only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.REVISION }}
+          persist-credentials: false
+      - name: Verify alert payloads using real closed candles without Telegram credentials
+        run: |
+          set -e
+          echo "$WORKER_SHA256  src/worker/production-entry.mjs" | sha256sum --check -
+          cp src/worker/production-entry.mjs "$RUNNER_TEMP/check.mjs"
+          echo 'export {loadCompletedCandles,telegramMonitor,monitorSettings,matchesTelegramMarket};' >> "$RUNNER_TEMP/check.mjs"
+          cd "$RUNNER_TEMP"
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {loadCompletedCandles,telegramMonitor,monitorSettings,matchesTelegramMarket} from './check.mjs';
+          const now=Date.now(),settings=monitorSettings();
+          const spans={'5m':300000,'15m':900000,'1h':3600000};
+          const wma=(rows,k)=>rows.slice(-12).reduce((v,r,i)=>v+(i+1)*r[k],0)/78;
+          for(const market of ['BTCUSD','ETHUSD']){
+            const data={},found=new Map();
+            for(const tf of Object.keys(spans)){
+              const rows=await loadCompletedCandles(tf,{market,nowMs:now,fetchFn:(url,opts)=>{
+                assert.equal(new URL(url).searchParams.get('symbol'),market);
+                return fetch(url,{...opts,redirect:'error'});
+              }});
+              assert.equal(rows.at(-1).ts+spans[tf],Math.floor(now/spans[tf])*spans[tf]);
+              data[tf]=rows;
+            }
+            const ticker=(await (await fetch('https://api.india.delta.exchange/v2/tickers/'+market)).json()).result;
+            assert.equal(ticker.symbol,market);
+            assert.ok(Math.abs(data['5m'].at(-1).close/ticker.mark_price-1)<0.05);
+            // Independent entry opportunities, each starting flat. Never publish replay data.
+            for(const bar of data['5m'].slice(-240).reverse()){
+              const nowMs=bar.ts+spans['5m'];
+              const histories=Object.fromEntries(Object.entries(data).map(([tf,rows])=>[tf,rows.filter(r=>r.ts+spans[tf]<=nowMs)]));
+              const {decision:d,report}=telegramMonitor({market,histories,tf:'5m',settings,nowMs,automatic:true,changes:[]});
+              const text=report.messages.join('\n');
+              const plan=d.plan,tf=plan?.frame??'5m';
+              const rows=histories[tf],last=rows.at(-1),prev=rows.slice(0,-1);
+              const record=type=>{
+                assert.ok(matchesTelegramMarket(market,report));
+                assert.ok(text.includes(market)&&report.charts.some(c=>c.mtfEvent));
+                const stamp=new Date(nowMs+19800000).toISOString().slice(0,16);
+                if(!found.has(type))found.set(type,type+' '+tf+' '+stamp+' IST '+last.close);
+              };
+              if(['BUY','SELL'].includes(d.action)){
+                assert.equal(plan.closed,nowMs);
+                assert.equal(plan.entry,last.close);
+                assert.ok(text.includes(d.action));
+                const long=d.action==='BUY',key=long?'high':'low',sign=long?1:-1;
+                assert.ok(sign*(last.close-wma(rows,key))>0);
+                assert.ok(sign*(plan.target-plan.entry)>0&&sign*(plan.entry-plan.stop)>0);
+                if(plan.reason==='CONFIRMED_RETEST_NO_FRESH_CROSSOVER'){
+                  assert.ok(sign*((long?last.low:last.high)-wma(rows,key))<=0);
+                  record('RETEST '+d.action);
+                }else{
+                  assert.equal(plan.reason,long?'WMA12_HIGH_BREAKOUT':'WMA12_LOW_BREAKDOWN');
+                  assert.ok(sign*(prev.at(-1).close-wma(prev,key))<=0);
+                  record(d.action+' breakout');
+                }
+                if(tf==='15m')record('15m entry');
+              }else if(text.includes('WMA12 CLOSE CROSSOVER')){
+                assert.ok((prev.at(-1).close-wma(prev,'close'))*(last.close-wma(rows,'close'))<=0);
+                assert.ok(text.includes('INFORMATION ONLY'));
+                record('CROSS');
+              }
+              if(found.size===6)break;
+            }
+            console.log('::notice::'+market+' '+[...found.values()].join(' | '));
+            if(found.size<6)console.log('::warning::'+market+' some patterns absent in this sample');
+          }
+          NODE
