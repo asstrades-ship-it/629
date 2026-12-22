@@ -4640,7 +4640,8 @@ function reportParts2({ market = "BTCUSD", strategies, decision, charts, events 
     const silent = !messages.length && !selectedPhotos.length;
     return { messages, charts: selectedPhotos, fallback: "", silent, eventKey: eventKey2, eventClose: eventClose2 };
   }
-  const lines = ["AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL", title, "Candle close: " + stamp, sharedDetails].filter(Boolean);
+  const alertHeading = ["BUY", "SELL"].includes(action) ? "SIGNAL ALERT \u2014 FRESH " + action + " \u2014 AUTO ORDERS OFF" : "TRADE MANAGEMENT ALERT \u2014 " + action + " \u2014 NOT A NEW ENTRY \u2014 AUTO ORDERS OFF";
+  const lines = [alertHeading, title, "Candle close: " + stamp, sharedDetails].filter(Boolean);
   if (decision.completedPlan) {
     lines.push(side + " \u2022 " + action + " level: " + decision.price.toFixed(2));
     lines.push("Entry candle close: " + formatIstTimestamp2(plan.closed));
