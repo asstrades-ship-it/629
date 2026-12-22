@@ -43,6 +43,8 @@ jobs:
       - if: always()
         env:
           CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BOT: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           node --input-type=module <<'NODE'
           import {createHash} from 'node:crypto';
@@ -53,7 +55,10 @@ jobs:
           const parts=first.startsWith('--')?raw.split(first).map(x=>x.replace(/^[\s\S]*?\r?\n\r?\n/,'').trim()):[raw.trim()];
           const s=parts.sort((a,b)=>b.length-a.length)[0];
           console.log('::warning::trimmed '+createHash('sha256').update(s).digest('hex')+' size '+s.length);
-          for(const key of ['chart.market','symbol: market','cache.match','market=?','BTCUSD']){
-            console.log('::warning::'+key+' lines '+s.split('\n').flatMap((l,i)=>l.includes(key)?[i+1]:[]).slice(0,40));
+          console.log('::warning::configured bot='+!!process.env.BOT+' chat='+!!process.env.CHAT);
+          const lines=s.split('\n');
+          const terms=/BTCUSD|ETHUSD|ASSTRADES|market|MARKETS|cache|Map|symbol|resolution|CLOUD|previous|settings|snapshot|eventKey|history|label|heading|caption|messages|push|telegram|charts|latest_snapshot|loadCompletedCandles|combinedPreview|fetch|marketPrice|start|end|tf|span|count|marketKey|\.set\(|\.get\(|\?\?|SELECT|WHERE|AND|account|slot|order by|limit|provider|candles|timeframe|scanCloud|scan\(|URLSearchParams|searchParams|formatIstTimestamp|scheduledReport629/gi;
+          for(const [a,b] of [[1340,1410],[1695,1790],[2200,2350],[2860,3110],[3140,3290]]){
+            console.log('::warning::'+lines.slice(a-1,b).flatMap((l,i)=>/BTCUSD|market|symbol|latest_snapshot|loadCompletedCandles|new Map|scan\(|settings.markets/.test(l)?[(i+a)+' '+(l.match(terms)||[]).join(' ')]:[]).join('; ').slice(0,1800));
           }
           NODE
