@@ -36,6 +36,11 @@ for(const side of ['BUY','SELL'])for(const frame of ['5m','15m']){
   assert.deepEqual(m.report.charts[0].panels.map(p=>p.tf),['5m','15m','1h']);
   assert.deepEqual(m.report.charts.find(c=>c.mtfEvent).panels.map(p=>p.tf),STATUS_TFS);
   assert.ok(m.report.messages.some(x=>x.includes(side)));
+  assert.ok(m.report.messages[0].startsWith('SIGNAL ALERT — FRESH '+side+' — AUTO ORDERS OFF'));
+  assert.ok(!m.report.messages[0].includes('NOT A LIVE SIGNAL'));
+  assert.deepEqual(m.report.charts.map(c=>c.pageNumber),[1,2,3]);
+  assert.equal(m.report.charts[1].panels.length,10);
+  assert.equal(m.report.charts[2].summary.length,10);
   assert.equal(scan(data,{lastCloses:m.fastCloses}).decision.action,'WAIT');
  });
 }
