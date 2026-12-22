@@ -1,0 +1,17 @@
+name: 629 renderer source check
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - env:
+          CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'NODE'
+          const r=await fetch('https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/workers/scripts/529',{method:'GET',redirect:'error',headers:{Authorization:'Bearer '+process.env.CF}});
+          const s=r.ok?await r.text():'';
+          console.log('::notice::529 read status '+r.status+' maTextHD='+s.includes('maTextHD')+' MA INFORMATION='+/MA INFORMATION/i.test(s));
+          NODE
