@@ -50,3 +50,23 @@ test('invalid or incomplete public product cannot grant entry',async()=>{
   assert.equal(product09('ETHUSD',{...p,...v}).ok,false);
  assert.equal((await loadProduct09('ETHUSD',async()=>new Response(null,{status:503}))).ok,false);
 });
+
+import {anchorWait09,historyWait09} from '../src/github/wait09.mjs';
+import {loadCompletedCandles} from '../src/github/combinedPreview.mjs';
+test('WAIT DATA distinguishes stale, missing, insufficient and zero volume and automatically recovers',async()=>{
+ const step=300000;
+ const rows=Array.from({length:201},(_,i)=>({ts:nowMs-(201-i)*step,open:2,close:2,high:3,low:1,volume:1}));
+ assert.match(historyWait09([],step,nowMs),/INSUFFICIENT CANDLE/);
+ assert.match(historyWait09(rows.slice(0,-1),step,nowMs),/STALE/);
+ assert.match(historyWait09(rows.slice(-83),step,nowMs),/83\/200/);
+ assert.match(historyWait09(rows.filter((c,i)=>i!==3),step,nowMs),/MISSING COMPLETED/);
+ const first=[{ts:nowMs,volume:0}];
+ assert.match(anchorWait09(first,nowMs+60000,60),/MISSING COMPLETED/);
+ assert.match(anchorWait09(first,nowMs+step,60),/ZERO-VOLUME AVWAP/);
+ assert.match(anchorWait09(first,nowMs+step,1440),/ZERO-VOLUME VWAP/);
+ assert.equal(anchorWait09([...first,{ts:nowMs+step,volume:3}],nowMs+2*step,60),null);
+ const load=bars=>loadCompletedCandles('1d',{market:'OILUSD',nowMs,fetchFn:async()=>Response.json({success:true,
+  result:bars.map((c,i)=>({...c,time:nowMs/1000-(bars.length-i)*86400}))})});
+ await assert.rejects(load(rows.slice(-83)),e=>e.waitReason.includes('83/200'));
+ assert.equal((await load(rows)).length,201);
+});

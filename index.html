@@ -790,6 +790,7 @@
 import {annualHistory,quietTime,sessionStudies,studyText} from './v10-assets/engine/studies.mjs';
 import {mountBacktest,chartPlan} from './v10-assets/research.mjs';
 import {calcAtr} from './v10-assets/engine/indicators.mjs';
+import {anchorWait09} from './v10-assets/wait09.mjs';
 import {commonVwap} from './v10-assets/engine/commonVwap.mjs';
 import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
 (function () {
@@ -1622,11 +1623,18 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
         values=keys.map(k=>Number.isFinite(ind[k]?.[i]) && ind[k][i]>0 ? Math.sign(closed[i].c-ind[k][i]):null);
       }
       const status=values.some(v=>v===null)?'WAIT DATA':values.every(v=>v===1)?'BULLISH':values.every(v=>v===-1)?'BEARISH':'MIXED';
-      return {tf,values,status};
+      let reason=state.waitReasons?.[key];
+      if(status==='WAIT DATA'&&!reason&&closed.length>=200){
+        const source=state.referenceRows?.[state.symbol]??[];
+        const missing=values.findIndex(v=>v===null);
+        const minutes=[1440,60,240][missing-5];
+        if(minutes)reason=anchorWait09(source.map(c=>({ts:c.t,volume:c.v})),closed.at(-1).t+TF_CONFIG[tf].ms,minutes);
+      }
+      return {tf,values,status,reason};
     });
     const count=k=>rows.filter(r=>r.status===k).length;
     const cell=v=>v===1?'🟢':v===-1?'🔴':v===0?'＝':'⚪';
-    root.innerHTML='<strong>Master MA direction · '+state.symbol+'</strong><p>Completed candles · warning only</p><div style="overflow-x:auto"><table style="width:100%;text-align:center;font-size:12px"><thead><tr><th>TF</th><th>W12</th><th>W144</th><th>E21</th><th>E50</th><th>E200</th><th>VWAP</th><th>A1h</th><th>A4h</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>'<tr><th>'+r.tf+'</th>'+r.values.map(v=>'<td>'+cell(v)+'</td>').join('')+'<td>'+r.status+'</td></tr>').join('')+'</tbody></table></div><p>Master: '+(rows.some(r=>r.status==='WAIT DATA')?'WAIT DATA':rows.every(r=>r.status==='BULLISH')?'BULLISH':rows.every(r=>r.status==='BEARISH')?'BEARISH':'MIXED — WAIT')+'</p><p>Bullish '+count('BULLISH')+' | Mixed '+count('MIXED')+' | Bearish '+count('BEARISH')+' | Missing '+count('WAIT DATA')+'</p>';
+    root.innerHTML='<strong>Master MA direction · '+state.symbol+'</strong><p>Completed candles · warning only</p><div style="overflow-x:auto"><table style="width:100%;text-align:center;font-size:12px"><thead><tr><th>TF</th><th>W12</th><th>W144</th><th>E21</th><th>E50</th><th>E200</th><th>VWAP</th><th>A1h</th><th>A4h</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>'<tr><th>'+r.tf+'</th>'+r.values.map(v=>'<td>'+cell(v)+'</td>').join('')+'<td>'+r.status+(r.reason?' · '+r.reason:'')+'</td></tr>').join('')+'</tbody></table></div><p>Master: '+(rows.some(r=>r.status==='WAIT DATA')?'WAIT DATA':rows.every(r=>r.status==='BULLISH')?'BULLISH':rows.every(r=>r.status==='BEARISH')?'BEARISH':'MIXED — WAIT')+'</p><p>Bullish '+count('BULLISH')+' | Mixed '+count('MIXED')+' | Bearish '+count('BEARISH')+' | Missing '+count('WAIT DATA')+'</p>';
   }
   const savedMonitor=()=>{try{return JSON.parse(storageGet('asstrades.settings')||'{}');}catch{return {};}};
   const yearly=new Map();
@@ -1652,7 +1660,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     if (!candles.length || (!['1M','1w'].includes(state.tf) && !candleFeedFresh(candles,state.tf))) {
       const canvas=document.getElementById('priceCanvas');
       canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
-      document.getElementById('chartTitle').textContent=state.symbol+' · '+state.tf+' · WAIT DATA';
+      document.getElementById('chartTitle').textContent=state.symbol+' · '+state.tf+' · WAIT DATA — '+(state.waitReasons?.[getSeriesKey(state.symbol,state.tf)]??'MISSING COMPLETED CANDLE');
       document.getElementById('feedDot').className='status-dot offline';
       document.getElementById('mtfRangePills').textContent='WAIT DATA';
       for(const el of document.querySelectorAll('#statusText,#biasText,#dataWarning,[id^=rangeAtr],[id^=est],[id^=m],[id^=plan]')){
@@ -1877,6 +1885,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const count=tf==="5m"?576:500;
     const startSec = nowSec - resSec * count - nowSec % resSec;
     if (state.deltaCandleKeys[key] && candleFeedFresh(ensureSeries(sym,tf),tf)) return true;
+    let failure='CANDLE SOURCE UNAVAILABLE';
     const deltaEndpoints = [
       `https://api.india.delta.exchange/v2/history/candles?symbol=${encodeURIComponent(sym)}&resolution=${tf}&start=${startSec}&end=${nowSec-nowSec%resSec}`
     ];
@@ -1911,9 +1920,12 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
             (prev?.t===bar.t && ['o','h','l','c','v'].some(k=>prev[k]!==bar[k]));
         }))continue;
         const unique = [...new Map(parsed.map(c=>[c.t,c])).values()].filter(c=>c.t+resSec*1000<=nowSec*1000).slice(-count);
+        failure=!unique.length?'INSUFFICIENT CANDLE HISTORY':!candleFeedFresh(unique,tf)?'STALE API RESPONSE':
+          unique.length<200?'INSUFFICIENT INDICATOR WARM-UP ('+unique.length+'/200)':'MISSING COMPLETED CANDLE';
         if(payload.success===false||unique.some((c,i)=>i&&tf!=='1M'&&c.t-unique[i-1].t!==resSec*1000))continue;
         if (['1M','1w'].includes(tf) ? unique.length>=20 : unique.length>=200 && candleFeedFresh(unique,tf)) {
           if(tf==='5m')(state.referenceRows??={})[sym]=unique;
+          delete state.waitReasons?.[key];
           state.candlesByKey[key] = unique.slice(-500);
           state.deltaCandleKeys[key] = url.startsWith('https://api.india.delta.exchange/') && unique.length>=200;
           state.lastDataSuccess[key] = Date.now();
@@ -1926,6 +1938,8 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       } finally { clearTimeout(timeout); }
     }
 
+    (state.waitReasons??={})[key]=failure;
+    if(tf==='5m')delete state.referenceRows?.[sym];
     state.deltaCandleKeys[key] = false;
     delete state.candlesByKey[key];
     return false;

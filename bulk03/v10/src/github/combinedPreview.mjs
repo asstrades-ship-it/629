@@ -1,3 +1,4 @@
+import {historyWait09} from './wait09.mjs';
 import {commonVwap,applyCommonVwap} from '../engine/commonVwap.mjs';
 import {getDailySessionStartMs} from '../core/istTime.mjs';
 import {annualHistory} from '../engine/studies.mjs';
@@ -15,12 +16,12 @@ import {validateCandles,RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {calcAtr,computeIndicatorBundle} from '../engine/indicators.mjs';
 export async function combinedPreview({product,market='BTCUSD',tf='15m',chartType='candle',preferences={},monitorOptions,lastCloses,previousPlan,previousDirection,previousMissed,fetchFn=fetch,nowMs=Date.now()}={}){
  if(!['BTCUSD','ETHUSD','SOLUSD','XRPUSD','XAUTUSD','SLVONUSD','OILUSD'].includes(market)||!['5m','15m','30m','1h'].includes(tf)||!['candle','ha'].includes(chartType))throw Error('INVALID_SETTINGS');
- const referenceRows=[];
+ const referenceRows=[],dataReasons={};
  const load=t=>loadCompletedCandles(t,{market,fetchFn,nowMs,referenceRows});
  const candles=await load(tf),mtf={},histories={[tf]:candles};
  for(const t of STATUS_TFS){
   try{histories[t]=t===tf?candles:await load(t);}
-  catch{mtf[t]=null;}
+  catch(e){dataReasons[t]=e.waitReason??'CANDLE SOURCE UNAVAILABLE';mtf[t]=null;}
  }
  const vwapReference=commonVwap(referenceRows,nowMs);
   // Only share calculations within this request and exact closed timeframe.
@@ -74,7 +75,7 @@ export async function combinedPreview({product,market='BTCUSD',tf='15m',chartTyp
     const entries=independentEntries(rows,frame,nowMs,frameOverlays(frame)).map(e=>({...e,...smartMaPlan({...e,atr,levels,missing})}));
     monitorDecision={...strategyDecision(entries,timeframeStatus(rows,frame,nowMs)?.status??'WAIT DATA'),frame};
   }
- return {...(monitorOptions?{monitor:telegramMonitor({market,product,bundles,overlaysByFrame,vwapReference,histories,changes,nowMs,tf,lastCloses,previousPlan,previousDirection,previousMissed,baseDecision:monitorDecision,settings:monitorOptions})}:{}),snapshot,plans,changes,ranges,finalDecision:baseDecision,mtfText:['MTF STATUS',...statusLines,'WAIT RANGE DETAILS',...ranges.map(formatWaitRange),'INDEPENDENT ENTRY PLANS',...planLines,'LATEST CANDLE CHANGES',...changes.map(formatMtfEvent)].join('\n'),text:dashboardText(snapshot)+'\nENABLED HLC OVERLAYS\n'+hlcText,chart:{overlays:Object.fromEntries(Object.entries(overlays).map(([k,v])=>[k,{...v,values:v.values.slice(-60)}])),type:chartType,candles:(chartType==='ha'?heikinAshi(candles):candles).slice(-60),series:Object.fromEntries(Object.entries(snapshot.series).map(([k,v])=>[k,v.slice(-60)]))},liveDelivery:false};
+ return {...(monitorOptions?{monitor:telegramMonitor({dataReasons,market,product,bundles,overlaysByFrame,vwapReference,histories,changes,nowMs,tf,lastCloses,previousPlan,previousDirection,previousMissed,baseDecision:monitorDecision,settings:monitorOptions})}:{}),snapshot,plans,changes,ranges,finalDecision:baseDecision,mtfText:['MTF STATUS',...statusLines,'WAIT RANGE DETAILS',...ranges.map(formatWaitRange),'INDEPENDENT ENTRY PLANS',...planLines,'LATEST CANDLE CHANGES',...changes.map(formatMtfEvent)].join('\n'),text:dashboardText(snapshot)+'\nENABLED HLC OVERLAYS\n'+hlcText,chart:{overlays:Object.fromEntries(Object.entries(overlays).map(([k,v])=>[k,{...v,values:v.values.slice(-60)}])),type:chartType,candles:(chartType==='ha'?heikinAshi(candles):candles).slice(-60),series:Object.fromEntries(Object.entries(snapshot.series).map(([k,v])=>[k,v.slice(-60)]))},liveDelivery:false};
 }
 
 // Delta may repeat a page boundary. Only identical closed observations can coalesce.
@@ -117,7 +118,8 @@ export async function loadCompletedCandles(t, { market = "BTCUSD", fetchFn = fet
   }
   const rows = [...history.values()].sort((a,b)=>a.ts-b.ts);
   const d = validateCandles(rows, { timeframe: t, nowMs });
-  if (!d.ok || d.candles.length < 200 || d.candles.at(-1).ts !== end - span) throw Error("INVALID_OR_STALE_HISTORY");
+  if (!d.ok || d.candles.length < 200 || d.candles.at(-1).ts !== end - span)
+    throw Object.assign(Error("INVALID_OR_STALE_HISTORY"),{waitReason:historyWait09(rows,span,end)??'INVALID OHLCV'});
   if(t==="5m" && referenceRows)referenceRows.push(...d.candles);
   return d.candles.slice(-500);
 }
