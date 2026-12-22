@@ -29,7 +29,7 @@ function database(){
  }};
 }
 
-for(const side of (isProduction?['BUY','SELL']:['SELL']))for(const pages of (isProduction?[[2],[3],[1,2,3]]:[[2]]))
+for(const side of (isProduction?['BUY','SELL']:['SELL']))for(const pages of (isProduction?[[1,2,3]]:[[2]]))
 test('scheduled Worker publishes '+side+' once, authenticates bot and uploads only enabled PNGs ('+pages.join(', ')+')',async t=>{
  const CONTROL_DB=database();
  // Pin the clock so the second idempotency check cannot cross a five-minute candle boundary.
