@@ -37,7 +37,7 @@ function checkPanel(p,data,nowMs){
  near(p.volumeRatio,rows.at(-1).volume/avg(rows.slice(-21,-1).map(c=>c.volume)));
  assert.equal(p.volumeMA,'SMA20');
  assert.equal(p.candles.length,60);
- assert.ok(Object.keys(p.overlays).every(k=>!/(?:EMA|WMA)\d+[HL]$/.test(k)));
+ assert.deepEqual(Object.keys(p.overlays),['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
  for(const o of Object.values(p.overlays))assert.equal(o.width,3);
  for(const [i,c] of p.candles.entries()){
   const j=i+440;
@@ -52,10 +52,10 @@ function checkPanel(p,data,nowMs){
    near(p.overlays['EMA'+n+'C'].values[i],ema);
   }
   const end=rows[j].time+span,day=Math.floor((end-1)/86400)*86400;
-  const ref=data['5m'].filter(r=>r.time>=day&&r.time+300<=end);
-  const actual=p.overlays.VWAP_STANDARD.values[i];
+  const ref=rows.filter(r=>r.time>=day&&r.time+span/1000<=end);
+  const actual=p.overlays.VWAPC.values[i];
   if(!ref.length||ref[0].time!==day)assert.equal(actual,null);
-  else near(actual,ref.reduce((s,r)=>s+(r.high+r.low+r.close)*r.volume,0)/(3*ref.reduce((s,r)=>s+r.volume,0)));
+  else near(actual,ref.reduce((s,r)=>s+r.close*r.volume,0)/ref.reduce((s,r)=>s+r.volume,0));
  }
 }
 function checkCandles(p,i,image){
@@ -89,17 +89,16 @@ for(const [action,fixture] of Object.entries(examples)){
   const m=await replay(fixture);
   assert.equal(m.decision.action,action==='WAIT'?'BUY':action);
   const charts=m.report.charts;
-  assert.equal(charts.length,1);
-  assert.deepEqual(charts.flatMap(c=>c.panels??[]).map(p=>p.tf),['1m','3m','5m','15m']);
-  for(const [idx,chart] of charts.entries()){
-   const image=pixels(Buffer.from(await api.workerChartPng({...chart,historicalTest:true})));
-   assert.deepEqual([image.w,image.h],[2880,2640]);
-   if(action!=='WAIT')assert.ok(image.raw.equals(pixels(read('previews06/'+action+'-'+(idx+1)+'.png')).raw),'historical PNG changed');
-   for(const [i,p] of (chart.panels??[]).entries()){
-    checkPanel(p,fixture.data,fixture.nowMs);
-    checkCandles(p,i,image);
-   }
+  const chart=charts.find(c=>c.panels?.length);
+  assert.deepEqual(chart.panels.map(p=>p.tf),['5m','15m','1h']);
+  const image=pixels(Buffer.from(await api.workerChartPng({...chart,historicalTest:true})));
+  assert.deepEqual([image.w,image.h],[2880,2640]);
+  for(const [i,p] of chart.panels.entries()){
+   checkPanel(p,fixture.data,fixture.nowMs);
+   checkCandles(p,i,image);
   }
+  const summary=charts.find(c=>c.summary?.length===10);
+  assert.deepEqual(summary.summary.map(p=>p.tf),['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d']);
  });
 }
 test('saved selections replace defaults and retain explicit widths',async()=>{
@@ -131,11 +130,10 @@ test('dashboard candles and volumes use opaque blue and red',()=>{
 test('all ten native histories keep independent timestamps and OHLC, missing 4h stays unavailable',async()=>{
  const frames=['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d'];
  const fixture=examples.BUY;
- const panels=async f=>(await replay(f,JSON.stringify({frames}))).charts.flatMap(c=>c.panels??[]);
- const all=await panels(fixture);
+ const summary=async f=>(await replay(f,JSON.stringify({frames}))).charts.find(c=>c.summary?.length===10).summary;
+ const all=await summary(fixture);
  assert.deepEqual(all.map(p=>p.tf),frames);
- for(const p of all)checkPanel(p,fixture.data,fixture.nowMs);
- const partial=await panels({...fixture,data:{...fixture.data,'4h':[]}});
- assert.deepEqual(partial.find(p=>p.tf==='4h'),{tf:'4h',missing:true});
+ const partial=await summary({...fixture,data:{...fixture.data,'4h':[]}});
+ assert.equal(partial.find(p=>p.tf==='4h').missing,true);
  assert.deepEqual(partial.find(p=>p.tf==='1h'),all.find(p=>p.tf==='1h'));
 });

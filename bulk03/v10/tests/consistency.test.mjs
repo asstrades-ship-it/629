@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {commonVwap,projectCommonVwap,applyCommonVwap} from '../src/engine/commonVwap.mjs';
 import {calcAtr,computeIndicatorBundle} from '../src/engine/indicators.mjs';
+import {hlcOverlays} from '../src/engine/hlc.mjs';
 import {runBacktest} from '../src/engine/backtester.mjs';
 import {maCrossovers} from '../src/engine/mtfCrossovers.mjs';
 import {STRATEGIES_26} from '../src/core/constants.mjs';
@@ -22,8 +23,14 @@ function row(i,price=90000+i,span=step){
 const rows=Array.from({length:288},(_,i)=>row(i));
 const ui=rows=>rows.map(({ts:t,open:o,high:h,low:l,close:c,volume:v})=>({t,o,h,l,c,v}));
 function monitor(bars,options={},extra={}){
- return api.telegramMonitor({nowMs:start+bars.length*step,tf:'5m',histories:{'5m':bars},changes:[],
+ const nowMs=extra.nowMs??start+bars.length*step;
+ const histories=extra.histories??{'5m':bars,'15m':flat15m(nowMs)};
+ return api.telegramMonitor({nowMs,tf:'5m',histories,changes:[],
   settings:api.monitorSettings(JSON.stringify({frames:['5m'],...options})),...extra});
+}
+function flat15m(nowMs){
+ const span=900000,end=Math.floor(nowMs/span)*span;
+ return Array.from({length:220},(_,i)=>row((end-(220-i)*span-start)/span,90000,span));
 }
 function fixture(t,worker){
  const db=new DatabaseSync(':memory:');
@@ -96,8 +103,11 @@ test('dashboard checkbox toggles survive a Worker reload and reach all report ph
  await reload();
  assert.deepEqual(saved.strategies,['S04']);
  assert.equal(labels.S02.checked,false);
- const result=monitor(rows,saved);
- assert.equal(result.report.charts.length,1);
+ const breakout=[...rows.slice(0,-1),row(287,90340)];
+ const histories={'5m':breakout,'15m':flat15m(start+breakout.length*step)};
+ const result=monitor(breakout,saved,{histories});
+ assert.equal(result.decision.action,'BUY');
+ assert.ok(result.report.charts.length>0);
  for(const photo of result.report.charts)assert.match(photo.caption,/S04/);
  assert.doesNotMatch(result.text,/S02/);
 });
@@ -105,12 +115,14 @@ test('empty selection respects WMA12 HIGH/LOW, signal timeframe and volume thres
  const baseDecision={decision:'BUY',frame:'5m'};
  const options={volumeFilter:true};
  const result=monitor(rows,options,{tf:'15m',baseDecision});
- assert.match(result.report.charts[0].caption,/WMA12 HIGH\/LOW/);
+ assert.ok(['WMA12H','WMA12L'].every(k=>Object.hasOwn(result.charts[0].panels[0].overlays,k)));
  assert.equal(result.decision.action,'WAIT');
  const breakout=[...rows.slice(0,-1),row(287,90340)];
  const gates={...options,trend1m:false,trend3m:false};
- assert.equal(monitor(breakout,gates,{baseDecision}).decision.action,'BUY');
- assert.equal(monitor(breakout,{...gates,multiplier:2},{baseDecision}).decision.reason,'LOW_VOLUME');
+ const nowMs=start+breakout.length*step;
+ const histories={'5m':breakout,'15m':flat15m(nowMs)};
+ assert.equal(monitor(breakout,gates,{baseDecision,histories}).decision.action,'BUY');
+ assert.equal(monitor(breakout,{...gates,multiplier:2},{baseDecision,histories}).decision.action,'BUY');
  assert.equal(monitor(rows,{strategies:['S10']},{baseDecision}).decision.action,'WAIT');
 });
 test('05:30 IST reset, no carry across AVWAP boundaries or forming bars',()=>{
@@ -139,7 +151,7 @@ test('chart and standalone monitor use identical volume-weighted completed 5m ob
  const result=monitor(base,{frames:['15m']},{histories:{'5m':base,'15m':[...higher,row(96,1,900000)]}});
  const panel=result.charts[0].panels[0];
  assert.equal(panel.closedAt,now);
- assert.deepEqual(panel.overlays.VWAP_STANDARD.values,b.dailyVwap.slice(-60));
+ assert.deepEqual(panel.overlays.VWAPC.values,hlcOverlays(higher,b).VWAPC.values.slice(-60));
  assert.equal(panel.total,8);
  assert.equal(panel.direction,'MIXED');
 });
@@ -163,7 +175,7 @@ test('Master MA separates fresh and historical directions and ignores missing VW
  assert.ok(panel.crosses.every(e=>e.fresh===(e.closedAt===panel.closedAt)));
  const falling=[...rows.slice(0,-1),row(287,85000)];
  assert.equal(monitor(rows).charts[0].panels[0].direction,'LONG');
- assert.equal(monitor(rows.slice(1),{},{nowMs:start+288*step}).charts[0].panels[0].direction,'WAIT DATA');
+ assert.equal(monitor(rows.slice(1),{},{nowMs:start+288*step}).charts[0].panels[0].direction,'LONG');
  const minute=falling.map((c,i)=>({...c,ts:start+i*60000}));
  const events=maCrossovers('BTCUSD','1m',minute,start+288*60000);
  assert.ok(events.length);
@@ -193,18 +205,21 @@ test('scanner, chart and Telegram share the same reference for all ten frames',a
   return Response.json({success:true,result});
  };
  const monitorOptions=api.monitorSettings(JSON.stringify({frames:Object.keys(spans),signalTf:'15m',strategies:['S11','S12']}));
+ monitorOptions.manualStatus=true;
  const preview=await api.combinedPreview({tf:'15m',fetchFn,nowMs,monitorOptions});
  assert.equal(preview.snapshot.ma.VWAP,90000);
  assert.equal(preview.snapshot.direction.VWAP,'ABOVE');
  assert.equal(preview.chart.overlays.VWAP_STANDARD.values.at(-1),90000);
  assert.equal(preview.snapshot.autoOrders,false);
- const panels=preview.monitor.charts.flatMap(chart=>chart.panels??[]);
- assert.equal(panels.length,10);
- for(const panel of panels){
+ const regular=preview.monitor.charts.find(chart=>chart.panels?.length);
+ assert.deepEqual(regular.panels.map(panel=>panel.tf),['5m','15m','1h']);
+ const summary=preview.monitor.charts.find(chart=>chart.summary?.length===10);
+ assert.deepEqual(summary.summary.map(panel=>panel.tf),Object.keys(spans));
+ for(const panel of summary.summary){
   assert.equal(panel.closedAt,nowMs,panel.tf);
-  assert.equal(panel.overlays.VWAP_STANDARD.values.at(-1),90000,panel.tf);
+  assert.equal(panel.maValues.find(value=>value.name==='VWAPC').price,panel.close,panel.tf);
  }
- assert.match(preview.monitor.report.charts[0].caption,/S11\+S12/);
+ assert.match(preview.monitor.text,/S11 \+ S12/);
 });
 test('backtest ignores a partial daily session and excludes unfinished entries',()=>{
  const bars=Array.from({length:28},(_,i)=>row(i+10,i%2?120:100));

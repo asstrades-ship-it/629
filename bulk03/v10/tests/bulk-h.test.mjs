@@ -6,6 +6,10 @@ import {stepRetestState} from '../src/engine/indicators.mjs';
 
 const span5=300000,span1=60000,span3=180000;
 const row=(ts,close=100)=>({ts,open:close-1,high:close+2,low:close-2,close,volume:100});
+function flat15m(nowMs){
+ const span=900000,end=Math.floor(nowMs/span)*span;
+ return Array.from({length:220},(_,i)=>row(end-(220-i)*span));
+}
 
 function history(length=300,start=Date.UTC(2026,11,20,0),tf='5m',positive=true){
  const span={'1m':span1,'3m':span3,'5m':span5}[tf];
@@ -28,16 +32,18 @@ test('master trend requires WMA12 and EMA21 both above or below EMA200',()=>{
  assert.equal(trend['3m'].status==='CONFIRMED POSITIVE'||trend['3m'].status==='CONFIRMED NEGATIVE'||trend['3m'].status==='MIXED',true);
 });
 
-test('pending 1m or 3m trend preserves raw 5m breakout advisory',()=>{
+test('lower-timeframe gaps do not block a 5m breakout when the 15m master is sideways',()=>{
  const nowMs=Date.UTC(2026,11,20,1);
  const histories={
   '1m':history(300,nowMs-300*span1,'1m',true),
   '3m':Array.from({length:300},()=>row(nowMs,100)),
-  '5m':Array.from({length:300},(_,i)=>row(nowMs-300*span5+i*span5,100+i+(i===299?10:i===298?-10:0)))
+  '5m':Array.from({length:300},(_,i)=>row(nowMs-300*span5+i*span5,100+i+(i===299?10:i===298?-10:0))),
+  '15m':flat15m(nowMs)
  };
  const p=primaryEntry({histories,tf:'5m',nowMs,rr:3});
- assert.equal(p.action,'WAIT');
- assert.equal(p.reason,'WAIT_DATA');
+ assert.equal(p.action,'BUY');
+ assert.equal(p.masterTrend.status,'SIDEWAYS');
+ assert.equal(p.trend['3m'],'PENDING');
  assert.ok(p.trend);
 });
 
@@ -59,7 +65,7 @@ test('3m trend falls back to contiguous completed 1m candles',()=>{
  assert.equal(trend['3m'].status,'CONFIRMED POSITIVE');
 });
 
-test('1m and 3m positive confirmation authorizes only 5m primary BUY',()=>{
+test('1m and 3m trends are informational under the 15m master',()=>{
  const nowMs=Date.UTC(2026,11,20,2,0);
  const oneMinute=Array.from({length:300},(_,i)=>{
   const ts=nowMs-300*60000+i*60000;
@@ -73,10 +79,11 @@ test('1m and 3m positive confirmation authorizes only 5m primary BUY',()=>{
   const ts=nowMs-300*300000+i*300000;
   return row(ts,200+i*2.5-(i===298?20:0));
  });
- const histories={'1m':oneMinute,'3m':threeMinute,'5m':fiveMinute,'15m':[],'30m':[],'1h':[],'2h':[],'4h':[],'6h':[],'1d':[]};
+ const histories={'1m':oneMinute,'3m':threeMinute,'5m':fiveMinute,'15m':flat15m(nowMs),'30m':[],'1h':[],'2h':[],'4h':[],'6h':[],'1d':[]};
  const p=primaryEntry({histories,tf:'5m',nowMs,rr:3});
  assert.equal(p.trend['1m'],'CONFIRMED POSITIVE');
  assert.equal(p.trend['3m'],'CONFIRMED POSITIVE');
+ assert.equal(p.masterTrend.status,'SIDEWAYS');
  assert.equal(p.action,'BUY');
 });
 

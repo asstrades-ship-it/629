@@ -1,7 +1,7 @@
 CREATE TABLE IF NOT EXISTS v10_background_settings (
  account TEXT PRIMARY KEY CHECK(account='ASSTRADES'),
  mode TEXT NOT NULL DEFAULT 'STOP' CHECK(mode IN ('STOP','GITHUB_ACTIVE','CLOUD_ACTIVE')),
- tf TEXT NOT NULL DEFAULT '15m' CHECK(tf IN ('5m','15m')),
+ tf TEXT NOT NULL DEFAULT '5m' CHECK(tf IN ('5m','15m')),
  updated_at INTEGER NOT NULL DEFAULT 0
 );
 INSERT OR IGNORE INTO v10_background_settings(account) VALUES ('ASSTRADES');

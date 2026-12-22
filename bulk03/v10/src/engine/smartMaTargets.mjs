@@ -2,7 +2,7 @@ import {evaluateVolumeFilter} from './volumeFilter.mjs';
 import {sessionStudies} from './studies.mjs';
 import {hlcOverlays} from './hlc.mjs';
 import {validateCandles,RESOLUTION_MS} from '../core/dataValidator.mjs';
-import {STATUS_TFS} from './mtfStatus.mjs';
+import {STATUS_TFS,statusAt} from './mtfStatus.mjs';
 import {computeIndicatorBundle,evaluateVwapAlignment,calcWma,calcEma} from './indicators.mjs';
 export function collectMaLevels(histories,nowMs=Date.now(),cached){
  const levels=[],missing=[];
@@ -76,10 +76,26 @@ export function strongMovement({candles,atr,side,ts}){
  return {classification:strong?'STRONG MOVEMENT':'NORMAL',reason:strong?'BODY_AND_RANGE_ABOVE_ATR':'BELOW_MOVEMENT_THRESHOLD',direction,body,range,atr,ts};
 }
 export const entryDefaults=Object.freeze({
- breakoutEntry:true,retestEntry:true,trend1m:true,trend3m:true,trend15m:false,trend1h:false,
+ breakoutEntry:true,retestEntry:true,trend1m:false,trend3m:false,trend15m:false,trend1h:false,
  rsiFilter:false,adxFilter:false,volumeFilter:false,vwapFilter:false,avwapFilter:false,
  cprFilter:false,orbFilter:false,obstacleFilter:false
 });
+
+export function masterTrend15m(histories,nowMs=Date.now(),bundles){
+ const tf='15m',span=RESOLUTION_MS[tf],end=Math.floor(nowMs/span)*span;
+ const v=validateCandles((histories?.[tf]??[]).filter(c=>c.ts+span<=end),{timeframe:tf,nowMs:end});
+ if(!v.ok||v.candles.length<201||v.candles.at(-1).ts!==end-span)return {status:'WAIT DATA',reason:'WAIT_DATA'};
+ const rows=v.candles,b=bundles?.get(tf)??computeIndicatorBundle(rows),i=rows.length-1;
+ const current=statusAt(rows,tf,b,i),previous=statusAt(rows,tf,b,i-1);
+ if(!current||!previous)return {status:'WAIT DATA',reason:'WAIT_DATA'};
+ const closedAt=rows[i].ts+span;
+ if(current.status==='CHOPPY')return {status:'SIDEWAYS',reason:'LOW_ADX',closedAt,price:rows[i].close};
+ if(current.status==='BULLISH'&&previous.status==='BULLISH')return {status:'BULLISH',reason:'CONFIRMED_TWO_CLOSED_CANDLES',closedAt,price:rows[i].close};
+ if(current.status==='BEARISH'&&previous.status==='BEARISH')return {status:'BEARISH',reason:'CONFIRMED_TWO_CLOSED_CANDLES',closedAt,price:rows[i].close};
+ if(current.status==='BULLISH'||current.status==='BEARISH'||previous.status==='BULLISH'||previous.status==='BEARISH')
+  return {status:'CHANGING',reason:'15M_TREND_NOT_STABLE',closedAt,price:rows[i].close};
+ return {status:'MIXED',reason:'15M_MA_ZONE_MIXED',closedAt,price:rows[i].close};
+}
 
 export function entryChecks({settings,histories,closed,bar,b,side,rr,bundles}){
  const s={...entryDefaults,...settings},sign=side==='BUY'?1:side==='SELL'?-1:0;
@@ -90,7 +106,7 @@ export function entryChecks({settings,histories,closed,bar,b,side,rr,bundles}){
   checks[key]=value==null?'WAIT DATA':value?'PASS':'FAIL';
  }
  const frames=['1m','3m','15m','1h'];
- const trends=masterTrend(histories,closed,frames.filter(tf=>s['trend'+tf]),false,bundles);
+ const trends=masterTrend(histories,closed,frames,false,bundles);
  for(const tf of frames){
   const t=trends[tf];
   trend[tf]=t?.status??'OFF';
@@ -128,12 +144,15 @@ export function entryChecks({settings,histories,closed,bar,b,side,rr,bundles}){
 }
 export function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,settings={},bundle,overlays,bundles,selected}){
  const s={...entryDefaults,...settings},span=RESOLUTION_MS[tf],closed=Math.floor(nowMs/span)*span;
+ if(!['5m','15m'].includes(tf))return {action:'WAIT',reason:'INVALID_ENTRY_TIMEFRAME',checks:{},trend:{},rr};
  const rows=(histories?.[tf]??[]).filter(c=>c.ts+span<=closed);
  const v=validateCandles(rows,{timeframe:tf,nowMs:closed});
  if(!v.ok||v.candles.length<201||v.candles.at(-1)?.ts!==closed-span)
   return {action:'WAIT',reason:'WAIT_DATA',trend:{},checks:Object.fromEntries(Object.keys(entryDefaults).map(k=>[k,s[k]?'WAIT DATA':'OFF'])),rr};
  const c=rows.at(-1),p=rows.at(-2),o=overlays??hlcOverlays(rows,bundle);
  const high=o.WMA12H.values,low=o.WMA12L.values,w=o.WMA12C.values;
+ const closeCrossover=p.close<=w.at(-2)&&c.close>w.at(-1)?'ABOVE':
+  p.close>=w.at(-2)&&c.close<w.at(-1)?'BELOW':null;
  let action='WAIT',reason='NO_PRIMARY_ENTRY';
  // A retest must follow a real channel crossing. Consume it once per excursion.
  let breakout=null,retest=null,armed=null;
@@ -148,28 +167,26 @@ export function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,settings={
   if(long?bar.close<=level:bar.close>=level){armed=null;continue}
   if(long?bar.low<=level:bar.high>=level){retest=armed;armed=null}
  }
- if(selected){
-  ({action,reason}=selected);
-  if(/^CLOSE_CROSSED_(ABOVE|BELOW)_WMA12$/.test(reason)){
-   reason='WMA12_CLOSE_CROSSOVER_READY_'+(action==='BUY'?'LONG':'SHORT');
-   action='WAIT';
-  }
- }
- else if(s.breakoutEntry&&breakout){action=breakout;reason=action==='BUY'?'WMA12_HIGH_BREAKOUT':'WMA12_LOW_BREAKDOWN'}
+ if(s.breakoutEntry&&breakout){action=breakout;reason=action==='BUY'?'WMA12_HIGH_BREAKOUT':'WMA12_LOW_BREAKDOWN'}
  else if(retest){action=retest;reason='CONFIRMED_RETEST_NO_FRESH_CROSSOVER'}
- else if(p.close<=w.at(-2)&&c.close>w.at(-1))reason='WMA12_CLOSE_CROSSOVER_READY_LONG';
- else if(p.close>=w.at(-2)&&c.close<w.at(-1))reason='WMA12_CLOSE_CROSSOVER_READY_SHORT';
+ else if(closeCrossover)reason='WMA12_CLOSE_CROSSOVER_READY_'+(closeCrossover==='ABOVE'?'LONG':'SHORT');
  const b=bundle??computeIndicatorBundle(rows);
  const {checks,trend,obstacles,blocked}=entryChecks({settings:s,histories,closed,bar:c,b,side:action,rr,bundles});
  checks.breakoutEntry=s.breakoutEntry?(breakout?'PASS':'FAIL'):'OFF';
  checks.retestEntry=s.retestEntry?(retest?'PASS':'FAIL'):'OFF';
- const info={checks,trend,rr,obstacles};
+ const master=masterTrend15m(histories,closed,bundles);
+ const info={checks,trend,rr,obstacles,masterTrend:master,closeCrossover,informationalFilters:blocked?{blocked,checks}:null};
  if(action==='WAIT')return {...info,action,reason};
- if(blocked)return {...info,action:'WAIT',reason:blocked,rawCandidate:{direction:action,type:reason}};
+ if(master.status==='WAIT DATA')return {...info,action:'WAIT',reason:'WAIT_MASTER_TREND_DATA',rawCandidate:{direction:action,type:reason}};
+ if(master.status==='BULLISH'&&action==='SELL')return {...info,action:'WAIT',reason:'MASTER_TREND_LONG_ONLY',rawCandidate:{direction:action,type:reason}};
+ if(master.status==='BEARISH'&&action==='BUY')return {...info,action:'WAIT',reason:'MASTER_TREND_SHORT_ONLY',rawCandidate:{direction:action,type:reason}};
  const atr=b.atr14.at(-1),sign=action==='BUY'?1:-1,risk=atr*1.5,stop=c.close-sign*risk;
  if(!Number.isFinite(risk)||risk<=0||stop<=0)return {...info,action:'WAIT',reason:'WAIT_DATA'};
  const plan={side:action,entry:c.close,stop,target:c.close+sign*risk*rr,rr,frame:tf,closed,reason};
- return {...info,action,reason,plan,movement:strongMovement({candles:rows,atr,side:action,ts:closed})};
+ const warning=['MIXED','SIDEWAYS','CHANGING'].includes(master.status)
+  ?'15m master trend is '+master.status+' ('+master.reason+'); both trend-permitted WMA directions remain eligible. All other timeframe and MA readings are informational.'
+  :null;
+ return {...info,action,reason,plan,warning,movement:strongMovement({candles:rows,atr,side:action,ts:closed})};
 }
 export function smartMaPlan({entry,side,atr,levels=[],missing=[],minRR=3,atrMultiplier=1.5}){
  if(![entry,atr,minRR,atrMultiplier].every(Number.isFinite)||entry<=0||atr<=0||minRR<=0||atrMultiplier<=0||!['BUY','SELL'].includes(side))throw Error('INVALID_PLAN');

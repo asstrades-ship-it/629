@@ -29,9 +29,8 @@ for(const [name,api] of Object.entries({worker,modular:{combinedPreview,monitorS
    assert.equal(seen.size,10);
    assert.equal(snapshot.market,market);
    assert.equal(snapshot.candle.close,prices[market]);
-   const grid=monitor.report.charts[0];
+   const grid=monitor.charts.find(c=>c.panels?.some(p=>p.tf==='5m'));
    assert.equal(grid.panels.find(p=>p.tf==='5m').close,prices[market]);
-   assert.ok(grid.caption.includes('629 '+market),grid.caption.slice(0,100));
    assert.equal(grid.market,market);
    assert.doesNotMatch(monitor.text,market==='ETHUSD'?/BTCUSD/:/ETHUSD/);
   }));

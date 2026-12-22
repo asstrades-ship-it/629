@@ -31,7 +31,7 @@ function alertSizing(side,entry,stop,rr,spec=legacyBtc09){
  const long=side==='BUY';
  return sizeAlertTrade({side:long?'LONG':'SHORT',entry,stop,budget:500,capital:10000,spec,fx:85,rr});
 }
-export function reportPlan({market,product,previous,rows,frame,signal,atr,rr,nowMs=Date.now()}){
+export function reportPlan({market,product,previous,rows,frame,signal,atr,rr,signalOnly=false,nowMs=Date.now()}){
  const bar=rows?.at(-1);
  if(!bar)return {action:'WAIT',reason:'WAIT_DATA',plan:previous??null};
  const span=RESOLUTION_MS[frame],closed=bar.ts+span;
@@ -51,6 +51,14 @@ export function reportPlan({market,product,previous,rows,frame,signal,atr,rr,now
  }
  if(closed!==Math.floor(nowMs/span)*span)return {action:'WAIT',reason:'WAIT_DATA'};
  if(!signal||signal.action==='WAIT')return {action:'WAIT',reason:signal?.reason??'NO_SIGNAL'};
+ if(signalOnly){
+  if(!['BUY','SELL'].includes(signal.action))return {action:'WAIT',reason:'NO_SIGNAL'};
+  const entry=bar.close,long=signal.action==='BUY',risk=1.5*atr,sign=long?1:-1;
+  const stop=entry-sign*risk,target=entry+sign*risk*rr;
+  if(!Number.isFinite(risk)||risk<=0||!Number.isFinite(entry)||entry<=0||stop<=0||target<=0)
+   return {action:'WAIT',reason:'INVALID_STOP'};
+  return {action:signal.action,plan:{side:signal.action,entry,stop,target,risk,signalOnly:true,rr,frame,closed,market,reason:signal.reason}};
+ }
  const spec=market===undefined?legacyBtc09:product;
  if(market!==undefined&&(!spec?.ok||spec.market!==market))return {action:'WAIT',reason:'INVALID_PRODUCT_DATA'};
  if(!['BUY','SELL'].includes(signal.action))return {action:'WAIT',reason:'NO_SIGNAL'};
@@ -64,7 +72,7 @@ export function reportPlan({market,product,previous,rows,frame,signal,atr,rr,now
  return {action:signal.action,plan:{side:signal.action,entry,stop,target:sizing.target,rr,frame,closed,...(market?{market,spec,qty:sizing.qty,plannedRiskInr:sizing.plannedRiskInr,estimatedNetRR:sizing.estimatedNetRR}:{})}};
 }
 
-export function reportParts({market="BTCUSD",strategies,decision,charts,events,frame,nowMs,details,delivery,page}){
+export function reportParts({market="BTCUSD",strategies,decision,charts,events=[],frame,nowMs,details,delivery,page}){
  const {action}=decision;
  const plan=decision.completedPlan??decision.plan;
  const actionable=['BUY','SELL','EXIT','SL','TARGET'].includes(action);
@@ -77,7 +85,7 @@ export function reportParts({market="BTCUSD",strategies,decision,charts,events,f
  const photos=charts.map(c=>{
   const heading=String(c.caption??'').split('\n')[0].replace(' • Research','').slice(0,100);
   let caption=[title,stamp,heading].filter(Boolean).join('\n');
-  const reasons=page?.reasons??[decision.reason];
+  const reasons=page?.reasons??(actionable?[decision.reason]:[]);
   const unique=[...new Set(reasons.filter(Boolean))];
   for(const [i,reason] of unique.entries()){
    const line=(i?'\n• ':'\nWAIT — ')+reason;
@@ -87,8 +95,18 @@ export function reportParts({market="BTCUSD",strategies,decision,charts,events,f
   return {...c,caption};
  });
  if(!actionable){
-  const silent=!photos.length||!!delivery&&!delivery.directionChanged&&!delivery.periodicDue;
-  return {messages:[],charts:silent?[]:photos,fallback:'',silent};
+  const infoEvents=[...events].filter(e=>e.message.startsWith('WMA12 CLOSE CROSSOVER')||
+   /crossed (?:ABOVE|BELOW)\b| → |^BREAKOUT\b|^BREAKDOWN\b|^FAILED_|^RETEST_(?:BUY|SELL)\b|^S\d+ .*RETEST/.test(e.message))
+   .sort((a,b)=>a.close-b.close);
+  const wmaCross=infoEvents.some(e=>/WMA12 CLOSE CROSSOVER/.test(e.message));
+  const periodic=!!delivery&&(delivery.directionChanged||delivery.periodicDue);
+  const selectedPhotos=wmaCross||periodic?photos:[];
+  const messages=infoEvents.length?[[ 'AUTOMATIC RESEARCH — NOT A LIVE SIGNAL','629 '+market+' • '+frame+' • INFORMATION ONLY',
+   ...infoEvents.map(e=>e.frame+' '+formatIstTimestamp(e.close)+' • '+e.message)].join('\n').slice(0,3900)]:[];
+  const eventClose=infoEvents.at(-1)?.close;
+  const eventKey=Number.isSafeInteger(eventClose)?[frame,eventClose-RESOLUTION_MS[frame],'INFO'].join(':'):undefined;
+  const silent=!messages.length&&!selectedPhotos.length;
+  return {messages,charts:selectedPhotos,fallback:'',silent,eventKey,eventClose};
  }
  const lines=['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL',title,'Candle close: '+stamp];
  if(decision.completedPlan){

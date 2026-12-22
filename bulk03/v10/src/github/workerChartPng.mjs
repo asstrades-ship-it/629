@@ -25,7 +25,7 @@ function samePlotWindow(name,from,to){
 export async function workerChartPng(chart){
  const marketPrice=v=>Number.isFinite(v)?v.toFixed(['XRPUSD','SOLUSD'].includes(chart?.market)?4:2):'-';
  const panels=chart?.panels??[chart],summary=chart?.summary;
- if(!panels.length||panels.length>4||summary?.length>10)throw Error('INVALID_CHART');
+ if(!panels.length||panels.length>10||summary?.length>10)throw Error('INVALID_CHART');
  const master=summary&&chart.masterDetails; const selected=master&&summary.find(p=>p.tf===master.frame);
  const wrap=(v)=>String(v??'').replace(/[^\x20-\x7e]/g,' ').split(/\s+/).reduce((a,t)=>{if(!a.length||a.at(-1).length+t.length+1>55)a.push(t);else a[a.length-1]+=' '+t;return a;},[]);
  const detailRows=master?[...wrap('SIGNAL '+master.action+' '+(master.reason??'')),...wrap('RSI14 '+fmt(selected?.rsi)+' ADX14 '+fmt(selected?.adx)),...wrap('VOLUME '+(selected?.volumeInfo?.strength??'WAIT DATA')+' '+fmt(selected?.volumeInfo?.ratio)+'X'),...master.events.flatMap(wrap),...String(master.studies??'').split('\n').flatMap(wrap)]:[];
@@ -95,6 +95,8 @@ export async function workerChartPng(chart){
    label(490,top+7,'C '+marketPrice(end.close),ink,2);
    if(Number.isFinite(p.closedAt))label(490,top+29,ist(p.closedAt),muted,1);
    if(Number.isFinite(p.atr))label(10,top+30,'ATR '+fmt(p.atr),muted,1);
+   if(p.breakout)label(10,top+48,p.breakout,ink,1);
+   if(p.retest)label(10,top+62,p.retest,ink,1);
   }
   if(p.plot){
    const values=p.plot.filter(Number.isFinite);

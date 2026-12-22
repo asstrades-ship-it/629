@@ -19,3 +19,10 @@ test('compact four-panel PNG dimensions and pixels',async()=>{
  assert.equal(raw.length,(1440*3+1)*1080);
  for(const [x,y] of [[66,5],[786,5],[66,545],[786,545]])assert.deepEqual([...raw.subarray(y*(1440*3+1)+1+x*3,y*(1440*3+1)+4+x*3)],[20,120,65]);
 });
+
+test('compact MTF event image supports all ten timeframe panels',async()=>{
+ const panel={tf:'5m',candles:[{open:10,high:12,low:9,close:11},{open:11,high:12,low:8,close:9}],overlays:{}};
+ const png=Buffer.from(await workerChartPng({compact:true,mtfEvent:true,panels:['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d'].map(tf=>({...panel,tf}))}));
+ assert.equal(png.readUInt32BE(16),1440);
+ assert.equal(png.readUInt32BE(20),2700);
+});

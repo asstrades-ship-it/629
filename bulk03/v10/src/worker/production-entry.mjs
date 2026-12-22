@@ -972,7 +972,7 @@ function alertSizing(side,entry,stop,rr,spec=legacyBtc09){
  const long=side==='BUY';
  return sizeAlertTrade({side:long?'LONG':'SHORT',entry,stop,budget:500,capital:10000,spec,fx:85,rr});
 }
-function reportPlan({market,product,previous,rows,frame,signal,atr,rr,nowMs=Date.now()}){
+function reportPlan({market,product,previous,rows,frame,signal,atr,rr,signalOnly=false,nowMs=Date.now()}){
  const bar=rows?.at(-1);
  if(!bar)return {action:'WAIT',reason:'WAIT_DATA',plan:previous??null};
  const span=RESOLUTION_MS[frame],closed=bar.ts+span;
@@ -992,6 +992,14 @@ function reportPlan({market,product,previous,rows,frame,signal,atr,rr,nowMs=Date
  }
  if(closed!==Math.floor(nowMs/span)*span)return {action:'WAIT',reason:'WAIT_DATA'};
  if(!signal||signal.action==='WAIT')return {action:'WAIT',reason:signal?.reason??'NO_SIGNAL'};
+ if(signalOnly){
+  if(!['BUY','SELL'].includes(signal.action))return {action:'WAIT',reason:'NO_SIGNAL'};
+  const entry=bar.close,long=signal.action==='BUY',risk=1.5*atr,sign=long?1:-1;
+  const stop=entry-sign*risk,target=entry+sign*risk*rr;
+  if(!Number.isFinite(risk)||risk<=0||!Number.isFinite(entry)||entry<=0||stop<=0||target<=0)
+   return {action:'WAIT',reason:'INVALID_STOP'};
+  return {action:signal.action,plan:{side:signal.action,entry,stop,target,risk,signalOnly:true,rr,frame,closed,market,reason:signal.reason}};
+ }
  const spec=market===undefined?legacyBtc09:product;
  if(market!==undefined&&(!spec?.ok||spec.market!==market))return {action:'WAIT',reason:'INVALID_PRODUCT_DATA'};
  if(!['BUY','SELL'].includes(signal.action))return {action:'WAIT',reason:'NO_SIGNAL'};
@@ -1005,7 +1013,7 @@ function reportPlan({market,product,previous,rows,frame,signal,atr,rr,nowMs=Date
  return {action:signal.action,plan:{side:signal.action,entry,stop,target:sizing.target,rr,frame,closed,...(market?{market,spec,qty:sizing.qty,plannedRiskInr:sizing.plannedRiskInr,estimatedNetRR:sizing.estimatedNetRR}:{})}};
 }
 
-function reportParts({market="BTCUSD",strategies,decision,charts,events,frame,nowMs,details,delivery,page}){
+function reportParts({market="BTCUSD",strategies,decision,charts,events=[],frame,nowMs,details,delivery,page}){
  const {action}=decision;
  const plan=decision.completedPlan??decision.plan;
  const actionable=['BUY','SELL','EXIT','SL','TARGET'].includes(action);
@@ -1018,7 +1026,7 @@ function reportParts({market="BTCUSD",strategies,decision,charts,events,frame,no
  const photos=charts.map(c=>{
   const heading=String(c.caption??'').split('\n')[0].replace(' • Research','').slice(0,100);
   let caption=[title,stamp,heading].filter(Boolean).join('\n');
-  const reasons=page?.reasons??[decision.reason];
+  const reasons=page?.reasons??(actionable?[decision.reason]:[]);
   const unique=[...new Set(reasons.filter(Boolean))];
   for(const [i,reason] of unique.entries()){
    const line=(i?'\n• ':'\nWAIT — ')+reason;
@@ -1028,8 +1036,18 @@ function reportParts({market="BTCUSD",strategies,decision,charts,events,frame,no
   return {...c,caption};
  });
  if(!actionable){
-  const silent=!photos.length||!!delivery&&!delivery.directionChanged&&!delivery.periodicDue;
-  return {messages:[],charts:silent?[]:photos,fallback:'',silent};
+  const infoEvents=[...events].filter(e=>e.message.startsWith('WMA12 CLOSE CROSSOVER')||
+   /crossed (?:ABOVE|BELOW)\b| → |^BREAKOUT\b|^BREAKDOWN\b|^FAILED_|^RETEST_(?:BUY|SELL)\b|^S\d+ .*RETEST/.test(e.message))
+   .sort((a,b)=>a.close-b.close);
+  const wmaCross=infoEvents.some(e=>/WMA12 CLOSE CROSSOVER/.test(e.message));
+  const periodic=!!delivery&&(delivery.directionChanged||delivery.periodicDue);
+  const selectedPhotos=wmaCross||periodic?photos:[];
+  const messages=infoEvents.length?[[ 'AUTOMATIC RESEARCH — NOT A LIVE SIGNAL','629 '+market+' • '+frame+' • INFORMATION ONLY',
+   ...infoEvents.map(e=>e.frame+' '+formatIstTimestamp(e.close)+' • '+e.message)].join('\n').slice(0,3900)]:[];
+  const eventClose=infoEvents.at(-1)?.close;
+  const eventKey=Number.isSafeInteger(eventClose)?[frame,eventClose-RESOLUTION_MS[frame],'INFO'].join(':'):undefined;
+  const silent=!messages.length&&!selectedPhotos.length;
+  return {messages,charts:selectedPhotos,fallback:'',silent,eventKey,eventClose};
  }
  const lines=['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL',title,'Candle close: '+stamp];
  if(decision.completedPlan){
@@ -1123,7 +1141,7 @@ __name(crossoversAt, "crossoversAt");
 // src/engine/hlc.mjs
 function hlcOverlays(candles, b = computeIndicatorBundle(candles)) {
   const out = {};
-  for (const [name, fn, n, key, color] of [["WMA12", calcWma, 12, "wma12", "#000000"], ["WMA144", calcWma, 144, "wma144", "#00FFFF"], ["EMA21", calcEma, 21, "ema21", "#00FF00"], ["EMA50", calcEma, 50, "ema50", "#006400"], ["EMA200", calcEma, 200, "ema200", "#FF00FF"]]) {
+  for (const [name, fn, n, key, color] of [["WMA12", calcWma, 12, "wma12", "#000000"], ["WMA144", calcWma, 144, "wma144", "#00FFFF"], ["EMA21", calcEma, 21, "ema21", "#00FF00"], ["EMA50", calcEma, 50, "ema50", "#008000"], ["EMA200", calcEma, 200, "ema200", "#FF00FF"]]) {
     for (const [suffix, source, style] of [["H", "high", "dashed"], ["C", "close", "solid"], ["L", "low", "dotted"]]) out[name + suffix] = { values: suffix === "C" && b[key] ? b[key] : fn(candles.map((c) => c[source]), n), color, style };
   }
   for (const [suffix, source, style] of [["H", "high", "dashed"], ["C", "close", "solid"], ["L", "low", "dotted"]]) {
@@ -1197,17 +1215,18 @@ function volumeStrength(candles, { tf, nowMs = Date.now() } = {}) {
 __name(volumeStrength, "volumeStrength");
 
 // src/github/telegramMonitor.mjs
-var keys = ["WMA12C", "WMA144C", "EMA21C", "EMA50C", "EMA200C", "VWAP_STANDARD"];
-var groups = [["1m", "3m", "5m", "15m"], ["30m", "1h", "2h", "4h"], ["6h", "1d"]];
-var allLines = [...Object.keys(extraLines), ...keys, ...["WMA12", "WMA144", "EMA21", "EMA50", "EMA200", "VWAP"].flatMap((k) => [k + "H", k + "L"]), "VWAPC"];
+var keys = ["WMA12C", "WMA144C", "EMA21C", "EMA50C", "EMA200C", "VWAPC"];
+var groups = [["5m", "15m", "1h"]];
+var allLines = ["VWAP_STANDARD", ...Object.keys(extraLines), ...keys, ...["WMA12", "WMA144", "EMA21", "EMA50", "EMA200", "VWAP"].flatMap((k) => [k + "H", k + "L"]), "VWAPC"];
+var selectedIndicators = ["WMA12H","WMA12C","WMA12L","EMA21C","EMA50H","EMA50C","EMA50L","WMA144H","WMA144C","WMA144L","EMA200H","EMA200C","EMA200L","VWAPC"];
 var fmt = /* @__PURE__ */ __name((x) => Number.isFinite(x) ? x.toFixed(2) : "\u2014", "fmt");
 function monitorSettings(raw) {
-  const defaults = { ...entryDefaults, markets:["BTCUSD"], layout: "grid", signalTf: "5m", night: false, nightStart: "22:00", nightEnd: "06:00", rr: 3, volumeFilter: false, volumeMA: "SMA20", multiplier: 1, images: [], strategies: [], details: true, alertFrames: STATUS_TFS, frames: groups[0], summary: false, widths: {}, indicators: [...keys, "AVWAP15M", "AVWAP30M", "AVWAP1H", "AVWAP4H"], alerts: ["status", "cross", "break", "retest"], charts: true, master: true, volume: true, atr: true, levels: true };
+  const defaults = { ...entryDefaults, markets:["BTCUSD","ETHUSD"], layout: "grid", signalTf: "5m", night: false, nightStart: "22:00", nightEnd: "06:00", rr: 3, volumeFilter: false, volumeMA: "SMA20", multiplier: 1, images: [], strategies: [], details: true, alertFrames: STATUS_TFS, frames: STATUS_TFS, summary: true, widths: {}, indicators: selectedIndicators, alerts: ["status", "cross", "break", "retest"], charts: true, master: true, volume: true, atr: true, levels: true };
   const input = raw === void 0 ? {} : JSON.parse(raw);
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("INVALID_SETTINGS");
   for (const [key, value] of Object.entries(input)) {
     if (!Object.hasOwn(defaults, key)) throw Error("INVALID_SETTINGS");
-    const enums = { layout: ["grid", "vertical"], signalTf: STATUS_TFS, rr: [3, 5], volumeMA: ["SMA20", "EMA20"], multiplier: [1, 1.5, 2] };
+    const enums = { layout: ["grid", "vertical"], signalTf: ["5m","15m"], rr: [3, 5], volumeMA: ["SMA20", "EMA20"], multiplier: [1, 1.5, 2] };
     if (Object.hasOwn(enums, key)) {
       if (!enums[key].includes(value)) throw Error("INVALID_SETTINGS");
       continue;
@@ -1301,7 +1320,9 @@ function progress629(decision,saved,rows,frame,strategy){
  state.rr=plan.rr;
  state.targets=[1,2,3,5].map(rr=>{
   const old=same&&saved.targets?.find(t=>t.rr===rr);
-  const price=rr===plan.rr?plan.target:old?.price??(plan.spec||!plan.market||plan.market==='BTCUSD'?alertSizing(side,entry,stop,rr,plan.spec)?.target:undefined);
+  const risk=plan.signalOnly&&Number.isFinite(plan.risk)?plan.risk:NaN;
+  const price=rr===plan.rr?plan.target:old?.price??(Number.isFinite(risk)&&risk>0?entry+sign*risk*rr:
+   plan.spec||!plan.market||plan.market==='BTCUSD'?alertSizing(side,entry,stop,rr,plan.spec)?.target:undefined);
   return {rr,price,...(old?.hitAt?{hitAt:old.hitAt}:{}),hit:old?.hit||Number.isFinite(price)&&state.best>=sign*(price-entry)};
  });
  const end=decision.closed??Infinity;
@@ -1408,6 +1429,7 @@ function scheduledReport629({market="BTCUSD",page,decision,previousAlert,charts,
   headline=entry?(page.opportunity.startsWith('RE-ENTRY')?'CONFIRMED RE-ENTRY ':'FRESH ')+action:
    action==='SL'?'STOP LOSS HIT':action==='EXIT'?'STRATEGY EXIT':'TARGET HIT';
   lines.push(headline+(terminal?' • '+completedPlan.side+' @ '+decision.price:'')+' • '+formatIstTimestamp(eventClose));
+  if(entry&&decision.warning)lines.push('15m master trend warning • '+decision.warning);
  }
  if((plan||terminal)&&trade&&trade.closed===(completedPlan??plan).closed){
   const same=previousAlert?.closed===trade.closed&&previousAlert.side===trade.side&&previousAlert.frame===frame&&previousAlert.entry===trade.entry;
@@ -1434,12 +1456,27 @@ function scheduledReport629({market="BTCUSD",page,decision,previousAlert,charts,
   eventClose??=slot;
   lines.push((entry?'':'INFORMATION ONLY — NOT ENTRY • ')+'CONFIRMED RETEST IST • '+[...retests].map(([k,v])=>k+' '+[...v].join('/')).join(', '));
  }
+ const information=events.filter(e=>e.close>slot-span&&e.close<=nowMs&&
+  (/^(?:ASSTRADES PRO \||WMA12 CLOSE CROSSOVER|BREAKOUT\b|BREAKDOWN\b|FAILED_)/.test(e.message)||
+   /crossed (?:ABOVE|BELOW)\b| → /.test(e.message))&&
+  !/^RETEST_(BUY|SELL)\b|RETEST_/.test(e.message));
+ for(const e of information){
+  if(e.message.startsWith('WMA12 CLOSE CROSSOVER')||!lines.some(line=>line===e.message))
+   lines.push('INFORMATION ONLY — '+e.frame+' • '+formatIstTimestamp(e.close)+' • '+e.message);
+ }
+ const targetHit=lines.some(line=>/\bT[1-5] HIT\b/.test(line));
+ const wmaCrossEvent=information.some(e=>/WMA12 CLOSE CROSSOVER/.test(e.message));
  const messages=[],photos=[];
  // Page 1 follows the scan slot, independent of entry and summary events.
  const grid=settings.charts&&charts.find(c=>c.panels?.some(p=>groups[0].includes(p.tf)));
  if(grid){
   const heading=['629 '+market,headline??action,formatIstTimestamp(slot)].join(' • ');
   photos.push({...grid,caption:(heading+'\n'+grid.caption).slice(0,1024)});
+ }
+ const mtfEvent=charts.find(c=>c.mtfEvent);
+ if(mtfEvent&&(entry||terminal||targetHit||wmaCrossEvent)){
+  const heading=['629 '+market,'MTF EVENT',headline??'WMA12 CLOSE CROSSOVER',formatIstTimestamp(slot)].join(' • ');
+  photos.push({...mtfEvent,caption:(heading+'\n'+mtfEvent.caption).slice(0,1024)});
  }
  if(!lines.length){
   return {eventOnly:true,photoOnly:true,silent:!photos.length,messages,charts:photos,
@@ -1451,13 +1488,15 @@ function scheduledReport629({market="BTCUSD",page,decision,previousAlert,charts,
   p.close+' '+formatIstTimestamp(p.closedAt).slice(5,16):'WAIT DATA '+(p.reason??''))).join(' • ');
  const caption=['629 '+market+' • '+frame,body,page.strategy,closes&&'Candle closes IST • '+closes].filter(Boolean).join('\n');
  if(summary)photos.push({...summary,caption:caption.slice(0,1024)});
- if(entry||(terminal&&action==='SL')){
+ if(entry||terminal||targetHit){
   const p=completedPlan??plan;
-  messages.push(['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL','629 '+market+' • '+frame,lines[0],
+  messages.push(['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL','629 '+market+' • '+frame,...lines,
    p.side==='BUY'?'BUY / LONG':'SELL / SHORT',page.strategy,...entryPrices629(trade),
    ...(action==='SL'?['Exit price: '+decision.price,
     'Final points: '+((decision.price-p.entry)*(p.side==='BUY'?1:-1)).toFixed(2)]:[]),
    'Exit target: T'+p.rr+' • Estimated net RR: 1:'+p.rr,'Auto orders OFF'].join('\n'));
+ }else if(information.length){
+  messages.push(['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL','629 '+market+' • MTF closed-candle events • INFORMATION ONLY',...lines,'No entry authorized by these informational events.'].join('\n'));
  }
  const eventKey=entry||terminal?[frame,eventClose-RESOLUTION_MS[frame],...(terminal?[action]:[])].join(':'):
   [tf,slot-span,'UPDATE'].join(':');
@@ -1473,13 +1512,14 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
   const fastCloses = { ...lastCloses };
   const fresh = /* @__PURE__ */ __name((frame, ts) => ts + RESOLUTION_MS[frame] > Math.floor(nowMs / RESOLUTION_MS[tf]) * RESOLUTION_MS[tf] - RESOLUTION_MS[tf], "fresh");
   function change(e) {
-    if (!e || !s.alertFrames.includes(e.tf) || !s.alerts.includes(e.pair ? "cross" : "status")) return;
-    const message = e.pair ? e.pair.join(" / ") + " " + e.direction : e.previousStatus + " \u2192 " + e.status;
+    if (!e || !s.alertFrames.includes(e.tf) || !s.alerts.includes(e.pair ? "cross" : "status") ||
+        e.ts+RESOLUTION_MS[e.tf]<=(lastCloses[e.tf]??0)) return;
+    const message = formatMtfEvent({...e,market:e.market??market});
     events.push({ frame: e.tf, close: e.ts + RESOLUTION_MS[e.tf], message });
   }
   __name(change, "change");
   for (const e of changes) if (!fastFrames.includes(e.tf) && fresh(e.tf, e.ts)) change(e);
-  for (const frame of /* @__PURE__ */ new Set([...s.frames, ...fastFrames, s.signalTf, ...s.alertFrames, ...s.summary ? STATUS_TFS : []])) {
+  for (const frame of /* @__PURE__ */ new Set([...s.frames, ...fastFrames, s.signalTf, ...s.alertFrames, ...s.summary ? STATUS_TFS : [], ...(automatic&&s.charts?STATUS_TFS:[])])) {
     const visible=s.frames.includes(frame),span=RESOLUTION_MS[frame];
     const source=histories[frame];
   const rows=source?.at(-1)?.ts+span<=nowMs?source:source?.filter(c=>c.ts+span<=nowMs);
@@ -1488,14 +1528,14 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
    dataReasons[frame]=issue;
    if(frame===s.signalTf)decision.reason='WAIT DATA — '+issue;
    if(s.summary)summaryPanels.push({tf:frame,missing:true,reason:issue});
-   if(visible){
+   if(visible||automatic&&s.charts){
     lines.push(frame+' WAIT DATA — '+issue);
     panels.push({tf:frame,missing:true});
    }
    continue;
   }
     const c = rows.at(-1), b = bundles?.get(frame) ?? applyCommonVwap(computeIndicatorBundle(rows), vwapReference, rows, span, nowMs);
-    let first = fresh(frame, c.ts) ? rows.length - 1 : rows.length;
+    let first = fresh(frame, c.ts) && c.ts+span>(lastCloses[frame]??0) ? rows.length - 1 : rows.length;
     if (fastFrames.includes(frame)) {
       const after = lastCloses[frame] ?? c.ts;
       const start = rows.findIndex((row) => row.ts + span > after);
@@ -1510,30 +1550,39 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
       }
       fastCloses[frame] = Math.max(after, c.ts + span);
     }
-    if (!visible && frame !== s.signalTf && !s.alertFrames.includes(frame) && !s.summary) continue;
+    if (!visible && frame !== s.signalTf && !s.alertFrames.includes(frame) && !s.summary && !(automatic&&s.charts)) continue;
     const o = { ...(overlaysByFrame?.get(frame)??hlcOverlays(rows,b)), ...studyLines(b) };
-    const emit = /* @__PURE__ */ __name((i, message) => events.push({ frame, close: rows[i].ts + span, message }), "emit");
+    const emit = /* @__PURE__ */ __name((i, message) => {
+      const close=rows[i].ts+span;
+      if(close>(lastCloses[frame]??0))events.push({frame,close,message});
+    }, "emit");
     const enabled = s.alertFrames.includes(frame);
     const { state } = replayRange(rows, frame, b, o, (i, event) => {
       if (enabled && i >= first && s.alerts.includes(event.phase.startsWith("RETEST") ? "retest" : "break"))
-        emit(i, event.phase + " " + fmt(event.low) + " \u2013 " + fmt(event.high));
+        emit(i, event.phase + " " + fmt(event.low) + " \u2013 " + fmt(event.high) + " • close " + fmt(rows[i].close) + " • " + s.indicators.map(k=>k+" "+fmt(o[k]?.values[i])).join(" / "));
     });
     let signals=[];
     const selected = enabled && s.strategies.length ? strategyEvents(rows,b,s,first,emit,list=>{signals=list}) : null;
     const price = k => o[k].values.at(-1);
     const displaySeries = { VWAP_STANDARD:b.dailyVwap, AVWAP15M:b.avwap15m, AVWAP30M:b.avwap30m, AVWAP1H:b.avwap1h, AVWAP4H:b.avwap4h };
     const displayPrice = (k) => (displaySeries[k] ?? o[k]?.values)?.at(-1);
-    const values = keys.map(price).filter(Number.isFinite);
+    const lineValues=s.indicators.map(indicator=>({indicator,price:displayPrice(indicator)})).filter(x=>Number.isFinite(x.price));
+    const values = lineValues.map(x=>x.price);
     const above = values.filter((v) => c.close > v).length, below = values.filter((v) => c.close < v).length;
-    const support = state?.low ?? Math.max(...values.filter((v) => v < c.close));
-    const resistance = state?.high ?? Math.min(...values.filter((v) => v > c.close));
+    const nearestSupports=lineValues.filter(x=>x.price<c.close).sort((a,b)=>b.price-a.price).slice(0,3);
+    const nearestResistances=lineValues.filter(x=>x.price>c.close).sort((a,b)=>a.price-b.price).slice(0,3);
+    const support = state?.low ?? nearestSupports[0]?.price ?? Math.max(...values.filter((v) => v < c.close));
+    const resistance = state?.high ?? nearestResistances[0]?.price ?? Math.min(...values.filter((v) => v > c.close));
     if (frame === s.signalTf) {
       const volumeGate=evaluateVolumeFilter({enabled:s.volumeFilter,maType:s.volumeMA,multiplier:s.multiplier,
      volume:c.volume,volSma20:b.volSma20.at(-2),volEma20:b.volEma20.at(-2)});
-    const primary=primaryEntry({histories,tf:frame,nowMs,rr:s.rr,settings:s,bundle:b,overlays:o,bundles,
-      selected:s.strategies.length?(selected??{action:'WAIT',reason:'NO_SIGNAL'}):null});
+    const primary=primaryEntry({histories,tf:frame,nowMs,rr:s.rr,settings:s,bundle:b,overlays:o,bundles});
    const signal=enabled?primary:null;
-   decision = reportPlan({ ...((product!==undefined||market!=="BTCUSD")?{market,product}:{}), rows, frame, nowMs, signal: first < rows.length && c.ts+span>(lastCloses[frame]??0) ? signal : null, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr });
+   decision = reportPlan({ ...((product!==undefined||market!=="BTCUSD")?{market,product}:{}), rows, frame, nowMs, signal: first < rows.length && c.ts+span>(lastCloses[frame]??0) ? signal : null, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr,signalOnly:true });
+    decision.masterTrend=primary.masterTrend;
+    decision.warning=primary.warning;
+    if(primary.closeCrossover&&s.alertFrames.includes(frame)&&s.alerts.includes('cross')&&first<rows.length)
+     events.push({frame,close:c.ts+span,message:'WMA12 CLOSE CROSSOVER '+primary.closeCrossover+' • information only • close '+fmt(c.close)+' • WMA12C '+fmt(o.WMA12C.values.at(-1))});
       if(c.ts+span===Math.floor(nowMs/span)*span)fastCloses[frame]=c.ts+span;
       decision.checks=primary.checks;
       decision.obstacles=primary.obstacles;
@@ -1592,21 +1641,24 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
     const crossDirection=directionOf(latestCross);
     const freshDirection=directionOf(latestCross.filter(e=>e.fresh));
     const historicalDirection=directionOf(latestCross.filter(e=>!e.fresh));
-    if (s.summary) summaryPanels.push({ freshDirection, historicalDirection, crossDirection, freshCount:latestCross.filter(e=>e.fresh).length, plan: frame === s.signalTf ? decision.completedPlan ?? (["BUY","SELL"].includes(decision.action) ? decision.plan : null) : null, eventPrice: frame === s.signalTf ? decision.price : null, tf: frame, closedAt: c.ts + span, close: c.close, above: displayAbove, below: displayBelow, total: displayValues.length, direction: displayDirection, signal: frame === s.signalTf ? decision.action : "WATCH", atr: s.atr ? b.atr14.at(-1) : null, phase: s.levels ? state?.phase : null });
-    if (!visible) continue;
+    if (s.summary) summaryPanels.push({ freshDirection, historicalDirection, crossDirection, freshCount:latestCross.filter(e=>e.fresh).length, plan: frame === s.signalTf ? decision.completedPlan ?? (["BUY","SELL"].includes(decision.action) ? decision.plan : null) : null, eventPrice: frame === s.signalTf ? decision.price : null, tf: frame, closedAt: c.ts + span, close: c.close, above: displayAbove, below: displayBelow, total: displayValues.length, direction: displayDirection, signal: frame === s.signalTf ? decision.action : "WATCH", atr: s.atr ? b.atr14.at(-1) : null, phase: s.levels ? state?.phase : null, maValues:lineValues.map(({indicator,price})=>({name:indicator,source:indicator.endsWith('H')?'high':indicator.endsWith('L')?'low':'close',price})),maSupport:nearestSupports[0]?{name:nearestSupports[0].indicator,value:nearestSupports[0].price}:null,maResistance:nearestResistances[0]?{name:nearestResistances[0].indicator,value:nearestResistances[0].price}:null,maStates:[...keys,'AVWAP1H','AVWAP4H'].map(k=>{const v=displayPrice(k);return !Number.isFinite(v)?'MISSING':c.close>v?'ABOVE':c.close<v?'BELOW':'EQUAL'}) });
+    if (!visible && !(automatic&&s.charts)) continue;
     const volume = volumeStrength(rows, { tf: frame, nowMs });
     const baseline = (s.volumeMA === "SMA20" ? b.volSma20 : b.volEma20).at(-2);
+    const sourceLabel=name=>name.endsWith('H')?'High source':name.endsWith('L')?'Low source':name==='VWAPC'?'Close-source daily VWAP':'Close source';
     const details = [
       frame + " \u2022 " + formatIstTimestamp(c.ts + RESOLUTION_MS[frame]) + " \u2022 " + marketPrice(c.close),
       s.master && "Master MA \u2022 price above " + displayAbove + " / below " + displayBelow + " of " + displayValues.length,
-      s.indicators.map((k) => k + " " + fmt(displayPrice(k)) + (Number.isFinite(displayPrice(k)) ? c.close > displayPrice(k) ? " \u2191" : c.close < displayPrice(k) ? " \u2193" : " =" : "")).join(" \xB7 "),
+      s.indicators.map((k) => k + " ["+sourceLabel(k)+"] " + fmt(displayPrice(k)) + (Number.isFinite(displayPrice(k)) ? c.close > displayPrice(k) ? " \u2191" : c.close < displayPrice(k) ? " \u2193" : " =" : "")).join(" \xB7 "),
       s.volume && "Volume " + fmt(c.volume) + " " + (volume.status === "OK" ? fmt(volume.ratio) + "\xD7 " + volume.strength : ""),
       "RSI14 " + fmt(b.rsi14.at(-1)) + " \xB7 ADX14 " + fmt(b.adx14.at(-1)) + " \xB7 " + s.volumeMA + " " + fmt(baseline) + " \xD7 " + s.multiplier,
       s.atr && "ATR14 " + fmt(b.atr14.at(-1)),
+      s.levels && "Nearest three supports " + nearestSupports.map(x=>x.indicator+" "+fmt(x.price)+" "+sourceLabel(x.indicator)).join(" / ") + " | nearest three resistances " + nearestResistances.map(x=>x.indicator+" "+fmt(x.price)+" "+sourceLabel(x.indicator)).join(" / "),
       s.levels && "Support " + fmt(support) + " / Resistance " + fmt(resistance) + " \u2022 " + (state?.phase ?? "MA levels")
     ].filter(Boolean).join("\n");
     lines.push(details);
-    if(automatic&&(!s.charts||!groups[0].includes(frame)))continue;
+    if(frame===s.signalTf&&decision.warning)lines.push('15m MASTER TREND WARNING • '+decision.warning);
+    if(automatic&&!s.charts)continue;
     panels.push({
       crosses: latestCross,
       detail: details,
@@ -1634,6 +1686,13 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
     const selected = group.map((t) => panels.find((p) => p.tf === t)).filter(Boolean);
     if (selected.length) charts.push({ panels: selected, compact: s.layout === "grid", caption: selected.map((p) => p.tf).join(" / ") + " \u2022 Closed candles IST\n" + selected.map((p) => p.missing ? p.tf + " WAIT DATA — "+dataReasons[p.tf] : p.tf + " \u2022 " + formatIstTimestamp(p.closedAt) + " \u2022 " + marketPrice(p.close) + " \u2022 MA " + p.above + "/" + p.below + " \u2022 ATR " + fmt(p.atr) + " \u2022 " + (p.phase ?? "MA levels")).join("\n") });
   }
+  const wmaCrossEvent=events.some(e=>/WMA12 CLOSE CROSSOVER/.test(e.message));
+  const mtfEvent=(pageContext?.evaluated&&['BUY','SELL'].includes(decision.action))||
+   ['SL','TARGET','EXIT'].includes(decision.action)||wmaCrossEvent;
+  if(automatic&&s.charts&&mtfEvent){
+   const eventPanels=STATUS_TFS.map(frame=>panels.find(p=>p.tf===frame)??{tf:frame,missing:true});
+   charts.push({panels:eventPanels,compact:true,mtfEvent:true,caption:'629 '+market+' • MTF event • '+eventPanels.map(p=>p.tf).join(' / ')});
+  }
  if(product?.ok===false){
   dataReasons.product=product.detail;
   lines.push(market+' WAIT — INVALID PRODUCT DATA • '+product.detail.replaceAll('_',' '));
@@ -1646,7 +1705,7 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
   const studies = studyText(session);
   const page=alertPage629(decision,pageContext,previousAlert,s);
   const retestEvent=events.some(e=>/\bRETEST\b|RETEST_/.test(e.message));
-  if (s.summary&&(s.manualStatus||["BUY","SELL","EXIT","SL","TARGET"].includes(decision.action)||retestEvent)) charts.push({ page, summary: STATUS_TFS.map((tf2) => summaryPanels.find((p) => p.tf === tf2) ?? { tf: tf2, missing: true }), caption: "Master Summary\n" + studies });
+  if (s.summary&&(s.manualStatus||["BUY","SELL","EXIT","SL","TARGET"].includes(decision.action)||retestEvent||wmaCrossEvent)) charts.push({ page, summary: STATUS_TFS.map((tf2) => summaryPanels.find((p) => p.tf === tf2) ?? { tf: tf2, missing: true }), caption: "Master Summary\n" + studies });
   for(const chart of charts)chart.market=market;
   const close=histories[s.signalTf]?.findLast(c=>c.ts+RESOLUTION_MS[s.signalTf]<=nowMs)?.ts+RESOLUTION_MS[s.signalTf];
   const report = automatic ? scheduledReport629({market,page,decision,previousAlert,charts,events,settings:s,tf,nowMs}) : reportParts({ market,page, strategies:s.strategies, decision, charts, events, frame: s.signalTf, nowMs: Number.isFinite(close) ? close : nowMs, details: lines.join("\n") });
@@ -2279,6 +2338,21 @@ function masterTrend(histories,nowMs=Date.now(),frames=STATUS_TFS,aggregate=true
  }
  return out;
 }
+function masterTrend15m(histories,nowMs=Date.now(),bundles){
+ const tf='15m',span=RESOLUTION_MS[tf],end=Math.floor(nowMs/span)*span;
+ const v=validateCandles((histories?.[tf]??[]).filter(c=>c.ts+span<=end),{timeframe:tf,nowMs:end});
+ if(!v.ok||v.candles.length<201||v.candles.at(-1).ts!==end-span)return {status:'WAIT DATA',reason:'WAIT_DATA'};
+ const rows=v.candles,b=bundles?.get(tf)??computeIndicatorBundle(rows),i=rows.length-1;
+ const current=statusAt(rows,tf,b,i),previous=statusAt(rows,tf,b,i-1);
+ if(!current||!previous)return {status:'WAIT DATA',reason:'WAIT_DATA'};
+ const closedAt=rows[i].ts+span;
+ if(current.status==='CHOPPY')return {status:'SIDEWAYS',reason:'LOW_ADX',closedAt,price:rows[i].close};
+ if(current.status==='BULLISH'&&previous.status==='BULLISH')return {status:'BULLISH',reason:'CONFIRMED_TWO_CLOSED_CANDLES',closedAt,price:rows[i].close};
+ if(current.status==='BEARISH'&&previous.status==='BEARISH')return {status:'BEARISH',reason:'CONFIRMED_TWO_CLOSED_CANDLES',closedAt,price:rows[i].close};
+ if(['BULLISH','BEARISH'].includes(current.status)||['BULLISH','BEARISH'].includes(previous.status))
+  return {status:'CHANGING',reason:'15M_TREND_NOT_STABLE',closedAt,price:rows[i].close};
+ return {status:'MIXED',reason:'15M_MA_ZONE_MIXED',closedAt,price:rows[i].close};
+}
 function strongMovement({candles,atr,side,ts}){
  if(!Array.isArray(candles)||candles.length<2||!Number.isFinite(atr)||atr<=0||!['BUY','SELL'].includes(side))return {classification:'NORMAL',reason:'INSUFFICIENT_DATA'};
  const c=candles.at(-1),p=candles.at(-2);
@@ -2290,7 +2364,7 @@ function strongMovement({candles,atr,side,ts}){
  return {classification:strong?'STRONG MOVEMENT':'NORMAL',reason:strong?'BODY_AND_RANGE_ABOVE_ATR':'BELOW_MOVEMENT_THRESHOLD',direction,body,range,atr,ts};
 }
 const entryDefaults=Object.freeze({
- breakoutEntry:true,retestEntry:true,trend1m:true,trend3m:true,trend15m:false,trend1h:false,
+ breakoutEntry:true,retestEntry:true,trend1m:false,trend3m:false,trend15m:false,trend1h:false,
  rsiFilter:false,adxFilter:false,volumeFilter:false,vwapFilter:false,avwapFilter:false,
  cprFilter:false,orbFilter:false,obstacleFilter:false
 });
@@ -2304,7 +2378,7 @@ function entryChecks({settings,histories,closed,bar,b,side,rr,bundles}){
   checks[key]=value==null?'WAIT DATA':value?'PASS':'FAIL';
  }
  const frames=['1m','3m','15m','1h'];
- const trends=masterTrend(histories,closed,frames.filter(tf=>s['trend'+tf]),false,bundles);
+ const trends=masterTrend(histories,closed,frames,false,bundles);
  for(const tf of frames){
   const t=trends[tf];
   trend[tf]=t?.status??'OFF';
@@ -2342,12 +2416,15 @@ function entryChecks({settings,histories,closed,bar,b,side,rr,bundles}){
 }
 function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,settings={},bundle,overlays,bundles,selected}){
  const s={...entryDefaults,...settings},span=RESOLUTION_MS[tf],closed=Math.floor(nowMs/span)*span;
+ if(!['5m','15m'].includes(tf))return {action:'WAIT',reason:'INVALID_ENTRY_TIMEFRAME',checks:{},trend:{},rr};
  const rows=(histories?.[tf]??[]).filter(c=>c.ts+span<=closed);
  const v=validateCandles(rows,{timeframe:tf,nowMs:closed});
  if(!v.ok||v.candles.length<201||v.candles.at(-1)?.ts!==closed-span)
   return {action:'WAIT',reason:'WAIT_DATA',trend:{},checks:Object.fromEntries(Object.keys(entryDefaults).map(k=>[k,s[k]?'WAIT DATA':'OFF'])),rr};
  const c=rows.at(-1),p=rows.at(-2),o=overlays??hlcOverlays(rows,bundle);
  const high=o.WMA12H.values,low=o.WMA12L.values,w=o.WMA12C.values;
+ const closeCrossover=p.close<=w.at(-2)&&c.close>w.at(-1)?'ABOVE':
+  p.close>=w.at(-2)&&c.close<w.at(-1)?'BELOW':null;
  let action='WAIT',reason='NO_PRIMARY_ENTRY';
  // A retest must follow a real channel crossing. Consume it once per excursion.
  let breakout=null,retest=null,armed=null;
@@ -2362,28 +2439,26 @@ function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,settings={},bundl
   if(long?bar.close<=level:bar.close>=level){armed=null;continue}
   if(long?bar.low<=level:bar.high>=level){retest=armed;armed=null}
  }
- if(selected){
-  ({action,reason}=selected);
-  if(/^CLOSE_CROSSED_(ABOVE|BELOW)_WMA12$/.test(reason)){
-   reason='WMA12_CLOSE_CROSSOVER_READY_'+(action==='BUY'?'LONG':'SHORT');
-   action='WAIT';
-  }
- }
- else if(s.breakoutEntry&&breakout){action=breakout;reason=action==='BUY'?'WMA12_HIGH_BREAKOUT':'WMA12_LOW_BREAKDOWN'}
+ if(s.breakoutEntry&&breakout){action=breakout;reason=action==='BUY'?'WMA12_HIGH_BREAKOUT':'WMA12_LOW_BREAKDOWN'}
  else if(retest){action=retest;reason='CONFIRMED_RETEST_NO_FRESH_CROSSOVER'}
- else if(p.close<=w.at(-2)&&c.close>w.at(-1))reason='WMA12_CLOSE_CROSSOVER_READY_LONG';
- else if(p.close>=w.at(-2)&&c.close<w.at(-1))reason='WMA12_CLOSE_CROSSOVER_READY_SHORT';
+ else if(closeCrossover)reason='WMA12_CLOSE_CROSSOVER_READY_'+(closeCrossover==='ABOVE'?'LONG':'SHORT');
  const b=bundle??computeIndicatorBundle(rows);
  const {checks,trend,obstacles,blocked}=entryChecks({settings:s,histories,closed,bar:c,b,side:action,rr,bundles});
  checks.breakoutEntry=s.breakoutEntry?(breakout?'PASS':'FAIL'):'OFF';
  checks.retestEntry=s.retestEntry?(retest?'PASS':'FAIL'):'OFF';
- const info={checks,trend,rr,obstacles};
+ const master=masterTrend15m(histories,closed,bundles);
+ const info={checks,trend,rr,obstacles,masterTrend:master,closeCrossover,informationalFilters:blocked?{blocked,checks}:null};
  if(action==='WAIT')return {...info,action,reason};
- if(blocked)return {...info,action:'WAIT',reason:blocked,rawCandidate:{direction:action,type:reason}};
+ if(master.status==='WAIT DATA')return {...info,action:'WAIT',reason:'WAIT_MASTER_TREND_DATA',rawCandidate:{direction:action,type:reason}};
+ if(master.status==='BULLISH'&&action==='SELL')return {...info,action:'WAIT',reason:'MASTER_TREND_LONG_ONLY',rawCandidate:{direction:action,type:reason}};
+ if(master.status==='BEARISH'&&action==='BUY')return {...info,action:'WAIT',reason:'MASTER_TREND_SHORT_ONLY',rawCandidate:{direction:action,type:reason}};
  const atr=b.atr14.at(-1),sign=action==='BUY'?1:-1,risk=atr*1.5,stop=c.close-sign*risk;
  if(!Number.isFinite(risk)||risk<=0||stop<=0)return {...info,action:'WAIT',reason:'WAIT_DATA'};
  const plan={side:action,entry:c.close,stop,target:c.close+sign*risk*rr,rr,frame:tf,closed,reason};
- return {...info,action,reason,plan,movement:strongMovement({candles:rows,atr,side:action,ts:closed})};
+ const warning=['MIXED','SIDEWAYS','CHANGING'].includes(master.status)
+  ?'15m master trend is '+master.status+' ('+master.reason+'); both trend-permitted WMA directions remain eligible. All other timeframe and MA readings are informational.'
+  :null;
+ return {...info,action,reason,plan,warning,movement:strongMovement({candles:rows,atr,side:action,ts:closed})};
 }
 function smartMaPlan({ entry, side, atr, levels = [], missing = [], minRR = 3, atrMultiplier = 1.5 }) {
   if (![entry, atr, minRR, atrMultiplier].every(Number.isFinite) || entry <= 0 || atr <= 0 || minRR <= 0 || atrMultiplier <= 0 || !["BUY", "SELL"].includes(side)) throw Error("INVALID_PLAN");
@@ -2797,7 +2872,7 @@ async function workerChartPng(chart) {
   const digits=['XRPUSD','SOLUSD'].includes(chart?.market)?4:2;
   const marketPrice=v=>Number.isFinite(v)?v.toFixed(digits):'-';
   const panels = chart?.panels ?? [chart], summary = chart?.summary;
-  if (!panels.length || panels.length > 4 || summary?.length > 10) throw Error("INVALID_CHART");
+  if (!panels.length || panels.length > 10 || summary?.length > 10) throw Error("INVALID_CHART");
   const compact = !!chart?.compact && !summary;
   const w = compact ? 1440 : 720, h = summary ? chart.page ? 880 : (summary.some(p=>p.plan || Number.isFinite(p.eventPrice)) ? 610 : 470) : (compact ? 660 : 540) * (compact ? Math.ceil(panels.length / 2) : panels.length), scale = 2, pw = w * scale, ph = h * scale, stride = pw * 3 + 1;
   let offsetX = 0;

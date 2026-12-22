@@ -17,8 +17,8 @@ const parts=decision=>api.reportParts({decision,charts,events:[],frame,nowMs});
 
 test('reviewed interpolated renderer and original WMA12C selection are pinned',()=>{
  for(const [from,to,expected] of [
-  ['workerChartPng','workerWebPush','ef34a660d126c329dffc9fd08abf91ec67e923d168c603389777d108f3467f5a'],
-  ['strategyDecision','combinedPreview','8759774895f14245537b1cf82ec3548f006127200f43fbe66d8d5ab46eaa66bf']
+  ['workerChartPng','workerWebPush','cbd0765f72bdd080a4353a97f3245eb1d2768a183896ea7a28637edccadd0159'],
+  ['strategyDecision','combinedPreview','53a0455844030dc99905588f862bccd831e8ee167cf01a0bc3321761ae1434f4']
  ]){
   const at=name=>source.indexOf('// src/github/'+name+'.mjs');
   assert.equal(createHash('sha256').update(source.slice(at(from),at(to))).digest('hex'),expected);
@@ -48,8 +48,8 @@ for(const side of ['BUY','SELL']){
   assert.equal(wrong.reason,'INVALID_STOP');
   const report=parts(wrong);
   assert.equal(report.messages.length,0);
-  assert.equal(report.charts.length,3);
-  assert.ok(report.charts.every(c=>c.caption.includes('WAIT — INVALID_STOP')));
+  assert.equal(report.charts.length,0);
+  assert.equal(report.silent,true);
   const valid=api.reportPlan(plan(side,200));
   assert.equal(valid.action,side);
   assert.ok(side==='BUY'?valid.plan.stop<valid.plan.entry:valid.plan.stop>valid.plan.entry);
@@ -82,14 +82,16 @@ test('WAIT stays photo-only under noisy events and no-photo configuration stays 
  const report=api.reportParts({...input,charts});
  assert.deepEqual(report.messages,[]);
  assert.equal(report.fallback,'');
- assert.equal(report.charts.length,3);
+ assert.equal(report.charts.length,0);
  assert.equal(api.reportParts({...input,charts:[]}).silent,true);
 });
 test('missing frame groups do not invent secondary or Master Summary images',()=>{
  const histories={'5m':Array.from({length:250},(_,i)=>row(250-i))};
- const {report}=api.telegramMonitor({histories,settings:api.monitorSettings(),tf:frame,nowMs,changes:[]});
- assert.equal(report.charts.length,1);
- assert.ok(report.charts[0].panels.every(p=>p.missing||p.tf==='5m'));
+ const result=api.telegramMonitor({histories,settings:api.monitorSettings(),tf:frame,nowMs,changes:[]});
+ assert.equal(result.report.charts.length,0);
+ assert.equal(result.report.silent,true);
+ const chart=result.charts.find(c=>c.panels);
+ assert.ok(chart.panels.every(p=>p.missing||p.tf==='5m'));
 });
 test('completed history accepts identical duplicates, ignores current bar, rejects conflicts and malformed series',async()=>{
  const bars=Array.from({length:220},(_,i)=>({...row(220-i),time:row(220-i).ts/1000}));
@@ -119,14 +121,15 @@ test('unconfirmed direct text or photo is never reported as success',async()=>{
  }
 });
 
-test('dashboard round trip sends only supported production settings and keeps AVWAP30M',async t=>{
+test('dashboard round trip starts with exactly the requested indicator lines',async t=>{
  const {mountMonitor}=await import('../../../v10-assets/dashboard.mjs');
  const elements={};
  const element=()=>({append(){},add(){},replaceChildren(){},querySelector(id){return elements[id]??={};}});
  const panel=element();
  elements.fieldset=element();
+ const enabled=new Set(['wma12h','wma12','wma12l','ema21','ema50h','ema50','ema50l','wma144h','wma144','wma144l','ema200h','ema200','ema200l','vwapc']);
  const document={createElement:element,getElementById:id=>id==='monitorSettings'?panel:
-  {checked:true,parentNode:{querySelector:()=>({value:'3'})}}};
+  {checked:id.startsWith('hlc-')?enabled.has(id.slice(4)):true,parentNode:{querySelector:()=>({value:'3'})}}};
  const previous=Object.getOwnPropertyDescriptors(globalThis);
  globalThis.document=document;
  globalThis.Option=class {};
@@ -141,7 +144,7 @@ test('dashboard round trip sends only supported production settings and keeps AV
  },()=>{});
  await elements.button.onclick();
  await elements['#saveMonitor'].onclick();
- assert.ok(saved?.indicators.includes('AVWAP30M'),elements.output.textContent);
+ assert.deepEqual([...saved.indicators].sort(),['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC'].sort(),elements.output.textContent);
  assert.deepEqual(saved.strategies,[]);
  assert.equal(saved.signalTf,'5m');
 });

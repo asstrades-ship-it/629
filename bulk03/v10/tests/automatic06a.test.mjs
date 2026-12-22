@@ -9,6 +9,26 @@ const bar=(ts,high=90000,low=90000)=>({ts,open:90000,close:90000,high,low,volume
 const snapshot={account:'ASSTRADES',market:'BTCUSD',version:1,tf:frame,price:90000,candleTs:nowMs-step,
  generatedAt:nowMs,researchOnly:true,liveDelivery:false,autoOrders:false,changes:[{}],researchPlan:null};
 const retest={frame,close:nowMs,message:'RETEST_BUY 89000 – 91000'};
+test('scheduled reports include fresh MA crossover, trend and breakout/retest information',()=>{
+ const rows=[bar(nowMs-step)],decision=wait;
+ const page=api.alertPage629(decision,{bar:rows.at(-1),rows,closed:nowMs},null,settings);
+ const events=[
+  {frame:'1h',close:nowMs-1,message:'WMA12C / EMA21C crossed ABOVE • WMA12C 100 • EMA21C 99 • price 101'},
+  {frame:'15m',close:nowMs-1,message:'BULLISH → MIXED • WMA12C 100 • EMA21C 99'},
+  {frame:'30m',close:nowMs-1,message:'BREAKOUT EMA50 HIGH • source HLC • price 102'},
+  {frame:'2h',close:nowMs-1,message:'FAILED_RETEST WMA12 LOW • source HLC • price 98'},
+ ];
+ const report=api.scheduledReport629({page,decision,previousAlert:null,
+  charts:[{panels:[{tf:'5m'},{tf:'15m'},{tf:'1h'}]},{mtfEvent:true,panels:Array(10).fill({})},
+   {page,summary:Array(10).fill({tf:'1m',close:100,closedAt:nowMs})}],
+  events,settings,tf:frame,nowMs});
+ assert.equal(report.messages.length,1);
+ for(const event of events){
+  assert.ok(report.messages[0].includes(event.frame+' • '),event.frame);
+  assert.ok(report.messages[0].includes(event.message),event.message);
+ }
+ assert.equal(report.charts.length,2);
+});
 function run(decision,rows,previousAlert,events=[],summary=true){
  const page=api.alertPage629(decision,{bar:rows.at(-1),rows,closed:rows.at(-1).ts+step},previousAlert,settings);
  const charts=[{panels:[1]},{panels:[2]}];
@@ -64,14 +84,16 @@ for(const side of ['BUY','SELL']){
   const bars=[hit(plan.target)];
   const decision=api.reportPlan({previous:plan,rows:bars,frame,nowMs});
   const {report}=run(decision,bars,saved);
-  assert.deepEqual(report.messages,[]);
+  assert.equal(report.messages.length,1);
+  assert.match(report.messages[0],/TARGET HIT.*T1 HIT.*T2 HIT.*T3 HIT.*T5 HIT/s);
   assert.match(report.body,/TARGET HIT.*T1 HIT.*T2 HIT.*T3 HIT.*T5 HIT/s);
  });
  test(side+' multiple milestones are not repeated after restart or reversal',()=>{
   const bars=[hit(saved.targets[1].price)];
   const {trade,report}=run(hold,bars,saved);
   assert.match(report.body,/T1 HIT.*T2 HIT/s);
-  assert.deepEqual(report.messages,[]);
+  assert.equal(report.messages.length,1);
+  assert.match(report.messages[0],/T1 HIT.*T2 HIT/s);
   assert.ok(run(hold,bars,JSON.parse(JSON.stringify(trade))).report.silent);
   assert.ok(run(hold,[bar(nowMs)],trade).report.silent);
  });
@@ -79,7 +101,8 @@ for(const side of ['BUY','SELL']){
   const bars=[hit(saved.targets[0].price)];
   const decision=api.reportPlan({previous:plan,rows:bars,frame,nowMs,signal:{action:side==='BUY'?'SELL':'BUY'}});
   const {report}=run(decision,bars,saved,[retest,retest,{...retest,message:'S05 WMA12_RETEST_OK_LONG'}]);
-  assert.deepEqual(report.messages,[]);
+  assert.equal(report.messages.length,1);
+  assert.match(report.messages[0],/STRATEGY EXIT.*T1 HIT.*CONFIRMED RETEST/s);
   assert.match(report.body,/STRATEGY EXIT.*T1 HIT.*BUY\/S05/s);
   assert.doesNotMatch(report.body,/BUY\/BUY/);
  });

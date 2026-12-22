@@ -37,7 +37,7 @@ for(const dir of [1,-1]){
    const c=history.at(index),price=90000+dir*delta;
    Object.assign(c,{open:price,close:price,low:touch&&dir>0?89999:price-2,high:touch&&dir<0?90001:price+2});
   };
-  const histories={'5m':history,'1m':bars(60000,dir),'3m':bars(180000,dir)};
+  const histories={'5m':history,'15m':bars(900000,0),'1m':bars(60000,dir),'3m':bars(180000,dir)};
   const run=(settings={},extra={})=>{
    const input={histories,nowMs:closed,settings,...extra};
    const result=primaryEntry(input);
@@ -50,8 +50,8 @@ for(const dir of [1,-1]){
   assert.equal(run({}, {nowMs:closed+300000}).action,'WAIT');
   histories['1m'].push({...histories['1m'].at(-1),ts:closed,close:0});
   assert.equal(run({}, {nowMs:closed+120000}).action,side);
-  assert.equal(run({}, {histories:{'5m':history}}).reason,'WAIT_DATA');
-  assert.equal(run({trend1m:false,trend3m:false},{histories:{'5m':history}}).action,side);
+  assert.equal(run({}, {histories:{'5m':history}}).reason,'WAIT_MASTER_TREND_DATA');
+  assert.equal(run({trend1m:false,trend3m:false},{histories:{'5m':history,'15m':bars(900000,0)}}).action,side);
   set(-1,1);
   assert.match(run().reason,/READY/);
   assert.equal(run().action,'WAIT');
@@ -113,7 +113,7 @@ test('adverse inputs veto only their enabled gate, aligned levels report actual 
  }
 });
 test('closed signal cursor survives JSON restart and suppresses duplicate BUY',()=>{
- const histories={'1m':bars(60000),'3m':bars(180000),'5m':bars(300000,0)};
+ const histories={'1m':bars(60000),'3m':bars(180000),'5m':bars(300000,0),'15m':bars(900000,0)};
  Object.assign(histories['5m'].at(-1),{close:90100,high:90101});
  const args={histories,nowMs:closed,tf:'5m',changes:[],settings:worker.monitorSettings(),automatic:true};
  const first=worker.telegramMonitor(args);
@@ -122,7 +122,18 @@ test('closed signal cursor survives JSON restart and suppresses duplicate BUY',(
  assert.equal(lastCloses['5m'],closed);
  const second=worker.telegramMonitor({...args,lastCloses});
  assert.equal(second.decision.action,'WAIT');
- assert.equal(second.report.messages.length,0);
+ assert.equal(second.report.messages.length,0,JSON.stringify(second.report.messages));
+});
+test('signal-only plan tracks all target milestones without product sizing',()=>{
+ const side='SELL',sign=-1;
+ const rows=[{ts:closed-300000,close:90000,high:90001,low:89999}];
+ const decision=worker.reportPlan({market:'ETHUSD',product:{ok:false},rows,frame:'5m',nowMs:closed,
+  signal:{action:side},atr:100,rr:3,signalOnly:true});
+ assert.equal(decision.action,side);
+ assert.equal(decision.plan.signalOnly,true);
+ const state=worker.progress629(decision,null,rows,'5m','WMA12 HIGH/LOW');
+ assert.deepEqual(state.targets.map(t=>t.price),[89850,89700,89550,89250]);
+ assert.ok(state.targets.every(t=>sign*(t.price-90000)>0));
 });
 import {reportPlan as modularPlan} from '../src/github/reportPlan.mjs';
 for(const side of ['BUY','SELL'])for(const rr of [3,5])test(side+' net '+rr+' after GST, both commissions, funding and slipped tick fills',()=>{

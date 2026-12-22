@@ -32,12 +32,12 @@ function database(){
 for(const summaryOnly of (isProduction?[false,true]:[false]))
 test('scheduled Worker publishes once, authenticates bot and uploads only enabled PNGs'+(summaryOnly?' (summary only)':''),async t=>{
  const CONTROL_DB=database();
- const env={CONTROL_DB,CONTROL_TOKEN:'x'.repeat(32),CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true',TELEGRAM_BOT_TOKEN:' 123:fixture ',TELEGRAM_CHAT_ID:'42'};
+ const env={CONTROL_DB,CONTROL_TOKEN:'x'.repeat(32),CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true',TELEGRAM_BOT_TOKEN:' 123:fixture ',TELEGRAM_CHAT_ID:'42',ASSTRADES_ALERT_SETTINGS:JSON.stringify({markets:['BTCUSD']})};
  if(isProduction){
   CONTROL_DB.db.exec("UPDATE v10_background_settings SET tf='5m'");
   if(summaryOnly){
    CONTROL_DB.db.exec(readFileSync(new URL('../../migrations/0015_monitor.sql',import.meta.url),'utf8'));
-   CONTROL_DB.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(JSON.stringify({charts:false,summary:true}));
+   CONTROL_DB.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(JSON.stringify({markets:['BTCUSD'],charts:false,summary:true}));
   }
  }
  else{
@@ -79,7 +79,7 @@ test('scheduled Worker publishes once, authenticates bot and uploads only enable
  assert.equal(messages.length,result.monitor.decision.action==='WAIT'?0:1);
  assert.ok(messages.every(m=>m.length<=4096));
  if(isProduction){
-  assert.deepEqual(calls,['getMe','sendMessage','sendPhoto']);
+  assert.deepEqual(calls,summaryOnly?['getMe','sendMessage','sendPhoto']:['getMe','sendMessage','sendPhoto','sendPhoto','sendPhoto']);
   assert.match(messages[0],/FRESH SELL/);
   assert.match(photos[0][0],/FRESH SELL/);
   assert.equal(photos[0][1].subarray(0,8).toString('hex'),'89504e470d0a1a0a');
@@ -91,9 +91,10 @@ test('scheduled Worker publishes once, authenticates bot and uploads only enable
   }else{
    assert.equal(photos[0][1].readUInt32BE(16),2880);
    assert.equal(photos[0][1].readUInt32BE(20),2640);
-   assert.equal(result.monitor.charts.length,1);
-   assert.deepEqual(result.monitor.charts[0].panels.map(p=>p.tf),['1m','3m','5m','15m']);
-   assert.match(photos[0][0],/1m \/ 3m \/ 5m \/ 15m/);
+   assert.equal(result.monitor.charts.length,3);
+   assert.deepEqual(result.monitor.charts[0].panels.map(p=>p.tf),['5m','15m','1h']);
+   assert.deepEqual(result.monitor.charts[1].panels.map(p=>p.tf),['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d']);
+   assert.match(photos[0][0],/5m \/ 15m \/ 1h/);
   }
  }else{
   assert.equal(photos.length,1);
@@ -104,7 +105,7 @@ test('scheduled Worker publishes once, authenticates bot and uploads only enable
  assert.match(photos[0][0],/ IST/);
  }
  assert.equal((await worker.scheduled({},env)).scanned,false);
- assert.equal(photos.length,1);
+ assert.equal(photos.length,isProduction?(summaryOnly?1:3):1);
  assert.equal(CONTROL_DB.db.prepare('SELECT state FROM v10_delivery_ledger').get().state,'SENT');
  CONTROL_DB.db.close();
 });
@@ -125,6 +126,31 @@ test('frozen choppy range breaks then retests, settings suppress charts and filt
 import {completedIndicators,chartKey} from '../../../../v10-assets/dashboard.mjs';
 import {createDeliverySenders} from '../github/deliverySenders.mjs';
 import {readMonitor} from '../github/monitorStore.mjs';
+
+test('bulk06 migration changes monitor defaults while preserving execution and notification controls',()=>{
+ const db=database();
+ db.db.exec(readFileSync(new URL('../../migrations/0015_monitor.sql',import.meta.url),'utf8'));
+ db.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(JSON.stringify({
+  markets:['BTCUSD'],indicators:['EMA21C'],strategies:['S02'],rr:5,images:['EMA21C']
+ }));
+ db.db.exec(readFileSync(new URL('../../migrations/0017_bulk06_monitor_defaults.sql',import.meta.url),'utf8'));
+ const settings=JSON.parse(db.db.prepare("SELECT payload FROM v15_monitor_settings WHERE account='ASSTRADES'").get().payload);
+ assert.deepEqual(settings.markets,['BTCUSD','ETHUSD']);
+ assert.deepEqual(settings.indicators,['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
+ assert.deepEqual(settings.strategies,[]);
+ assert.equal(settings.signalTf,'5m');
+ assert.equal(settings.rr,5);
+ assert.deepEqual(settings.images,[]);
+ assert.equal(settings.breakoutEntry,true);
+ assert.equal(settings.retestEntry,true);
+ assert.equal(settings.buyEntry,true);
+ assert.equal(settings.sellEntry,true);
+ assert.equal(settings.every5mStatus,true);
+ assert.equal(db.db.prepare('SELECT tf FROM v10_background_settings').get().tf,'5m');
+ assert.equal(db.db.prepare('SELECT mode FROM v10_background_settings').get().mode,'CLOUD_ACTIVE');
+ assert.deepEqual({...db.db.prepare('SELECT * FROM v12_notification_settings').get()},{account:'ASSTRADES',automatic:1,mobile:0,telegram:1});
+ db.db.close();
+});
 
 test('authenticated preferences persist and preserve automatic and mobile controls',async()=>{
  const db=database();
@@ -169,7 +195,7 @@ test('dashboard and Telegram share all closed HLC values while ignoring an open 
  assert.equal(chart.atr,main.atr14.at(-2));
  assert.equal(chart.overlays.EMA21H.width,6);
  assert.equal(chart.overlays.EMA21C.width,3);
- assert.ok(monitorSettings().indicators.every(k=>k.endsWith('C')||k==='VWAP_STANDARD'||k.startsWith('AVWAP')));
+ assert.deepEqual(monitorSettings().indicators,['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
 });
 
 test('photo rejection retains text and attempts remaining panels',async()=>{
@@ -185,7 +211,7 @@ test('photo rejection retains text and attempts remaining panels',async()=>{
 });
 
 test('manual production test route requires credentials and uses encoded common transport',async t=>{
- const env={CONTROL_TOKEN:'t'.repeat(36),TELEGRAM_BOT_TOKEN:' 123:abc ',TELEGRAM_CHAT_ID:'fixture'};
+ const env={CONTROL_TOKEN:'t'.repeat(36),TELEGRAM_BOT_TOKEN:' 123:abc ',TELEGRAM_CHAT_ID:'fixture',ASSTRADES_ALERT_SETTINGS:JSON.stringify({markets:['BTCUSD']})};
  const calls=[];
  if(isProduction){
   env.CONTROL_DB=database();
@@ -206,7 +232,8 @@ test('manual production test route requires credentials and uses encoded common 
  });
  const call=token=>worker.fetch(new Request('https://example.com/background/telegram-test',{method:'POST',headers:{Authorization:'Bearer '+token}}),env);
  assert.equal((await call('bad')).status,401);
- assert.equal((await call(env.CONTROL_TOKEN)).status,200);
+ const response=await call(env.CONTROL_TOKEN);
+ assert.equal(response.status,200,await response.text());
  assert.deepEqual(calls,isProduction?['getMe','sendMessage','sendPhoto']:['getMe','sendMessage']);
  if(isProduction)assert.equal(env.CONTROL_DB.db.prepare('SELECT COUNT(*) n FROM v10_latest_snapshot').get().n,0);
 });
@@ -246,7 +273,7 @@ test('optional chart groups, all strategy settings and original indicator colors
  }))]));
  const {charts}=telegramMonitor({histories,changes:[],tf:'5m',nowMs,settings});
  assert.deepEqual(charts[0].panels.map(p=>p.tf),['2h','4h']);
- assert.deepEqual(Object.values(charts[0].panels[0].overlays).map(v=>v.color),['#000000','#00FFFF','#00FF00','#006400','#FF00FF','#6A6AFF','#FFD700','#2563EB','#FFA500','#800080']);
+ assert.deepEqual(Object.values(charts[0].panels[0].overlays).map(v=>v.color),['#000000','#000000','#000000','#00FF00','#008000','#008000','#008000','#00FFFF','#00FFFF','#00FFFF','#FF00FF','#FF00FF','#FF00FF','#6A6AFF']);
 });
 
 test('published dashboard calculation modules match the Worker source',()=>{
@@ -263,7 +290,7 @@ test('offset cron recovers intermediate closes across partial and failed scans w
  CONTROL_DB.db.exec("UPDATE v10_background_settings SET tf='5m'");
  const env={CONTROL_DB,CONTROL_TOKEN:'a'.repeat(36),CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true',
   TELEGRAM_BOT_TOKEN:'fixture',TELEGRAM_CHAT_ID:'42',ASSTRADES_ALERT_SETTINGS:JSON.stringify({
-   frames:['1m','3m'],alertFrames:['1m','3m'],alerts:[],strategies:['S10'],charts:false,summary:false,details:false
+   markets:['BTCUSD'],frames:['1m','3m'],alertFrames:['1m','3m'],alerts:[],strategies:['S10'],charts:false,summary:false,details:false
   })};
  const start=Date.UTC(2026,11,15,18,27);
  const minute=60000;
@@ -289,14 +316,14 @@ test('offset cron recovers intermediate closes across partial and failed scans w
  const run=()=>worker.scheduled({},env);
  const first=await run();
  assert.equal(first.published,true);
- assert.equal(messages.length,0);
+ assert.equal(messages.length,0,JSON.stringify(messages));
  now+=5*minute;
  missing='3m';
  const partial=await run();
  assert.equal(partial.snapshot.fastCloses['3m'],start);
  assert.equal(partial.snapshot.fastCloses['1m'],now);
  assert.match(partial.monitor.fastSummary,/1m 2026-12-16 00:00:00 IST/);
- assert.equal(messages.length,0);
+ assert.equal(messages.length,0,JSON.stringify(messages));
  assert.match(partial.monitor.text,/1m 2026-12-16 00:00:00 IST • S10 CLOSE_BROKE_PREV_HIGH/);
  assert.doesNotMatch(partial.monitor.text,/3m .*S10/);
  const stale=new Request('https://example.com/background/snapshot',{method:'POST',headers:{Authorization:'Bearer '+env.CONTROL_TOKEN},body:JSON.stringify({...partial.snapshot,generatedAt:now+1})});
@@ -358,6 +385,7 @@ import {drain,enqueue} from '../github/telegramOutbox.mjs';
 import {reportParts} from '../github/reportPlan.mjs';
 function outboxFixture(){
  const db=database(),now=Date.now();
+ db.db.exec("UPDATE v10_background_settings SET tf='15m'");
  db.db.exec(readFileSync(new URL('../../migrations/0016_telegram_outbox.sql',import.meta.url),'utf8'));
  const tf='15m',candleTs=Math.floor(now/900000)*900000-900000;
  db.db.prepare("INSERT INTO v10_latest_snapshot VALUES('ASSTRADES','BTCUSD','15m',?,?,?)").run(candleTs,now,'{}');
@@ -411,7 +439,7 @@ test('ambiguous write and abandoned in-flight claim are quarantined',async()=>{
 
 test('WAIT sends only images, never sends fallback text after definite rejection, respects delivery switch',async()=>{
  const f=outboxFixture();
- const job=reportParts({decision:{action:'WAIT'},charts:[{caption:'short'}],events:[],frame:'5m',nowMs:f.now,details:'WAIT'});
+ const job=reportParts({decision:{action:'WAIT'},charts:[{caption:'short'}],events:[],frame:'5m',nowMs:f.now,details:'WAIT',delivery:{periodicDue:true}});
  assert.deepEqual(job.messages,[]);
  f.add(job);
  f.db.db.exec('UPDATE v12_notification_settings SET telegram=0');
@@ -431,9 +459,9 @@ test(pageOne?'scheduled WAIT sends Page 1 once per five-minute slot through the 
  db.db.exec(readFileSync(new URL('../../migrations/0016_telegram_outbox.sql',import.meta.url),'utf8'));
  if(!pageOne){
   db.db.exec(readFileSync(new URL('../../migrations/0015_monitor.sql',import.meta.url),'utf8'));
-  db.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(JSON.stringify({charts:false,summary:false}));
+  db.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(JSON.stringify({markets:['BTCUSD'],charts:false,summary:false}));
  }
- const env={CONTROL_DB:db,CONTROL_TOKEN:'t'.repeat(36),TELEGRAM_BOT_TOKEN:' 123:abc ',TELEGRAM_CHAT_ID:'fixture',CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true'};
+ const env={CONTROL_DB:db,CONTROL_TOKEN:'t'.repeat(36),TELEGRAM_BOT_TOKEN:' 123:abc ',TELEGRAM_CHAT_ID:'fixture',CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true',ASSTRADES_ALERT_SETTINGS:JSON.stringify({markets:['BTCUSD']})};
  const calls=[];
  t.mock.method(globalThis,'fetch',async(url,opts)=>{
   const u=new URL(url);
@@ -446,7 +474,7 @@ test(pageOne?'scheduled WAIT sends Page 1 once per five-minute slot through the 
   if(u.pathname.endsWith('/sendPhoto')){
    const caption=opts.body.get('caption');
    assert.match(caption,/WAIT/);
-   assert.match(caption,/1m \/ 3m \/ 5m \/ 15m/);
+   assert.match(caption,/5m \/ 15m \/ 1h/);
    const png=Buffer.from(await opts.body.get('photo').arrayBuffer());
    assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[2880,2640]);
   }
@@ -586,13 +614,13 @@ test('09 stale lease recovers and disabled market outbox stays unsent',async t=>
  assert.equal(f.db.db.prepare('SELECT count(*) n FROM v10_background_claims').get().n,1);
 });
 
-if(isProduction)test('09 ETH scheduled product outage blocks entry, then fresh SELL and photo use the same market',async t=>{
+if(isProduction)test('09 ETH WMA signal survives product-sizing outage and text/photo retain market identity',async t=>{
  const CONTROL_DB=database();
  t.after(()=>CONTROL_DB.db.close());
  CONTROL_DB.db.exec("UPDATE v10_background_settings SET tf='5m'");
  const env={CONTROL_DB,CONTROL_TOKEN:'x'.repeat(32),CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true',
  TELEGRAM_BOT_TOKEN:'123:fixture',TELEGRAM_CHAT_ID:'42',ASSTRADES_ALERT_SETTINGS:JSON.stringify({markets:['ETHUSD'],summary:true,charts:false})};
- let now=Date.UTC(2026,11,15,18,27),valid=false;
+ let now=Date.UTC(2026,11,15,18,27);
  const sent=[];
  t.mock.method(Date,'now',()=>now);
  t.mock.method(globalThis,'fetch',async(url,opts)=>{
@@ -600,7 +628,7 @@ if(isProduction)test('09 ETH scheduled product outage blocks entry, then fresh S
   if(u.hostname==='api.india.delta.exchange'){
    if(u.pathname==='/v2/products/ETHUSD'){
     const product=productFixture('ETHUSD');
-    if(!valid)delete product.minimum_order_size;
+    delete product.minimum_order_size;
     return Response.json({success:true,result:product});
    }
    assert.equal(u.searchParams.get('symbol'),'ETHUSD');
@@ -617,14 +645,11 @@ if(isProduction)test('09 ETH scheduled product outage blocks entry, then fresh S
   return Response.json({ok:true,result:{username:'ASSTRADESbot',message_id:1,photo:[{file_id:'mock',width:1440,height:1760}]}});
  });
  const run=()=>worker.scheduled({},env);
- const blocked=await run();
- assert.equal(blocked.snapshot.signal.reason,'INVALID_PRODUCT_DATA');
- assert.equal(blocked.snapshot.researchPlan,null);
- assert.deepEqual(sent,[]);
- valid=true;now+=300000;
- const ok=await run();
- assert.equal(ok.snapshot.signal.action,'SELL');
- assert.equal(ok.snapshot.researchPlan.spec.market,'ETHUSD');
+ const result=await run();
+ assert.equal(result.snapshot.signal.action,'SELL');
+ assert.equal(result.snapshot.researchPlan.market,'ETHUSD');
+ assert.equal(result.snapshot.researchPlan.qty,undefined);
+ assert.ok(result.monitor.dataReasons.product);
  assert.equal(sent.length,2);
  for(const text of sent){assert.match(text,/ETHUSD/);assert.match(text,/FRESH SELL/);assert.doesNotMatch(text,/BTCUSD/)}
  assert.equal((await run()).scanned,false);
