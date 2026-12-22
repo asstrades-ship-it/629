@@ -789,8 +789,9 @@ function strategyEvents(rows, b, s, first, emit = () => {
 }, capture) {
   const retests = {};
   let final;
-  for (let i = 0; i < rows.length; i++) {
-    advanceRetests(retests, rows[i], b, i);
+  const needsRetest=s.strategies.some(id=>['S05','S06','S24'].includes(id));
+ for(let i=needsRetest?0:Math.max(0,Math.min(first,rows.length-1));i<rows.length;i++){
+  if(needsRetest)advanceRetests(retests, rows[i], b, i);
     if (i < first && i !== rows.length - 1) continue;
     const volume = evaluateVolumeFilter({
       enabled: !!s.volumeFilter,
@@ -1797,10 +1798,15 @@ async function drain(db,transport,now=Date.now(),env={}){
  await run("UPDATE v16_telegram_outbox SET state='FAILED',payload='' WHERE account='ASSTRADES' AND state='READY' AND created<?",now-ttl);
  const settings=await readMonitor({...env,CONTROL_DB:db});
  if(quietTime(settings,now))return result('MUTED');
- const row=await db.prepare(`SELECT * FROM v16_telegram_outbox WHERE account='ASSTRADES' AND state='READY' AND due<=? AND ${active} ORDER BY created LIMIT 1`).bind(now).first();
+ if(!settings.markets.length)return result('MUTED');
+ const allowed=settings.markets.map(()=>'id LIKE ?').join(' OR ');
+ const row=await db.prepare(`SELECT * FROM v16_telegram_outbox WHERE account='ASSTRADES' AND state='READY'
+  AND due<=? AND (${allowed}) AND ${active} ORDER BY created LIMIT 1`)
+  .bind(now,...settings.markets.map(m=>'ASSTRADES-V10:'+m+':%')).first();
  if(!row)return result('EMPTY');
  const {id}=row;
  const job=JSON.parse(row.payload),client=telegramClient(transport);
+ if(job.charts?.some(c=>c.market&&c.market!==id.split(':')[1]))return result('MARKET_MISMATCH');
  const parts=[...job.messages,...job.charts];
  // Legacy text fallbacks must never run after a rejected WAIT photo.
  if(row.fallback||row.part>=parts.length){
@@ -3253,7 +3259,7 @@ async function scanCloud({ env, nowMs = Date.now(), fetchFn = fetch, previewFn =
   const s = await store.read();
   if (!safe(s)) return { scanned: false, reason: "INACTIVE" };
   if (!claimed && !await store.claim("CLOUD", nowMs)) return { scanned: false, reason: "ALREADY_CLAIMED_OR_STOPPED" };
-  const current = await store.read();
+  const current = claimed?s:await store.read();
   if (!safe(current) || current.tf !== s.tf) return { scanned: false, reason: "SETTINGS_CHANGED" };
   let monitorOptions, invalid = false;
   try {
@@ -3290,7 +3296,7 @@ async function scanCloud({ env, nowMs = Date.now(), fetchFn = fetch, previewFn =
   const final = await store.read();
   if (!safe(final) || final.tf !== s.tf) return { scanned: false, reason: "SETTINGS_CHANGED_AFTER_SCAN" };
   const channels = notificationChannels(final, await store.readNotifications(), "CLOUD");
-  return { scanned: true, snapshot, previous, expectedGeneration: prior?.generated_at ?? null, monitor: preview.monitor, channels, published: false, liveDelivery: false, autoOrders: false };
+  return { scanned: true, checkedSettings:final, snapshot, previous, expectedGeneration: prior?.generated_at ?? null, monitor: preview.monitor, channels, published: false, liveDelivery: false, autoOrders: false };
 }
 __name(scanCloud, "scanCloud");
 
@@ -3385,12 +3391,32 @@ async function coordinateDelivery({ monitor, snapshot, previous, ledger, setting
 __name(coordinateDelivery, "coordinateDelivery");
 
 // src/github/cloudScheduled.mjs
+// The normal slot claim deduplicates retries. This separate expiring lease
+// excludes another slot while a slow multi-market invocation is running.
+async function lease09(db,now){
+ const id='629:cloud:scanner:lease';
+ const row=await db.prepare(`INSERT INTO v10_background_events(account,event_id,created_at)
+  SELECT 'ASSTRADES',?,? WHERE EXISTS(SELECT 1 FROM v10_background_settings WHERE account='ASSTRADES' AND mode='CLOUD_ACTIVE')
+  ON CONFLICT(account,event_id) DO UPDATE SET created_at=excluded.created_at
+  WHERE v10_background_events.created_at<=?`).bind(id,now,now-300000).run();
+ if(row.meta?.changes!==1)return null;
+ return ()=>db.prepare("DELETE FROM v10_background_events WHERE account='ASSTRADES' AND event_id=? AND created_at=?").bind(id,now).run();
+}
 async function cloudScheduled(controller, env, ctx, { scan = scanCloud, log = console, transportFactory = cloudTransport } = {}) {
   const task = (async () => {
     let stage = "SCAN";
     try {
       if (env.CLOUD_SCAN_READY !== "true") return { scanned: false, reason: "NOT_READY" };
-      let queued = false, recovery;
+      const nowMs=Date.now();
+   const selected=scan===scanCloud?await readMonitor(env):null;
+   const markets=selected?.markets??['BTCUSD'];
+   if(!markets.length)return {scanned:false,reason:'NO_MARKETS'};
+   const release=selected?await lease09(env.CONTROL_DB,nowMs):null;
+   if(selected&&!release)return {scanned:false,reason:'ALREADY_CLAIMED_OR_STOPPED'};
+   try{
+   if(selected&&!await backgroundStore(env.CONTROL_DB).claim('CLOUD',nowMs))
+    return {scanned:false,reason:'ALREADY_CLAIMED_OR_STOPPED'};
+   let queued = false, recovery;
       if (env.CONTROL_DB?.prepare && env.CLOUD_DELIVERY_READY === "true") {
         queued = await hasOutbox(env.CONTROL_DB);
         if (queued) {
@@ -3399,25 +3425,24 @@ async function cloudScheduled(controller, env, ctx, { scan = scanCloud, log = co
           if (pending) recovery = await drain(db, await transportFactory(env, { telegram: true, mobile: false }), Date.now(), env);
         }
       }
-      const nowMs=Date.now();
-   const selected=scan===scanCloud?await readMonitor(env):null;
-   const markets=selected?.markets??['BTCUSD'];
-   if(!markets.length)return {scanned:false,reason:'NO_MARKETS'};
-   if(selected&&!await backgroundStore(env.CONTROL_DB).claim('CLOUD',nowMs))
-    return {scanned:false,reason:'ALREADY_CLAIMED_OR_STOPPED'};
-   const outcomes=[];
+      const outcomes=[];
    for(const market of markets){
     const start=Date.now();
     stage='SCAN';
     try{
-     const result=await scan({env,market,claimed:!!selected,selected,nowMs});
+     const expired=()=>Date.now()>=nowMs+300000;
+     if(expired()){outcomes.push({market,scanned:false,reason:'EXPIRED_SLOT'});continue}
+     let requests=0;
+     const fetchFn=(url,options)=>{requests++;return fetch(url,options)};
+     const result=await scan({env,market,claimed:!!selected,selected,nowMs,fetchFn});
+     if(expired()){outcomes.push({market,scanned:false,reason:'EXPIRED_SLOT'});continue}
      const scanMs=Date.now()-start;
      if(!result.scanned){outcomes.push({...result,market});continue;}
-stage = "PUBLISH";
+     stage = "PUBLISH";
       const store = backgroundStore(env.CONTROL_DB);
-      const settings = await store.read();
+      const settings = result.checkedSettings??await store.read();
       if (settings.mode !== "CLOUD_ACTIVE" || settings.tf !== result.snapshot.tf) return { scanned: false, reason: "SETTINGS_CHANGED_BEFORE_PUBLISH" };
-      const channels = notificationChannels(settings, await store.readNotifications(), "CLOUD");
+      const channels = result.channels??notificationChannels(settings, await store.readNotifications(), "CLOUD");
       const muted2 = result.monitor?.muted;
       const planned=result.monitor?.report;
       const hasTelegram=!planned?.eventOnly||planned.messages.length||planned.charts.length;
@@ -3442,7 +3467,7 @@ stage = "PUBLISH";
       if (recovery) log.log(JSON.stringify({ component: "ASSTRADES_RECOVERY", status: recovery.status }));
       log.log(JSON.stringify({ component: "ASSTRADES_CLOUD_CRON", scanned: true, published: true, sent: delivery.sent === true, reason: delivery.reason ?? null, results: (delivery.results ?? []).map((r) => ({ channel: r.channel, status: r.status, errorCode: r.errorCode ?? null })), autoOrders: false }));
            const diagnostics={market,scanMs,elapsedMs:Date.now()-start,plannedImages:result.monitor?.report?.charts?.length??0,
-       timing:'wall_ms',cpuMs:null,memoryBytes:null};
+       timing:'wall_ms',dataRequests:requests,cpuMs:null,memoryBytes:null,wait:result.monitor?.dataReasons};
      log.log(JSON.stringify({component:'629_MARKET_SCAN',...diagnostics}));
      outcomes.push({...result,market,published:true,delivery,diagnostics});
     }catch(e){
@@ -3453,6 +3478,7 @@ stage = "PUBLISH";
     }
    }
    return outcomes.length===1?outcomes[0]:{scanned:outcomes.some(x=>x.scanned),markets:outcomes,autoOrders:false};
+   }finally{if(release)await release()}
     } catch (e) {
       const msg = String(e?.message ?? "");
       const reason = /^(UPSTREAM_HTTP_\d{3}|INVALID_OR_STALE_HISTORY|INVALID_SNAPSHOT|DB_UNAVAILABLE|INVALID_SETTINGS|UNSUPPORTED_TF)$/.test(msg) ? msg : "ERROR_" + (e?.name === "TimeoutError" ? "TIMEOUT" : e?.name === "TypeError" ? "TYPE" : "OTHER");

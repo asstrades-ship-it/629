@@ -5,8 +5,9 @@ import {evaluateStrategySignal} from './strategies26.mjs';
 export function strategyEvents(rows,b,s,first,emit=()=>{}){
  const retests={};
  let final;
- for(let i=0;i<rows.length;i++){
-  advanceRetests(retests,rows[i],b,i);
+ const needsRetest=s.strategies.some(id=>['S05','S06','S24'].includes(id));
+ for(let i=needsRetest?0:Math.max(0,Math.min(first,rows.length-1));i<rows.length;i++){
+  if(needsRetest)advanceRetests(retests,rows[i],b,i);
   if(i<first&&i!==rows.length-1)continue;
   const volume=evaluateVolumeFilter({enabled:!!s.volumeFilter,maType:s.volumeMA,multiplier:s.multiplier,volume:rows[i].volume,
    volSma20:b.volSma20[i-1],volEma20:b.volEma20[i-1]});

@@ -29,10 +29,15 @@ export async function drain(db,transport,now=Date.now(),env={}){
  await run("UPDATE v16_telegram_outbox SET state='FAILED',payload='' WHERE account='ASSTRADES' AND state='READY' AND created<?",now-ttl);
  const settings=await readMonitor({...env,CONTROL_DB:db});
  if(quietTime(settings,now))return result('MUTED');
- const row=await db.prepare(`SELECT * FROM v16_telegram_outbox WHERE account='ASSTRADES' AND state='READY' AND due<=? AND ${active} ORDER BY created LIMIT 1`).bind(now).first();
+ if(!settings.markets.length)return result('MUTED');
+ const allowed=settings.markets.map(()=>'id LIKE ?').join(' OR ');
+ const row=await db.prepare(`SELECT * FROM v16_telegram_outbox WHERE account='ASSTRADES' AND state='READY'
+  AND due<=? AND (${allowed}) AND ${active} ORDER BY created LIMIT 1`)
+  .bind(now,...settings.markets.map(m=>'ASSTRADES-V10:'+m+':%')).first();
  if(!row)return result('EMPTY');
  const {id}=row;
  const job=JSON.parse(row.payload),client=telegramClient(transport);
+ if(job.charts?.some(c=>c.market&&c.market!==id.split(':')[1]))return result('MARKET_MISMATCH');
  const parts=[...job.messages,...job.charts];
  // Legacy text fallbacks must never run after a rejected WAIT photo.
  if(row.fallback||row.part>=parts.length){

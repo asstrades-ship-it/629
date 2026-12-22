@@ -557,3 +557,27 @@ test('09 selected markets share one slot, isolate histories, skip disabled marke
  assert.equal(CONTROL_DB.db.prepare('SELECT count(*) n FROM v10_latest_snapshot').get().n,7);
  assert.equal(CONTROL_DB.db.prepare('SELECT count(*) n FROM v10_background_claims').get().n,2);
 });
+
+test('09 stale lease recovers and disabled market outbox stays unsent',async t=>{
+ const f=outboxFixture();
+ t.after(()=>f.db.db.close());
+ f.db.db.exec(readFileSync(new URL('../../migrations/0015_monitor.sql',import.meta.url),'utf8'));
+ const settings=JSON.stringify({markets:['ETHUSD']});
+ f.db.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(settings);
+ f.add({messages:['disabled BTC'],charts:[]});
+ assert.equal((await f.run()).status,'EMPTY');
+ assert.equal(f.status().state,'READY');
+ assert.equal(f.calls.length,0);
+ const env={CONTROL_DB:f.db,CLOUD_SCAN_READY:'true',CLOUD_CRON_READY:'true',CLOUD_DELIVERY_READY:'true',CONTROL_TOKEN:'x'.repeat(40)};
+ f.db.db.exec("UPDATE v12_notification_settings SET telegram=0");
+ const now=f.now;
+ t.mock.method(Date,'now',()=>now);
+ const id='629:cloud:scanner:lease';
+ f.db.db.prepare("INSERT INTO v10_background_events VALUES('ASSTRADES',?,?)").run(id,now-299999);
+ assert.equal((await worker.scheduled({},env)).scanned,false);
+ f.db.db.prepare("UPDATE v10_background_events SET created_at=? WHERE event_id=?").run(now-300001,id);
+ t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:503}));
+ await worker.scheduled({},env).catch(e=>assert.match(e.message,/CLOUD_SCAN_FAILED/));
+ assert.equal(f.db.db.prepare('SELECT count(*) n FROM v10_background_events WHERE event_id=?').get(id).n,0);
+ assert.equal(f.db.db.prepare('SELECT count(*) n FROM v10_background_claims').get().n,1);
+});

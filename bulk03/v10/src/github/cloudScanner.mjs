@@ -14,7 +14,7 @@ export async function scanCloud({env,nowMs=Date.now(),fetchFn=fetch,previewFn=co
  const s=await store.read();
  if(!safe(s))return {scanned:false,reason:'INACTIVE'};
  if(!claimed&&!await store.claim('CLOUD',nowMs))return {scanned:false,reason:'ALREADY_CLAIMED_OR_STOPPED'};
- const current=await store.read();
+ const current=claimed?s:await store.read();
  if(!safe(current)||current.tf!==s.tf)return {scanned:false,reason:'SETTINGS_CHANGED'};
  let monitorOptions,invalid=false;
  try{monitorOptions=selected??await readMonitor(env);}
@@ -53,5 +53,5 @@ export async function scanCloud({env,nowMs=Date.now(),fetchFn=fetch,previewFn=co
  const final=await store.read();
  if(!safe(final)||final.tf!==s.tf)return {scanned:false,reason:'SETTINGS_CHANGED_AFTER_SCAN'};
  const channels=notificationChannels(final,await store.readNotifications(),'CLOUD');
- return {scanned:true,snapshot,previous,expectedGeneration:prior?.generated_at??null,monitor:preview.monitor,channels,published:false,liveDelivery:false,autoOrders:false};
+ return {scanned:true,checkedSettings:final,snapshot,previous,expectedGeneration:prior?.generated_at??null,monitor:preview.monitor,channels,published:false,liveDelivery:false,autoOrders:false};
 }
