@@ -5,9 +5,10 @@ import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {MARKETS} from '../src/core/constants.mjs';
 import {STATUS_TFS} from '../src/engine/mtfStatus.mjs';
+import {loadProduct09} from '../src/github/product09.mjs';
 import {audit} from './candles629.mjs';
 const [mode='all',flag,path]=process.argv.slice(2);
-if(+process.versions.node.split('.')[0]<24||!['all','candles','alerts','cpu','offline'].includes(mode)||flag&&(flag!=='--historical'&&(flag!=='--capture'||!path)))throw Error('Use Node 24+, mode all|candles|alerts|cpu|offline [--capture folder]');
+if(+process.versions.node.split('.')[0]<24||!['all','candles','alerts','cpu','offline','products'].includes(mode)||flag&&(flag!=='--historical'&&(flag!=='--capture'||!path)))throw Error('Use Node 24+, mode all|candles|alerts|cpu|offline|products [--capture folder]');
 const capture=path&&resolve(path);
 process.chdir(fileURLToPath(new URL('../',import.meta.url)));
 const dir=resolve('../../reports-629',new Date().toISOString().replace(/[:.]/g,'-'));
@@ -19,7 +20,7 @@ const source=readFileSync('src/worker/production-entry.mjs','utf8');
 const api=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {monitorSettings,telegramMonitor,loadCompletedCandles,computeIndicatorBundle,applyCommonVwap,commonVwap,hlcOverlays}').toString('base64'));
 function suite(modular){
  const base='src/worker/monitor.integration.test.mjs';
- const tests=readdirSync('tests').filter(f=>f.endsWith('.test.mjs')&&(mode!=='alerts'||/alert|delivery|telegram|market.*08|automatic06a/i.test(f))).map(f=>'tests/'+f);
+ const tests=readdirSync('tests').filter(f=>f.endsWith('.test.mjs')&&(mode!=='alerts'||/alert|delivery|telegram|market.*0[89]|automatic06a/i.test(f))).map(f=>'tests/'+f);
  if(mode!=='alerts')for(const dir of ['src/github','src/worker']){
   for(const file of readdirSync(dir))if(file.endsWith('.test.mjs')&&dir+'/'+file!==base)tests.push(dir+'/'+file);
  }
@@ -59,6 +60,18 @@ async function cpu(){
 try{
  if(['all','alerts','offline'].includes(mode)){suite(false);suite(true)}
  if(['all','cpu','offline'].includes(mode))await cpu();
+ if(['all','candles','products'].includes(mode)&&!capture&&flag!=='--historical'){
+  report.source='live Delta India GET';
+  report.products=[];
+  for(const market of MARKETS){
+   const product=await loadProduct09(market);
+   report.products.push(product);
+   console.log(market,product.ok?'PASS':'WAIT — INVALID PRODUCT DATA',product.detail??'');
+   if(!product.ok)process.exitCode ||= 2;
+  }
+  writeFileSync(join(dir,'products.csv'),['market,status,detail',...report.products.map(p=>
+   [p.market,p.ok?'PASS':'WAIT DATA',p.detail??''].join(','))].join('\r\n'));
+ }
  if(['all','candles'].includes(mode)){
   report.source=capture?'public capture replay':'live Delta India GET';
   report.cutoff=capture?Number(readFileSync(join(capture,'at'),'utf8'))*1000:flag==='--historical'?1797886800000:Date.now();

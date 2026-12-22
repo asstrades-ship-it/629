@@ -1,4 +1,5 @@
 import {readFileSync} from 'node:fs';
+import {anchorWait09} from '../src/github/wait09.mjs';
 import {join} from 'node:path';
 import {RESOLUTION_MS} from '../src/core/dataValidator.mjs';
 import {formatIstTimestamp} from '../src/core/istTime.mjs';
@@ -74,7 +75,7 @@ export async function audit(api,matrix,nowMs,capture){
     Object.assign(item,{openIST:formatIstTimestamp(end-span),closeIST:formatIstTimestamp(end),bar:rows.at(-1)});
    }catch(e){
     item.status=/INVALID_OR_STALE_HISTORY|HTTP |fetch failed|timeout|ENOENT/i.test(e.message)?'WAIT DATA':'FAIL';
-    item.reason=/^(HTTP \d+|INVALID_OR_STALE_HISTORY|MARKET_MISMATCH|[A-Za-z0-9 ]+ mismatch)$/.test(e.message)?e.message:'unavailable response';
+    item.reason=e.waitReason??(/^(HTTP \d+|INVALID_OR_STALE_HISTORY|MARKET_MISMATCH|[A-Za-z0-9 ]+ mismatch)$/.test(e.message)?e.message:'unavailable response');
    }finally{delete item.raw}
   }
  }
@@ -139,7 +140,10 @@ export async function audit(api,matrix,nowMs,capture){
     }
     const missing=Object.keys(item.indicators).filter(k=>item.indicators[k]==null);
     item.status=missing.length?'WAIT DATA':'PASS';
-    if(missing.length)item.reason='missing anchor '+missing.join(' ');
+    if(missing.length)item.reason=missing.map(k=>{
+     const minutes={VWAP_STANDARD:1440,AVWAP15M:15,AVWAP30M:30,AVWAP1H:60,AVWAP4H:240}[k];
+     return k+' '+(minutes&&anchorWait09(five,bar.ts+span,minutes)||'INSUFFICIENT INDICATOR WARM-UP');
+    }).join(' / ');
    }catch(e){item.status='FAIL';item.reason=e.message.endsWith(' mismatch')?e.message:'indicator or chart exception'}
   }
  }
