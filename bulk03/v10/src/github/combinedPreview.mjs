@@ -15,10 +15,11 @@ import {validateCandles,RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {calcAtr,computeIndicatorBundle} from '../engine/indicators.mjs';
 export async function combinedPreview({market='BTCUSD',tf='15m',chartType='candle',preferences={},monitorOptions,lastCloses,previousPlan,previousDirection,previousMissed,fetchFn=fetch,nowMs=Date.now()}={}){
  if(!['BTCUSD','ETHUSD','SOLUSD','XRPUSD','XAUTUSD','SLVONUSD','OILUSD'].includes(market)||!['5m','15m','30m','1h'].includes(tf)||!['candle','ha'].includes(chartType))throw Error('INVALID_SETTINGS');
- const load=t=>loadCompletedCandles(t,{market,fetchFn,nowMs});
+ const referenceRows=[];
+ const load=t=>loadCompletedCandles(t,{market,fetchFn,nowMs,referenceRows});
  const candles=await load(tf),mtf={},histories={[tf]:candles};
  for(const t of STATUS_TFS){try{const c=t===tf?candles:await load(t);histories[t]=c;const atr=calcAtr(c).at(-1),price=c.at(-1).close;mtf[t]={atr,low:price-atr,high:price+atr};}catch{mtf[t]=null;}}
- const vwapReference=commonVwap(histories['5m']??[],nowMs);
+ const vwapReference=commonVwap(referenceRows,nowMs);
   // Only share calculations within this request and exact closed timeframe.
   const bundles=new Map(), overlaysByFrame=new Map();
   function frameOverlays(t){
@@ -85,12 +86,14 @@ function addCompletedBar(history, candle, end, span) {
   history.set(ts,row);
 }
 
-export async function loadCompletedCandles(t, { market = "BTCUSD", fetchFn = fetch, nowMs = Date.now() } = {}) {
+export async function loadCompletedCandles(t, { market = "BTCUSD", fetchFn = fetch, nowMs = Date.now(), referenceRows } = {}) {
   const span = RESOLUTION_MS[t];
   if (!span) throw Error("UNSUPPORTED_TF");
   const end = Math.floor(nowMs / span) * span;
+  // Two UTC days cover the previous completed daily session even at 23:55 UTC.
+  const count=t==="5m" && referenceRows ? 576 : 500;
   const u = new URL("https://api.india.delta.exchange/v2/history/candles");
-  for (const [k, v] of Object.entries({ symbol: market, resolution: t, start: (end - 500 * span) / 1e3, end: end / 1e3 })) u.searchParams.set(k, v);
+  for (const [k, v] of Object.entries({ symbol: market, resolution: t, start: (end - count * span) / 1e3, end: end / 1e3 })) u.searchParams.set(k, v);
   const r = await fetchFn(u.toString(), { headers: { Accept: "application/json", "User-Agent": "ASSTRADES-Delta-Monitor/14.0" }, signal: AbortSignal.timeout(12e3) });
   if (!r.ok) throw Error("UPSTREAM_HTTP_" + r.status);
   const body = await r.json();
@@ -104,7 +107,8 @@ export async function loadCompletedCandles(t, { market = "BTCUSD", fetchFn = fet
   const rows = [...history.values()].sort((a,b)=>a.ts-b.ts);
   const d = validateCandles(rows, { timeframe: t, nowMs });
   if (!d.ok || d.candles.length < 200 || d.candles.at(-1).ts !== end - span) throw Error("INVALID_OR_STALE_HISTORY");
-  return d.candles;
+  if(t==="5m" && referenceRows)referenceRows.push(...d.candles);
+  return d.candles.slice(-500);
 }
 
 export async function loadVwapFiveMinutes({market='BTCUSD',fetchFn=fetch,nowMs=Date.now()}={}){

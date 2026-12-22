@@ -936,7 +936,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
 
   const hlcPrefs=(()=>{try{const p=JSON.parse(localStorage.getItem('ASSTRADES_PRO_HLC')||'{}')||{};for(const s of ['','h','l']){if(p['ema20'+s]&&!p['ema21'+s])p['ema21'+s]=p['ema20'+s];delete p['ema20'+s];}if(p.ema21c){p.ema21=p.ema21c;delete p.ema21c;}return p;}catch{return {}}})();
   function fiveMinuteReference(sym,now=Date.now()){
-    const source=state.deltaCandleKeys[getSeriesKey(sym,'5m')]===true?ensureSeries(sym,'5m'):[];
+    const source=state.deltaCandleKeys[getSeriesKey(sym,'5m')]===true?(state.referenceRows?.[sym]??ensureSeries(sym,'5m')):[];
     return commonVwap(source.map(c=>({ts:c.t,high:c.h,low:c.l,close:c.c,volume:c.v})),now);
   }
   function computeIndicators(candles,tf=state.tf,sym=state.symbol,now=Date.now()) {
@@ -1871,7 +1871,8 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const key = getSeriesKey(sym, tf);
     const resSec = tfSecMap[tf] || 300;
     const nowSec = Math.floor(Date.now() / 1000);
-    const startSec = nowSec - resSec * 500 - nowSec % resSec;
+    const count=tf==="5m"?576:500;
+    const startSec = nowSec - resSec * count - nowSec % resSec;
     if (state.deltaCandleKeys[key] && candleFeedFresh(ensureSeries(sym,tf),tf)) return true;
     const deltaEndpoints = [
       `https://api.india.delta.exchange/v2/history/candles?symbol=${encodeURIComponent(sym)}&resolution=${tf}&start=${startSec}&end=${nowSec-nowSec%resSec}`
@@ -1906,10 +1907,11 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
           return (tf!=='1M' && tf!=='1w' && bar.t%(resSec*1000)!==0) ||
             (prev?.t===bar.t && ['o','h','l','c','v'].some(k=>prev[k]!==bar[k]));
         }))continue;
-        const unique = [...new Map(parsed.map(c=>[c.t,c])).values()].filter(c=>c.t+resSec*1000<=nowSec*1000).slice(-500);
+        const unique = [...new Map(parsed.map(c=>[c.t,c])).values()].filter(c=>c.t+resSec*1000<=nowSec*1000).slice(-count);
         if(payload.success===false||unique.some((c,i)=>i&&tf!=='1M'&&c.t-unique[i-1].t!==resSec*1000))continue;
         if (['1M','1w'].includes(tf) ? unique.length>=20 : unique.length>=200 && candleFeedFresh(unique,tf)) {
-          state.candlesByKey[key] = unique;
+          if(tf==='5m')(state.referenceRows??={})[sym]=unique;
+          state.candlesByKey[key] = unique.slice(-500);
           state.deltaCandleKeys[key] = url.startsWith('https://api.india.delta.exchange/') && unique.length>=200;
           state.lastDataSuccess[key] = Date.now();
           state.lastDataSource = url.includes('api.india.delta.exchange') ? 'Delta Exchange India' : 'Delta Exchange';

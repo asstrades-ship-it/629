@@ -5,7 +5,7 @@ import {combinedPreview} from '../src/github/combinedPreview.mjs';
 import {monitorSettings} from '../src/github/telegramMonitor.mjs';
 import {RESOLUTION_MS} from '../src/core/dataValidator.mjs';
 const source=readFileSync(new URL('../src/worker/production-entry.mjs',import.meta.url),'utf8');
-const worker=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {combinedPreview,monitorSettings,scheduledReport629};').toString('base64'));
+const worker=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {combinedPreview,monitorSettings,scheduledReport629,loadCompletedCandles,commonVwap};').toString('base64'));
 // Observed Delta closes for 22 Dec 00:55 IST. Other OHLCV rows are isolated test data.
 const nowMs=Date.UTC(2026,11,21,19,27,29),prices={BTCUSD:44744,ETHUSD:1476.40};
 function fixture(market){
@@ -111,4 +111,21 @@ test('dashboard caches only fresh Delta candles by market and frame and clears m
  assert.equal(state.candlesByKey.ETHUSD__1m.at(-1).c,1476.4);
  assert.equal(await fetchFrame('BTCUSD','1d'),false);
  assert.doesNotMatch(html,/generateSeedCandles/);
+});
+
+test('late UTC day still has the previous daily VWAP without extending entry history',async()=>{
+ const nowMs=Date.UTC(2026,11,21,23,55),referenceRows=[];
+ const rows=await worker.loadCompletedCandles('5m',{nowMs,referenceRows,fetchFn:async url=>{
+  const q=new URL(url).searchParams;
+  assert.equal(q.get('end')-q.get('start'),576*300);
+  return Response.json({success:true,result:Array.from({length:577},(_,i)=>{
+   const time=+q.get('start')+300*i,close=time< Date.UTC(2026,11,21)/1000?10:20;
+   return {time,open:close,high:close,low:close,close,volume:1};
+  })});
+ }});
+ assert.equal(referenceRows.length,576);
+ assert.equal(rows.length,500);
+ const ref=worker.commonVwap(referenceRows,nowMs);
+ assert.equal(ref.get(Date.UTC(2026,11,21)).VWAP_STANDARD,10);
+ assert.equal(ref.get(nowMs).VWAP_STANDARD,20);
 });
