@@ -16,22 +16,25 @@ const sha=spawnSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).stdout?.trim()
 const matrix=MARKETS.flatMap(market=>STATUS_TFS.map(tf=>({market,tf,status:'NOT TESTED'})));
 const report={sha:/^[a-f0-9]{40}$/.test(sha)?sha:'unknown',mode,node:process.version,source:'offline',matrix,checks:[],hostedCPU:'NOT TESTED'};
 const source=readFileSync('src/worker/production-entry.mjs','utf8');
-const api=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {monitorSettings,telegramMonitor,loadCompletedCandles}').toString('base64'));
+const api=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {monitorSettings,telegramMonitor,loadCompletedCandles,computeIndicatorBundle,applyCommonVwap,commonVwap,hlcOverlays}').toString('base64'));
 function suite(modular){
  const base='src/worker/monitor.integration.test.mjs';
- const tests=readdirSync('tests').filter(f=>f.endsWith('.test.mjs')&&(mode!=='alerts'||/alert|delivery|telegram|market08/i.test(f))).map(f=>'tests/'+f);
+ const tests=readdirSync('tests').filter(f=>f.endsWith('.test.mjs')&&(mode!=='alerts'||/alert|delivery|telegram|market.*08|automatic06a/i.test(f))).map(f=>'tests/'+f);
+ if(mode!=='alerts')for(const dir of ['src/github','src/worker']){
+  for(const file of readdirSync(dir))if(file.endsWith('.test.mjs')&&dir+'/'+file!==base)tests.push(dir+'/'+file);
+ }
  const omit='6[.] Backtester rules|ATR14 requires 14 true ranges|backtest ignores a partial|comparison matrix synthetic smoke|missing contract specs block every configuration|blocked batch reports full progress';
  const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(path|systemroot|temp|tmp|home|userprofile|windir)$/i.test(k)));
- const args=['--import','./scripts/local629.mjs','--test','--test-isolation=none','--test-skip-pattern='+omit,...modular?[]:tests,base];
+ const args=['--import','./scripts/local629.mjs','--test','--test-reporter=spec','--test-isolation=none','--test-skip-pattern='+omit,...modular?[]:tests,base];
  const child=spawnSync(process.execPath,args,{encoding:'utf8',timeout:240000,maxBuffer:16000000,env:{...env,NODE_DISABLE_COLORS:'1',TEST_MODULAR:modular?'1':'0'}});
  const log=(child.stdout??'')+'\n'+(child.stderr??'');
  const count=k=>Number(log.match(new RegExp('(?:ℹ|#) '+k+' ([0-9]+)'))?.[1]??0);
  const failures=log.split('\n').filter(l=>/^✖ |^test at |^not ok |^  (?:AssertionError|TypeError|ReferenceError|Error|SyntaxError)/.test(l))
  .map(l=>l.replace(/data:.*|https?:.*|[\w-]{32,}/g,'[redacted]').slice(0,200)).slice(-35);
  if(!count('pass'))failures.push(child.error?.code??'No test totals from Node child process. Check permissions and Node version.');
- const check={suite:modular?'offline modular Worker':'offline production bundle + '+mode,pass:count('pass'),fail:count('fail'),exit:child.status,files:modular?[base]:[...tests,base],failures};
+ const check={excludedBacktestCases:modular||mode==='alerts'?0:6,suite:modular?'offline modular Worker':'offline production bundle + '+mode,pass:count('pass'),fail:count('fail'),exit:child.status,files:modular?[base]:[...tests,base],failures};
  report.checks.push(check);
- if(child.status!==0||!check.pass||check.fail)process.exitCode=1;
+ if(child.status!==0||!check.pass||check.fail||count('cancelled'))process.exitCode=1;
  console.log(check.suite,check.pass,'passed',check.fail,'failed',failures);
 }
 async function cpu(){

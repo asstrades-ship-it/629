@@ -82,7 +82,13 @@ export async function audit(api,matrix,nowMs,capture){
  for(const [market,histories] of byMarket){
   const five=histories.referenceRows??[],ref=commonVwap(five,nowMs);
   delete histories.referenceRows;
-  const monitor=api.telegramMonitor({automatic:true,market,tf:'5m',histories,vwapReference:ref,changes:[],nowMs,settings:{...api.monitorSettings(),frames:Object.keys(histories),summary:true,manualStatus:true}});
+  const workerRef=api.commonVwap(five,nowMs),bundles=new Map(),overlaysByFrame=new Map();
+  for(const [tf,rows] of Object.entries(histories)){
+   const b=api.applyCommonVwap(api.computeIndicatorBundle(rows),workerRef,rows,RESOLUTION_MS[tf],nowMs);
+   bundles.set(tf,b);
+   overlaysByFrame.set(tf,api.hlcOverlays(rows,b));
+  }
+  const monitor=api.telegramMonitor({automatic:true,market,tf:'5m',histories,bundles,overlaysByFrame,vwapReference:workerRef,changes:[],nowMs,settings:{...api.monitorSettings(),frames:Object.keys(histories),summary:true,manualStatus:true}});
   const summary=monitor.charts.find(c=>c.summary);
   const panels=monitor.charts.flatMap(c=>c.panels??[]);
   const gridChart=monitor.report.charts.find(c=>c.panels);
@@ -94,8 +100,14 @@ export async function audit(api,matrix,nowMs,capture){
    const entryClose=Date.UTC(2026,11,21,4,15);
    const entry=five.find(c=>c.ts+300000===entryClose);
    const touch=five.find(c=>c.ts>=entryClose&&c.high>=45653);
-   signal.historical={entry,firstStopTouch:touch,points:entry?.close-45653};
-   if(entry?.close!==45480||touch?.ts!==1797828300000||signal.bar?.close!==44688.5||histories['15m']?.at(-1)?.close!==44688.5){
+   const atClose=end=>{
+    const bars=five.filter(c=>c.ts+300000<=end);
+    return {time:formatIstTimestamp(end),close:bars.at(-1)?.close,wma12:reference(bars,five,end).WMA12C};
+   };
+   signal.historical={entry,firstStopTouch:touch,points:entry?.close-45653,
+    closes:[entryClose-300000,entryClose,nowMs-300000,nowMs].map(atClose)};
+   if(signal.mock.action!=='WAIT'||!signal.mock.retests.some(l=>l.startsWith('15m 2026-12-22 02:30:00 IST • RETEST_SELL'))||
+      entry?.close!==45480||touch?.ts!==1797828300000||signal.bar?.close!==44688.5||histories['15m']?.at(-1)?.close!==44688.5){
     signal.status='FAIL';signal.reason='historical candle mismatch';
    }
   }
@@ -106,6 +118,8 @@ export async function audit(api,matrix,nowMs,capture){
     const dash=completedIndicators(rows.map(({ts:t,open:o,high:h,low:l,close:c,volume:v})=>({t,o,h,l,c,v})),span,nowMs,ref);
     item.indicators=reference(rows,five,bar.ts+span);
     for(const [k,v] of Object.entries(item.indicators)){
+     const wb=bundles.get(tf),wo=overlaysByFrame.get(tf);
+     equal((wo[k]?.values??wb[k.toLowerCase()]??wb[k])?.at(-1),v,'Worker '+k);
      equal((lines[k]?.values??b[k.toLowerCase()]??b[k])?.at(-1),v,k);
      equal(dash[k] ? dash[k].at(-1):dash[chartKey(k)]?.at(-1),v,'dashboard '+k);
     }
@@ -116,6 +130,9 @@ export async function audit(api,matrix,nowMs,capture){
     if(['1m','3m','5m','15m'].includes(tf)){
      const grid=panels.find(p=>p.tf===tf);
      equal(grid?.candles?.at(-1)?.close,bar.close,'Page 1 close');
+     for(const [key,line] of Object.entries(grid?.overlays??{})){
+      if(key in item.indicators)equal(line.values.at(-1),item.indicators[key],'Page 1 '+key);
+     }
      equal(grid?.closedAt,bar.ts+span,'Page 1 time');
      if(gridChart?.market!==market||!gridChart.caption.includes('629 '+market+' ')||
        !gridChart.caption.includes(tf+' • '+item.closeIST+' • '+bar.close.toFixed(['SOLUSD','XRPUSD'].includes(market)?4:2)))throw Error('Telegram caption mismatch');
