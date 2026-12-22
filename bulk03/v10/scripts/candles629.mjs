@@ -118,7 +118,7 @@ export async function audit(api,matrix,nowMs,capture){
      equal(grid?.candles?.at(-1)?.close,bar.close,'Page 1 close');
      equal(grid?.closedAt,bar.ts+span,'Page 1 time');
      if(gridChart?.market!==market||!gridChart.caption.includes('629 '+market+' ')||
-       !gridChart.caption.includes(tf+' • '+item.closeIST+' • '+bar.close.toFixed(2)))throw Error('Telegram caption mismatch');
+       !gridChart.caption.includes(tf+' • '+item.closeIST+' • '+bar.close.toFixed(['SOLUSD','XRPUSD'].includes(market)?4:2)))throw Error('Telegram caption mismatch');
     }
     const missing=Object.keys(item.indicators).filter(k=>item.indicators[k]==null);
     item.status=missing.length?'WAIT DATA':'PASS';

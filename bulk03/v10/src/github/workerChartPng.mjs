@@ -23,6 +23,7 @@ function samePlotWindow(name,from,to){
  return !period || (Number.isFinite(from)&&Number.isFinite(to)&&Math.floor(from/period)===Math.floor(to/period));
 }
 export async function workerChartPng(chart){
+ const marketPrice=v=>Number.isFinite(v)?v.toFixed(['XRPUSD','SOLUSD'].includes(chart?.market)?4:2):'-';
  const panels=chart?.panels??[chart],summary=chart?.summary;
  if(!panels.length||panels.length>4||summary?.length>10)throw Error('INVALID_CHART');
  const master=summary&&chart.masterDetails; const selected=master&&summary.find(p=>p.tf===master.frame);
@@ -45,10 +46,10 @@ export async function workerChartPng(chart){
   label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
   label(12,y,'TF',fg,2);label(90,y,'SUPPORT',green,2);label(300,y,'CLOSE',yellow,2);label(490,y,'RESISTANCE',bear,2);y+=22;
   const shortName=n=>String(n??'-').replace('VWAP_STANDARD','VWAP').replace(/^(WMA12|WMA144|EMA21|EMA50|EMA200)C$/,'$1');
-  summary.forEach((p,i)=>{rect(0,y,w,42,i%2?[24,37,53]:[31,47,65]);label(12,y+10,p.tf,fg,2);if(p.missing)label(90,y+10,'WAIT DATA',yellow,2);else{label(90,y+3,fmt(p.maSupport?.value),green,2);label(90,y+20,shortName(p.maSupport?.name),green,1);label(300,y+10,fmt(p.close),yellow,2);label(490,y+3,fmt(p.maResistance?.value),bear,2);label(490,y+20,shortName(p.maResistance?.name),bear,1);}y+=44;});
+  summary.forEach((p,i)=>{rect(0,y,w,42,i%2?[24,37,53]:[31,47,65]);label(12,y+10,p.tf,fg,2);if(p.missing)label(90,y+10,'WAIT DATA',yellow,2);else{label(90,y+3,fmt(p.maSupport?.value),green,2);label(90,y+20,shortName(p.maSupport?.name),green,1);label(300,y+10,marketPrice(p.close),yellow,2);label(490,y+3,fmt(p.maResistance?.value),bear,2);label(490,y+20,shortName(p.maResistance?.name),bear,1);}y+=44;});
   y+=8;label(12,y,'ATR / ESTIMATED RANGE',fg,2);y+=24;
   label(12,y,'TF',fg,2);label(90,y,'LOW',bear,2);label(300,y,'CLOSE',yellow,2);label(490,y,'HIGH',green,2);y+=22;
-  summary.forEach((p,i)=>{rect(0,y,w,30,i%2?[24,37,53]:[31,47,65]);label(12,y+7,p.tf,fg,2);if(p.missing){label(90,y+7,'WAIT DATA',yellow,2);}else{label(90,y+7,Number.isFinite(p.atr)?fmt(p.close-p.atr):'-',bear,2);label(300,y+7,fmt(p.close),yellow,2);label(490,y+7,Number.isFinite(p.atr)?fmt(p.close+p.atr):'-',green,2);}y+=32;});
+  summary.forEach((p,i)=>{rect(0,y,w,30,i%2?[24,37,53]:[31,47,65]);label(12,y+7,p.tf,fg,2);if(p.missing){label(90,y+7,'WAIT DATA',yellow,2);}else{label(90,y+7,Number.isFinite(p.atr)?fmt(p.close-p.atr):'-',bear,2);label(300,y+7,marketPrice(p.close),yellow,2);label(490,y+7,Number.isFinite(p.atr)?fmt(p.close+p.atr):'-',green,2);}y+=32;});
   y+=10;label(12,y,'INDICATOR DETAILS / RESEARCH ONLY',fg,2);y+=25;for(const line of detailRows){label(12,y,line,fg,2);y+=22;}
  }else if(summary){
   rect(0,0,w,54,ink);
@@ -59,7 +60,7 @@ export async function workerChartPng(chart){
    rect(0,y,w,72,i%2? [250,252,254]:[239,245,252]);
    label(18,y+24,p.tf,ink,3);
    if(p.missing)return label(114,y+26,'WAIT DATA',muted);
-   label(114,y+21,fmt(p.close));
+   label(114,y+21,marketPrice(p.close));
    label(114,y+46,ist(p.closedAt),muted,1);
    label(258,y+14,p.above+'/'+p.total,[20,120,65]);
    if(p.direction==='MIXED')rect(254,y+40,78,22,[250,210,75]);
@@ -77,7 +78,7 @@ export async function workerChartPng(chart){
   if(!rows?.length||rows.some(c=>!['open','high','low','close'].every(k=>Number.isFinite(c[k]))||c.high<Math.max(c.open,c.close)||c.low>Math.min(c.open,c.close)))throw Error('INVALID_CHART');
   const end=rows.at(-1);
   label(12,top+11,p.tf??'BTC',ink,3);
-  label(86,top+14,(chart.market??'BTCUSD')+'  '+fmt(end.close));
+  label(86,top+14,(chart.market??'BTCUSD')+'  '+marketPrice(end.close));
   if(p.study)label(350,top+14,p.study.replace('_',' '),muted);
   else if(Number.isFinite(p.atr))label(350,top+14,'ATR '+fmt(p.atr),muted);
   if(Number.isFinite(p.closedAt))label(534,top+14,ist(p.closedAt),muted);
@@ -91,7 +92,7 @@ export async function workerChartPng(chart){
    rect(170,top+4,100,22,signal==='BUY'?green:signal==='SELL'?bear:amber);
    label(176,top+8,signal,signal==='BUY'||signal==='SELL'?white:ink,2);
    rect(275,top+4,205,22,[220,230,240]);label(280,top+9,phase,ink,1);
-   label(490,top+7,'C '+fmt(end.close),ink,2);
+   label(490,top+7,'C '+marketPrice(end.close),ink,2);
    if(Number.isFinite(p.closedAt))label(490,top+29,ist(p.closedAt),muted,1);
    if(Number.isFinite(p.atr))label(10,top+30,'ATR '+fmt(p.atr),muted,1);
   }
@@ -157,7 +158,7 @@ export async function workerChartPng(chart){
     for(let j=0;j<=n;j++)rect(X(i-1)+(X(i)-X(i-1))*j/n,top+398-57*(a+(b-a)*j/n)/peak,2,2,[255,144,0]);
    }
   }
-  if(Number.isFinite(p.closedAt)){label(10,top+(compact?410:407),ist(p.closedAt),muted,1);label(250,top+407,'O '+fmt(end.open)+' H '+fmt(end.high)+' L '+fmt(end.low)+' C '+fmt(end.close),muted,1);}
+  if(Number.isFinite(p.closedAt)){label(10,top+(compact?410:407),ist(p.closedAt),muted,1);label(250,top+407,'O '+marketPrice(end.open)+' H '+marketPrice(end.high)+' L '+marketPrice(end.low)+' C '+marketPrice(end.close),muted,1);}
   Object.entries(p.overlays??{}).filter(([,o])=>o.enabled!==false&&Array.isArray(o.values)).slice(0,12).forEach(([k,o],i)=>{const v=o.values.at(-1),color=/^#[0-9a-f]{6}$/i.test(o.color)?o.color.slice(1).match(/../g).map(x=>parseInt(x,16)):ink;const x=10+(i%3)*236,y=top+425+Math.floor(i/3)*19;rect(x,y+3,10,3,color);label(x+14,y,k+' '+fmt(v)+' '+(end.close>v?'ABOVE':end.close<v?'BELOW':'EQUAL'),ink,1);});
   if(compact){const ladder=[{name:'CLOSE',value:end.close,color:blue},...Object.entries(p.overlays??{}).filter(([,o])=>o.enabled!==false&&Array.isArray(o.values)).map(([name,o])=>({name,value:o.values.at(-1),color:/^#[0-9a-f]{6}$/i.test(o.color)?o.color.slice(1).match(/../g).map(v=>parseInt(v,16)):ink}))].filter(o=>Number.isFinite(o.value)).sort((a,b)=>b.value-a.value);rect(494,top+48,226,300,[245,248,252]);label(500,top+54,'PRICE LADDER',ink,2);ladder.slice(0,18).forEach((o,i)=>{const large=ladder.length<=10, size=large?2:1;const y=top+78+i*(large?25:14);if(o.name==='CLOSE')rect(498,y-2,218,large?22:13,[220,235,255]);rect(500,y,8,large?14:7,o.color);label(512,y,o.name.replace('VWAP_STANDARD','VWAP').replace(/^(WMA12|WMA144|EMA21|EMA50|EMA200)C$/,'$1'),ink,size);const val=fmt(o.value);label(714-val.length*6*size,y,val,ink,size);});}
   if(compact){

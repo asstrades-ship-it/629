@@ -19,6 +19,7 @@ import {volumeStrength} from './volumeStrength.mjs';
 const keys=['WMA12C','WMA144C','EMA21C','EMA50C','EMA200C','VWAP_STANDARD'];
 const groups=[['1m','3m','5m','15m'],['30m','1h','2h','4h'],['6h','1d']];
 const allLines=['AVWAP30M',...Object.keys(extraLines),...keys,...['WMA12','WMA144','EMA21','EMA50','EMA200','VWAP'].flatMap(k=>[k+'H',k+'L']),'VWAPC'];
+const marketPrice=(market,x)=>Number.isFinite(x)?x.toFixed(['XRPUSD','SOLUSD'].includes(market)?4:2):'WAIT DATA';
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'—';
 export function monitorSettings(raw){
  const defaults={...entryDefaults,markets:['BTCUSD'],every5mStatus:false,buyEntry:true,sellEntry:true,retestEntry:true,directionAlerts:true,candleRecovery:true,directionInterval:15,imageMode:'change',rangeMode:'AUTO_ATR',rangeAtr:3,rangePercent:1,rangePoints:1000,masterTheme:'light',layout:'grid',signalTf:'5m',night:false,nightStart:'22:00',nightEnd:'06:00',rr:3,volumeFilter:false,volumeMA:'SMA20',multiplier:1,images:[],strategies:[],details:true,alertFrames:STATUS_TFS,frames:groups[0],summary:false,widths:{},indicators:[...keys,'AVWAP15M','AVWAP30M','AVWAP1H','AVWAP4H'],alerts:['status','cross','break','retest'],charts:true,master:true,volume:true,atr:true,levels:true};
@@ -271,7 +272,7 @@ export function telegramMonitor({market="BTCUSD",bundles,overlaysByFrame,vwapRef
   const baseline=(s.volumeMA==='SMA20'?b.volSma20:b.volEma20).at(-2);
   const details=[
    'WMA12 CHANNEL: '+channel,
-   frame+' • '+formatIstTimestamp(c.ts+RESOLUTION_MS[frame])+' • '+fmt(c.close),
+   frame+' • '+formatIstTimestamp(c.ts+RESOLUTION_MS[frame])+' • '+marketPrice(market,c.close),
    s.master&&'Master MA • price above '+above+' / below '+below+' of '+values.length,
    s.indicators.map(k=>k+' '+fmt(price(k))+(Number.isFinite(price(k))?c.close>price(k)?' ↑':c.close<price(k)?' ↓':' =':'')).join(' · '),
    s.volume&&'Volume '+fmt(c.volume)+' '+(volume.status==='OK'?fmt(volume.ratio)+'× '+volume.strength:''),
@@ -288,7 +289,7 @@ export function telegramMonitor({market="BTCUSD",bundles,overlaysByFrame,vwapRef
  }
  if(s.charts)for(const group of groups){
   const selected=group.map(t=>panels.find(p=>p.tf===t)).filter(Boolean);
-  if(selected.length)charts.push({panels:selected,compact:s.layout==='grid',caption:selected.map(p=>p.tf).join(' / ')+' • Closed candles IST\n'+selected.map(p=>p.missing?p.tf+' WAIT DATA':p.tf+' • '+formatIstTimestamp(p.closedAt)+' • '+fmt(p.close)+' • MA '+p.above+'/'+p.below+' • ATR '+fmt(p.atr)+' • '+(p.phase??'MA levels')).join('\n')});
+  if(selected.length)charts.push({panels:selected,compact:s.layout==='grid',caption:selected.map(p=>p.tf).join(' / ')+' • Closed candles IST\n'+selected.map(p=>p.missing?p.tf+' WAIT DATA':p.tf+' • '+formatIstTimestamp(p.closedAt)+' • '+marketPrice(market,p.close)+' • MA '+p.above+'/'+p.below+' • ATR '+fmt(p.atr)+' • '+(p.phase??'MA levels')).join('\n')});
  }
  const studies=studyText(session);
  const reference=summaryPanels.find(p=>p.tf===s.signalTf);

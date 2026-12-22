@@ -18,7 +18,10 @@ export async function combinedPreview({market='BTCUSD',tf='15m',chartType='candl
  const referenceRows=[];
  const load=t=>loadCompletedCandles(t,{market,fetchFn,nowMs,referenceRows});
  const candles=await load(tf),mtf={},histories={[tf]:candles};
- for(const t of STATUS_TFS){try{const c=t===tf?candles:await load(t);histories[t]=c;const atr=calcAtr(c).at(-1),price=c.at(-1).close;mtf[t]={atr,low:price-atr,high:price+atr};}catch{mtf[t]=null;}}
+ for(const t of STATUS_TFS){
+  try{histories[t]=t===tf?candles:await load(t);}
+  catch{mtf[t]=null;}
+ }
  const vwapReference=commonVwap(referenceRows,nowMs);
   // Only share calculations within this request and exact closed timeframe.
   const bundles=new Map(), overlaysByFrame=new Map();
@@ -30,6 +33,14 @@ export async function combinedPreview({market='BTCUSD',tf='15m',chartType='candl
     // The validated 5m reference replaces every anchor before this bundle is read.
     if(!bundles.has(t))bundles.set(t,applyCommonVwap(computeIndicatorBundle(histories[t],{projectAnchors:true}),vwapReference,histories[t],RESOLUTION_MS[t],nowMs));
     return bundles.get(t);
+  }
+  // The selected snapshot creates its own series. Other frames reuse the exact
+  // same validated bundle for MTF ranges, scanner status and chart overlays.
+  for(const t of STATUS_TFS){
+    const c=histories[t];
+    if(!c)continue;
+    const atr=(t===tf?calcAtr(c):projected(t).atr14).at(-1),price=c.at(-1).close;
+    mtf[t]={atr,low:price-atr,high:price+atr};
   }
   const snapshot=dashboardSnapshot(candles,{market,tf,mtf});
   applyCommonVwap(snapshot.series,vwapReference,candles,RESOLUTION_MS[tf],nowMs);

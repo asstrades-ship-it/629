@@ -1384,7 +1384,7 @@ function scheduledReport629({market="BTCUSD",page,decision,previousAlert,charts,
   retests.get(key).add(match[1]??match[2]);
  }
  if(retests.size){
-  headline??='CONFIRMED RETEST';
+  headline??=action+' • CONFIRMED RETEST • INFORMATION ONLY';
   eventClose??=slot;
   lines.push((entry?'':'INFORMATION ONLY — NOT ENTRY • ')+'CONFIRMED RETEST IST • '+[...retests].map(([k,v])=>k+' '+[...v].join('/')).join(', '));
  }
@@ -1419,6 +1419,7 @@ function scheduledReport629({market="BTCUSD",page,decision,previousAlert,charts,
 }
 
 function telegramMonitor({market="BTCUSD", automatic=false, alertLevels=[], previousAlert, histories, changes, nowMs, bundles, overlaysByFrame, vwapReference = commonVwap(histories["5m"] ?? [], nowMs), tf, settings: s, lastCloses = {}, previousPlan, baseDecision }) {
+  const marketPrice=v=>Number.isFinite(v)?v.toFixed(['XRPUSD','SOLUSD'].includes(market)?4:2):'WAIT DATA';
   const panels = [], summaryPanels = [], charts = [], lines = ["629 "+market+" \u2022 completed candles"], events = [];
   const session = sessionStudies({ ...histories, "1d": histories.annual ?? histories["1d"] }, nowMs);
   let pageContext;
@@ -1543,7 +1544,7 @@ function telegramMonitor({market="BTCUSD", automatic=false, alertLevels=[], prev
     const volume = volumeStrength(rows, { tf: frame, nowMs });
     const baseline = (s.volumeMA === "SMA20" ? b.volSma20 : b.volEma20).at(-2);
     const details = [
-      frame + " \u2022 " + formatIstTimestamp(c.ts + RESOLUTION_MS[frame]) + " \u2022 " + fmt(c.close),
+      frame + " \u2022 " + formatIstTimestamp(c.ts + RESOLUTION_MS[frame]) + " \u2022 " + marketPrice(c.close),
       s.master && "Master MA \u2022 price above " + displayAbove + " / below " + displayBelow + " of " + displayValues.length,
       s.indicators.map((k) => k + " " + fmt(displayPrice(k)) + (Number.isFinite(displayPrice(k)) ? c.close > displayPrice(k) ? " \u2191" : c.close < displayPrice(k) ? " \u2193" : " =" : "")).join(" \xB7 "),
       s.volume && "Volume " + fmt(c.volume) + " " + (volume.status === "OK" ? fmt(volume.ratio) + "\xD7 " + volume.strength : ""),
@@ -1578,7 +1579,7 @@ function telegramMonitor({market="BTCUSD", automatic=false, alertLevels=[], prev
   }
   if (s.charts) for (const group of (automatic ? [groups[0]] : groups)) {
     const selected = group.map((t) => panels.find((p) => p.tf === t)).filter(Boolean);
-    if (selected.length) charts.push({ panels: selected, compact: s.layout === "grid", caption: selected.map((p) => p.tf).join(" / ") + " \u2022 Closed candles IST\n" + selected.map((p) => p.missing ? p.tf + " WAIT DATA" : p.tf + " \u2022 " + formatIstTimestamp(p.closedAt) + " \u2022 " + fmt(p.close) + " \u2022 MA " + p.above + "/" + p.below + " \u2022 ATR " + fmt(p.atr) + " \u2022 " + (p.phase ?? "MA levels")).join("\n") });
+    if (selected.length) charts.push({ panels: selected, compact: s.layout === "grid", caption: selected.map((p) => p.tf).join(" / ") + " \u2022 Closed candles IST\n" + selected.map((p) => p.missing ? p.tf + " WAIT DATA" : p.tf + " \u2022 " + formatIstTimestamp(p.closedAt) + " \u2022 " + marketPrice(p.close) + " \u2022 MA " + p.above + "/" + p.below + " \u2022 ATR " + fmt(p.atr) + " \u2022 " + (p.phase ?? "MA levels")).join("\n") });
   }
   const studies = studyText(session);
   const page=alertPage629(decision,pageContext,previousAlert,s);
@@ -2385,8 +2386,6 @@ async function combinedPreview({ automatic=false, market = "BTCUSD", tf = "15m",
     try {
       const c = t === tf ? candles : await load(t);
       histories[t] = c;
-      const atr = calcAtr(c).at(-1), price = c.at(-1).close;
-      mtf[t] = { atr, low: price - atr, high: price + atr };
     } catch {
       mtf[t] = null;
     }
@@ -2402,6 +2401,14 @@ async function combinedPreview({ automatic=false, market = "BTCUSD", tf = "15m",
     // The validated 5m reference replaces every anchor before this bundle is read.
     if(!bundles.has(t))bundles.set(t,applyCommonVwap(computeIndicatorBundle(histories[t],{projectAnchors:true}),vwapReference,histories[t],RESOLUTION_MS[t],nowMs));
     return bundles.get(t);
+  }
+  // The selected snapshot creates its own series. Other frames reuse the exact
+  // same validated bundle for MTF ranges, scanner status and chart overlays.
+  for(const t of STATUS_TFS){
+    const c=histories[t];
+    if(!c)continue;
+    const atr=(t===tf?calcAtr(c):projected(t).atr14).at(-1),price=c.at(-1).close;
+    mtf[t]={atr,low:price-atr,high:price+atr};
   }
   const snapshot=dashboardSnapshot(candles,{market,tf,mtf});
   applyCommonVwap(snapshot.series,vwapReference,candles,RESOLUTION_MS[tf],nowMs);
@@ -2646,10 +2653,10 @@ function samePlotWindow(name,from,to){
   AVWAP15M:900000,AVWAP30M:1800000,AVWAP1H:3600000,AVWAP4H:14400000}[name];
  return !period || (Number.isFinite(from)&&Number.isFinite(to)&&Math.floor(from/period)===Math.floor(to/period));
 }
-function drawAlert629(page,label,rect){
+function drawAlert629(page,label,rect,digits){
  const {trade:t,active,current,action}=page;
  const white=[248,250,255],soft=[185,207,237],blue=[125,211,252],red=[253,153,160],gold=[253,219,121],card=[30,52,102];
- const num=n=>Number.isFinite(n)?n.toFixed(2):'--';
+ const num=n=>Number.isFinite(n)?n.toFixed(digits):'--';
  const time=n=>Number.isFinite(n)?formatIstTimestamp(n):'WAIT DATA';
  const sideColor=s=>s==='BUY'?blue:s==='SELL'?red:gold;
  function line(x,y,value,color=white,width=674,size=2){
@@ -2694,6 +2701,8 @@ function drawAlert629(page,label,rect){
 }
 
 async function workerChartPng(chart) {
+  const digits=['XRPUSD','SOLUSD'].includes(chart?.market)?4:2;
+  const marketPrice=v=>Number.isFinite(v)?v.toFixed(digits):'-';
   const panels = chart?.panels ?? [chart], summary = chart?.summary;
   if (!panels.length || panels.length > 4 || summary?.length > 10) throw Error("INVALID_CHART");
   const compact = !!chart?.compact && !summary;
@@ -2713,13 +2722,13 @@ async function workerChartPng(chart) {
   if (summary) {
     const bg=[23,37,84], tile=[23,37,84], white=[255,255,255], soft=[203,213,225], green=[147,197,253], bear=[248,113,113], amber=[253,224,71];
     rect(0,0,w,h,bg); label(16,13,"629 / "+(chart.market??"BTCUSD")+" - MTF TREND",white,3);
-    summary.forEach((p,i)=>{const x=10+(i%5)*142,y=58+Math.floor(i/5)*121; const d=p.missing?"WAIT DATA":p.direction??"MIXED"; const c=d==="LONG"?green:d==="SHORT"?bear:amber; rect(x,y,132,111,c); rect(x+2,y+2,128,107,tile); label(x+8,y+7,p.tf,white,3); if(!p.missing)label(x+8,y+33,"A:"+p.above+" B:"+p.below,white,2); label(x+8,y+60,d,c,2); const xd=p.crossDirection??"N/A"; label(x+8,y+80,"X:"+xd,xd==="BEAR"?bear:xd==="BULL"?green:xd==="MIXED"?amber:soft,2); label(x+8,y+98,"NEW:"+(p.freshCount??0),soft,1); });
-    if(chart.page)drawAlert629(chart.page,label,rect);
+    summary.forEach((p,i)=>{const x=10+(i%5)*142,y=58+Math.floor(i/5)*121; const d=p.missing?"WAIT DATA":p.direction??"MIXED"; const c=d==="LONG"?green:d==="SHORT"?bear:amber; rect(x,y,132,111,c); rect(x+2,y+2,128,107,tile); label(x+8,y+7,p.tf,white,3); if(!p.missing)label(x+8,y+33,"A:"+p.above+" B:"+p.below,white,2); label(x+8,y+60,d,c,2); const xd=p.crossDirection??"N/A"; label(x+8,y+80,"X:"+xd,xd==="BEAR"?bear:xd==="BULL"?green:xd==="MIXED"?amber:soft,2); label(x+8,y+98,"NEW:"+(p.freshCount??0),soft,1); if(Number.isFinite(p.closedAt))label(x+48,y+98,formatIstTimestamp(p.closedAt).slice(5,16),soft,1); });
+    if(chart.page)drawAlert629(chart.page,label,rect,digits);
     else {
     const m=summary.find(p=>String(p.tf).toLowerCase()==="5m");
     rect(10,304,700,114,tile);
     label(20,313,"5M CLOSE",soft,2); label(370,313,"5M ATR",soft,2);
-    label(20,333,fmt2(m?.close),white,3); label(370,333,fmt2(m?.atr),white,3);
+    label(20,333,marketPrice(m?.close),white,3); label(370,333,fmt2(m?.atr),white,3);
     label(20,364,"TREND: "+(m?.direction??"WAIT DATA"),m?.direction==="SHORT"?bear:m?.direction==="LONG"?green:amber,2);
     label(370,364,"ENTRY: "+(m?.signal??"WAIT"),m?.signal==="BUY"?green:m?.signal==="SELL"?bear:amber,2);
     label(20,393,"RANGE: "+(m?.phase??"WAIT DATA").replaceAll("_"," "),white,2);
@@ -2742,7 +2751,7 @@ async function workerChartPng(chart) {
     if (!rows?.length || rows.some((c) => !["open", "high", "low", "close"].every((k) => Number.isFinite(c[k])) || c.high < Math.max(c.open, c.close) || c.low > Math.min(c.open, c.close))) throw Error("INVALID_CHART");
     const end = rows.at(-1);
     label(12, top + 11, p.tf ?? "BTC", ink, 3);
-    label(86, top + 14, (chart.market??"BTCUSD")+"  " + fmt2(end.close));
+    label(86, top + 14, (chart.market??"BTCUSD")+"  " + marketPrice(end.close));
     if (p.study) label(350, top + 14, p.study.replace("_", " "), muted);
     else if (Number.isFinite(p.atr)) label(350, top + 14, "ATR " + fmt2(p.atr), muted);
     if (Number.isFinite(p.closedAt)) label(534, top + 14, ist(p.closedAt), muted);
@@ -2757,7 +2766,7 @@ async function workerChartPng(chart) {
       label(176, top + 8, signal, signal === "BUY" || signal === "SELL" ? white : ink, 2);
       rect(275, top + 4, 205, 22, [220, 230, 240]);
       label(280, top + 9, phase, ink, 1);
-      label(490, top + 7, "C " + fmt2(end.close), ink, 2);
+      label(490, top + 7, "C " + marketPrice(end.close), ink, 2);
       if (Number.isFinite(p.closedAt)) label(490, top + 29, ist(p.closedAt), muted, 1);
       if (Number.isFinite(p.atr)) label(10, top + 30, "ATR " + fmt2(p.atr), muted, 1);
     }
@@ -2832,7 +2841,7 @@ async function workerChartPng(chart) {
     }
     if (Number.isFinite(p.closedAt)) {
       label(10, top + (compact ? 638 : 407), ist(p.closedAt), muted, 1);
-      label(250, top + (compact ? 638 : 407), "O " + fmt2(end.open) + " H " + fmt2(end.high) + " L " + fmt2(end.low) + " C " + fmt2(end.close), muted, 1);
+      label(250, top + (compact ? 638 : 407), "O " + marketPrice(end.open) + " H " + marketPrice(end.high) + " L " + marketPrice(end.low) + " C " + marketPrice(end.close), muted, 1);
     }
     if (!compact) Object.entries(p.overlays ?? {}).filter(([, o]) => o.enabled !== false && Array.isArray(o.values)).slice(0, 12).forEach(([k, o], i) => {
       const v = o.values.at(-1), color = /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((x2) => parseInt(x2, 16)) : ink;
@@ -2848,7 +2857,7 @@ async function workerChartPng(chart) {
       ladder.forEach((o,i)=>{
         const y=top+76+i*pitch,close=o.name==="CLOSE",d=o.value-end.close;
         const name=o.name.replace("VWAP_STANDARD","DAILY VWAP");
-        const price=fmt2(o.value),diff=close?"":(d>0?"+":"")+fmt2(d);
+        const price=marketPrice(o.value),diff=close?"":(d>0?"+":"")+marketPrice(d);
         const fg=close?[255,255,255]:ink;
         rect(540,y,177,pitch-2,close?[23,37,84]:[255,255,255]);
         if(!close)rect(541,y,5,pitch-2,o.color);

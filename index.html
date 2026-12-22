@@ -890,7 +890,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     if (!Number.isFinite(val)) return '—';
     const s = sym || state.symbol;
     if (s === 'XRPUSD') return val.toFixed(4);
-    if (s === 'SOLUSD') return val.toFixed(2);
+    if (s === 'SOLUSD') return val.toFixed(4);
     return val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
@@ -935,9 +935,12 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   }
 
   const hlcPrefs=(()=>{try{const p=JSON.parse(localStorage.getItem('ASSTRADES_PRO_HLC')||'{}')||{};for(const s of ['','h','l']){if(p['ema20'+s]&&!p['ema21'+s])p['ema21'+s]=p['ema20'+s];delete p['ema20'+s];}if(p.ema21c){p.ema21=p.ema21c;delete p.ema21c;}return p;}catch{return {}}})();
+  const referenceBySeries=new WeakMap();
   function fiveMinuteReference(sym,now=Date.now()){
     const source=state.deltaCandleKeys[getSeriesKey(sym,'5m')]===true?(state.referenceRows?.[sym]??ensureSeries(sym,'5m')):[];
-    return commonVwap(source.map(c=>({ts:c.t,high:c.h,low:c.l,close:c.c,volume:c.v})),now);
+    if(!source.length||source.at(-1).t+300000>now)return new Map();
+    if(!referenceBySeries.has(source))referenceBySeries.set(source,commonVwap(source.map(c=>({ts:c.t,high:c.h,low:c.l,close:c.c,volume:c.v})),now));
+    return referenceBySeries.get(source);
   }
   function computeIndicators(candles,tf=state.tf,sym=state.symbol,now=Date.now()) {
     return completedIndicators(candles,TF_CONFIG[tf].ms,now,fiveMinuteReference(sym,now));

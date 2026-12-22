@@ -7,7 +7,7 @@ import {RESOLUTION_MS} from '../src/core/dataValidator.mjs';
 const source=readFileSync(new URL('../src/worker/production-entry.mjs',import.meta.url),'utf8');
 const worker=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {combinedPreview,monitorSettings,scheduledReport629,loadCompletedCandles,commonVwap};').toString('base64'));
 // Observed Delta closes for 22 Dec 00:55 IST. Other OHLCV rows are isolated test data.
-const nowMs=Date.UTC(2026,11,21,19,27,29),prices={BTCUSD:44744,ETHUSD:1476.40};
+const nowMs=Date.UTC(2026,11,21,19,27,29),prices={BTCUSD:44744,ETHUSD:1476.40,SOLUSD:57.018,XRPUSD:0.7475};
 function fixture(market){
  const seen=new Set();
  const fetchFn=async url=>{
@@ -15,7 +15,7 @@ function fixture(market){
   assert.equal(q.get('symbol'),market);seen.add(tf);
   const result=Array.from({length:501},(_,i)=>{
    const close=i===500?999999:prices[market];
-   return {time:end-(500-i)*step,open:close,high:close+1,low:close-1,close,volume:100};
+   return {time:end-(500-i)*step,open:close,high:close+1,low:close-Math.min(1,close/10),close,volume:100};
   });
   return Response.json({success:true,result});
  };
@@ -128,4 +128,15 @@ test('late UTC day still has the previous daily VWAP without extending entry his
  const ref=worker.commonVwap(referenceRows,nowMs);
  assert.equal(ref.get(Date.UTC(2026,11,21)).VWAP_STANDARD,10);
  assert.equal(ref.get(nowMs).VWAP_STANDARD,20);
+});
+
+test('small price decimals survive the scheduled caption, summary and individual grid close',async()=>{
+ for(const market of ['SOLUSD','XRPUSD']){
+  const {monitor}=await worker.combinedPreview({market,nowMs,tf:'5m',automatic:true,
+   fetchFn:fixture(market).fetchFn,monitorOptions:{...worker.monitorSettings(),manualStatus:true,summary:true}});
+  const caption=monitor.report.charts[0].caption;
+  assert.ok(caption.includes(market)&&caption.includes(prices[market].toFixed(4)));
+  assert.equal(monitor.charts.find(c=>c.summary).page.current,prices[market]);
+  assert.equal(monitor.report.charts[0].panels.find(p=>p.tf==='5m').close,prices[market]);
+ }
 });
