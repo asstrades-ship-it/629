@@ -1,60 +1,276 @@
-name: V13 Production Deploy
+# Manual only. Release requires repository opt-in and approval of the exact revision.
+name: 629 pinned production Worker
 on:
   workflow_dispatch:
     inputs:
-      deploy:
-        description: 'Deploy tested Worker with scanner locked and cron disabled'
+      preflight_only:
         type: boolean
         default: false
+      confirm_revision:
+        description: Full approved 40-character repair commit (blank runs tests only)
+        type: string
+        required: false
+        default: ''
 permissions:
   contents: read
 concurrency:
   group: asstrades-production-deploy
   cancel-in-progress: false
+env:
+  REVISION: b9fe2e3f8736fc3995c4440bb97cc1f7410808dd
+  WORKER_SHA256: d261936cf47f5fb9fc532d575a12a90cf64c0ea7b62eb4685670b70c26286406
+defaults:
+  run:
+    working-directory: bulk03/v10
+    shell: bash
 jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  verify:
+    if: inputs.preflight_only != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: d2c4f6cffebdd064c0ab08e14e16682440dd967b
+          ref: ${{ env.REVISION }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: '22'
-      - name: Verify production compatibility
-        run: node --test bulk03/v10/src/worker/production-entry.test.mjs bulk03/v10/src/worker/v13ControlAdapter.test.mjs bulk03/v10/src/github/cloudCronControl.test.mjs bulk03/v10/src/github/workerWebPush.test.mjs bulk03/v10/src/github/workerChartPng.test.mjs
-      - name: Verify candle response regression
-        run: node --test bulk03/v10/tests/combinedPreview.test.mjs
-      - name: Prepare locked deployment
-        working-directory: bulk03/v10
-        run: |
-          cp wrangler.production-reference.toml.disabled wrangler.production.toml
-          npx --yes wrangler@4 deploy --config wrangler.production.toml --dry-run --outdir /tmp/asstrades-worker
-      - name: Deploy locked Worker
-        if: inputs.deploy == true
-        working-directory: bulk03/v10
+          node-version: '24.22.3'
+      - run: |
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          echo "$WORKER_SHA256  src/worker/production-entry.mjs" | sha256sum --check -
+          node --test tests/{telegram-production-slot,bulk06-final,telegramTransport,automatic06a,safety,delivery,deliveryCoordinator,final-delivery}.test.mjs src/github/workerChartPng.test.mjs src/worker/production-entry.test.mjs
+          node --test --test-name-pattern='^(scheduled Worker|09 ETH|scheduled WAIT|manual report|offset cron|outbox resumes|same recovered|missing photo|dashboard and Telegram|ambiguous write|authenticated preferences|bulk06 migration|published dashboard|a permanent|photo rejection)' src/worker/monitor.integration.test.mjs
+  release:
+    if: vars.ALLOW_629_RELEASE == 'true' && github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/main' && inputs.confirm_revision == 'b9fe2e3f8736fc3995c4440bb97cc1f7410808dd'
+    needs: verify
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Verify baseline and publish only the reviewed module
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: 0be91e3375cc677d3efbb96d8f97d4a5
-        run: npx --yes wrangler@4 deploy --config wrangler.production.toml --keep-vars
-      - name: Verify production health
-        if: inputs.deploy == true
         run: |
-          curl --fail --silent --show-error https://delta-monitor-pro-v10.asstrades.workers.dev/health | node -e 'let s="";process.stdin.on("data",x=>s+=x);process.stdin.on("end",()=>{const d=JSON.parse(s);if(d.account!=="ASSTRADES"||d.autoOrders!==false)process.exit(1);console.log("PRODUCTION_HEALTH_PASS")})'
-
-      - name: Verify direct Cloudflare candle connectivity
-        if: inputs.deploy == true
-        env:
-          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
-        run: |
-          node --input-type=module <<'JS'
-          if((process.env.CONTROL_TOKEN||'').length<32)throw Error('CONTROL_TOKEN_MISSING');
-          for(const tf of ['5m','15m']){
-            const r=await fetch('https://delta-monitor-pro-v10.asstrades.workers.dev/background/connectivity?tf='+tf,{method:'POST',headers:{Authorization:'Bearer '+process.env.CONTROL_TOKEN},redirect:'error',signal:AbortSignal.timeout(25000)});
-            const d=await r.json();
-            console.log(JSON.stringify({tf,http:r.status,ok:d.ok,count:d.count,reason:d.reason}));
-            if(!r.ok||d.ok!==true||d.account!=='ASSTRADES'||d.count<200)process.exitCode=1;
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          echo "$WORKER_SHA256  src/worker/production-entry.mjs" | sha256sum --check -
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          process.on('uncaughtException',e=>{ console.log('::error::629 release '+(e.code==='ERR_ASSERTION'?'safety assertion at '+e.stack.split('\n').find(l=>l.includes('[eval')):e.message.slice(0,110)));process.exit(1) });
+          const base='https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/workers/scripts/629';
+          const baseline='d4dc5360-11e4-460f-a4ae-ead47080e3f7';
+          const token=process.env.CLOUDFLARE_API_TOKEN;
+          assert.ok(token);
+          async function api(path,body){
+            const json=body && !(body instanceof FormData);
+            const headers={Authorization:'Bearer '+token};
+            if(json)headers['Content-Type']='application/json';
+            const res=await fetch(base+path,{method:body?'POST':'GET',headers,redirect:'error',
+              body:json?JSON.stringify(body):body,signal:AbortSignal.timeout(30000)});
+            if(!res.ok)throw Error(path+' HTTP '+res.status);
+            const data=await res.json();
+            if(!data.success)throw Error(path+' rejected');
+            return data.result;
           }
-          JS
+          async function active(expected){
+            const versions=(await api('/deployments')).deployments[0].versions;
+            assert.equal(versions.length,1);
+            assert.equal(versions[0].percentage,100);
+            assert.equal(versions[0].version_id,expected);
+            assert.deepEqual((await api('/schedules')).schedules.map(s=>s.cron),['2-59/5 * * * *']);
+          }
+          await active(baseline);
+          assert.equal((await api('/versions')).items[0].id,baseline);
+          const settings=await api('/settings');
+          assert.equal(settings.compatibility_date,'2026-12-13');
+          assert.deepEqual(settings.compatibility_flags,[]);
+          const db=settings.bindings.filter(b=>b.type==='d1');
+          assert.equal(db.length,1);
+          assert.equal(db[0].name,'CONTROL_DB');
+          assert.equal(db[0].id??db[0].database_id,'f7b694c5-eeac-43d2-87d9-1a0a31e9c7b9');
+          const inventory=bindings=>bindings.map(b=>b.type+'/'+b.name).sort();
+          assert.ok(settings.bindings.every(b=>['secret_text','plain_text','d1'].includes(b.type)));
+          const query=base.split('/workers/')[0]+'/d1/database/'+(db[0].id??db[0].database_id)+'/query';
+          const sql="SELECT b.mode,b.tf,n.automatic,n.telegram,m.payload FROM v10_background_settings b JOIN v12_notification_settings n USING(account) JOIN v15_monitor_settings m USING(account) WHERE b.account='ASSTRADES'";
+          const state=await fetch(query,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({sql})});
+          assert.equal(state.status,200);
+          const [r]=(await state.json()).result[0].results;
+          const prefs=JSON.parse(r.payload);
+          assert.ok(r.mode==='CLOUD_ACTIVE'&&r.tf==='5m'&&r.automatic===1&&r.telegram===0);
+          assert.deepEqual(prefs.markets,['BTCUSD','ETHUSD']);
+          assert.ok(prefs.indicators.length===14&&prefs.indicators.every(k=>prefs.styles[k]==='solid'&&prefs.widths[k]===2));
+          console.log('::notice::629 baseline, cron, D1 pair and muted Telegram verified');
+          const name='production-entry.js',form=new FormData();
+          form.set('metadata',JSON.stringify({main_module:name,compatibility_date:settings.compatibility_date,
+            compatibility_flags:[],bindings:settings.bindings.map(({name})=>({type:'inherit',name}))}));
+          form.set(name,new Blob([readFileSync('src/worker/production-entry.mjs')],{type:'application/javascript+module'}),name);
+          const {id}=await api('/versions',form);
+          assert.match(id,/^[0-9a-f-]{36}$/);
+          assert.notEqual(id,baseline);
+          const version=await api('/versions/'+id);
+          assert.deepEqual(inventory(version.resources.bindings),inventory(settings.bindings));
+          await active(baseline);
+          await api('/deployments',{strategy:'percentage',versions:[{version_id:id,percentage:100}]});
+          await active(id);
+          console.log('::notice::Verified 629 Worker version '+id);
+          NODE
+  preflight:
+    if: inputs.preflight_only && github.repository == 'asstrades-ship-it/629'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    environment: production
+    steps:
+      - name: Verify 629 production state without writes
+        working-directory: .
+        env:
+          CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CONTROL: ${{ secrets.CONTROL_TOKEN }}
+          OPT_IN: ${{ vars.ALLOW_629_RELEASE }}
+        run: |
+          node --input-type=module <<'NODE'
+          const base='https://629.asstrades.workers.dev';
+          const account='https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5';
+          const {CF,CONTROL,OPT_IN}=process.env;
+          const check=async(label,fn)=>{
+            try {
+              const [ok,msg]=await fn();
+              if(ok&&label.startsWith('Worker ')&&label!=='Worker baseline')return;
+              console.log((ok?'::notice::':'::warning::')+label+' '+msg);
+              if(!ok)process.exitCode=1;
+            } catch(e) {console.log('::error::'+label+' unavailable HTTP='+Number(e.http)+' code='+Number(e.code));process.exitCode=1}
+          };
+          async function read(url,key,body){
+            const r=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(15000),
+              headers:key?{authorization:'Bearer '+key,'Content-Type':'application/json'}:{},
+              method:body?'POST':'GET',body:body&&JSON.stringify(body)});
+            if(!r.ok)throw {http:r.status,code:(await r.json().catch(()=>null))?.errors?.[0]?.code};
+            return r.json();
+          }
+          await check('bindings',async()=>[CF&&CONTROL&&OPT_IN==='true','CF='+!!CF+' CONTROL='+!!CONTROL+' release='+ (OPT_IN==='true')]);
+          await check('health',async()=>{
+            const h=await read(base+'/health');
+            return [h.app==='629'&&h.autoOrders===false&&h.researchOnly===true,'ordersOff='+(h.autoOrders===false)+' telegram='+(h.telegram===true)+' cloud='+(h.scanner==='CLOUD_ACTIVE')];
+          });
+          for(const market of ['BTCUSD','ETHUSD'])for(const tf of ['5m','15m','1h']){
+            const span={'5m':300,'15m':900,'1h':3600}[tf],end=Math.floor(Date.now()/1000/span)*span;
+            await check(market+' '+tf,async()=>{
+              const d=await read('https://api.india.delta.exchange/v2/history/candles?'+new URLSearchParams({symbol:market,resolution:tf,start:end-260*span,end:end-1}));
+              const rows=d.result.sort((a,b)=>a.time-b.time),bar=rows.at(-1);
+              const w=rows.slice(-12).reduce((s,c,i)=>s+(i+1)*Number(c.close),0)/78;
+              return [rows.length>=200&&+bar.time===end-span&&rows.every((c,i)=>+c.close>0&&(!i||c.time-rows[i-1].time===span)&&(!c.symbol||c.symbol===market)),
+                'close='+Number(bar.close)+' WMA12C='+w.toFixed(2)+' IST='+new Date((end+19800)*1000).toISOString().slice(0,16)];
+            });
+            if(tf!=='1h'&&CONTROL)await check('Worker '+market+' '+tf,async()=>{
+              const d=await read(base+'/background/connectivity?market='+market+'&tf='+tf,CONTROL,{});
+              return [d.ok&&d.market===market&&d.tf===tf&&d.lastOpen===(end-span)*1000,'ok='+(d.ok===true)+' marketMatch='+(d.market===market)+' tfMatch='+(d.tf===tf)+' lastOpen='+Number(d.lastOpen)+' expected='+(end-span)*1000];
+            });
+          }
+          if(CF){
+            await check('cron',async()=>{
+              const d=await read(account+'/workers/scripts/629/schedules',CF);
+              const ok=d.result.schedules.length===1&&d.result.schedules[0].cron==='2-59/5 * * * *';
+              return [ok,'matches='+ok];
+            });
+            await check('Worker baseline',async()=>{
+              const d=await read(account+'/workers/scripts/629/deployments',CF);
+              const v=d.result.deployments[0].versions;
+              const ok=v.length===1&&v[0].percentage===100&&v[0].version_id==='d4dc5360-11e4-460f-a4ae-ead47080e3f7';
+              const id=v[0].version_id;
+              const settings=(await read(account+'/workers/scripts/629/settings',CF)).result;
+              const db=settings.bindings.find(b=>b.name==='CONTROL_DB'&&b.type==='d1');
+              const dbOk=(db?.id??db?.database_id)==='f7b694c5-eeac-43d2-87d9-1a0a31e9c7b9';
+              const latest=(await read(account+'/workers/scripts/629/versions',CF)).result.items[0].id===id;
+              return [ok&&dbOk&&latest,'active='+(/^[0-9a-f-]{36}$/.test(id)?id:'unknown')+' single='+(v.length===1&&v[0].percentage===100)+' latest='+latest+' db='+dbOk+' compatibility='+(settings.compatibility_date==='2026-12-13')];
+            });
+            await check('D1',async()=>{
+              const sql="SELECT b.mode,b.tf,n.automatic,n.telegram,json_extract(m.payload,'$.markets') markets FROM v10_background_settings b JOIN v12_notification_settings n USING(account) LEFT JOIN v15_monitor_settings m USING(account) WHERE b.account='ASSTRADES'";
+              const d=await read(account+'/d1/database/f7b694c5-eeac-43d2-87d9-1a0a31e9c7b9/query',CF,{sql});
+              const [r]=d.result[0].results;
+              return [d.success&&!!r&&r.markets!=null&&d.result[0].results.length===1,'monitor='+!!r?.markets+' active='+(r.mode==='CLOUD_ACTIVE')+' five='+(r.tf==='5m')+' automatic='+!!r.automatic+' telegram='+!!r.telegram+' pair='+(r.markets==='["BTCUSD","ETHUSD"]')];
+            });
+          }
+          NODE
+  delta-alert-check:
+    if: inputs.preflight_only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.REVISION }}
+          persist-credentials: false
+      - name: Verify alert payloads using real closed candles without Telegram credentials
+        run: |
+          set -e
+          echo "$WORKER_SHA256  src/worker/production-entry.mjs" | sha256sum --check -
+          cp src/worker/production-entry.mjs "$RUNNER_TEMP/check.mjs"
+          echo 'export {loadCompletedCandles,telegramMonitor,monitorSettings,matchesTelegramMarket};' >> "$RUNNER_TEMP/check.mjs"
+          cd "$RUNNER_TEMP"
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {loadCompletedCandles,telegramMonitor,monitorSettings,matchesTelegramMarket} from './check.mjs';
+          const now=Date.now(),settings=monitorSettings();
+          const spans={'5m':300000,'15m':900000,'1h':3600000};
+          const wma=(rows,k)=>rows.slice(-12).reduce((v,r,i)=>v+(i+1)*r[k],0)/78;
+          for(const market of ['BTCUSD','ETHUSD']){
+            const data={},found=new Map();
+            for(const tf of Object.keys(spans)){
+              const rows=await loadCompletedCandles(tf,{market,nowMs:now,fetchFn:(url,opts)=>{
+                assert.equal(new URL(url).searchParams.get('symbol'),market);
+                return fetch(url,{...opts,redirect:'error'});
+              }});
+              assert.equal(rows.at(-1).ts+spans[tf],Math.floor(now/spans[tf])*spans[tf]);
+              data[tf]=rows;
+            }
+            const ticker=(await (await fetch('https://api.india.delta.exchange/v2/tickers/'+market)).json()).result;
+            assert.equal(ticker.symbol,market);
+            assert.ok(Math.abs(data['5m'].at(-1).close/ticker.mark_price-1)<0.05);
+            // Independent entry opportunities, each starting flat. Never publish replay data.
+            for(const bar of data['5m'].slice(-240).reverse()){
+              const nowMs=bar.ts+spans['5m'];
+              const histories=Object.fromEntries(Object.entries(data).map(([tf,rows])=>[tf,rows.filter(r=>r.ts+spans[tf]<=nowMs)]));
+              const {decision:d,report}=telegramMonitor({market,histories,tf:'5m',settings,nowMs,automatic:true,changes:[]});
+              const text=report.messages.join('\n');
+              const plan=d.plan,tf=plan?.frame??'5m';
+              const rows=histories[tf],last=rows.at(-1),prev=rows.slice(0,-1);
+              const record=type=>{
+                assert.ok(matchesTelegramMarket(market,report));
+                assert.ok(text.includes(market)&&report.charts.some(c=>c.mtfEvent));
+                const stamp=new Date(nowMs+19800000).toISOString().slice(0,16);
+                if(!found.has(type))found.set(type,type+' '+tf+' '+stamp+' IST '+last.close);
+              };
+              if(['BUY','SELL'].includes(d.action)){
+                assert.equal(plan.closed,nowMs);
+                assert.equal(plan.entry,last.close);
+                assert.ok(text.includes(d.action));
+                const long=d.action==='BUY',key=long?'high':'low',sign=long?1:-1;
+                assert.ok(sign*(last.close-wma(rows,key))>0);
+                assert.ok(sign*(plan.target-plan.entry)>0&&sign*(plan.entry-plan.stop)>0);
+                if(plan.reason==='CONFIRMED_RETEST_NO_FRESH_CROSSOVER'){
+                  assert.ok(sign*((long?last.low:last.high)-wma(rows,key))<=0);
+                  record('RETEST '+d.action);
+                }else{
+                  assert.equal(plan.reason,long?'WMA12_HIGH_BREAKOUT':'WMA12_LOW_BREAKDOWN');
+                  assert.ok(sign*(prev.at(-1).close-wma(prev,key))<=0);
+                  record(d.action+' breakout');
+                }
+                if(tf==='15m')record('15m entry');
+              }else if(text.includes('WMA12 CLOSE CROSSOVER')){
+                assert.ok((prev.at(-1).close-wma(prev,'close'))*(last.close-wma(rows,'close'))<=0);
+                assert.ok(text.includes('INFORMATION ONLY'));
+                record('CROSS');
+              }
+              if(found.size===6)break;
+            }
+            console.log('::notice::'+market+' '+[...found.values()].join(' | '));
+            if(found.size<6)console.log('::warning::'+market+' some patterns absent in this sample');
+          }
+          NODE
