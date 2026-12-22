@@ -1,0 +1,250 @@
+name: 629 verified candidate release
+on:
+  push:
+    branches: [629-bulk06-entry-exit]
+    paths:
+      - '.github/workflows/629-candidate-release.yml'
+      - '.github/workflows/629-requirements-ci.yml'
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: prepare is read-only; deploy and rollback require separate production approval
+        type: choice
+        options: [prepare, deploy, rollback]
+        default: prepare
+        required: true
+      candidate_sha:
+        description: Must equal the frozen verified alert commit
+        type: string
+        required: true
+        default: dbae3d50a8b5948cf1ed560ef74e951b38671adc
+      rollback_version_id:
+        description: Prior Worker version UUID (rollback only)
+        type: string
+        required: false
+      expected_current_version_id:
+        description: Current 100-percent Worker version UUID (rollback guard)
+        type: string
+        required: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: asstrades-629-production
+  cancel-in-progress: false
+env:
+  CANDIDATE_SHA: dbae3d50a8b5948cf1ed560ef74e951b38671adc
+  CF_BASE: https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/workers/scripts/629
+  EXPECTED_D1: f7b694c5-eeac-43d2-87d9-1a0a31e9c7b9
+  EXPECTED_CRON: '2-59/5 * * * *'
+jobs:
+  validate-and-package:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit' && (github.event_name == 'push' || inputs.candidate_sha == 'dbae3d50a8b5948cf1ed560ef74e951b38671adc')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: bulk03/v10
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: dbae3d50a8b5948cf1ed560ef74e951b38671adc
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+          cache: npm
+          cache-dependency-path: bulk03/v10/package-lock.json
+      - name: Confirm immutable candidate and install locked dependencies
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          npm ci --no-audit --no-fund
+      - name: Build and verify exact production Worker artifact
+        run: |
+          npm run build:worker
+          npm run check:worker
+          sha256sum src/worker/production-entry.mjs | tee "$RUNNER_TEMP/worker.sha256"
+      - name: Run complete offline regression and Worker integrations
+        run: |
+          node --test --test-isolation=none tests/*.test.mjs src/github/*.test.mjs src/worker/*.test.mjs
+          node src/worker/monitor.integration.test.mjs
+          TEST_MODULAR=1 node src/worker/monitor.integration.test.mjs
+      - name: Package immutable candidate artifact
+        run: |
+          mkdir -p "$RUNNER_TEMP/629-release"
+          cp src/worker/production-entry.mjs "$RUNNER_TEMP/629-release/production-entry.mjs"
+          cp "$RUNNER_TEMP/worker.sha256" "$RUNNER_TEMP/629-release/worker.sha256"
+          printf '%s\n' "$CANDIDATE_SHA" > "$RUNNER_TEMP/629-release/candidate.sha"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 629-worker-dbae3d50a8b5948cf1ed560ef74e951b38671adc
+          path: ${{ runner.temp }}/629-release/
+          if-no-files-found: error
+          retention-days: 30
+
+  production-preflight:
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy' && github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit' && inputs.candidate_sha == 'dbae3d50a8b5948cf1ed560ef74e951b38671adc' && vars.ALLOW_629_RELEASE == 'true'
+    needs: validate-and-package
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      previous_version: ${{ steps.inspect.outputs.previous_version }}
+    steps:
+      - name: Read-only production baseline inspection
+        id: inspect
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          const base=process.env.CF_BASE, token=process.env.CLOUDFLARE_API_TOKEN;
+          assert.ok(token,'Cloudflare credential is not configured');
+          async function get(path){
+            const r=await fetch(base+path,{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(20000)});
+            assert.equal(r.status,200,'Cloudflare read failed: '+path+' HTTP '+r.status);
+            const j=await r.json(); assert.equal(j.success,true,'Cloudflare API rejected '+path); return j.result;
+          }
+          const deployments=await get('/deployments');
+          const versions=deployments.deployments?.[0]?.versions??[];
+          assert.equal(versions.length,1,'Production must have exactly one active version before deployment');
+          assert.equal(versions[0].percentage,100,'Production baseline is not 100 percent');
+          const previous=versions[0].version_id;
+          assert.match(previous,/^[0-9a-f-]{36}$/i);
+          const schedules=await get('/schedules');
+          assert.deepEqual(schedules.schedules.map(x=>x.cron),[process.env.EXPECTED_CRON],'Production cron differs from the preserved five-minute schedule');
+          const settings=await get('/settings');
+          assert.equal(settings.compatibility_date,'2026-12-13','Unexpected Worker compatibility date');
+          const db=settings.bindings.filter(x=>x.type==='d1'&&x.name==='CONTROL_DB');
+          assert.equal(db.length,1,'Expected existing CONTROL_DB binding');
+          assert.equal(db[0].id??db[0].database_id,process.env.EXPECTED_D1,'Unexpected D1 binding; refusing release');
+          assert.ok(settings.bindings.every(x=>['secret_text','plain_text','d1'].includes(x.type)),'Unexpected binding type; refusing to alter bindings');
+          const sql="SELECT b.mode,b.tf,n.automatic,n.telegram,m.payload FROM v10_background_settings b JOIN v12_notification_settings n USING(account) JOIN v15_monitor_settings m USING(account) WHERE b.account='ASSTRADES'";
+          const u='https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/d1/database/'+process.env.EXPECTED_D1+'/query';
+          const q=await fetch(u,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({sql}),redirect:'error',signal:AbortSignal.timeout(20000)});
+          assert.equal(q.status,200,'D1 read failed');
+          const result=await q.json(); assert.equal(result.success,true,'D1 read rejected');
+          assert.equal(result.result?.[0]?.results?.length,1,'Expected exactly one ASSTRADES settings row');
+          const row=result.result[0].results[0]; assert.ok(row.payload,'Monitor settings payload missing');
+          await get('/versions/'+previous);
+          coreOutput('previous_version',previous);
+          coreOutput('baseline_bindings',settings.bindings.map(x=>x.type+'/'+x.name).sort().join(','));
+          coreOutput('baseline_settings',Buffer.from(JSON.stringify(row)).toString('base64'));
+          function coreOutput(k,v){process.stdout.write('::add-mask::'+v+'\n');process.stdout.write('::set-output name='+k+'::'+v+'\n');}
+          console.log('::notice::Read-only baseline validated: active Worker, D1, binding inventory and five-minute cron. No production writes performed.');
+          NODE
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy' && github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit' && inputs.candidate_sha == 'dbae3d50a8b5948cf1ed560ef74e951b38671adc' && vars.ALLOW_629_RELEASE == 'true'
+    needs: [validate-and-package, production-preflight]
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: 629-worker-dbae3d50a8b5948cf1ed560ef74e951b38671adc
+          path: release
+      - name: Publish immutable version and verify preserved production configuration
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PREVIOUS_VERSION: ${{ needs.production-preflight.outputs.previous_version }}
+          EXPECTED_BINDINGS: ${{ needs.production-preflight.outputs.baseline_bindings }}
+          EXPECTED_SETTINGS: ${{ needs.production-preflight.outputs.baseline_settings }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          import {createHash} from 'node:crypto';
+          const base=process.env.CF_BASE,token=process.env.CLOUDFLARE_API_TOKEN,previous=process.env.PREVIOUS_VERSION;
+          assert.ok(token&&previous);
+          const file=readFileSync('release/production-entry.mjs');
+          const expected=readFileSync('release/worker.sha256','utf8').trim().split(/\s+/)[0];
+          assert.equal(readFileSync('release/candidate.sha','utf8').trim(),process.env.CANDIDATE_SHA);
+          assert.equal(createHash('sha256').update(file).digest('hex'),expected,'Artifact SHA-256 mismatch');
+          async function api(path,body){
+            const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,...(body instanceof FormData?{}:{'Content-Type':'application/json'})},body:body?(body instanceof FormData?body:JSON.stringify(body)):undefined,redirect:'error',signal:AbortSignal.timeout(25000)});
+            assert.equal(r.status,200,'Cloudflare API failed '+path+' HTTP '+r.status);
+            const j=await r.json();assert.equal(j.success,true,'Cloudflare API rejected '+path);return j.result;
+          }
+          async function verifyActive(id){
+            const d=await api('/deployments'),v=d.deployments?.[0]?.versions??[];
+            assert.equal(v.length,1);assert.equal(v[0].percentage,100);assert.equal(v[0].version_id,id);
+            const s=await api('/schedules');assert.deepEqual(s.schedules.map(x=>x.cron),[process.env.EXPECTED_CRON]);
+          }
+          const current=(await api('/deployments')).deployments[0].versions;
+          assert.equal(current.length,1);assert.equal(current[0].version_id,previous);assert.equal(current[0].percentage,100,'Production changed after preflight; refusing release');
+          const settings=await api('/settings');
+          assert.equal(settings.compatibility_date,'2026-12-13');
+          assert.equal(settings.bindings.map(x=>x.type+'/'+x.name).sort().join(','),process.env.EXPECTED_BINDINGS,'Binding inventory changed after preflight');
+          const d1=settings.bindings.find(x=>x.name==='CONTROL_DB'&&x.type==='d1');
+          assert.equal(d1?.id??d1?.database_id,process.env.EXPECTED_D1);
+          const sql="SELECT b.mode,b.tf,n.automatic,n.telegram,m.payload FROM v10_background_settings b JOIN v12_notification_settings n USING(account) JOIN v15_monitor_settings m USING(account) WHERE b.account='ASSTRADES'";
+          const q=await fetch('https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/d1/database/'+process.env.EXPECTED_D1+'/query',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({sql}),redirect:'error'});
+          assert.equal(q.status,200);const jr=await q.json();assert.equal(jr.success,true);
+          const before=JSON.parse(Buffer.from(process.env.EXPECTED_SETTINGS,'base64').toString());
+          assert.deepEqual(jr.result?.[0]?.results?.[0],before,'D1/Telegram configuration changed after preflight');
+          const form=new FormData();
+          form.set('metadata',JSON.stringify({main_module:'production-entry.mjs',compatibility_date:settings.compatibility_date,compatibility_flags:settings.compatibility_flags??[],bindings:settings.bindings.map(x=>({type:'inherit',name:x.name}))}));
+          form.set('production-entry.mjs',new Blob([file],{type:'application/javascript+module'}),'production-entry.mjs');
+          let newId;
+          try{
+            const v=await api('/versions',form);newId=v.id;assert.match(newId,/^[0-9a-f-]{36}$/i);assert.notEqual(newId,previous);
+            const detail=await api('/versions/'+newId);
+            assert.deepEqual(detail.resources.bindings.map(x=>x.type+'/'+x.name).sort(),process.env.EXPECTED_BINDINGS.split(','));
+            await api('/deployments',{strategy:'percentage',versions:[{version_id:newId,percentage:100}]});
+            await verifyActive(newId);
+            const after=await fetch('https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/d1/database/'+process.env.EXPECTED_D1+'/query',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({sql}),redirect:'error'});
+            assert.equal(after.status,200);const ar=await after.json();assert.equal(ar.success,true);assert.deepEqual(ar.result?.[0]?.results?.[0],before,'D1/Telegram config changed during deploy');
+            console.log('::notice::Deployment verified. Current version='+newId+' rollback version='+previous+'; D1, inherited bindings and cron preserved.');
+            console.log('::notice::Rollback command inputs: rollback_version_id='+previous+' expected_current_version_id='+newId);
+          }catch(error){
+            if(newId){
+              try{
+                const live=(await api('/deployments')).deployments?.[0]?.versions??[];
+                if(live.length===1&&live[0].version_id===newId&&live[0].percentage===100){
+                  await api('/deployments',{strategy:'percentage',versions:[{version_id:previous,percentage:100}]});
+                  await verifyActive(previous);
+                  console.log('::warning::Automatic rollback to pre-deploy version '+previous+' verified.');
+                }else console.log('::error::Automatic rollback skipped: live deployment did not match the new version; manual inspection required.');
+              }catch(rollbackError){console.log('::error::Automatic rollback failed; do not retry deploy. Restore '+previous+' after inspecting production.');}
+            }
+            throw error;
+          }
+          NODE
+
+  manual-rollback:
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'rollback' && github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit' && vars.ALLOW_629_RELEASE == 'true'
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify guarded rollback target and restore prior Worker version
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TARGET_VERSION: ${{ inputs.rollback_version_id }}
+          EXPECTED_CURRENT: ${{ inputs.expected_current_version_id }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          const base=process.env.CF_BASE,token=process.env.CLOUDFLARE_API_TOKEN;
+          const target=process.env.TARGET_VERSION,current=process.env.EXPECTED_CURRENT;
+          assert.ok(token&&/^[0-9a-f-]{36}$/i.test(target??'')&&/^[0-9a-f-]{36}$/i.test(current??''),'Both version UUIDs are required');
+          async function api(path,body){
+            const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,redirect:'error',signal:AbortSignal.timeout(20000)});
+            assert.equal(r.status,200,'Cloudflare API failed '+path);const j=await r.json();assert.equal(j.success,true);return j.result;
+          }
+          const d=await api('/deployments'),v=d.deployments?.[0]?.versions??[];
+          assert.equal(v.length,1,'Rollback guard: production is not a single-version deployment');
+          assert.equal(v[0].version_id,current,'Rollback guard: active version differs from expected_current_version_id');
+          assert.equal(v[0].percentage,100);
+          await api('/versions/'+target);
+          const schedules=await api('/schedules');
+          assert.deepEqual(schedules.schedules.map(x=>x.cron),[process.env.EXPECTED_CRON],'Cron changed; refusing rollback');
+          await api('/deployments',{strategy:'percentage',versions:[{version_id:target,percentage:100}]});
+          const after=await api('/deployments'),active=after.deployments?.[0]?.versions??[];
+          assert.equal(active.length,1);assert.equal(active[0].version_id,target);assert.equal(active[0].percentage,100);
+          const cron=await api('/schedules');assert.deepEqual(cron.schedules.map(x=>x.cron),[process.env.EXPECTED_CRON]);
+          console.log('::notice::Rollback verified to '+target+'. No D1, secrets, Telegram settings or cron were modified.');
+          NODE
