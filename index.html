@@ -905,84 +905,8 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     return `${sym}__${tf}`;
   }
 
-  function generateSeedCandles(sym, tf) {
-    const baseMap = {
-      BTCUSD: 57786.60,
-      ETHUSD: 1633.07,
-      SOLUSD: 65.27,
-      XRPUSD: 0.8926
-    };
-    const volBaseMap = {
-      BTCUSD: 420,
-      ETHUSD: 3800,
-      SOLUSD: 45000,
-      XRPUSD: 6800000
-    };
-    const cfg = TF_CONFIG[tf] || TF_CONFIG['1h'];
-    const basePrice = baseMap[sym] || 100;
-    const baseVol = (volBaseMap[sym] || 1000) * Math.sqrt(cfg.scale);
-    const count = 240;
-    const now = Date.now();
-    let price = basePrice * 0.96;
-    const list = [];
-
-    let seed = (sym.charCodeAt(0) * 131 + tf.charCodeAt(0) * 17 + tf.charCodeAt(tf.length - 1) * 29 + count) % 9973;
-    function rand() {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
-    }
-
-    for (let i = 0; i < count; i++) {
-      const t = now - (count - 1 - i) * cfg.ms;
-      const wave = Math.sin(i / 14) * 0.004 + Math.cos(i / 33) * 0.003;
-      const pctMove = (rand() - 0.485) * 0.011 * Math.sqrt(cfg.scale) + wave * 0.25;
-      const open = price;
-      const close = Math.max(basePrice * 0.1, open * (1 + pctMove));
-      const wickFactor = (0.002 + rand() * 0.008) * Math.sqrt(cfg.scale);
-      const high = Math.max(open, close) * (1 + wickFactor);
-      const low = Math.max(basePrice * 0.05, Math.min(open, close) * (1 - wickFactor));
-      const vol = Math.max(10, baseVol * (0.45 + rand() * 1.35) * (1 + Math.abs(pctMove) * 25));
-
-      list.push({ t, o: open, h: high, l: low, c: close, v: vol });
-      price = close;
-    }
-
-    const last = list[list.length - 1];
-    const ratio = basePrice / last.c;
-    for (let i = 0; i < list.length; i++) {
-      list[i].o *= ratio;
-      list[i].h *= ratio;
-      list[i].l *= ratio;
-      list[i].c *= ratio;
-    }
-    return list;
-  }
-
   function ensureSeries(sym, tf) {
-    const key = getSeriesKey(sym, tf);
-    if (!state.candlesByKey[key] || state.candlesByKey[key].length < 20) {
-      state.candlesByKey[key] = generateSeedCandles(sym, tf);
-    }
-    return state.candlesByKey[key];
-  }
-
-  function aggregateCandles(candles, targetMs) {
-    if (!Array.isArray(candles) || candles.length === 0) return [];
-    const buckets = new Map();
-    for (const c of candles) {
-      const bucketStart = Math.floor(c.t / targetMs) * targetMs;
-      let b = buckets.get(bucketStart);
-      if (!b) {
-        b = { t: bucketStart, o: c.o, h: c.h, l: c.l, c: c.c, v: c.v || 0 };
-        buckets.set(bucketStart, b);
-      } else {
-        b.h = Math.max(b.h, c.h);
-        b.l = Math.min(b.l, c.l);
-        b.c = c.c;
-        b.v += c.v || 0;
-      }
-    }
-    return Array.from(buckets.values()).sort((a, b) => a.t - b.t);
+    return state.candlesByKey[getSeriesKey(sym,tf)] ?? [];
   }
 
   function getAnchorATRs(sym, activeTf, activeCandles) {
@@ -1722,6 +1646,18 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   function renderAll() {
     renderMasterMA();
     const candles = ensureSeries(state.symbol, state.tf);
+    if (!candles.length || (!['1M','1w'].includes(state.tf) && !candleFeedFresh(candles,state.tf))) {
+      const canvas=document.getElementById('priceCanvas');
+      canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
+      document.getElementById('chartTitle').textContent=state.symbol+' · '+state.tf+' · WAIT DATA';
+      document.getElementById('feedDot').className='status-dot offline';
+      document.getElementById('mtfRangePills').textContent='WAIT DATA';
+      for(const el of document.querySelectorAll('#statusText,#biasText,#dataWarning,[id^=rangeAtr],[id^=est],[id^=m],[id^=plan]')){
+        if(!el.children.length && /^(statusText|biasText|dataWarning|mtfRangePills|rangeAtr|est[A-Z]|m[A-Z0-9]|plan[A-Z])/.test(el.id) && !el.matches('input,button,select'))el.textContent='WAIT DATA';
+      }
+      for(const id of ['rsiMeter','adxMeter'])document.getElementById(id).hidden=true;
+      return;
+    }
     const ind = computeIndicators(candles);
     const atrInfo = getAnchorATRs(state.symbol, state.tf, candles);
     const mtfTrend = getClosed15mTrend(state.symbol);
@@ -1737,6 +1673,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const chgPct = prev.c > 0 ? (chg / prev.c) * 100 : 0;
 
     document.getElementById('chartTitle').textContent = `${state.symbol} · ${TF_CONFIG[state.tf].label} Chart (${state.chartMode === 'ha' ? 'Heikin Ashi' : 'Candlestick'})`;
+    document.getElementById('chartTitle').textContent+=' · '+new Date(last.t+TF_CONFIG[state.tf].ms).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',hour12:false})+' IST';
     const feedDot = document.getElementById('feedDot');
     const verified = state.deltaCandleKeys[getSeriesKey(state.symbol, state.tf)] === true;
     const isDeltaLive = verified && candleFeedFresh(candles,state.tf);
@@ -1877,7 +1814,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     if(isDeltaLive&&state.symbol==='BTCUSD'){
       // Use the same verified completed snapshot as Telegram, independent of chart visibility.
       const snapshot=window.alertSnapshot629;
-      const fresh=snapshot&&snapshot.entryFrame&&Date.now()-snapshot.generatedAt<=(snapshot.tf==='5m'?300000:900000);
+      const fresh=snapshot?.market===state.symbol&&snapshot.entryFrame&&Date.now()-snapshot.generatedAt<=(snapshot.tf==='5m'?300000:900000);
       const plan=fresh?snapshot.researchPlan:null;
       const signal=fresh?snapshot.signal:null;
       const priceText=n=>Number.isFinite(n)?formatPrice(n,state.symbol):'—';
@@ -1935,12 +1872,10 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     const resSec = tfSecMap[tf] || 300;
     const nowSec = Math.floor(Date.now() / 1000);
     const startSec = nowSec - resSec * 500 - nowSec % resSec;
+    if (state.deltaCandleKeys[key] && candleFeedFresh(ensureSeries(sym,tf),tf)) return true;
     const deltaEndpoints = [
-      `https://api.india.delta.exchange/v2/history/candles?symbol=${sym}&resolution=${tf}&start=${startSec}&end=${nowSec}`,
-      `https://api.delta.exchange/v2/history/candles?symbol=${sym}&resolution=${tf}&start=${startSec}&end=${nowSec}`,
-      `https://corsproxy.io/?${encodeURIComponent(`https://api.india.delta.exchange/v2/history/candles?symbol=${sym}&resolution=${tf}&start=${startSec}&end=${nowSec}`)}`
+      `https://api.india.delta.exchange/v2/history/candles?symbol=${encodeURIComponent(sym)}&resolution=${tf}&start=${startSec}&end=${nowSec-nowSec%resSec}`
     ];
-
     for (const url of deltaEndpoints) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 10000);
@@ -1949,7 +1884,10 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
         if (!resp.ok) continue;
         const payload = await resp.json();
         const rows = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.result) ? payload.result : null);
-        if (!Array.isArray(rows) || rows.length < 20) continue;
+        if (payload?.success!==true || !Array.isArray(rows) || (payload.symbol!=null && payload.symbol!==sym) ||
+            rows.some(r=>!r || r.synthetic || r.mock || r.random || ['mock','synthetic'].includes(r.source) ||
+              (r.symbol!=null && r.symbol!==sym) || ['time','open','high','low','close','volume'].some(k=>
+              typeof r[k]!=='number' && !(typeof r[k]==='string' && r[k].trim())))) continue;
         const parsed = rows.map(r => {
           const rawT = Number(r.time ?? r.t ?? 0);
           const tMs = rawT > 1e12 ? rawT : rawT * 1000;
@@ -1970,7 +1908,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
         }))continue;
         const unique = [...new Map(parsed.map(c=>[c.t,c])).values()].filter(c=>c.t+resSec*1000<=nowSec*1000).slice(-500);
         if(payload.success===false||unique.some((c,i)=>i&&tf!=='1M'&&c.t-unique[i-1].t!==resSec*1000))continue;
-        if (unique.length >= 20) {
+        if (['1M','1w'].includes(tf) ? unique.length>=20 : unique.length>=200 && candleFeedFresh(unique,tf)) {
           state.candlesByKey[key] = unique;
           state.deltaCandleKeys[key] = url.startsWith('https://api.india.delta.exchange/') && unique.length>=200;
           state.lastDataSuccess[key] = Date.now();
@@ -1983,36 +1921,8 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       } finally { clearTimeout(timeout); }
     }
 
-    // Non-Delta data may be displayed for reference, but is never eligible for alerts.
-    const binanceMap = { BTCUSD: 'BTCUSDT', ETHUSD: 'ETHUSDT', SOLUSD: 'SOLUSDT', XRPUSD: 'XRPUSDT' };
-    const intervalMap = { '1m': '1m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1h', '2h': '2h', '4h': '4h', '1d': '1d', '1w': '1w', '1M': '1M' };
-    const pair = binanceMap[sym], interval = intervalMap[tf];
-    if (pair && interval) {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 10000);
-      try {
-        const resp = await fetch(`https://api.binance.com/api/v3/klines?symbol=${pair}&interval=${interval}&limit=240`, { cache: 'no-store', signal: controller.signal });
-        if (resp.ok) {
-          const rows = await resp.json();
-          if (Array.isArray(rows) && rows.length >= 30) {
-            const parsed = rows.map(r => ({ t:Number(r[0]), o:Number(r[1]), h:Number(r[2]), l:Number(r[3]), c:Number(r[4]), v:Number(r[5]) }))
-              .filter(c => Number.isFinite(c.t) && [c.o,c.h,c.l,c.c,c.v].every(Number.isFinite) && c.o>0 && c.h>=Math.max(c.o,c.c,c.l) && c.l<=Math.min(c.o,c.c) && c.v>=0);
-            if (parsed.length >= 30) {
-              state.candlesByKey[key] = parsed;
-              state.deltaCandleKeys[key] = false;
-              state.lastDataSource = 'Fallback Feed (Binance) — alerts disabled';
-              if (sym === state.symbol) renderAll();
-              return false;
-            }
-          }
-        }
-      } catch (_) {
-      } finally { clearTimeout(timeout); }
-    }
-    // Do not continue presenting an old Delta feed as live after repeated failures.
-    if (state.lastDataSuccess[key] && Date.now() - state.lastDataSuccess[key] > 90000) {
-      state.deltaCandleKeys[key] = false;
-    }
+    state.deltaCandleKeys[key] = false;
+    delete state.candlesByKey[key];
     return false;
   }
 
@@ -2025,7 +1935,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   async function fetchLiveSpotPrices() {
     const targetSyms = selectedMonitorSymbols();
     for (const sym of targetSyms) {
-      for (const host of ['https://api.india.delta.exchange', 'https://api.delta.exchange']) {
+      for (const host of ['https://api.india.delta.exchange']) {
         try {
           const resp = await fetch(`${host}/v2/tickers/${sym}`, { cache: 'no-store', signal: AbortSignal.timeout(7000) });
           if (!resp.ok) continue;
@@ -2057,7 +1967,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
           for (const tf of ['1m','3m','5m','30m','1d','2h','6h']) {
             if (tf === state.tf) continue;
             const key = getSeriesKey(sym, tf);
-            if (state.deltaCandleKeys[key] !== true || Date.now() - (state.lastDataSuccess[key] || 0) >= 60000) {
+            if (!state.deltaCandleKeys[key] || !candleFeedFresh(ensureSeries(sym,tf),tf)) {
               await fetchLiveCandles(sym, tf);
             }
           }

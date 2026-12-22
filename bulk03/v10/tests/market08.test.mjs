@@ -77,3 +77,38 @@ test('summary pixels change only at the market heading, and legacy BTC defaults 
  assert.ok(!btc.subarray(0,offset).equals(eth.subarray(0,offset)));
  assert.ok(btc.subarray(offset).equals(eth.subarray(offset)));
 });
+
+test('informational retests carry independent completed times without an entry message',()=>{
+ const slot=Math.floor(nowMs/300000)*300000;
+ const event={close:slot,frame:'5m',message:'RETEST_BUY'};
+ const report=worker.scheduledReport629({market:'ETHUSD',tf:'5m',nowMs,
+  settings:{alerts:['retest'],alertFrames:['5m']},decision:{action:'WAIT'},
+  events:[event,event],page:{frame:'5m',strategy:'WMA12'},
+  charts:[{summary:[{tf:'5m',closedAt:slot,close:1476.4},{tf:'1d'}]}]});
+ assert.deepEqual(report.messages,[]);
+ assert.match(report.charts[0].caption,/INFORMATION ONLY.*CONFIRMED RETEST/);
+ assert.match(report.charts[0].caption,/5m 1476.4 12-22 00:55.*1d WAIT DATA/);
+ assert.equal(report.body.split('RETEST').length,2);
+});
+test('dashboard caches only fresh Delta candles by market and frame and clears missing data',async()=>{
+ const html=readFileSync(new URL('../../../index.html',import.meta.url),'utf8');
+ const state={candlesByKey:{},deltaCandleKeys:{},lastDataSuccess:{}};
+ const extract=(a,b)=>html.slice(html.indexOf(a),html.indexOf(b,html.indexOf(a)));
+ const get=Function('state','fetch','Date','TF_CONFIG',extract('function getSeriesKey','function getAnchorATRs')+
+  extract('function candleFeedFresh','function renderMasterMA')+extract('async function fetchLiveCandles','function applyLiveSpotPrice')+';return fetchLiveCandles');
+ let calls=0,time=nowMs;
+ const fetchFrame=get(state,async url=>{
+  calls++;
+  const market=new URL(url).searchParams.get('symbol');
+  if(calls>2)return Response.json({success:true,symbol:'ETHUSD',result:[]});
+  return fixture(market).fetchFn(url);
+ },{now:()=>time},{'1m':{ms:60000},'1d':{ms:86400000}});
+ for(const m of ['BTCUSD','ETHUSD'])for(let i=0;i<2;i++)assert.equal(await fetchFrame(m,'1m'),true);
+ assert.equal(calls,2);
+ time+=60000;
+ assert.equal(await fetchFrame('BTCUSD','1m'),false);
+ assert.equal(state.candlesByKey.BTCUSD__1m,undefined);
+ assert.equal(state.candlesByKey.ETHUSD__1m.at(-1).c,1476.4);
+ assert.equal(await fetchFrame('BTCUSD','1d'),false);
+ assert.doesNotMatch(html,/generateSeedCandles/);
+});

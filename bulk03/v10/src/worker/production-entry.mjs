@@ -1386,7 +1386,7 @@ function scheduledReport629({market="BTCUSD",page,decision,previousAlert,charts,
  if(retests.size){
   headline??='CONFIRMED RETEST';
   eventClose??=slot;
-  lines.push('CONFIRMED RETEST IST • '+[...retests].map(([k,v])=>k+' '+[...v].join('/')).join(', '));
+  lines.push((entry?'':'INFORMATION ONLY — NOT ENTRY • ')+'CONFIRMED RETEST IST • '+[...retests].map(([k,v])=>k+' '+[...v].join('/')).join(', '));
  }
  const messages=[],photos=[];
  // Page 1 follows the scan slot, independent of entry and summary events.
@@ -1400,8 +1400,10 @@ function scheduledReport629({market="BTCUSD",page,decision,previousAlert,charts,
    eventKey:tf+':'+(slot-span)+':PAGE1',eventClose:slot,fallback:''};
  }
  const body=lines.join('\n');
- const caption='629 '+market+' • '+frame+'\n'+body+'\n'+page.strategy;
  const summary=charts.find(c=>Array.isArray(c.summary));
+ const closes=summary?.summary.map(p=>p.tf+' '+(Number.isFinite(p.closedAt)&&Number.isFinite(p.close)?
+  p.close+' '+formatIstTimestamp(p.closedAt).slice(5,16):'WAIT DATA')).join(' • ');
+ const caption=['629 '+market+' • '+frame,body,page.strategy,closes&&'Candle closes IST • '+closes].filter(Boolean).join('\n');
  if(summary)photos.push({...summary,caption:caption.slice(0,1024)});
  if(entry||(terminal&&action==='SL')){
   const p=completedPlan??plan;
@@ -1536,7 +1538,7 @@ function telegramMonitor({market="BTCUSD", automatic=false, alertLevels=[], prev
     const crossDirection=directionOf(latestCross);
     const freshDirection=directionOf(latestCross.filter(e=>e.fresh));
     const historicalDirection=directionOf(latestCross.filter(e=>!e.fresh));
-    if (s.summary) summaryPanels.push({ freshDirection, historicalDirection, crossDirection, freshCount:latestCross.filter(e=>e.fresh).length, plan: frame === s.signalTf ? decision.completedPlan ?? (["BUY","SELL"].includes(decision.action) ? decision.plan : null) : null, eventPrice: frame === s.signalTf ? decision.price : null, tf: frame, closedAt: frame === s.signalTf ? decision.closed ?? c.ts + span : c.ts + span, close: c.close, above: displayAbove, below: displayBelow, total: displayValues.length, direction: displayDirection, signal: frame === s.signalTf ? decision.action : "WATCH", atr: s.atr ? b.atr14.at(-1) : null, phase: s.levels ? state?.phase : null });
+    if (s.summary) summaryPanels.push({ freshDirection, historicalDirection, crossDirection, freshCount:latestCross.filter(e=>e.fresh).length, plan: frame === s.signalTf ? decision.completedPlan ?? (["BUY","SELL"].includes(decision.action) ? decision.plan : null) : null, eventPrice: frame === s.signalTf ? decision.price : null, tf: frame, closedAt: c.ts + span, close: c.close, above: displayAbove, below: displayBelow, total: displayValues.length, direction: displayDirection, signal: frame === s.signalTf ? decision.action : "WATCH", atr: s.atr ? b.atr14.at(-1) : null, phase: s.levels ? state?.phase : null });
     if (!visible) continue;
     const volume = volumeStrength(rows, { tf: frame, nowMs });
     const baseline = (s.volumeMA === "SMA20" ? b.volSma20 : b.volEma20).at(-2);
