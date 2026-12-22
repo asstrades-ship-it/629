@@ -32,9 +32,9 @@ for(const action of ['BUY','SELL','WAIT','SL','TARGET','EXIT']){
   }:undefined;
   const {decision,report}=scan(previous?'BUY':action,previous);
   assert.equal(decision.action,action);
-  assert.equal(report.charts.length,action==='WAIT'?1:3);
+  assert.equal(report.charts.length,action==='WAIT'?1:['BUY','SELL'].includes(action)?3:2);
   assert.equal(report.messages.length,action==='WAIT'?0:1);
-  if(!file)assert.deepEqual(report.charts.map(c=>c.pageNumber),action==='WAIT'?[1]:[1,2,3]);
+  if(!file)assert.deepEqual(report.charts.map(c=>c.pageNumber),action==='WAIT'?[1]:['BUY','SELL'].includes(action)?[1,2,3]:[1,2]);
   if(action==='WAIT')assert.equal(report.fallback,'');
   else{
    const body=report.messages[0],plan=previous??decision.plan;
