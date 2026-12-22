@@ -91,6 +91,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       previous_version: ${{ steps.inspect.outputs.previous_version }}
+      baseline_bindings: ${{ steps.inspect.outputs.baseline_bindings }}
+      baseline_settings_hash: ${{ steps.inspect.outputs.baseline_settings_hash }}
     steps:
       - name: Read-only production baseline inspection
         id: inspect
