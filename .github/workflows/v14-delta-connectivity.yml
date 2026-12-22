@@ -1,0 +1,42 @@
+name: 629 Telegram incident
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  contain:
+    environment: production
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          TOKEN: ${{ secrets.CONTROL_TOKEN }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          async function api(path,body){
+            const r=await fetch('https://629.asstrades.workers.dev/'+path,{redirect:'error',method:body?'POST':'GET',headers:{authorization:'Bearer '+process.env.TOKEN,'content-type':'application/json'},body:body&&JSON.stringify(body)});
+            assert.equal(r.status,200);
+            return r.json();
+          }
+          const path='background/notifications';
+          const p=(await api(path)).preferences;
+          assert.equal(p.account,'ASSTRADES');
+          for(const k of ['automatic','mobile','telegram'])assert.equal(typeof p[k],'boolean');
+          const muted={...p,telegram:false};
+          if(p.telegram)await api(path,muted);
+          assert.deepEqual((await api(path)).preferences,muted);
+          const h=await api('health');
+          console.log('::notice::telegramOff='+(h.telegram===false)+' ordersOff='+(h.autoOrders===false)+' other preferences preserved');
+          assert.equal(h.telegram,false);
+          NODE
+      - if: always()
+        run: |
+          node --input-type=module <<'NODE'
+          const end=Date.parse('2026-12-22T13:35:00+05:30')/1000;
+          for(const symbol of ['BTCUSD','ETHUSD']){
+            const url='https://api.india.delta.exchange/v2/history/candles?'+new URLSearchParams({symbol,resolution:'5m',start:end-1800,end:end-1});
+            const {result}=await (await fetch(url)).json();
+            for(const c of result.filter(c=>[end-300,end-600].includes(+c.time))){
+              console.log('::notice::'+symbol+' close IST '+(+c.time===end-300?'13:35':'13:30')+' OHLC '+[c.open,c.high,c.low,c.close].map(Number).join(' '));
+            }
+          }
+          NODE
