@@ -683,5 +683,5 @@ if(isProduction)test('09 ETH WMA signal survives product-sizing outage and text/
  assert.equal(sent.length,4);
  for(const text of sent){assert.match(text,/ETHUSD/);assert.match(text,/SELL \/ SHORT/);assert.doesNotMatch(text,/BTCUSD/)}
  assert.equal((await run()).scanned,false);
- assert.equal(sent.length,3);
+ assert.equal(sent.length,4);
 });
