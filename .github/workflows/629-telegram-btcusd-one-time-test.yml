@@ -54,6 +54,7 @@ jobs:
           assert.equal(result.snapshot.autoOrders,false);
           assert.equal(result.snapshot.researchOnly,true);
           const pages=result.monitor?.charts??[];
+          console.log('PAGE_DATA_DIAGNOSTICS '+JSON.stringify({dataReasons:result.monitor?.dataReasons,panels:result.monitor?.charts?.[1]?.panels?.map(p=>({tf:p.tf,missing:p.missing,candles:p.candles?.length}))}));
           assert.deepEqual(pages.map(p=>p.pageNumber),[1,2,3],'Expected Main Chart, 10-timeframe HD MTF and Master Summary pages');
           assert.equal(pages[0].panels.length,3);
           assert.deepEqual(pages[0].panels.map(p=>p.tf),['5m','15m','1h']);
