@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {latestMaCrosses,crossoversAt,MA_PAIRS} from '../src/engine/mtfCrossovers.mjs';
-import {computeIndicatorBundle} from '../src/engine/indicators.mjs';
+import {calcWma,computeIndicatorBundle} from '../src/engine/indicators.mjs';
 import {masterTrend} from '../src/engine/smartMaTargets.mjs';
 const span=60000,end=Date.UTC(2026,0,2,1);
 const rows=Array.from({length:500},(_,i)=>{
@@ -44,5 +44,33 @@ test('projected frames retain all indicator values across session boundaries and
    assert.equal(optimized.dailyVwap,null);
    assert.deepEqual(project(optimized),project(normal));
   }
+ }
+});
+
+
+function directWma(values, period) {
+ const out=new Array(values.length).fill(null),denom=period*(period+1)/2;
+ for(let i=period-1;i<values.length;i++){
+  let sum=0;
+  for(let j=0;j<period;j++)sum+=values[i-period+1+j]*(j+1);
+  out[i]=sum/denom;
+ }
+ return out;
+}
+test('rolling WMA matches direct windows across all production periods and rebase boundaries',()=>{
+ const values=Array.from({length:1600},(_,i)=>44000+Math.sin(i/13)*700+Math.cos(i/7)*19+i*.037);
+ for(const period of [1,2,12,50,144,200,500]){
+  const actual=calcWma(values,period),expected=directWma(values,period);
+  assert.deepEqual(actual.slice(0,period-1),expected.slice(0,period-1));
+  for(let i=period-1;i<values.length;i++)
+   assert.ok(Math.abs(actual[i]-expected[i])<1e-7,'period '+period+' index '+i+' drift '+Math.abs(actual[i]-expected[i]));
+ }
+});
+test('rolling WMA preserves null coercion and direct fallback for non-finite values',()=>{
+ assert.deepEqual(calcWma([1,null,3],2),[null,1/3,2]);
+ const values=[1,2,NaN,4,5,6],actual=calcWma(values,2),expected=directWma(values,2);
+ for(let i=0;i<actual.length;i++){
+  if(Number.isNaN(expected[i]))assert.ok(Number.isNaN(actual[i]));
+  else assert.equal(actual[i],expected[i]);
  }
 });
