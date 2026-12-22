@@ -89,10 +89,10 @@ function telegramClient({ botToken, chatId, fetchFn = fetch, renderChart }) {
     }
     if (!response.ok || data?.ok !== true) {
       const code = Number(data?.error_code ?? response.status);
-      const rejected = data?.ok === false;
+      const rateLimited = code === 429, serverFailure = code >= 500;
       throw Object.assign(Error(response.ok ? "TELEGRAM_REJECTED" : "TELEGRAM_HTTP_FAILURE"), {
-        uncertain: !rejected && method !== "getMe",
-        retry: code === 429 || code >= 500,
+        uncertain: method !== "getMe" && (!data || data?.ok !== false || serverFailure),
+        retry: rateLimited,
         delay: Math.max(0, Number(data?.parameters?.retry_after) || 0) * 1e3
       });
     }
