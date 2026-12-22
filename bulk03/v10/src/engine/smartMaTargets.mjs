@@ -56,7 +56,9 @@ export function masterTrend(histories,nowMs=Date.now(),frames=STATUS_TFS,aggrega
   const full=histories[tf];
   const cached=full?.length===v.candles.length&&full.at(-1).ts===v.candles.at(-1).ts?bundles?.get(tf):null;
   const closes=cached?null:v.candles.map(c=>c.close);
-  const w=cached?cached.wma12.at(-1):calcWma(closes.slice(-12),12).at(-1);
+  // Match the exact last-window WMA result regardless of whether the broader
+  // request-local bundle is cached; EMA series remain shared from that bundle.
+  const w=calcWma(v.candles.slice(-12).map(c=>c.close),12).at(-1);
   const e=cached?cached.ema21.at(-1):calcEma(closes,21).at(-1);
   const a=cached?cached.ema200.at(-1):calcEma(closes,200).at(-1);
   if(![w,e,a].every(Number.isFinite)){out[tf]={status:'PENDING',reason:'WAIT_DATA',missing:true};continue;}
