@@ -24,7 +24,7 @@ const mainFrames=['5m','15m','1h'];
 const marketPrice=(market,x)=>Number.isFinite(x)?x.toFixed(['XRPUSD','SOLUSD'].includes(market)?4:2):'WAIT DATA';
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'—';
 export function monitorSettings(raw){
- const defaults={...entryDefaults,markets:['BTCUSD'],every5mStatus:true,buyEntry:true,sellEntry:true,retestEntry:true,directionAlerts:true,candleRecovery:true,directionInterval:15,imageMode:'change',rangeMode:'AUTO_ATR',rangeAtr:3,rangePercent:1,rangePoints:1000,masterTheme:'dark',layout:'grid',signalTf:'5m',night:false,nightStart:'22:00',nightEnd:'06:00',rr:3,volumeFilter:false,volumeMA:'SMA20',multiplier:1,images:[],strategies:[],details:true,alertFrames:STATUS_TFS,frames:STATUS_TFS,summary:false,widths:{},colors:{},styles:{},indicators:selectedIndicators,alerts:['status','cross','break','retest'],charts:true,hdChart:false,darkChart:false,telegramText:true,master:true,volume:false,atr:false,levels:false};
+ const defaults={...entryDefaults,markets:['BTCUSD'],every5mStatus:true,waitAlerts:false,buyEntry:true,sellEntry:true,retestEntry:true,directionAlerts:true,candleRecovery:true,directionInterval:15,imageMode:'change',rangeMode:'AUTO_ATR',rangeAtr:3,rangePercent:1,rangePoints:1000,masterTheme:'dark',layout:'grid',signalTf:'5m',night:false,nightStart:'22:00',nightEnd:'06:00',rr:3,volumeFilter:false,volumeMA:'SMA20',multiplier:1,images:[],strategies:[],details:true,alertFrames:STATUS_TFS,frames:STATUS_TFS,summary:false,widths:{},colors:{},styles:{},indicators:selectedIndicators,alerts:['status','cross','break','retest'],charts:true,hdChart:false,darkChart:false,telegramText:true,master:true,volume:false,atr:false,levels:false};
  const input=raw===undefined?{}:JSON.parse(raw);
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('INVALID_SETTINGS');
  for(const [key,value] of Object.entries(input)){
@@ -389,8 +389,9 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
  for(const chart of charts)chart.market=market;
  const close=histories[s.signalTf]?.findLast(c=>c.ts+RESOLUTION_MS[s.signalTf]<=nowMs)?.ts+RESOLUTION_MS[s.signalTf];
  const delivery=directionDelivery({vwapReference,rows:histories['15m'],nowMs,settings:s,previous:previousDirection??null})??{};
- if(!s.directionAlerts){delivery.directionChanged=false;delivery.periodicDue=false;}
- if(s.every5mStatus&&latest5mClose>(lastCloses['5m']??0)){
+ const waitMuted=decision.action==='WAIT'&&!s.waitAlerts;
+ if(!s.directionAlerts||waitMuted){delivery.directionChanged=false;delivery.periodicDue=false;}
+ if(s.every5mStatus&&!waitMuted&&latest5mClose>(lastCloses['5m']??0)){
   delivery.periodicDue=true;
   delivery.statusClose=latest5mClose;
   fastCloses['5m']=latest5mClose;
