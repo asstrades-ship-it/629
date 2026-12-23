@@ -17,7 +17,7 @@ on:
         description: Must equal the frozen verified alert commit
         type: string
         required: true
-        default: dbae3d50a8b5948cf1ed560ef74e951b38671adc
+        default: 95c4ec5de74599f28a6e74ea353d158d824e2f5e
       rollback_version_id:
         description: Prior Worker version UUID (rollback only)
         type: string
@@ -33,13 +33,13 @@ concurrency:
   group: asstrades-629-production
   cancel-in-progress: false
 env:
-  CANDIDATE_SHA: dbae3d50a8b5948cf1ed560ef74e951b38671adc
+  CANDIDATE_SHA: 95c4ec5de74599f28a6e74ea353d158d824e2f5e
   CF_BASE: https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/workers/scripts/629
   EXPECTED_D1: f7b694c5-eeac-43d2-87d9-1a0a31e9c7b9
   EXPECTED_CRON: '2-59/5 * * * *'
 jobs:
   validate-and-package:
-    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit' && (github.event_name == 'push' || inputs.candidate_sha == 'dbae3d50a8b5948cf1ed560ef74e951b38671adc')
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit' && (github.event_name == 'push' || inputs.candidate_sha == '95c4ec5de74599f28a6e74ea353d158d824e2f5e')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -49,7 +49,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: dbae3d50a8b5948cf1ed560ef74e951b38671adc
+          ref: 95c4ec5de74599f28a6e74ea353d158d824e2f5e
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -78,13 +78,13 @@ jobs:
           printf '%s\n' "$CANDIDATE_SHA" > "$RUNNER_TEMP/629-release/candidate.sha"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: 629-worker-dbae3d50a8b5948cf1ed560ef74e951b38671adc
+          name: 629-worker-95c4ec5de74599f28a6e74ea353d158d824e2f5e
           path: ${{ runner.temp }}/629-release/
           if-no-files-found: error
           retention-days: 30
 
   production-preflight:
-    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy' && github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit' && inputs.candidate_sha == 'dbae3d50a8b5948cf1ed560ef74e951b38671adc' && vars.ALLOW_629_RELEASE == 'true'
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy' && github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit' && inputs.candidate_sha == '95c4ec5de74599f28a6e74ea353d158d824e2f5e' && vars.ALLOW_629_RELEASE == 'true'
     needs: validate-and-package
     environment: production
     runs-on: ubuntu-24.04
@@ -142,7 +142,7 @@ jobs:
           NODE
 
   deploy:
-    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy' && github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit' && inputs.candidate_sha == 'dbae3d50a8b5948cf1ed560ef74e951b38671adc' && vars.ALLOW_629_RELEASE == 'true'
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy' && github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit' && inputs.candidate_sha == '95c4ec5de74599f28a6e74ea353d158d824e2f5e' && vars.ALLOW_629_RELEASE == 'true'
     needs: [validate-and-package, production-preflight]
     environment: production
     runs-on: ubuntu-24.04
@@ -150,7 +150,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
         with:
-          name: 629-worker-dbae3d50a8b5948cf1ed560ef74e951b38671adc
+          name: 629-worker-95c4ec5de74599f28a6e74ea353d158d824e2f5e
           path: release
       - name: Publish immutable version and verify preserved production configuration
         env:
