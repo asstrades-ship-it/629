@@ -97,7 +97,7 @@ export function mountMonitor(call,apply){
    for(const m of MARKETS)switchOption('markets',m,m);
   }
   if(Object.hasOwn(s,'every5mStatus'))section('Automatic delivery rules');
-  for(const [key,title] of Object.entries({every5mStatus:'Every 5M status',buyEntry:'BUY / LONG',sellEntry:'SELL / SHORT',directionAlerts:'Direction change',candleRecovery:'Candle recovery'}))if(Object.hasOwn(s,key))toggle(title,s[key],on=>s[key]=on);
+  for(const [key,title] of Object.entries({every5mStatus:'Every 5M status',waitAlerts:'WAIT / status alerts',buyEntry:'BUY / LONG',sellEntry:'SELL / SHORT',directionAlerts:'Direction change',candleRecovery:'Candle recovery'}))if(Object.hasOwn(s,key))toggle(title,s[key],on=>s[key]=on);
   field('Chart layout','layout',['grid','vertical'],'grid');
   section('Alert timeframes');
   for(const frame of frames)option('alertFrames',[frame],frame);
@@ -140,7 +140,7 @@ export function mountMonitor(call,apply){
    const data=await call('monitor',write?{interval:model.newInterval,telegram:model.telegram,mobile:model.mobile,settings:model.settings}:undefined);
    if(write&&JSON.stringify(model.settings.strategies)!==JSON.stringify(data.settings.strategies))
     throw Error('Strategy save could not be verified. Reload settings.');
-   if(write)for(const key of ['markets','charts','hdChart','darkChart','telegramText','images','alerts','alertFrames','frames','every5mStatus','buyEntry','sellEntry','directionAlerts','candleRecovery']){
+   if(write)for(const key of ['markets','charts','hdChart','darkChart','telegramText','images','alerts','alertFrames','frames','every5mStatus','waitAlerts','buyEntry','sellEntry','directionAlerts','candleRecovery']){
     if(JSON.stringify(model.settings[key])!==JSON.stringify(data.settings[key]))
      throw Error(key+' save could not be verified. Reload settings.');
    }
