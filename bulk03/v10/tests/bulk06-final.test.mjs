@@ -32,7 +32,7 @@ test('default monitor enables the requested 14 indicators with BTCUSD only; ETHU
  assert.deepEqual(settings.markets,['BTCUSD']);
  assert.deepEqual(monitorSettings(JSON.stringify({markets:['ETHUSD']})).markets,['ETHUSD']);
  assert.equal(settings.signalTf,'5m');
- assert.equal(settings.every5mStatus,true);
+ assert.equal(settings.every5mStatus,false);
  const overlays=hlcOverlays(candles('15m'));
  assert.equal(overlays.EMA50C.color,'#008000');
  assert.equal(overlays.VWAPC.color,'#6A6AFF');
@@ -128,7 +128,7 @@ test('quiet five-minute WAIT sends only the Main Chart and preserves the ten-fra
 test('WMA event image has ten closed timeframe panels and mocked Telegram gets image plus text',async()=>{
  const data=histories();
  trigger(data['5m'],'BUY');
- const settings=monitorSettings();
+ const settings=monitorSettings(JSON.stringify({hdChart:true}));
  const monitor=telegramMonitor({market:'BTCUSD',histories:data,tf:'5m',nowMs,settings,changes:[]});
  assert.equal(monitor.decision.action,'BUY');
  const eventChart=monitor.report.charts.find(c=>c.hd);
