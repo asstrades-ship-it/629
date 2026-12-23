@@ -119,7 +119,7 @@ test('quiet five-minute WAIT sends only the Main Chart and preserves the ten-fra
  assert.deepEqual(monitor.report.messages,[]);
  assert.equal(monitor.report.silent,false);
  const main=Buffer.from(await workerChartPng(monitor.report.charts[0]));
- assert.deepEqual([main.readUInt32BE(16),main.readUInt32BE(20)],[1440,1080]);
+ assert.deepEqual([main.readUInt32BE(16),main.readUInt32BE(20)],[2160,1620]);
  const png=Buffer.from(await workerChartPng(chart));
  assert.equal(png.readUInt32BE(16),2160);
  assert.equal(png.readUInt32BE(20),4050);

@@ -303,7 +303,7 @@ test('manual report verifies photo receipts and rejects incomplete responses '+m
 
 test('HD chart always has ten timeframes and exactly fourteen default indicator overlays',()=>{
  const nowMs=Date.UTC(2026,11,15,12);
- const settings=monitorSettings(JSON.stringify({frames:['2h','4h'],hdChart:true,strategies:Array.from({length:26},(_,i)=>'S'+String(i+1).padStart(2,'0'))}));
+ const settings=monitorSettings(JSON.stringify({frames:['2h','4h'],charts:false,hdChart:true,strategies:Array.from({length:26},(_,i)=>'S'+String(i+1).padStart(2,'0'))}));
  const histories=Object.fromEntries(settings.frames.map(tf=>[tf,Array.from({length:500},(_,i)=>({
   ts:nowMs-(500-i)*RESOLUTION_MS[tf],open:1000+i,high:1002+i,low:999+i,close:1001+i,volume:10
  }))]));
