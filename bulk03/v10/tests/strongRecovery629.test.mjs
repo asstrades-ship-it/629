@@ -204,3 +204,69 @@ for(const side of ['BUY','SELL']){
   }
  });
 }
+
+for(const side of ['BUY','SELL']){
+ test('629 missed management candles '+side,()=>{
+  const span=300000;
+  const d=side==='BUY'?1:-1;
+  const rows=Array.from({length:300},(_,i)=>({
+   ts:1700000100000+i*span,
+   open:90000,close:90000,
+   high:90010,low:89990,volume:100
+  }));
+
+  const previous={
+   side,frame:'5m',entry:90000,
+   stop:90000-d*150,
+   target:90000+d*450,
+   closed:rows.at(-1).ts+span,
+   managementState:'NORMAL',
+   managementClosed:rows.at(-1).ts+span
+  };
+
+  for(const offset of [40,10,45]){
+   const price=90000+d*offset;
+   rows.push({
+    ts:rows.at(-1).ts+span,
+    open:price,close:price,
+    high:price+10,low:price-10,
+    volume:100
+   });
+  }
+
+  const input={
+   rows,frame:'5m',previous,
+   signal:{action:'WAIT'},
+   atr:20,rr:3,signalOnly:true,
+   nowMs:rows.at(-1).ts+span
+  };
+
+  const result=reportPlan(input);
+  assert.deepEqual(worker.reportPlan(input),result);
+
+  assert.deepEqual(
+   result.managementEvents.map(e=>e.type),
+   [
+    side==='BUY'?'STRONG_LONG':'STRONG_SHORT',
+    'WAIT_FOR_EXIT',
+    'RECOVERY'
+   ]
+  );
+
+  assert.deepEqual(
+   result.managementEvents.map(e=>e.closed),
+   [1,2,3].map(i=>previous.closed+i*span)
+  );
+
+  assert.equal(result.plan.managementState,'STRONG');
+  assert.equal(result.plan.entry,previous.entry);
+  assert.equal(result.plan.stop,previous.stop);
+  assert.equal(result.plan.target,previous.target);
+
+  const restored=JSON.parse(JSON.stringify(result.plan));
+  const repeat=reportPlan({...input,previous:restored});
+
+  assert.equal(repeat.managementEvents?.length??0,0);
+  assert.equal(repeat.managementEvent,undefined);
+ });
+}
