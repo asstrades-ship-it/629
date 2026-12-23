@@ -389,7 +389,8 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
  for(const chart of charts)chart.market=market;
  const close=histories[s.signalTf]?.findLast(c=>c.ts+RESOLUTION_MS[s.signalTf]<=nowMs)?.ts+RESOLUTION_MS[s.signalTf];
  const delivery=directionDelivery({vwapReference,rows:histories['15m'],nowMs,settings:s,previous:previousDirection??null})??{};
- if(!s.directionAlerts){delivery.directionChanged=false;delivery.periodicDue=false;}
+ const waitMuted=decision.action==='WAIT'&&!s.every5mStatus;
+ if(!s.directionAlerts||waitMuted){delivery.directionChanged=false;delivery.periodicDue=false;}
  if(s.every5mStatus&&latest5mClose>(lastCloses['5m']??0)){
   delivery.periodicDue=true;
   delivery.statusClose=latest5mClose;
