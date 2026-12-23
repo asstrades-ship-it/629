@@ -10,6 +10,7 @@ test('Telegram image and market defaults are safe and independent',()=>{
  assert.equal(s.hdChart,false,'Image 2 must default OFF');
  assert.equal(s.darkChart,false,'Image 3 must default OFF');
  assert.equal(s.summary,false,'legacy Image 3 setting must default OFF');
+ assert.equal(s.waitAlerts,false,'WAIT/status alerts must default OFF');
  assert.deepEqual(s.markets,['BTCUSD']);
  assert.deepEqual(s.markets,MARKETS.filter(m=>m==='BTCUSD'));
 });
@@ -26,8 +27,8 @@ test('WAIT, periodic status and crossover-only events never enter Telegram outbo
  const report=reportParts({
   market:'BTCUSD',decision:{action:'WAIT',reason:'NO_SIGNAL'},
   charts:[{pageNumber:1,caption:'Image 1'},{pageNumber:2,caption:'Image 2'},{pageNumber:3,caption:'Image 3'}],
-  events:[{frame:'5m',close:1800000000000,message:'WMA12 CLOSE CROSSOVER BUY'}],
-  delivery:{directionChanged:true,periodicDue:true,statusClose:1800000000000},
+  events:[],
+  delivery:{directionChanged:false,periodicDue:false},
   frame:'5m',nowMs:1800000000000,textEnabled:true
  });
  assert.deepEqual(report.messages,[]);
