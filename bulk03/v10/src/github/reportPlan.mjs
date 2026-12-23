@@ -38,6 +38,8 @@ export function reportPlan({market,product,previous,rows,frame,signal,atr,rr,sig
  if(!Number.isFinite(nowMs)||!span||closed>nowMs||
     rows.some((c,i)=>!Number.isSafeInteger(c.ts)||c.ts%span!==0||(i>0&&c.ts!==rows[i-1].ts+span)))
   return {action:'WAIT',reason:'WAIT_DATA',plan:previous??null};
+ if(previous&&previous.frame!==frame)
+  return {action:'WAIT',reason:'ACTIVE_TRADE_ORIGINAL_TIMEFRAME',plan:previous};
  if(previous?.frame===frame){
   if(closed<=previous.closed)return {action:'WAIT',reason:'HOLD',plan:previous};
   const long=previous.side==='BUY';
@@ -45,6 +47,21 @@ export function reportPlan({market,product,previous,rows,frame,signal,atr,rr,sig
    if(c.ts<previous.closed)continue;
    if(long?c.low<=previous.stop:c.high>=previous.stop)return {action:'SL',price:previous.stop,closed:c.ts+RESOLUTION_MS[frame],completedPlan:previous};
    if(long?c.high>=previous.target:c.low<=previous.target)return {action:'TARGET',price:previous.target,closed:c.ts+RESOLUTION_MS[frame],completedPlan:previous};
+  }
+  if(rows.length>=13){
+   const wma12At=i=>{
+    const window=rows.slice(i-11,i+1);
+    if(window.length!==12||!window.every(c=>Number.isFinite(c.close)))return NaN;
+    return window.reduce((sum,c,j)=>sum+c.close*(j+1),0)/78;
+   };
+   const i=rows.length-1;
+   const a=wma12At(i-1),b=wma12At(i);
+   const p=rows[i-1];
+   const crossed=long
+    ?p.close>=a&&bar.close<b
+    :p.close<=a&&bar.close>b;
+   if(Number.isFinite(a)&&Number.isFinite(b)&&crossed)
+    return {action:'EXIT',reason:'WMA12_CLOSE_EXIT',price:bar.close,closed,completedPlan:previous};
   }
   if(signal&&signal.action!=='WAIT'&&signal.action!==previous.side)return {action:'EXIT',price:bar.close,closed,completedPlan:previous};
   return {action:'WAIT',reason:'HOLD',plan:previous};
@@ -96,10 +113,10 @@ export function reportParts({market="BTCUSD",strategies,decision,charts,events=[
   return {...c,caption};
  });
  if(!actionable){
-  const infoEvents=[...events].filter(e=>e.message.startsWith('WMA12 CLOSE CROSSOVER')||
+  const infoEvents=[...events].filter(e=>e.message.startsWith('WMA12 CLOSE CROSSOVER')||e.message.startsWith('STRONG LONG')||e.message.startsWith('STRONG SHORT')||e.message.startsWith('VWAP CROSSOVER')||e.message.startsWith('VWAP RETEST')||
    /crossed (?:ABOVE|BELOW)\b| → |^BREAKOUT\b|^BREAKDOWN\b|^FAILED_|^RETEST_(?:BUY|SELL)\b|^S\d+ .*RETEST/.test(e.message))
    .sort((a,b)=>a.close-b.close);
-  const wmaCross=infoEvents.some(e=>/WMA12 CLOSE CROSSOVER/.test(e.message));
+  const wmaCross=infoEvents.some(e=>/WMA12 CLOSE CROSSOVER|STRONG (?:LONG|SHORT)/.test(e.message));
   const periodic=!!delivery&&(delivery.directionChanged||delivery.periodicDue);
   const retest=infoEvents.some(e=>/\bRETEST\b|RETEST_/.test(e.message));
   const main=photos.find(c=>c.pageNumber===1);

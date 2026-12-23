@@ -50,12 +50,13 @@ for(const dir of [1,-1]){
   assert.equal(run({}, {nowMs:closed+300000}).action,'WAIT');
   histories['1m'].push({...histories['1m'].at(-1),ts:closed,close:0});
   assert.equal(run({}, {nowMs:closed+120000}).action,side);
-  assert.equal(run({}, {histories:{'5m':history}}).reason,'WAIT_MASTER_TREND_DATA');
+  assert.equal(run({trend15m:true},{histories:{'5m':history}}).reason,'WAIT_MASTER_TREND_CONFIRMATION');
   assert.equal(run({trend1m:false,trend3m:false},{histories:{'5m':history,'15m':bars(900000,0)}}).action,side);
   set(-1,1);
-  assert.match(run().reason,/READY/);
-  assert.equal(run().action,'WAIT');
-  assert.equal(run({},{selected:{action:side,reason:'CLOSE_CROSSED_'+(dir>0?'ABOVE':'BELOW')+'_WMA12'}}).action,'WAIT');
+  assert.equal(run().reason,dir>0?'WMA12_CLOSE_LONG':'WMA12_CLOSE_SHORT');
+  assert.equal(run().action,side);
+  assert.equal(run({breakoutEntry:false}).action,'WAIT');
+  assert.equal(run({},{selected:{action:side,reason:'CLOSE_CROSSED_'+(dir>0?'ABOVE':'BELOW')+'_WMA12'}}).action,side);
   set(-2,20);set(-1,25);
   assert.equal(run().action,'WAIT');
   set(-1,25,true);
@@ -124,6 +125,15 @@ test('closed signal cursor survives JSON restart and suppresses duplicate BUY',(
  assert.equal(second.decision.action,'WAIT');
  assert.equal(second.report.messages.length,0,JSON.stringify(second.report.messages));
 });
+test('disabled master trend bypasses trend classification while enabled master enforces it',()=>{
+ const history=bars(300000,0),histories={'5m':history,'15m':bars(900000,0)};
+ const set=(index,price)=>Object.assign(history.at(index),{open:price,close:price,high:price+2,low:price-2});
+ set(-2,90000);set(-1,90025);
+ const enabled=primaryEntry({histories,nowMs:closed,settings:{trend15m:true}});
+ const disabled=primaryEntry({histories,nowMs:closed,settings:{trend15m:false}});
+ assert.equal(enabled.action,'WAIT');
+ assert.equal(disabled.action,'BUY');
+});
 test('signal-only plan tracks all target milestones without product sizing',()=>{
  const side='SELL',sign=-1;
  const rows=[{ts:closed-300000,close:90000,high:90001,low:89999}];
@@ -158,3 +168,68 @@ for(const side of ['BUY','SELL'])for(const rr of [3,5])test(side+' net '+rr+' af
   assert.ok(restored.targets[0].hit);
  }
 });
+
+
+for(const side of ['BUY','SELL']){
+ test('629 dedicated WMA exit safety '+side,()=>{
+  const dir=side==='BUY'?1:-1;
+  const rows=bars(300000,0);
+
+  Object.assign(rows.at(-1),{
+   open:90000,
+   close:90000-dir*20,
+   high:90025,
+   low:89975
+  });
+
+  const previous={
+   side,
+   entry:90000,
+   stop:90000-dir*150,
+   target:90000+dir*450,
+   frame:'5m',
+   closed:closed-300000,
+   rr:3,
+   signalOnly:true
+  };
+
+  const args={
+   rows,frame:'5m',nowMs:closed,
+   previous,signal:{action:'WAIT'},
+   atr:100,rr:3,signalOnly:true
+  };
+
+  for(const plan of [modularPlan,worker.reportPlan]){
+   const exit=plan(args);
+
+   assert.equal(exit.action,'EXIT');
+   assert.equal(exit.reason,'WMA12_CLOSE_EXIT');
+   assert.deepEqual(exit.completedPlan,previous);
+
+   const mismatch=plan({
+    ...args,
+    frame:'15m',
+    rows:bars(900000,0),
+    signal:{action:side}
+   });
+
+   assert.equal(mismatch.action,'WAIT');
+   assert.equal(mismatch.reason,'ACTIVE_TRADE_ORIGINAL_TIMEFRAME');
+   assert.deepEqual(mismatch.plan,previous);
+
+   const hit=rows.map(c=>({...c}));
+   hit.at(-1)[dir>0?'low':'high']=previous.stop;
+   hit.at(-1)[dir>0?'high':'low']=previous.target;
+
+   assert.equal(plan({...args,rows:hit}).action,'SL');
+
+   const hold=plan({
+    ...args,
+    rows:bars(300000,0)
+   });
+
+   assert.equal(hold.action,'WAIT');
+   assert.deepEqual(hold.plan,previous);
+  }
+ });
+}

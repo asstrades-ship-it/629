@@ -979,6 +979,8 @@ function reportPlan({market,product,previous,rows,frame,signal,atr,rr,signalOnly
  if(!Number.isFinite(nowMs)||!span||closed>nowMs||
     rows.some((c,i)=>!Number.isSafeInteger(c.ts)||c.ts%span!==0||(i>0&&c.ts!==rows[i-1].ts+span)))
   return {action:'WAIT',reason:'WAIT_DATA',plan:previous??null};
+ if(previous&&previous.frame!==frame)
+  return {action:'WAIT',reason:'ACTIVE_TRADE_ORIGINAL_TIMEFRAME',plan:previous};
  if(previous?.frame===frame){
   if(closed<=previous.closed)return {action:'WAIT',reason:'HOLD',plan:previous};
   const long=previous.side==='BUY';
@@ -986,6 +988,21 @@ function reportPlan({market,product,previous,rows,frame,signal,atr,rr,signalOnly
    if(c.ts<previous.closed)continue;
    if(long?c.low<=previous.stop:c.high>=previous.stop)return {action:'SL',price:previous.stop,closed:c.ts+RESOLUTION_MS[frame],completedPlan:previous};
    if(long?c.high>=previous.target:c.low<=previous.target)return {action:'TARGET',price:previous.target,closed:c.ts+RESOLUTION_MS[frame],completedPlan:previous};
+  }
+  if(rows.length>=13){
+   const wma12At=i=>{
+    const window=rows.slice(i-11,i+1);
+    if(window.length!==12||!window.every(c=>Number.isFinite(c.close)))return NaN;
+    return window.reduce((sum,c,j)=>sum+c.close*(j+1),0)/78;
+   };
+   const i=rows.length-1;
+   const a=wma12At(i-1),b=wma12At(i);
+   const p=rows[i-1];
+   const crossed=long
+    ?p.close>=a&&bar.close<b
+    :p.close<=a&&bar.close>b;
+   if(Number.isFinite(a)&&Number.isFinite(b)&&crossed)
+    return {action:'EXIT',reason:'WMA12_CLOSE_EXIT',price:bar.close,closed,completedPlan:previous};
   }
   if(signal&&signal.action!=='WAIT'&&signal.action!==previous.side)return {action:'EXIT',price:bar.close,closed,completedPlan:previous};
   return {action:'WAIT',reason:'HOLD',plan:previous};
@@ -1227,7 +1244,7 @@ function monitorSettings(raw) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("INVALID_SETTINGS");
   for (const [key, value] of Object.entries(input)) {
     if (!Object.hasOwn(defaults, key)) throw Error("INVALID_SETTINGS");
-    const enums = { layout: ["grid", "vertical"], signalTf: ["5m","15m"], rr: [3, 5], volumeMA: ["SMA20", "EMA20"], multiplier: [1, 1.5, 2] };
+    const enums = { layout: ["grid", "vertical"], signalTf: STATUS_TFS, rr: [3, 5], volumeMA: ["SMA20", "EMA20"], multiplier: [1, 1.5, 2] };
     if (Object.hasOwn(enums, key)) {
       if (!enums[key].includes(value)) throw Error("INVALID_SETTINGS");
       continue;
@@ -1513,25 +1530,8 @@ function scheduledReport629({market="BTCUSD",page,decision,previousAlert,charts,
 
 function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=false, alertLevels=[], previousAlert, histories, changes, nowMs, bundles, overlaysByFrame, vwapReference = commonVwap(histories["5m"] ?? [], nowMs), tf, settings: s, lastCloses = {}, previousPlan, baseDecision }) {
   let selectedEntry;
-  // One persisted plan per market. Keep its frame through exit, otherwise
-  // prefer the configured five-minute entry when both bars trigger together.
-  if(automatic && tf==='5m' && s.signalTf==='5m' && ['BTCUSD','ETHUSD'].includes(market)){
-    const slot=Math.floor(nowMs/300000)*300000;
-    if(previousPlan?.frame==='15m'){
-      s={...s,signalTf:'15m'};
-    }else if(!previousPlan && slot%900000===0 && s.alertFrames.includes('15m')
-      && slot>(lastCloses['15m']??0) && !dataReasons['15m'] && !dataReasons['5m']){
-      const candidate=frame=>primaryEntry({histories,tf:frame,nowMs,settings:s,rr:s.rr,
-        bundle:bundles?.get(frame),overlays:overlaysByFrame?.get(frame),bundles});
-      selectedEntry=candidate('5m');
-      if(selectedEntry.action==='WAIT' && selectedEntry.reason!=='WAIT_DATA'){
-        const fifteen=candidate('15m');
-        if(fifteen.plan){
-          selectedEntry=fifteen;
-          s={...s,signalTf:'15m'};
-        }
-      }
-    }
+  if(previousPlan && STATUS_TFS.includes(previousPlan.frame)){
+    s={...s,signalTf:previousPlan.frame};
   }
   const marketPrice=v=>Number.isFinite(v)?v.toFixed(['XRPUSD','SOLUSD'].includes(market)?4:2):'WAIT DATA';
   const panels = [], summaryPanels = [], charts = [], lines = ["629 "+market+" \u2022 completed candles"], events = [];
@@ -2460,7 +2460,7 @@ function entryChecks({settings,histories,closed,bar,b,side,rr,bundles}){
 }
 function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,settings={},bundle,overlays,bundles,selected}){
  const s={...entryDefaults,...settings},span=RESOLUTION_MS[tf],closed=Math.floor(nowMs/span)*span;
- if(!['5m','15m'].includes(tf))return {action:'WAIT',reason:'INVALID_ENTRY_TIMEFRAME',checks:{},trend:{},rr};
+ if(!STATUS_TFS.includes(tf))return {action:'WAIT',reason:'INVALID_ENTRY_TIMEFRAME',checks:{},trend:{},rr};
  const rows=(histories?.[tf]??[]).filter(c=>c.ts+span<=closed);
  const v=validateCandles(rows,{timeframe:tf,nowMs:closed});
  if(!v.ok||v.candles.length<201||v.candles.at(-1)?.ts!==closed-span)
@@ -2485,17 +2485,26 @@ function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,settings={},bundl
  }
  if(s.breakoutEntry&&breakout){action=breakout;reason=action==='BUY'?'WMA12_HIGH_BREAKOUT':'WMA12_LOW_BREAKDOWN'}
  else if(retest){action=retest;reason='CONFIRMED_RETEST_NO_FRESH_CROSSOVER'}
- else if(closeCrossover)reason='WMA12_CLOSE_CROSSOVER_READY_'+(closeCrossover==='ABOVE'?'LONG':'SHORT');
+ else if(s.breakoutEntry&&closeCrossover){
+  action=closeCrossover==='ABOVE'?'BUY':'SELL';
+  reason=action==='BUY'?'WMA12_CLOSE_LONG':'WMA12_CLOSE_SHORT';
+ }
  const b=bundle??computeIndicatorBundle(rows);
  const {checks,trend,obstacles,blocked}=entryChecks({settings:s,histories,closed,bar:c,b,side:action,rr,bundles});
- checks.breakoutEntry=s.breakoutEntry?(breakout?'PASS':'FAIL'):'OFF';
+ checks.breakoutEntry=s.breakoutEntry?((breakout||closeCrossover)?'PASS':'FAIL'):'OFF';
  checks.retestEntry=s.retestEntry?(retest?'PASS':'FAIL'):'OFF';
  const master=masterTrend15m(histories,closed,bundles);
  const info={checks,trend,rr,obstacles,masterTrend:master,closeCrossover,informationalFilters:blocked?{blocked,checks}:null};
  if(action==='WAIT')return {...info,action,reason};
- if(master.status==='WAIT DATA')return {...info,action:'WAIT',reason:'WAIT_MASTER_TREND_DATA',rawCandidate:{direction:action,type:reason}};
- if(master.status==='BULLISH'&&action==='SELL')return {...info,action:'WAIT',reason:'MASTER_TREND_LONG_ONLY',rawCandidate:{direction:action,type:reason}};
- if(master.status==='BEARISH'&&action==='BUY')return {...info,action:'WAIT',reason:'MASTER_TREND_SHORT_ONLY',rawCandidate:{direction:action,type:reason}};
+ if(s.trend15m){
+  if(master.status==='WAIT DATA'||master.status==='CHANGING'||master.status==='MIXED'||master.status==='SIDEWAYS')
+   return {...info,action:'WAIT',reason:'WAIT_MASTER_TREND_CONFIRMATION',rawCandidate:{direction:action,type:reason}};
+  if(master.status==='BULLISH'&&action==='SELL')return {...info,action:'WAIT',reason:'MASTER_TREND_LONG_ONLY',rawCandidate:{direction:action,type:reason}};
+  if(master.status==='BEARISH'&&action==='BUY')return {...info,action:'WAIT',reason:'MASTER_TREND_SHORT_ONLY',rawCandidate:{direction:action,type:reason}};
+ }
+ const enabledTrendFailure=Object.entries(checks).some(([key,value])=>key.startsWith('trend')&&value!=='OFF'&&value!=='PASS');
+ if(enabledTrendFailure)return {...info,action:'WAIT',reason:'WAIT_ENABLED_TIMEFRAME_CONFIRMATION',rawCandidate:{direction:action,type:reason}};
+ if(blocked)return {...info,action:'WAIT',reason:blocked,rawCandidate:{direction:action,type:reason}};
  const atr=b.atr14.at(-1),sign=action==='BUY'?1:-1,risk=atr*1.5,stop=c.close-sign*risk;
  if(!Number.isFinite(risk)||risk<=0||stop<=0)return {...info,action:'WAIT',reason:'WAIT_DATA'};
  const plan={side:action,entry:c.close,stop,target:c.close+sign*risk*rr,rr,frame:tf,closed,reason};

@@ -140,13 +140,13 @@ export function entryChecks({settings,histories,closed,bar,b,side,rr,bundles}){
   if(obstacles.length)return false;
   return missing.length?null:true;
  });
- const failed=Object.keys(checks).filter(k=>checks[k]==='FAIL'||checks[k]==='WAIT DATA');
+ const failed=Object.keys(checks).filter(k=>checks[k]!=='OFF'&&(checks[k]==='FAIL'||checks[k]==='WAIT DATA'));
  return {checks,trend,obstacles,blocked:failed.length?(failed.some(k=>checks[k]==='WAIT DATA')?'WAIT_DATA':
   failed[0].startsWith('trend')?'WAIT_MASTER_TREND_CONFIRMATION':failed[0]==='volumeFilter'?'LOW_VOLUME':'WAIT_'+failed[0].replace('Filter','').toUpperCase()):null};
 }
 export function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,settings={},bundle,overlays,bundles,selected}){
  const s={...entryDefaults,...settings},span=RESOLUTION_MS[tf],closed=Math.floor(nowMs/span)*span;
- if(!['5m','15m'].includes(tf))return {action:'WAIT',reason:'INVALID_ENTRY_TIMEFRAME',checks:{},trend:{},rr};
+ if(!STATUS_TFS.includes(tf))return {action:'WAIT',reason:'INVALID_ENTRY_TIMEFRAME',checks:{},trend:{},rr};
  const rows=(histories?.[tf]??[]).filter(c=>c.ts+span<=closed);
  const v=validateCandles(rows,{timeframe:tf,nowMs:closed});
  if(!v.ok||v.candles.length<201||v.candles.at(-1)?.ts!==closed-span)
@@ -171,17 +171,26 @@ export function primaryEntry({histories,tf='5m',nowMs=Date.now(),rr=3,settings={
  }
  if(s.breakoutEntry&&breakout){action=breakout;reason=action==='BUY'?'WMA12_HIGH_BREAKOUT':'WMA12_LOW_BREAKDOWN'}
  else if(retest){action=retest;reason='CONFIRMED_RETEST_NO_FRESH_CROSSOVER'}
- else if(closeCrossover)reason='WMA12_CLOSE_CROSSOVER_READY_'+(closeCrossover==='ABOVE'?'LONG':'SHORT');
+ else if(s.breakoutEntry&&closeCrossover){
+  action=closeCrossover==='ABOVE'?'BUY':'SELL';
+  reason=action==='BUY'?'WMA12_CLOSE_LONG':'WMA12_CLOSE_SHORT';
+ }
  const b=bundle??computeIndicatorBundle(rows);
  const {checks,trend,obstacles,blocked}=entryChecks({settings:s,histories,closed,bar:c,b,side:action,rr,bundles});
- checks.breakoutEntry=s.breakoutEntry?(breakout?'PASS':'FAIL'):'OFF';
+ checks.breakoutEntry=s.breakoutEntry?((breakout||closeCrossover)?'PASS':'FAIL'):'OFF';
  checks.retestEntry=s.retestEntry?(retest?'PASS':'FAIL'):'OFF';
  const master=masterTrend15m(histories,closed,bundles);
  const info={checks,trend,rr,obstacles,masterTrend:master,closeCrossover,informationalFilters:blocked?{blocked,checks}:null};
  if(action==='WAIT')return {...info,action,reason};
- if(master.status==='WAIT DATA')return {...info,action:'WAIT',reason:'WAIT_MASTER_TREND_DATA',rawCandidate:{direction:action,type:reason}};
- if(master.status==='BULLISH'&&action==='SELL')return {...info,action:'WAIT',reason:'MASTER_TREND_LONG_ONLY',rawCandidate:{direction:action,type:reason}};
- if(master.status==='BEARISH'&&action==='BUY')return {...info,action:'WAIT',reason:'MASTER_TREND_SHORT_ONLY',rawCandidate:{direction:action,type:reason}};
+ if(s.trend15m){
+  if(master.status==='WAIT DATA'||master.status==='CHANGING'||master.status==='MIXED'||master.status==='SIDEWAYS')
+   return {...info,action:'WAIT',reason:'WAIT_MASTER_TREND_CONFIRMATION',rawCandidate:{direction:action,type:reason}};
+  if(master.status==='BULLISH'&&action==='SELL')return {...info,action:'WAIT',reason:'MASTER_TREND_LONG_ONLY',rawCandidate:{direction:action,type:reason}};
+  if(master.status==='BEARISH'&&action==='BUY')return {...info,action:'WAIT',reason:'MASTER_TREND_SHORT_ONLY',rawCandidate:{direction:action,type:reason}};
+ }
+ const enabledTrendFailure=Object.entries(checks).some(([key,value])=>key.startsWith('trend')&&value!=='OFF'&&value!=='PASS');
+ if(enabledTrendFailure)return {...info,action:'WAIT',reason:'WAIT_ENABLED_TIMEFRAME_CONFIRMATION',rawCandidate:{direction:action,type:reason}};
+ if(blocked)return {...info,action:'WAIT',reason:blocked,rawCandidate:{direction:action,type:reason}};
  const atr=b.atr14.at(-1),sign=action==='BUY'?1:-1,risk=atr*1.5,stop=c.close-sign*risk;
  if(!Number.isFinite(risk)||risk<=0||stop<=0)return {...info,action:'WAIT',reason:'WAIT_DATA'};
  const plan={side:action,entry:c.close,stop,target:c.close+sign*risk*rr,rr,frame:tf,closed,reason};

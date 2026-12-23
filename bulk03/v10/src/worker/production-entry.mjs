@@ -954,6 +954,8 @@ function reportPlan({ market, product, previous, rows, frame, signal, atr, rr, s
   const span = RESOLUTION_MS[frame], closed = bar.ts + span;
   if (!Number.isFinite(nowMs) || !span || closed > nowMs || rows.some((c, i) => !Number.isSafeInteger(c.ts) || c.ts % span !== 0 || i > 0 && c.ts !== rows[i - 1].ts + span))
     return { action: "WAIT", reason: "WAIT_DATA", plan: previous ?? null };
+  if (previous && previous.frame !== frame)
+    return { action: "WAIT", reason: "ACTIVE_TRADE_ORIGINAL_TIMEFRAME", plan: previous };
   if (previous?.frame === frame) {
     if (closed <= previous.closed) return { action: "WAIT", reason: "HOLD", plan: previous };
     const long2 = previous.side === "BUY";
@@ -961,6 +963,19 @@ function reportPlan({ market, product, previous, rows, frame, signal, atr, rr, s
       if (c.ts < previous.closed) continue;
       if (long2 ? c.low <= previous.stop : c.high >= previous.stop) return { action: "SL", price: previous.stop, closed: c.ts + RESOLUTION_MS[frame], completedPlan: previous };
       if (long2 ? c.high >= previous.target : c.low <= previous.target) return { action: "TARGET", price: previous.target, closed: c.ts + RESOLUTION_MS[frame], completedPlan: previous };
+    }
+    if (rows.length >= 13) {
+      const wma12At = (i2) => {
+        const window = rows.slice(i2 - 11, i2 + 1);
+        if (window.length !== 12 || !window.every((c) => Number.isFinite(c.close))) return NaN;
+        return window.reduce((sum, c, j) => sum + c.close * (j + 1), 0) / 78;
+      };
+      const i = rows.length - 1;
+      const a = wma12At(i - 1), b = wma12At(i);
+      const p = rows[i - 1];
+      const crossed = long2 ? p.close >= a && bar.close < b : p.close <= a && bar.close > b;
+      if (Number.isFinite(a) && Number.isFinite(b) && crossed)
+        return { action: "EXIT", reason: "WMA12_CLOSE_EXIT", price: bar.close, closed, completedPlan: previous };
     }
     if (signal && signal.action !== "WAIT" && signal.action !== previous.side) return { action: "EXIT", price: bar.close, closed, completedPlan: previous };
     return { action: "WAIT", reason: "HOLD", plan: previous };
@@ -1193,7 +1208,7 @@ function monitorSettings(raw) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("INVALID_SETTINGS");
   for (const [key, value] of Object.entries(input)) {
     if (!Object.hasOwn(defaults, key)) throw Error("INVALID_SETTINGS");
-    const enums = { layout: ["grid", "vertical"], signalTf: ["5m", "15m"], rr: [3, 5], volumeMA: ["SMA20", "EMA20"], multiplier: [1, 1.5, 2] };
+    const enums = { layout: ["grid", "vertical"], signalTf: STATUS_TFS, rr: [3, 5], volumeMA: ["SMA20", "EMA20"], multiplier: [1, 1.5, 2] };
     if (Object.hasOwn(enums, key)) {
       if (!enums[key].includes(value)) throw Error("INVALID_SETTINGS");
       continue;
@@ -1519,30 +1534,8 @@ function scheduledReport629({ market = "BTCUSD", page, decision, previousAlert, 
 }
 function telegramMonitor({ dataReasons = {}, market = "BTCUSD", product, automatic = false, alertLevels = [], previousAlert, histories, changes, nowMs, bundles, overlaysByFrame, vwapReference = commonVwap(histories["5m"] ?? [], nowMs), tf, settings: s, lastCloses = {}, previousPlan, baseDecision }) {
   let selectedEntry;
-  if (automatic && tf === "5m" && s.signalTf === "5m" && ["BTCUSD", "ETHUSD"].includes(market)) {
-    const slot = Math.floor(nowMs / 3e5) * 3e5;
-    if (previousPlan?.frame === "15m") {
-      s = { ...s, signalTf: "15m" };
-    } else if (!previousPlan && slot % 9e5 === 0 && s.alertFrames.includes("15m") && slot > (lastCloses["15m"] ?? 0) && !dataReasons["15m"] && !dataReasons["5m"]) {
-      const candidate = (frame) => primaryEntry({
-        histories,
-        tf: frame,
-        nowMs,
-        settings: s,
-        rr: s.rr,
-        bundle: bundles?.get(frame),
-        overlays: overlaysByFrame?.get(frame),
-        bundles
-      });
-      selectedEntry = candidate("5m");
-      if (selectedEntry.action === "WAIT" && selectedEntry.reason !== "WAIT_DATA") {
-        const fifteen = candidate("15m");
-        if (fifteen.plan) {
-          selectedEntry = fifteen;
-          s = { ...s, signalTf: "15m" };
-        }
-      }
-    }
+  if (previousPlan && STATUS_TFS.includes(previousPlan.frame)) {
+    s = { ...s, signalTf: previousPlan.frame };
   }
   const marketPrice2 = (v) => Number.isFinite(v) ? v.toFixed(["XRPUSD", "SOLUSD"].includes(market) ? 4 : 2) : "WAIT DATA";
   const panels = [], summaryPanels = [], charts = [], lines = ["629 " + market + " \u2022 completed candles"], events = [];
@@ -2483,7 +2476,7 @@ function entryChecks({ settings, histories, closed, bar, b, side, rr, bundles })
 }
 function primaryEntry({ histories, tf = "5m", nowMs = Date.now(), rr = 3, settings = {}, bundle, overlays, bundles, selected }) {
   const s = { ...entryDefaults, ...settings }, span = RESOLUTION_MS[tf], closed = Math.floor(nowMs / span) * span;
-  if (!["5m", "15m"].includes(tf)) return { action: "WAIT", reason: "INVALID_ENTRY_TIMEFRAME", checks: {}, trend: {}, rr };
+  if (!STATUS_TFS.includes(tf)) return { action: "WAIT", reason: "INVALID_ENTRY_TIMEFRAME", checks: {}, trend: {}, rr };
   const rows = (histories?.[tf] ?? []).filter((c2) => c2.ts + span <= closed);
   const v = validateCandles(rows, { timeframe: tf, nowMs: closed });
   if (!v.ok || v.candles.length < 201 || v.candles.at(-1)?.ts !== closed - span)
@@ -2518,17 +2511,26 @@ function primaryEntry({ histories, tf = "5m", nowMs = Date.now(), rr = 3, settin
   } else if (retest) {
     action = retest;
     reason = "CONFIRMED_RETEST_NO_FRESH_CROSSOVER";
-  } else if (closeCrossover) reason = "WMA12_CLOSE_CROSSOVER_READY_" + (closeCrossover === "ABOVE" ? "LONG" : "SHORT");
+  } else if (s.breakoutEntry && closeCrossover) {
+    action = closeCrossover === "ABOVE" ? "BUY" : "SELL";
+    reason = action === "BUY" ? "WMA12_CLOSE_LONG" : "WMA12_CLOSE_SHORT";
+  }
   const b = bundle ?? computeIndicatorBundle(rows);
   const { checks, trend, obstacles, blocked } = entryChecks({ settings: s, histories, closed, bar: c, b, side: action, rr, bundles });
-  checks.breakoutEntry = s.breakoutEntry ? breakout ? "PASS" : "FAIL" : "OFF";
+  checks.breakoutEntry = s.breakoutEntry ? breakout || closeCrossover ? "PASS" : "FAIL" : "OFF";
   checks.retestEntry = s.retestEntry ? retest ? "PASS" : "FAIL" : "OFF";
   const master = masterTrend15m(histories, closed, bundles);
   const info = { checks, trend, rr, obstacles, masterTrend: master, closeCrossover, informationalFilters: blocked ? { blocked, checks } : null };
   if (action === "WAIT") return { ...info, action, reason };
-  if (master.status === "WAIT DATA") return { ...info, action: "WAIT", reason: "WAIT_MASTER_TREND_DATA", rawCandidate: { direction: action, type: reason } };
-  if (master.status === "BULLISH" && action === "SELL") return { ...info, action: "WAIT", reason: "MASTER_TREND_LONG_ONLY", rawCandidate: { direction: action, type: reason } };
-  if (master.status === "BEARISH" && action === "BUY") return { ...info, action: "WAIT", reason: "MASTER_TREND_SHORT_ONLY", rawCandidate: { direction: action, type: reason } };
+  if (s.trend15m) {
+    if (master.status === "WAIT DATA" || master.status === "CHANGING" || master.status === "MIXED" || master.status === "SIDEWAYS")
+      return { ...info, action: "WAIT", reason: "WAIT_MASTER_TREND_CONFIRMATION", rawCandidate: { direction: action, type: reason } };
+    if (master.status === "BULLISH" && action === "SELL") return { ...info, action: "WAIT", reason: "MASTER_TREND_LONG_ONLY", rawCandidate: { direction: action, type: reason } };
+    if (master.status === "BEARISH" && action === "BUY") return { ...info, action: "WAIT", reason: "MASTER_TREND_SHORT_ONLY", rawCandidate: { direction: action, type: reason } };
+  }
+  const enabledTrendFailure = Object.entries(checks).some(([key, value]) => key.startsWith("trend") && value !== "OFF" && value !== "PASS");
+  if (enabledTrendFailure) return { ...info, action: "WAIT", reason: "WAIT_ENABLED_TIMEFRAME_CONFIRMATION", rawCandidate: { direction: action, type: reason } };
+  if (blocked) return { ...info, action: "WAIT", reason: blocked, rawCandidate: { direction: action, type: reason } };
   const atr = b.atr14.at(-1), sign = action === "BUY" ? 1 : -1, risk = atr * 1.5, stop = c.close - sign * risk;
   if (!Number.isFinite(risk) || risk <= 0 || stop <= 0) return { ...info, action: "WAIT", reason: "WAIT_DATA" };
   const plan = { side: action, entry: c.close, stop, target: c.close + sign * risk * rr, rr, frame: tf, closed, reason };
@@ -4694,6 +4696,8 @@ function reportPlan2({ market, product, previous, rows, frame, signal, atr, rr, 
   const span = RESOLUTION_MS2[frame], closed = bar.ts + span;
   if (!Number.isFinite(nowMs) || !span || closed > nowMs || rows.some((c, i) => !Number.isSafeInteger(c.ts) || c.ts % span !== 0 || i > 0 && c.ts !== rows[i - 1].ts + span))
     return { action: "WAIT", reason: "WAIT_DATA", plan: previous ?? null };
+  if (previous && previous.frame !== frame)
+    return { action: "WAIT", reason: "ACTIVE_TRADE_ORIGINAL_TIMEFRAME", plan: previous };
   if (previous?.frame === frame) {
     if (closed <= previous.closed) return { action: "WAIT", reason: "HOLD", plan: previous };
     const long2 = previous.side === "BUY";
@@ -4701,6 +4705,19 @@ function reportPlan2({ market, product, previous, rows, frame, signal, atr, rr, 
       if (c.ts < previous.closed) continue;
       if (long2 ? c.low <= previous.stop : c.high >= previous.stop) return { action: "SL", price: previous.stop, closed: c.ts + RESOLUTION_MS2[frame], completedPlan: previous };
       if (long2 ? c.high >= previous.target : c.low <= previous.target) return { action: "TARGET", price: previous.target, closed: c.ts + RESOLUTION_MS2[frame], completedPlan: previous };
+    }
+    if (rows.length >= 13) {
+      const wma12At = (i2) => {
+        const window = rows.slice(i2 - 11, i2 + 1);
+        if (window.length !== 12 || !window.every((c) => Number.isFinite(c.close))) return NaN;
+        return window.reduce((sum, c, j) => sum + c.close * (j + 1), 0) / 78;
+      };
+      const i = rows.length - 1;
+      const a = wma12At(i - 1), b = wma12At(i);
+      const p = rows[i - 1];
+      const crossed = long2 ? p.close >= a && bar.close < b : p.close <= a && bar.close > b;
+      if (Number.isFinite(a) && Number.isFinite(b) && crossed)
+        return { action: "EXIT", reason: "WMA12_CLOSE_EXIT", price: bar.close, closed, completedPlan: previous };
     }
     if (signal && signal.action !== "WAIT" && signal.action !== previous.side) return { action: "EXIT", price: bar.close, closed, completedPlan: previous };
     return { action: "WAIT", reason: "HOLD", plan: previous };
@@ -4753,8 +4770,8 @@ function reportParts2({ market = "BTCUSD", strategies, decision, charts, events 
     return { ...c, caption };
   });
   if (!actionable) {
-    const infoEvents = [...events].filter((e) => e.message.startsWith("WMA12 CLOSE CROSSOVER") || /crossed (?:ABOVE|BELOW)\b| → |^BREAKOUT\b|^BREAKDOWN\b|^FAILED_|^RETEST_(?:BUY|SELL)\b|^S\d+ .*RETEST/.test(e.message)).sort((a, b) => a.close - b.close);
-    const wmaCross = infoEvents.some((e) => /WMA12 CLOSE CROSSOVER/.test(e.message));
+    const infoEvents = [...events].filter((e) => e.message.startsWith("WMA12 CLOSE CROSSOVER") || e.message.startsWith("STRONG LONG") || e.message.startsWith("STRONG SHORT") || e.message.startsWith("VWAP CROSSOVER") || e.message.startsWith("VWAP RETEST") || /crossed (?:ABOVE|BELOW)\b| → |^BREAKOUT\b|^BREAKDOWN\b|^FAILED_|^RETEST_(?:BUY|SELL)\b|^S\d+ .*RETEST/.test(e.message)).sort((a, b) => a.close - b.close);
+    const wmaCross = infoEvents.some((e) => /WMA12 CLOSE CROSSOVER|STRONG (?:LONG|SHORT)/.test(e.message));
     const periodic = !!delivery && (delivery.directionChanged || delivery.periodicDue);
     const retest = infoEvents.some((e) => /\bRETEST\b|RETEST_/.test(e.message));
     const main = photos.find((c) => c.pageNumber === 1);
@@ -5094,12 +5111,12 @@ function entryChecks2({ settings, histories, closed, bar, b, side, rr, bundles }
     if (obstacles.length) return false;
     return missing.length ? null : true;
   });
-  const failed = Object.keys(checks).filter((k) => checks[k] === "FAIL" || checks[k] === "WAIT DATA");
+  const failed = Object.keys(checks).filter((k) => checks[k] !== "OFF" && (checks[k] === "FAIL" || checks[k] === "WAIT DATA"));
   return { checks, trend, obstacles, blocked: failed.length ? failed.some((k) => checks[k] === "WAIT DATA") ? "WAIT_DATA" : failed[0].startsWith("trend") ? "WAIT_MASTER_TREND_CONFIRMATION" : failed[0] === "volumeFilter" ? "LOW_VOLUME" : "WAIT_" + failed[0].replace("Filter", "").toUpperCase() : null };
 }
 function primaryEntry2({ histories, tf = "5m", nowMs = Date.now(), rr = 3, settings = {}, bundle, overlays, bundles, selected }) {
   const s = { ...entryDefaults2, ...settings }, span = RESOLUTION_MS2[tf], closed = Math.floor(nowMs / span) * span;
-  if (!["5m", "15m"].includes(tf)) return { action: "WAIT", reason: "INVALID_ENTRY_TIMEFRAME", checks: {}, trend: {}, rr };
+  if (!STATUS_TFS2.includes(tf)) return { action: "WAIT", reason: "INVALID_ENTRY_TIMEFRAME", checks: {}, trend: {}, rr };
   const rows = (histories?.[tf] ?? []).filter((c2) => c2.ts + span <= closed);
   const v = validateCandles2(rows, { timeframe: tf, nowMs: closed });
   if (!v.ok || v.candles.length < 201 || v.candles.at(-1)?.ts !== closed - span)
@@ -5134,17 +5151,26 @@ function primaryEntry2({ histories, tf = "5m", nowMs = Date.now(), rr = 3, setti
   } else if (retest) {
     action = retest;
     reason = "CONFIRMED_RETEST_NO_FRESH_CROSSOVER";
-  } else if (closeCrossover) reason = "WMA12_CLOSE_CROSSOVER_READY_" + (closeCrossover === "ABOVE" ? "LONG" : "SHORT");
+  } else if (s.breakoutEntry && closeCrossover) {
+    action = closeCrossover === "ABOVE" ? "BUY" : "SELL";
+    reason = action === "BUY" ? "WMA12_CLOSE_LONG" : "WMA12_CLOSE_SHORT";
+  }
   const b = bundle ?? computeIndicatorBundle2(rows);
   const { checks, trend, obstacles, blocked } = entryChecks2({ settings: s, histories, closed, bar: c, b, side: action, rr, bundles });
-  checks.breakoutEntry = s.breakoutEntry ? breakout ? "PASS" : "FAIL" : "OFF";
+  checks.breakoutEntry = s.breakoutEntry ? breakout || closeCrossover ? "PASS" : "FAIL" : "OFF";
   checks.retestEntry = s.retestEntry ? retest ? "PASS" : "FAIL" : "OFF";
   const master = masterTrend15m2(histories, closed, bundles);
   const info = { checks, trend, rr, obstacles, masterTrend: master, closeCrossover, informationalFilters: blocked ? { blocked, checks } : null };
   if (action === "WAIT") return { ...info, action, reason };
-  if (master.status === "WAIT DATA") return { ...info, action: "WAIT", reason: "WAIT_MASTER_TREND_DATA", rawCandidate: { direction: action, type: reason } };
-  if (master.status === "BULLISH" && action === "SELL") return { ...info, action: "WAIT", reason: "MASTER_TREND_LONG_ONLY", rawCandidate: { direction: action, type: reason } };
-  if (master.status === "BEARISH" && action === "BUY") return { ...info, action: "WAIT", reason: "MASTER_TREND_SHORT_ONLY", rawCandidate: { direction: action, type: reason } };
+  if (s.trend15m) {
+    if (master.status === "WAIT DATA" || master.status === "CHANGING" || master.status === "MIXED" || master.status === "SIDEWAYS")
+      return { ...info, action: "WAIT", reason: "WAIT_MASTER_TREND_CONFIRMATION", rawCandidate: { direction: action, type: reason } };
+    if (master.status === "BULLISH" && action === "SELL") return { ...info, action: "WAIT", reason: "MASTER_TREND_LONG_ONLY", rawCandidate: { direction: action, type: reason } };
+    if (master.status === "BEARISH" && action === "BUY") return { ...info, action: "WAIT", reason: "MASTER_TREND_SHORT_ONLY", rawCandidate: { direction: action, type: reason } };
+  }
+  const enabledTrendFailure = Object.entries(checks).some(([key, value]) => key.startsWith("trend") && value !== "OFF" && value !== "PASS");
+  if (enabledTrendFailure) return { ...info, action: "WAIT", reason: "WAIT_ENABLED_TIMEFRAME_CONFIRMATION", rawCandidate: { direction: action, type: reason } };
+  if (blocked) return { ...info, action: "WAIT", reason: blocked, rawCandidate: { direction: action, type: reason } };
   const atr = b.atr14.at(-1), sign = action === "BUY" ? 1 : -1, risk = atr * 1.5, stop = c.close - sign * risk;
   if (!Number.isFinite(risk) || risk <= 0 || stop <= 0) return { ...info, action: "WAIT", reason: "WAIT_DATA" };
   const plan = { side: action, entry: c.close, stop, target: c.close + sign * risk * rr, rr, frame: tf, closed, reason };
@@ -5202,7 +5228,7 @@ function monitorSettings2(raw) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("INVALID_SETTINGS");
   for (const [key, value] of Object.entries(input)) {
     if (!Object.hasOwn(defaults, key)) throw Error("INVALID_SETTINGS");
-    const enums = { directionInterval: [15, 30, 60], imageMode: ["change", "periodic", "entry"], rangeMode: ["AUTO_ATR", "PERCENTAGE", "MANUAL_POINTS"], rangeAtr: [1, 2, 3], masterTheme: ["light", "dark"], layout: ["grid", "vertical"], signalTf: ["5m", "15m"], rr: [3, 5], volumeMA: ["SMA20", "EMA20"], multiplier: [1, 1.5, 2] };
+    const enums = { directionInterval: [15, 30, 60], imageMode: ["change", "periodic", "entry"], rangeMode: ["AUTO_ATR", "PERCENTAGE", "MANUAL_POINTS"], rangeAtr: [1, 2, 3], masterTheme: ["light", "dark"], layout: ["grid", "vertical"], signalTf: STATUS_TFS2, rr: [3, 5], volumeMA: ["SMA20", "EMA20"], multiplier: [1, 1.5, 2] };
     if (Object.hasOwn(enums, key)) {
       if (!enums[key].includes(value)) throw Error("INVALID_SETTINGS");
       continue;
@@ -5426,6 +5452,27 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
       if (missedEntry && missedEntry.side !== direction2) missedEntry = null;
       const recovery = pendingEntryCandles(rows, frame, lastCloses[frame]);
       const candidate = first < rows.length && !recovery.gap && recovery.pending.length ? signal2 : null;
+      const prior = rows.at(-2), wHigh = o.WMA12H.values, wLow = o.WMA12L.values, wClose = o.WMA12C.values, vwap = b.dailyVwap;
+      const closedNow = c.ts + span;
+      if (enabled && closedNow > (lastCloses[frame] ?? 0) && prior) {
+        const strongLong = prior.close <= wHigh.at(-2) && c.close > wHigh.at(-1);
+        const strongShort = prior.close >= wLow.at(-2) && c.close < wLow.at(-1);
+        const vwapUp = prior.close <= vwap.at(-2) && c.close > vwap.at(-1);
+        const vwapDown = prior.close >= vwap.at(-2) && c.close < vwap.at(-1);
+        if (s.alerts.includes("break") && strongLong) events.push({ frame, close: closedNow, message: "STRONG LONG \u2022 close above WMA12 HIGH " + fmt3(wHigh.at(-1)) });
+        if (s.alerts.includes("break") && strongShort) events.push({ frame, close: closedNow, message: "STRONG SHORT \u2022 close below WMA12 LOW " + fmt3(wLow.at(-1)) });
+        if (s.alerts.includes("cross") && vwapUp) events.push({ frame, close: closedNow, message: "VWAP CROSSOVER ABOVE \u2022 close " + fmt3(c.close) + " \u2022 VWAP " + fmt3(vwap.at(-1)) });
+        if (s.alerts.includes("cross") && vwapDown) events.push({ frame, close: closedNow, message: "VWAP CROSSOVER BELOW \u2022 close " + fmt3(c.close) + " \u2022 VWAP " + fmt3(vwap.at(-1)) });
+        const priorVwapSide = prior.close >= vwap.at(-2), retestLong = priorVwapSide && c.low <= vwap.at(-1) && c.close > vwap.at(-1), retestShort = !priorVwapSide && c.high >= vwap.at(-1) && c.close < vwap.at(-1);
+        if (s.alerts.includes("retest") && retestLong) events.push({ frame, close: closedNow, message: "VWAP RETEST CONFIRMED LONG \u2022 " + fmt3(vwap.at(-1)) });
+        if (s.alerts.includes("retest") && retestShort) events.push({ frame, close: closedNow, message: "VWAP RETEST CONFIRMED SHORT \u2022 " + fmt3(vwap.at(-1)) });
+        if (previousPlan && s.alerts.includes("status")) {
+          const long = previousPlan.side === "BUY", highCross = prior.close >= wHigh.at(-2) && c.close < wHigh.at(-1), lowCross = prior.close <= wLow.at(-2) && c.close > wLow.at(-1), closeCross = long ? prior.close >= wClose.at(-2) && c.close < wClose.at(-1) : prior.close <= wClose.at(-2) && c.close > wClose.at(-1);
+          if (long && highCross || !long && lowCross) events.push({ frame, close: closedNow, message: "WAIT FOR EXIT \u2022 " + previousPlan.side + " WMA12 channel warning" });
+          if (long && prior.close <= wHigh.at(-2) && c.close > wHigh.at(-1) || !long && prior.close >= wLow.at(-2) && c.close < wLow.at(-1)) events.push({ frame, close: closedNow, message: "RECOVERY / HOLD \u2022 " + previousPlan.side });
+          if (closeCross) events.push({ frame, close: closedNow, message: previousPlan.side + " EXIT \u2022 WMA12 CLOSE crossed" });
+        }
+      }
       if (candidate && primary.warning) events.push({ frame, close: c.ts + span, message: primary.warning });
       if (candidate && primary.closeCrossover && s.alertFrames.includes(frame) && s.alerts.includes("cross"))
         events.push({ frame, close: c.ts + span, message: "WMA12 CLOSE CROSSOVER " + primary.closeCrossover + " \u2022 information only \u2022 close " + fmt3(c.close) + " \u2022 WMA12C " + fmt3(o.WMA12C.values.at(-1)) });
@@ -5440,7 +5487,8 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
         fastCloses[frame] = recovery.last;
       }
       const allowed = (side) => side === "BUY" ? s.buyEntry : side === "SELL" ? s.sellEntry : false;
-      const gated = previousPlan ? candidate : candidate && (candidate.action === "WAIT" || allowed(candidate.action)) ? candidate : null;
+      const filterBlocked = primary.action === "WAIT" && candidate?.action !== "WAIT";
+      const gated = previousPlan ? candidate : candidate && (candidate.action === "WAIT" || allowed(candidate.action) && !filterBlocked) ? candidate : null;
       const retest2 = !previousPlan && !recovery.gap && recovery.pending.length && first < rows.length ? retestCandidate(rows, b, direction2) : null;
       if (retest2) lines.push(frame + " RESEARCH RETEST " + retest2.action + " " + fmt3(retest2.zoneLow) + " / " + fmt3(retest2.zoneHigh));
       decision = reportPlan2({ ...product !== void 0 || market !== "BTCUSD" ? { market, product } : {}, rows, frame, nowMs, signal: gated, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr, signalOnly: true });
@@ -5500,7 +5548,8 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
       crosses: latestCross,
       detail: details,
       direction: indicatorAlignment,
-      signal: frame === s.signalTf ? decision.action : "WATCH",
+      signal: frame === s.signalTf ? decision.action : indicatorAlignment === "LONG" ? "BUY" : indicatorAlignment === "SHORT" ? "SELL" : "WAIT",
+      signalMarker: frame === s.signalTf && decision.plan ? { side: decision.action, price: decision.plan.entry, closedAt: decision.plan.closed, completed: true } : null,
       tf: frame,
       closedAt: c.ts + RESOLUTION_MS2[frame],
       close: c.close,
