@@ -93,8 +93,8 @@ export function mountMonitor(call,apply){
   field('Volume multiplier','multiplier',[1,1.5,2],1);
   // Never add controls to the saved payload that the connected Worker did not advertise.
   if(Array.isArray(s.markets)){
-   section('Background markets');
-   for(const m of MARKETS)option('markets',[m],m);
+   section('Background markets · synced to PC, mobile and Cloudflare');
+   for(const m of MARKETS)switchOption('markets',m,m);
   }
   if(Object.hasOwn(s,'every5mStatus'))section('Automatic delivery rules');
   for(const [key,title] of Object.entries({every5mStatus:'Every 5M status',buyEntry:'BUY / LONG',sellEntry:'SELL / SHORT',directionAlerts:'Direction change',candleRecovery:'Candle recovery'}))if(Object.hasOwn(s,key))toggle(title,s[key],on=>s[key]=on);
@@ -102,8 +102,9 @@ export function mountMonitor(call,apply){
   section('Alert timeframes');
   for(const frame of frames)option('alertFrames',[frame],frame);
   section('Telegram outputs');
-  for(const [key,title] of Object.entries({charts:'Image 1 · Main Chart',hdChart:'Image 2 · HD Chart',darkChart:'Image 3 · Master Summary',telegramText:'Telegram Text'}))
-   if(Object.hasOwn(s,key))toggle(title,s[key],on=>s[key]=on);
+  for(const [key,title] of Object.entries({charts:'Image 1 · Main Chart',hdChart:'Image 2 · HD MTF',darkChart:'Image 3 · Master Summary'}))
+   if(Object.hasOwn(s,key))switchButton(title,s[key],on=>s[key]=on);
+  if(Object.hasOwn(s,'telegramText'))toggle('Telegram approved text',s.telegramText,on=>s.telegramText=on);
   section('Chart groups');
   for(const group of [['1m','3m','5m','15m'],['30m','1h','2h','4h'],['6h','1d']])option('frames',group,group.join(' / '));
   section('Alert types');
@@ -139,6 +140,10 @@ export function mountMonitor(call,apply){
    const data=await call('monitor',write?{interval:model.newInterval,telegram:model.telegram,mobile:model.mobile,settings:model.settings}:undefined);
    if(write&&JSON.stringify(model.settings.strategies)!==JSON.stringify(data.settings.strategies))
     throw Error('Strategy save could not be verified. Reload settings.');
+   if(write)for(const key of ['markets','charts','hdChart','darkChart','telegramText','images','alerts','alertFrames','frames','every5mStatus','buyEntry','sellEntry','directionAlerts','candleRecovery']){
+    if(JSON.stringify(model.settings[key])!==JSON.stringify(data.settings[key]))
+     throw Error(key+' save could not be verified. Reload settings.');
+   }
    if(write)for(const field of ['widths','colors','styles']){
     if(Object.entries(model.settings[field]??{}).some(([key,value])=>data.settings[field]?.[key]!==value))
      throw Error('Line settings did not match the saved version. Reload settings.');
