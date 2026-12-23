@@ -1,3 +1,4 @@
+import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {cycleEntry,cycleCompletion} from './signalCycle.mjs';
 
 export function cycleStore(db){
@@ -46,6 +47,82 @@ export function cycleStore(db){
 
    event(c,c.side,c.entryAt,c.entry,now)
   ];
+ }
+
+ function managementStatements(market,plan,events,now=Date.now()){
+  const c=cycleEntry(market,plan);
+  if(!Array.isArray(events))throw Error('INVALID_MANAGEMENT_EVENTS');
+
+  const states={
+   STRONG_LONG:'STRONG',
+   STRONG_SHORT:'STRONG',
+   WAIT_FOR_EXIT:'EXIT_WARNING',
+   RECOVERY:'STRONG'
+  };
+
+  const span=RESOLUTION_MS[c.tf];
+  const statements=[];
+  let last=c.entryAt;
+
+  for(const e of events){
+   if(!e||!Object.hasOwn(states,e.type)||
+      e.frame!==c.tf||
+      !Number.isSafeInteger(e.closed)||
+      e.closed%span!==0||
+      e.closed<=last||e.closed>now||
+      !Number.isFinite(e.price)||e.price<=0||
+      e.managementState!==states[e.type]||
+      (e.type==='STRONG_LONG'&&c.side!=='BUY')||
+      (e.type==='STRONG_SHORT'&&c.side!=='SELL'))
+    throw Error('INVALID_MANAGEMENT_EVENT');
+
+   last=e.closed;
+
+   statements.push(db.prepare(`
+    INSERT INTO v18_signal_cycle_events
+    (event_id,cycle_id,event_type,candle_at,
+     detected_at,price,details)
+    SELECT ?,?,?,?,?,?,?
+    WHERE EXISTS(
+     SELECT 1 FROM v18_signal_cycles
+     WHERE cycle_id=? AND state='ACTIVE'
+      AND entry_price=? AND stop_price=?
+      AND target_price=? AND entry_type=?
+      AND last_event_at<?
+    )
+    ON CONFLICT(event_id) DO NOTHING
+   `).bind(
+    [c.cycleId,e.type,e.closed].join(':'),
+    c.cycleId,e.type,e.closed,now,e.price,
+    JSON.stringify({
+     managementState:e.managementState,
+     autoOrders:false
+    }),
+    c.cycleId,c.entry,c.stop,c.target,
+    c.entryType,e.closed
+   ));
+
+   statements.push(db.prepare(`
+    UPDATE v18_signal_cycles
+    SET management_state=?,
+     last_event_at=?,updated_at=?
+    WHERE cycle_id=? AND state='ACTIVE'
+     AND entry_price=? AND stop_price=?
+     AND target_price=? AND entry_type=?
+     AND last_event_at<?
+     AND EXISTS(
+      SELECT 1 FROM v18_signal_cycle_events
+      WHERE event_id=?
+     )
+   `).bind(
+    e.managementState,e.closed,now,
+    c.cycleId,c.entry,c.stop,c.target,
+    c.entryType,e.closed,
+    [c.cycleId,e.type,e.closed].join(':')
+   ));
+  }
+
+  return statements;
  }
 
  function completionStatements(market,decision,now=Date.now()){
@@ -124,6 +201,7 @@ export function cycleStore(db){
 
  return {
   entryStatements,
+  managementStatements,
   completionStatements,
   active,history,timeline
  };

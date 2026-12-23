@@ -210,3 +210,153 @@ test('629 first terminal event preserved',async()=>{
   sql.close();
  }
 });
+
+for(const side of ['BUY','SELL']){
+ test('629 permanent management history '+side,async()=>{
+  const {sql,db,store}=fixture();
+
+  try{
+   const p=plan(side);
+   const d=side==='BUY'?1:-1;
+
+   await db.batch(store.entryStatements('BTCUSD',p,now));
+
+   const active=await store.active('BTCUSD');
+
+   const events=[
+    {
+     type:side==='BUY'?'STRONG_LONG':'STRONG_SHORT',
+     frame:'5m',closed:closed+span,
+     price:90000+d*40,managementState:'STRONG'
+    },
+    {
+     type:'WAIT_FOR_EXIT',
+     frame:'5m',closed:closed+span*2,
+     price:90000+d*10,managementState:'EXIT_WARNING'
+    },
+    {
+     type:'RECOVERY',
+     frame:'5m',closed:closed+span*3,
+     price:90000+d*45,managementState:'STRONG'
+    }
+   ];
+
+   await db.batch(store.managementStatements(
+    'BTCUSD',p,events,now
+   ));
+
+   await db.batch(store.managementStatements(
+    'BTCUSD',p,events,now
+   ));
+
+   const restored=cycleStore(db);
+   const current=await restored.active('BTCUSD');
+
+   assert.equal(current.management_state,'STRONG');
+   assert.equal(current.last_event_at,closed+span*3);
+   assert.equal(current.entry_price,p.entry);
+   assert.equal(current.stop_price,p.stop);
+   assert.equal(current.target_price,p.target);
+
+   const history=await restored.timeline(active.cycle_id);
+
+   assert.deepEqual(
+    history.map(e=>e.event_type),
+    [side,events[0].type,'WAIT_FOR_EXIT','RECOVERY']
+   );
+
+   assert.deepEqual(
+    history.map(e=>e.candle_at),
+    [0,1,2,3].map(i=>closed+i*span)
+   );
+
+   assert.ok(history.every(e=>e.detected_at===now));
+
+   const next={
+    type:'WAIT_FOR_EXIT',
+    frame:'5m',closed:closed+span*4,
+    price:90000+d*15,
+    managementState:'EXIT_WARNING'
+   };
+
+   await db.batch(restored.managementStatements(
+    'BTCUSD',{...p,entry:p.entry+d},[next],now
+   ));
+
+   assert.equal(
+    (await restored.timeline(active.cycle_id)).length,4
+   );
+
+   await db.batch(restored.completionStatements(
+    'BTCUSD',{
+     action:'TARGET',
+     completedPlan:p,
+     price:p.target,
+     closed:closed+span*5
+    },now
+   ));
+
+   await db.batch(restored.managementStatements(
+    'BTCUSD',p,[{
+     ...next,closed:closed+span*6
+    }],now
+   ));
+
+   assert.equal(await restored.active('BTCUSD'),null);
+
+   const finalHistory=await restored.timeline(active.cycle_id);
+
+   assert.equal(finalHistory.length,5);
+   assert.equal(finalHistory.at(-1).event_type,'TARGET');
+
+   assert.equal(
+    JSON.parse(finalHistory.at(-1).details).signalMovement,900
+   );
+
+  }finally{
+   sql.close();
+  }
+ });
+}
+
+test('629 invalid management event protection',()=>{
+ const {sql,store}=fixture();
+
+ try{
+  const p=plan();
+  const e={
+   type:'STRONG_LONG',
+   frame:'5m',
+   closed:closed+span,
+   price:90040,
+   managementState:'STRONG'
+  };
+
+  const invalid=[
+   {...e,frame:'15m'},
+   {...e,closed:closed},
+   {...e,closed:closed+1},
+   {...e,closed:now+span},
+   {...e,price:NaN},
+   {...e,price:-1},
+   {...e,type:'UNKNOWN'},
+   {...e,type:'STRONG_SHORT'},
+   {...e,managementState:'NORMAL'}
+  ];
+
+  for(const event of invalid){
+   assert.throws(
+    ()=>store.managementStatements('BTCUSD',p,[event],now),
+    /INVALID_MANAGEMENT_EVENT/
+   );
+  }
+
+  assert.throws(
+   ()=>store.managementStatements('BTCUSD',p,[e,e],now),
+   /INVALID_MANAGEMENT_EVENT/
+  );
+
+ }finally{
+  sql.close();
+ }
+});
