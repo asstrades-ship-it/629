@@ -1,0 +1,39 @@
+name: 629 Alert Controls Repair CI
+on:
+  push:
+    branches: [629-alert-control-repair-2026-12-23]
+    paths:
+      - 'index.html'
+      - 'v10-assets/**'
+      - 'bulk03/v10/**'
+      - '.github/workflows/629-alert-controls-repair-ci.yml'
+permissions:
+  contents: read
+jobs:
+  repair-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: bulk03/v10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: bulk03/v10/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build Worker from corrected source
+        run: npm run build:worker
+      - name: Verify Worker bundle
+        run: npm run check:worker
+      - name: Full regression suite
+        run: node --test --test-isolation=none tests/*.test.mjs src/github/*.test.mjs src/worker/*.test.mjs
+      - name: Production Worker integration with isolated D1 and mocked transports
+        run: node src/worker/monitor.integration.test.mjs
+      - name: Modular Worker integration with isolated D1 and mocked transports
+        run: TEST_MODULAR=1 node src/worker/monitor.integration.test.mjs
