@@ -83,10 +83,10 @@ function telegramClient({ botToken, chatId, fetchFn = fetch, renderChart }) {
     }
     if (!response.ok || data?.ok !== true) {
       const code = Number(data?.error_code ?? response.status);
-      const rejected = data?.ok === false;
+      const rateLimited = code === 429, serverFailure = code >= 500;
       throw Object.assign(Error(response.ok ? "TELEGRAM_REJECTED" : "TELEGRAM_HTTP_FAILURE"), {
-        uncertain: !rejected && method !== "getMe",
-        retry: code === 429 || code >= 500,
+        uncertain: method !== "getMe" && (!data || data?.ok !== false || serverFailure),
+        retry: rateLimited || method === "getMe" && serverFailure,
         delay: Math.max(0, Number(data?.parameters?.retry_after) || 0) * 1e3
       });
     }
@@ -884,8 +884,8 @@ function product09(market, p) {
   const value = n(p.contract_value), tick = n(p.tick_size), fee = n(p.taker_commission_rate), maker = n(p.maker_commission_rate);
   const initial = n(p.initial_margin) / 100, maintenance = n(p.maintenance_margin) / 100;
   const leverage = n(p.default_leverage), limit = n(p.position_size_limit), notional = n(p.position_notional_limit);
-  const tier = n(p.max_leverage_notional), interval = n(p.product_specs.rate_exchange_interval), annual = n(p.annualized_funding);
-  if (![value, tick, fee, initial, maintenance, leverage, limit, notional, tier, interval].every((v) => Number.isFinite(v) && v > 0) || !Number.isFinite(maker) || maker < 0 || maker >= 1 || fee >= 1 || !Number.isFinite(annual) || annual < 0 || maintenance >= initial || initial > 1 || leverage < 1 || initial * leverage > 1.000001 || !Number.isSafeInteger(limit) || 86400 % interval !== 0) return reject("INVALID_MARGIN_FEE_OR_CONTRACT");
+  const tier = n(p.max_leverage_notional), interval2 = n(p.product_specs.rate_exchange_interval), annual = n(p.annualized_funding);
+  if (![value, tick, fee, initial, maintenance, leverage, limit, notional, tier, interval2].every((v) => Number.isFinite(v) && v > 0) || !Number.isFinite(maker) || maker < 0 || maker >= 1 || fee >= 1 || !Number.isFinite(annual) || annual < 0 || maintenance >= initial || initial > 1 || leverage < 1 || initial * leverage > 1.000001 || !Number.isSafeInteger(limit) || 86400 % interval2 !== 0) return reject("INVALID_MARGIN_FEE_OR_CONTRACT");
   const lotSize = n(p.lot_size ?? p.quantity_step), minimum = n(p.minimum_order_size ?? p.min_order_size);
   const precision = n(p.quantity_precision ?? 0);
   if (!Number.isSafeInteger(lotSize) || lotSize < 1 || !Number.isSafeInteger(minimum) || minimum < 1 || minimum % lotSize || minimum > limit || precision !== 0) return reject("MISSING_OR_INVALID_LOT_OR_MINIMUM");
@@ -905,7 +905,7 @@ function product09(market, p) {
     feeRate: fee,
     makerRate: maker,
     slippagePct: 2e-4,
-    fundingIntervalSeconds: interval,
+    fundingIntervalSeconds: interval2,
     fundingRatePer8h: annual / 100 / 365 / 3
   };
 }
@@ -1026,7 +1026,8 @@ function reportParts({ market = "BTCUSD", strategies, decision, charts, events =
     const silent = !messages.length && !selectedPhotos.length;
     return { messages, charts: selectedPhotos, fallback: "", silent, eventKey: eventKey2, eventClose: eventClose2 };
   }
-  const lines = ["AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL", title, "Candle close: " + stamp];
+  const alertHeading = ["BUY", "SELL"].includes(action) ? "SIGNAL ALERT \u2014 FRESH " + action + " \u2014 AUTO ORDERS OFF" : "TRADE MANAGEMENT ALERT \u2014 " + action + " \u2014 NOT A NEW ENTRY \u2014 AUTO ORDERS OFF";
+  const lines = [alertHeading, title, "Candle close: " + stamp];
   if (decision.completedPlan) {
     lines.push(side + " \u2022 " + action + " level: " + decision.price.toFixed(2));
     lines.push("Entry candle close: " + formatIstTimestamp(plan.closed));
@@ -1495,8 +1496,9 @@ function scheduledReport629({ market = "BTCUSD", page, decision, previousAlert, 
   if (summary) photos.push({ ...summary, caption: caption.slice(0, 1024) });
   if (entry || terminal || targetHit) {
     const p = completedPlan ?? plan;
+    const alertHeading = entry ? "SIGNAL ALERT \u2014 FRESH " + action + " \u2014 AUTO ORDERS OFF" : "TRADE MANAGEMENT ALERT \u2014 " + action + " \u2014 NOT A NEW ENTRY \u2014 AUTO ORDERS OFF";
     messages.push([
-      "AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL",
+      alertHeading,
       "629 " + market + " \u2022 " + frame,
       ...lines,
       p.side === "BUY" ? "BUY / LONG" : "SELL / SHORT",
@@ -1788,8 +1790,8 @@ function backgroundSlot(settings, provider, nowMs = Date.now()) {
   const s = normalizeBackgroundSettings(settings);
   if (!Number.isSafeInteger(nowMs) || nowMs < 0) throw Error("INVALID_TIME");
   if (s.mode === "STOP" || s.mode !== provider + "_ACTIVE") return null;
-  const interval = s.tf === "5m" ? 3e5 : 9e5;
-  return { account: s.account, tf: s.tf, slot: Math.floor(nowMs / interval) * interval };
+  const interval2 = s.tf === "5m" ? 3e5 : 9e5;
+  return { account: s.account, tf: s.tf, slot: Math.floor(nowMs / interval2) * interval2 };
 }
 __name(backgroundSlot, "backgroundSlot");
 function normalizeNotificationSettings(input = {}) {
@@ -1856,11 +1858,11 @@ async function monitorApi(request, env) {
   if (request.method === "POST") {
     const raw = await request.text();
     if (raw.length > 8192) return reply({ ok: false }, 413);
-    let settings, telegram2, mobile2, interval;
+    let settings, telegram2, mobile2, interval2;
     try {
       const input = JSON.parse(raw);
-      interval = input.interval;
-      if (interval !== void 0 && !["5m", "15m"].includes(interval)) throw Error();
+      interval2 = input.interval;
+      if (interval2 !== void 0 && !["5m", "15m"].includes(interval2)) throw Error();
       telegram2 = input.telegram;
       mobile2 = input.mobile;
       if (mobile2 !== void 0 && typeof mobile2 !== "boolean") throw Error();
@@ -1874,7 +1876,7 @@ async function monitorApi(request, env) {
     await db.batch([
       db.prepare("INSERT INTO v15_monitor_settings(account,payload) VALUES('ASSTRADES',?) ON CONFLICT(account) DO UPDATE SET payload=excluded.payload").bind(JSON.stringify(settings)),
       db.prepare("INSERT INTO v12_notification_settings(account,telegram) VALUES('ASSTRADES',?) ON CONFLICT(account) DO UPDATE SET telegram=excluded.telegram").bind(+telegram2),
-      ...interval === void 0 ? [] : [db.prepare("UPDATE v10_background_settings SET tf=?,updated_at=? WHERE account='ASSTRADES' AND tf<>?").bind(interval, Date.now(), interval)],
+      ...interval2 === void 0 ? [] : [db.prepare("UPDATE v10_background_settings SET tf=?,updated_at=? WHERE account='ASSTRADES' AND tf<>?").bind(interval2, Date.now(), interval2)],
       ...mobile2 === void 0 ? [] : [db.prepare("UPDATE v12_notification_settings SET mobile=? WHERE account='ASSTRADES'").bind(+mobile2)]
     ]);
   } else if (request.method !== "GET") return reply({ ok: false }, 405);
@@ -3215,7 +3217,8 @@ function createDeliverySenders({ botToken, chatId, subscription, sendNotificatio
       if (charts?.length && typeof renderChart !== "function") throw Error("INVALID_EVENT");
       await client.verify();
       for (const message of event.messages) {
-        if (typeof message !== "string" || !["RESEARCH TEST \u2014 NOT A LIVE SIGNAL", "AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL"].some((prefix) => message.startsWith(prefix)) || message.length > 4096) throw Error("INVALID_MESSAGE");
+        const allowed = /^(?:RESEARCH TEST — NOT A LIVE SIGNAL|AUTOMATIC RESEARCH — NOT A LIVE SIGNAL|SIGNAL ALERT — FRESH (?:BUY|SELL) — AUTO ORDERS OFF|TRADE MANAGEMENT ALERT — (?:EXIT|SL|TARGET) — NOT A NEW ENTRY — AUTO ORDERS OFF)/;
+        if (typeof message !== "string" || !allowed.test(message) || message.length > 4096) throw Error("INVALID_MESSAGE");
         const receipt = await client.text(testing ? message.replace(/^AUTOMATIC RESEARCH/, "RESEARCH TEST") : message);
         if (!confirmed(receipt)) throw Error("TEXT_UNCONFIRMED");
       }
@@ -3387,12 +3390,12 @@ __name(validateSharedSnapshot, "validateSharedSnapshot");
 async function scanCloud({ env, nowMs = Date.now(), fetchFn = fetch, previewFn = combinedPreview, market = "BTCUSD", claimed = false, selected } = {}) {
   if (!env?.CONTROL_DB) throw Error("DB_UNAVAILABLE");
   const store = backgroundStore(env.CONTROL_DB);
-  const safe = /* @__PURE__ */ __name((s2) => s2?.account === "ASSTRADES" && s2.mode === "CLOUD_ACTIVE" && s2.researchOnly === true && s2.autoOrders === false && s2.liveDelivery === false && ["5m", "15m"].includes(s2.tf), "safe");
+  const safe2 = /* @__PURE__ */ __name((s2) => s2?.account === "ASSTRADES" && s2.mode === "CLOUD_ACTIVE" && s2.researchOnly === true && s2.autoOrders === false && s2.liveDelivery === false && ["5m", "15m"].includes(s2.tf), "safe");
   const s = await store.read();
-  if (!safe(s)) return { scanned: false, reason: "INACTIVE" };
+  if (!safe2(s)) return { scanned: false, reason: "INACTIVE" };
   if (!claimed && !await store.claim("CLOUD", nowMs)) return { scanned: false, reason: "ALREADY_CLAIMED_OR_STOPPED" };
   const current = claimed ? s : await store.read();
-  if (!safe(current) || current.tf !== s.tf) return { scanned: false, reason: "SETTINGS_CHANGED" };
+  if (!safe2(current) || current.tf !== s.tf) return { scanned: false, reason: "SETTINGS_CHANGED" };
   let monitorOptions, invalid = false;
   try {
     monitorOptions = selected ?? await readMonitor(env);
@@ -3425,7 +3428,7 @@ async function scanCloud({ env, nowMs = Date.now(), fetchFn = fetch, previewFn =
   }
   if (!validateSharedSnapshot(snapshot, { market, tf: s.tf, nowMs: Date.now() })) throw Error("INVALID_SNAPSHOT");
   const final = await store.read();
-  if (!safe(final) || final.tf !== s.tf) return { scanned: false, reason: "SETTINGS_CHANGED_AFTER_SCAN" };
+  if (!safe2(final) || final.tf !== s.tf) return { scanned: false, reason: "SETTINGS_CHANGED_AFTER_SCAN" };
   const channels = notificationChannels(final, await store.readNotifications(), "CLOUD");
   return { scanned: true, checkedSettings: final, snapshot, previous, expectedGeneration: prior?.generated_at ?? null, monitor: preview.monitor, channels, published: false, liveDelivery: false, autoOrders: false };
 }
@@ -3681,6 +3684,125 @@ function withV13Controls(existing) {
 __name(withV13Controls, "withV13Controls");
 var production_entry_default = withV13Controls(legacy_production_default);
 
+// src/github/backgroundSettings.mjs
+function normalizeBackgroundSettings2(input = {}) {
+  const mode = input.mode ?? "STOP";
+  if (!["STOP", "GITHUB_ACTIVE", "CLOUD_ACTIVE"].includes(mode)) throw Error("INVALID_MODE");
+  const tf = input.tf ?? "15m";
+  if (!["5m", "15m"].includes(tf)) throw Error("INVALID_TF");
+  return { account: "ASSTRADES", mode, tf, researchOnly: true, autoOrders: false, liveDelivery: false };
+}
+function backgroundSlot2(settings, provider, nowMs = Date.now()) {
+  const s = normalizeBackgroundSettings2(settings);
+  if (!Number.isSafeInteger(nowMs) || nowMs < 0) throw Error("INVALID_TIME");
+  if (s.mode === "STOP" || s.mode !== provider + "_ACTIVE") return null;
+  const interval2 = s.tf === "5m" ? 3e5 : 9e5;
+  return { account: s.account, tf: s.tf, slot: Math.floor(nowMs / interval2) * interval2 };
+}
+function normalizeNotificationSettings2(input = {}) {
+  for (const k of ["automatic", "mobile", "telegram"]) if (input[k] !== void 0 && typeof input[k] !== "boolean") throw Error("INVALID_NOTIFICATION_SETTING");
+  return { account: "ASSTRADES", automatic: input.automatic === true, mobile: input.mobile === true, telegram: input.telegram === true };
+}
+function notificationChannels2(settings, preferences, provider = "GITHUB") {
+  if (!["GITHUB", "CLOUD"].includes(provider)) return { mobile: false, telegram: false };
+  const p = normalizeNotificationSettings2(preferences);
+  const active3 = settings?.account === "ASSTRADES" && settings.mode === provider + "_ACTIVE" && settings.autoOrders === false && settings.researchOnly === true && settings.liveDelivery === false && p.automatic;
+  return { mobile: !!(active3 && p.mobile), telegram: !!(active3 && p.telegram) };
+}
+
+// src/github/backgroundStore.mjs
+function backgroundStore2(db) {
+  if (!db || typeof db.prepare !== "function") throw Error("DB_REQUIRED");
+  return {
+    async readNotifications() {
+      const r = await db.prepare("SELECT automatic,mobile,telegram FROM v12_notification_settings WHERE account='ASSTRADES'").first();
+      return normalizeNotificationSettings2({ automatic: r?.automatic === 1, mobile: r?.mobile === 1, telegram: r?.telegram === 1 });
+    },
+    async saveNotifications(input) {
+      const s = normalizeNotificationSettings2(input);
+      await db.prepare("INSERT INTO v12_notification_settings(account,automatic,mobile,telegram) VALUES('ASSTRADES',?,?,?) ON CONFLICT(account) DO UPDATE SET automatic=excluded.automatic,mobile=excluded.mobile,telegram=excluded.telegram").bind(+s.automatic, +s.mobile, +s.telegram).run();
+      return s;
+    },
+    async read() {
+      const r = await db.prepare("SELECT mode,tf FROM v10_background_settings WHERE account='ASSTRADES'").first();
+      return normalizeBackgroundSettings2(r ?? {});
+    },
+    async save(input, now = Date.now()) {
+      const s = normalizeBackgroundSettings2(input);
+      await db.prepare("UPDATE v10_background_settings SET mode=?,tf=?,updated_at=? WHERE account='ASSTRADES'").bind(s.mode, s.tf, now).run();
+      return s;
+    },
+    async claim(provider, now = Date.now()) {
+      const s = await this.read(), slot = backgroundSlot2(s, provider, now);
+      if (!slot) return false;
+      const r = await db.prepare("INSERT OR IGNORE INTO v10_background_claims(account,tf,slot,provider) SELECT account,tf,?,? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?").bind(slot.slot, provider, s.mode, s.tf).run();
+      return r.success === true && r.meta?.changes === 1;
+    },
+    async claimEvent(id, now = Date.now()) {
+      if (typeof id !== "string" || !id.length || id.length > 512) throw Error("INVALID_EVENT");
+      const r = await db.prepare("INSERT OR IGNORE INTO v10_background_events(account,event_id,created_at) VALUES ('ASSTRADES',?,?)").bind(id, now).run();
+      return r.success === true && r.meta?.changes === 1;
+    }
+  };
+}
+
+// src/github/hybridDispatch.mjs
+var interval = 3e5;
+var repository = "asstrades-ship-it/629";
+var hybridSlot = (now) => Math.floor(now / interval) * interval;
+var hybridEnabled = (env) => env.HYBRID_FREE_MODE === "true";
+var configured = (env) => hybridEnabled(env) && typeof env.GITHUB_DISPATCH_TOKEN === "string" && env.GITHUB_DISPATCH_TOKEN.length >= 32 && typeof env.CONTROL_TOKEN === "string" && env.CONTROL_TOKEN.length >= 32 && !!env.CONTROL_DB;
+var safe = (s) => s?.account === "ASSTRADES" && s.mode === "GITHUB_ACTIVE" && s.researchOnly === true && s.autoOrders === false && s.liveDelivery === false && ["5m", "15m"].includes(s.tf);
+async function dispatchHybrid(event, env, ctx, { fetchFn = fetch, now = Date.now(), manualTest = false } = {}) {
+  const task = (async () => {
+    if (!configured(env)) return { dispatched: false, reason: "HYBRID_NOT_CONFIGURED" };
+    const store = backgroundStore2(env.CONTROL_DB);
+    if (!safe(await store.read())) return { dispatched: false, reason: "INACTIVE" };
+    const slot = hybridSlot(event?.scheduledTime ?? now);
+    if (slot !== hybridSlot(now)) return { dispatched: false, reason: "STALE_SLOT" };
+    if (!await store.claimEvent("629:hybrid:" + (manualTest ? "test-dispatch:" : "dispatch:") + slot, now)) return { dispatched: false, reason: "DUPLICATE" };
+    try {
+      const r = await fetchFn("https://api.github.com/repos/" + repository + "/actions/workflows/v10-background-scheduler.yml/dispatches", {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(8e3),
+        headers: { Authorization: "Bearer " + env.GITHUB_DISPATCH_TOKEN, Accept: "application/vnd.github+json", "Content-Type": "application/json", "User-Agent": "ASSTRADES-629", "X-GitHub-Api-Version": "2022-11-28" },
+        body: JSON.stringify({ ref: "main", inputs: manualTest ? { confirm_telegram_test: "true" } : { hybrid_slot: String(slot) } })
+      });
+      return { dispatched: r.ok, status: r.status, reason: r.ok ? "ACCEPTED" : "DISPATCH_REJECTED" };
+    } catch {
+      return { dispatched: false, reason: "DISPATCH_NETWORK_FAILURE" };
+    }
+  })();
+  ctx?.waitUntil?.(task);
+  return task;
+}
+async function hybridApi(request, env, { now = Date.now() } = {}) {
+  const reply = (data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+  if (typeof env.CONTROL_TOKEN !== "string" || env.CONTROL_TOKEN.length < 32 || request.headers.get("Authorization") !== "Bearer " + env.CONTROL_TOKEN) return reply({ ok: false }, 401);
+  if (!configured(env)) return reply({ ok: true, ready: false, autoOrders: false });
+  const store = backgroundStore2(env.CONTROL_DB);
+  const settings = await store.read();
+  if (request.method === "GET") return reply({ ok: true, ready: true, settings, autoOrders: false });
+  if (request.method !== "POST") return reply({ ok: false }, 405);
+  let slot, testRun;
+  try {
+    const raw = await request.text();
+    if (raw.length > 256) return reply({ ok: false }, 413);
+    ({ slot, testRun } = JSON.parse(raw));
+  } catch {
+    return reply({ ok: false }, 400);
+  }
+  if (testRun !== void 0) {
+    if (typeof testRun !== "string" || !/^\d{1,20}$/.test(testRun) || !safe(settings)) return reply({ ok: true, claimed: false, autoOrders: false });
+    const claimed2 = await store.claimEvent("629:hybrid:manual-test:" + testRun, now);
+    return reply({ ok: true, claimed: claimed2, settings, autoOrders: false });
+  }
+  if (!Number.isSafeInteger(slot) || slot !== hybridSlot(now) || !safe(settings)) return reply({ ok: true, claimed: false, autoOrders: false });
+  const claimed = await store.claimEvent("629:hybrid:scan:" + slot, now);
+  return reply({ ok: true, claimed, settings, autoOrders: false });
+}
+
 // src/core/constants.mjs
 var INFRASTRUCTURE2 = Object.freeze({
   account: "ASSTRADES",
@@ -3818,6 +3940,62 @@ var DEFAULT_VOLUME_FILTER2 = Object.freeze({ enabled: false, maType: "SMA20", mu
 var VOLUME_MA_TYPES2 = Object.freeze(["SMA20", "EMA20"]);
 var VOLUME_MULTIPLIERS2 = Object.freeze([1, 1.5, 2]);
 
+// src/github/telegramClient.mjs
+function telegramClient2({ botToken, chatId, fetchFn = fetch, renderChart }) {
+  const api = "https://api.telegram.org/bot" + encodeURIComponent(String(botToken).trim()) + "/";
+  async function call(method, body) {
+    const multipart = body instanceof FormData;
+    let response, data;
+    try {
+      response = await fetchFn(api + method, {
+        method: "POST",
+        redirect: "manual",
+        signal: AbortSignal.timeout(15e3),
+        ...multipart ? { body } : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+      });
+      data = await response.json();
+    } catch {
+      throw Object.assign(Error("TELEGRAM_HTTP_FAILURE"), { uncertain: method !== "getMe", retry: method === "getMe" });
+    }
+    if (!response.ok || data?.ok !== true) {
+      const code = Number(data?.error_code ?? response.status);
+      const rateLimited = code === 429, serverFailure = code >= 500;
+      throw Object.assign(Error(response.ok ? "TELEGRAM_REJECTED" : "TELEGRAM_HTTP_FAILURE"), {
+        // Only an explicit 429 rejection is safe to retry. Network loss and 5xx
+        // responses may follow acceptance, so quarantine the current part.
+        uncertain: method !== "getMe" && (!data || data?.ok !== false || serverFailure),
+        retry: rateLimited || method === "getMe" && serverFailure,
+        delay: Math.max(0, Number(data?.parameters?.retry_after) || 0) * 1e3
+      });
+    }
+    if (method !== "getMe" && data.result?.chat?.id != null) {
+      const chat = data.result.chat;
+      const matches = String(chatId).startsWith("@") ? ("@" + chat.username).toLowerCase() === String(chatId).toLowerCase() : String(chat.id) === String(chatId);
+      if (!matches) throw Object.assign(Error("TELEGRAM_DESTINATION_MISMATCH"), { uncertain: true });
+    }
+    return data.result;
+  }
+  return {
+    async verify() {
+      if (!botToken?.trim() || !chatId) throw Object.assign(Error("NOT_CONFIGURED"), { retry: true });
+      const bot = await call("getMe", {});
+      if (bot?.username?.toLowerCase() !== "asstradesbot") throw Error("BOT_ISOLATION");
+    },
+    text: (message) => call("sendMessage", { chat_id: chatId, text: message }),
+    async photo(frame) {
+      const png = await renderChart(frame);
+      const form = new FormData();
+      form.set("chat_id", String(chatId));
+      form.set("caption", frame.caption ?? "ASSTRADES " + (frame.market ?? "BTCUSD") + " | Research candle chart");
+      form.set("photo", new Blob([png], { type: "image/png" }), "btc-chart.png");
+      return call("sendPhoto", form);
+    }
+  };
+}
+function confirmed2(msg, photo = false) {
+  return Number.isSafeInteger(msg?.message_id) && msg.message_id > 0 && (!photo || msg.photo?.some((p) => p.file_id && p.width > 0 && p.height > 0));
+}
+
 // src/core/istTime.mjs
 var IST_OFFSET_MS2 = 5.5 * 60 * 60 * 1e3;
 var DAY_MS2 = 24 * 60 * 60 * 1e3;
@@ -3889,9 +4067,42 @@ function calcWma2(values, period) {
   const out = new Array(values.length).fill(null);
   if (!Array.isArray(values) || period <= 0 || values.length < period) return out;
   const denom = period * (period + 1) / 2;
-  for (let i = period - 1; i < values.length; i++) {
-    let weightedSum = 0;
-    for (let j = 0; j < period; j++) weightedSum += values[i - period + 1 + j] * (j + 1);
+  const direct = () => {
+    for (let i = period - 1; i < values.length; i++) {
+      let weightedSum2 = 0;
+      for (let j = 0; j < period; j++) weightedSum2 += values[i - period + 1 + j] * (j + 1);
+      out[i] = weightedSum2 / denom;
+    }
+    return out;
+  };
+  if (!Number.isSafeInteger(period)) return direct();
+  const numeric = new Array(values.length);
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+    if (value !== null && !["number", "string", "boolean"].includes(typeof value)) return direct();
+    const n = Number(value);
+    if (!Number.isFinite(n)) return direct();
+    numeric[i] = n;
+  }
+  let windowSum = 0, weightedSum = 0;
+  for (let j = 0; j < period; j++) {
+    windowSum += numeric[j];
+    weightedSum += numeric[j] * (j + 1);
+  }
+  out[period - 1] = weightedSum / denom;
+  for (let i = period; i < values.length; i++) {
+    const next = numeric[i], previous = numeric[i - period];
+    weightedSum = weightedSum - windowSum + period * next;
+    windowSum = windowSum - previous + next;
+    if ((i - period + 1) % 128 === 0) {
+      windowSum = 0;
+      weightedSum = 0;
+      for (let j = 0; j < period; j++) {
+        const value = numeric[i - period + 1 + j];
+        windowSum += value;
+        weightedSum += value * (j + 1);
+      }
+    }
     out[i] = weightedSum / denom;
   }
   return out;
@@ -4103,230 +4314,6 @@ function calcSma2(values, period) {
   return out;
 }
 
-// src/core/dataValidator.mjs
-var RESOLUTION_MS2 = Object.freeze({
-  "1m": 60 * 1e3,
-  "3m": 3 * 60 * 1e3,
-  "5m": 5 * 60 * 1e3,
-  "15m": 15 * 60 * 1e3,
-  "30m": 30 * 60 * 1e3,
-  "1h": 60 * 60 * 1e3,
-  "2h": 2 * 60 * 60 * 1e3,
-  "3h": 3 * 60 * 60 * 1e3,
-  "4h": 4 * 60 * 60 * 1e3,
-  "6h": 6 * 60 * 60 * 1e3,
-  "1d": 24 * 60 * 60 * 1e3,
-  "D": 24 * 60 * 60 * 1e3,
-  "1w": 7 * 24 * 60 * 60 * 1e3,
-  "W": 7 * 24 * 60 * 60 * 1e3,
-  "1M": 30 * 24 * 60 * 60 * 1e3,
-  "M": 30 * 24 * 60 * 60 * 1e3
-});
-function validateCandles2(candles, {
-  timeframe = "5m",
-  nowMs = Date.now(),
-  maxStaleMs = null,
-  requireClosed = true,
-  allowSynthetic = false
-} = {}) {
-  const tfMs = RESOLUTION_MS2[timeframe];
-  if (!tfMs) return { ok: false, state: "WAIT DATA", reason: `UNSUPPORTED_TIMEFRAME:${timeframe}`, candles: [] };
-  if (!Array.isArray(candles) || candles.length === 0) return { ok: false, state: "WAIT DATA", reason: "EMPTY_CANDLES", candles: [] };
-  const seenTs = /* @__PURE__ */ new Set();
-  const normalized = [];
-  for (let i = 0; i < candles.length; i++) {
-    const c = candles[i];
-    if (!c || typeof c !== "object") return { ok: false, state: "WAIT DATA", reason: `MALFORMED_CANDLE_AT_${i}`, candles: [] };
-    if (!allowSynthetic && (c.synthetic === true || c.mock === true || c.random === true || c.source === "synthetic" || c.source === "mock")) {
-      return { ok: false, state: "WAIT DATA", reason: "SYNTHETIC_OR_MOCK_REJECTED_IN_PROD", candles: [] };
-    }
-    const ts = Number(c.ts ?? c.time ?? c.timestamp);
-    const open = Number(c.open);
-    const high = Number(c.high);
-    const low = Number(c.low);
-    const close = Number(c.close);
-    const volume = Number(c.volume);
-    if (!Number.isFinite(ts) || ts <= 0) return { ok: false, state: "WAIT DATA", reason: `INVALID_TIMESTAMP_AT_${i}`, candles: [] };
-    if (![open, high, low, close, volume].every(Number.isFinite) || open <= 0 || high <= 0 || low <= 0 || close <= 0 || volume < 0) {
-      return { ok: false, state: "WAIT DATA", reason: `MALFORMED_OHLCV_AT_${i}`, candles: [] };
-    }
-    if (high < Math.max(open, close) || low > Math.min(open, close) || high < low) {
-      return { ok: false, state: "WAIT DATA", reason: `INVALID_OHLC_BOUNDS_AT_${i}`, candles: [] };
-    }
-    if (ts % tfMs !== 0) return { ok: false, state: "WAIT DATA", reason: `MISALIGNED_TIMESTAMP_AT_${i}`, candles: [] };
-    if (requireClosed && ts + tfMs > nowMs) return { ok: false, state: "WAIT DATA", reason: `UNCLOSED_OR_FUTURE_CANDLE_AT_${i}`, candles: [] };
-    if (seenTs.has(ts)) return { ok: false, state: "WAIT DATA", reason: `DUPLICATE_CANDLE_TS_${ts}`, candles: [] };
-    seenTs.add(ts);
-    if (i > 0) {
-      const prevTs = normalized[i - 1].ts;
-      if (ts < prevTs) return { ok: false, state: "WAIT DATA", reason: `UNSORTED_CANDLES_AT_${i}`, candles: [] };
-      if (ts - prevTs !== tfMs) return { ok: false, state: "WAIT DATA", reason: `MISSING_GAP_CANDLE_BETWEEN_${prevTs}_AND_${ts}`, candles: [] };
-    }
-    normalized.push({ ts, open, high, low, close, volume });
-  }
-  const lastCandle = normalized[normalized.length - 1];
-  const staleThreshold = maxStaleMs ?? tfMs * 3;
-  if (nowMs - (lastCandle.ts + tfMs) > staleThreshold) {
-    return { ok: false, state: "WAIT DATA", reason: "STALE_CANDLE_FEED", candles: [] };
-  }
-  return { ok: true, state: "OK", reason: "VERIFIED", candles: normalized };
-}
-
-// src/engine/mtfStatus.mjs
-var STATUS_TFS2 = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "1d"];
-function timeframeStatus2(candles, tf, nowMs = Date.now()) {
-  const span = RESOLUTION_MS2[tf];
-  if (!STATUS_TFS2.includes(tf)) return null;
-  const v = validateCandles2(candles, { timeframe: tf, nowMs });
-  if (!v.ok || v.candles.length < 200 || v.candles.at(-1).ts !== Math.floor(nowMs / span) * span - span) return null;
-  return statusAt2(v.candles, tf, computeIndicatorBundle2(v.candles), v.candles.length - 1);
-}
-function statusAt2(rows, tf, b, i) {
-  if (i < 199) return null;
-  const c = rows[i], adx = b.adx14[i], wma = b.wma12[i], ema = b.ema21[i];
-  if (![adx, wma, ema].every(Number.isFinite)) return null;
-  const zone = evaluateMaZone2(c.close, wma, ema);
-  return { tf, ts: c.ts, price: c.close, adx, wma12: wma, ema21: ema, status: adx < 20 ? "CHOPPY" : zone.allowedSide === "LONG" ? "BULLISH" : zone.allowedSide === "SHORT" ? "BEARISH" : "MIXED" };
-}
-function statusTransition2(market, previous, current) {
-  if (!current || !previous || previous.tf !== current.tf || current.ts <= previous.ts || current.status === previous.status) return null;
-  return { id: [market, current.tf, current.ts, current.status].join(":"), market, ...current, previousStatus: previous.status, entryAuthorized: false };
-}
-
-// src/engine/hlc.mjs
-function historyBarsForVwap(span, end, minimum = 500) {
-  if (!span || DAY_MS2 % span !== 0) return minimum;
-  const firstVisible = end - 60 * span;
-  return Math.max(minimum, (end - getDailySessionStartMs2(firstVisible)) / span);
-}
-function completedCloseVwap(candles, rows, span) {
-  const byOpen = /* @__PURE__ */ new Map();
-  let day3 = null, next = 0, pv = 0, volume = 0, complete3 = false;
-  for (const c of rows) {
-    const session = getDailySessionStartMs2(c.ts);
-    if (session !== day3) {
-      day3 = session;
-      next = session;
-      pv = 0;
-      volume = 0;
-      complete3 = true;
-    }
-    complete3 &&= c.ts === next && Number.isFinite(c.close) && Number.isFinite(c.volume) && c.volume >= 0;
-    next = c.ts + span;
-    if (!complete3) continue;
-    pv += c.close * c.volume;
-    volume += c.volume;
-    if (volume > 0) byOpen.set(c.ts, pv / volume);
-  }
-  return candles.map((c) => byOpen.get(c.ts) ?? null);
-}
-function hlcOverlays2(candles, b = computeIndicatorBundle2(candles), { span, sessionRows = candles } = {}) {
-  const out = {};
-  for (const [name, fn, n, key, color] of [["WMA12", calcWma2, 12, "wma12", "#000000"], ["WMA144", calcWma2, 144, "wma144", "#00FFFF"], ["EMA21", calcEma2, 21, "ema21", "#00FF00"], ["EMA50", calcEma2, 50, "ema50", "#008000"], ["EMA200", calcEma2, 200, "ema200", "#FF00FF"]]) {
-    for (const [suffix, source, style] of [["H", "high", "solid"], ["C", "close", "solid"], ["L", "low", "solid"]]) out[name + suffix] = { values: suffix === "C" && b[key] ? b[key] : fn(candles.map((c) => c[source]), n), color, style };
-  }
-  for (const [suffix, source, style] of [["H", "high", "solid"], ["C", "close", "solid"], ["L", "low", "solid"]]) {
-    let day3 = null, pv = 0, v = 0;
-    const values = candles.map((c) => {
-      const d = getDailySessionStartMs2(c.ts);
-      if (d !== day3) {
-        day3 = d;
-        pv = 0;
-        v = 0;
-      }
-      pv += c[source] * c.volume;
-      v += c.volume;
-      return v > 0 ? pv / v : null;
-    });
-    out["VWAP" + suffix] = { values, color: "#6A6AFF", style };
-  }
-  out.VWAP_STANDARD = { values: b.dailyVwap, color: "#6A6AFF", style: "solid" };
-  if (span > 0 && DAY_MS2 % span === 0) out.VWAPC.values = completedCloseVwap(candles, sessionRows, span);
-  return out;
-}
-function overlayPreferences2(overlays, saved = {}) {
-  return Object.fromEntries(Object.entries(overlays).map(([key, v]) => {
-    const p = saved[key] ?? {};
-    return [key, { ...v, enabled: typeof p.enabled === "boolean" ? p.enabled : /^(WMA12[HCL]|EMA21C|EMA50[HCL]|WMA144[HCL]|EMA200[HCL]|VWAPC)$/.test(key), width: Number.isInteger(p.width) && p.width >= 1 && p.width <= 5 ? p.width : 2, style: ["solid", "dashed", "dotted"].includes(p.style) ? p.style : v.style }];
-  }));
-}
-
-// src/github/wait09.mjs
-function anchorWait092(five, end, minutes) {
-  const step = 3e5, start = Math.floor((end - 1) / (minutes * 6e4)) * minutes * 6e4;
-  const last = Math.floor(end / step) * step;
-  if (last <= start) return "MISSING COMPLETED 5m CANDLE";
-  if (!five?.length || five[0].ts > start) return "INSUFFICIENT CANDLE HISTORY";
-  let next = start, volume = 0;
-  for (const c of five) {
-    if (c.ts < start) continue;
-    if (c.ts >= last) break;
-    if (c.ts !== next) return "MISSING COMPLETED 5m CANDLE";
-    next += step;
-    volume += c.volume;
-  }
-  if (next !== last) return "MISSING COMPLETED 5m CANDLE";
-  return volume > 0 ? null : minutes === 1440 ? "ZERO-VOLUME VWAP" : "ZERO-VOLUME AVWAP " + minutes + "m";
-}
-function historyWait092(rows, span, end) {
-  if (!rows?.length) return "INSUFFICIENT CANDLE HISTORY";
-  if (rows.at(-1).ts < end - span) return "STALE API RESPONSE";
-  if (rows.at(-1).ts !== end - span || rows.some((r, i) => r.ts % span || i && r.ts !== rows[i - 1].ts + span)) return "MISSING COMPLETED CANDLE";
-  if (rows.length < 200) return "INSUFFICIENT INDICATOR WARM-UP (" + rows.length + "/200)";
-  return null;
-}
-
-// src/engine/commonVwap.mjs
-var fiveMinutes2 = 3e5;
-var anchors2 = { VWAP_STANDARD: getDailySessionStartMs2, AVWAP15M: getAvwap15mAnchorMs2, AVWAP30M: (t) => Math.floor(t / 18e5) * 18e5, AVWAP1H: getAvwap1hAnchorMs2, AVWAP4H: getAvwap4hAnchorMs2 };
-function commonVwap2(rows, nowMs) {
-  const states = {}, out = /* @__PURE__ */ new Map();
-  for (const c of [...rows].sort((a, b) => a.ts - b.ts)) {
-    if (!Number.isFinite(c.ts) || c.ts % fiveMinutes2 || c.ts + fiveMinutes2 > nowMs) continue;
-    const values = {};
-    for (const [key, anchorFn] of Object.entries(anchors2)) {
-      const anchor = anchorFn(c.ts);
-      let s = states[key];
-      if (!s || s.anchor !== anchor) s = states[key] = { anchor, next: anchor, pv: 0, vol: 0, valid: true };
-      if (c.ts !== s.next || ![c.high, c.low, c.close, c.volume].every(Number.isFinite) || c.volume < 0) s.valid = false;
-      s.next = c.ts + fiveMinutes2;
-      s.pv += c.close * c.volume;
-      s.vol += c.volume;
-      values[key] = s.valid && s.vol > 0 ? s.pv / s.vol : null;
-    }
-    out.set(c.ts + fiveMinutes2, values);
-  }
-  return out;
-}
-function projectCommonVwap2(reference, rows, span, nowMs = Infinity) {
-  return Object.fromEntries(Object.entries(anchors2).map(([key, anchor]) => [key, rows.map((c) => {
-    const end = c.ts + span, closed = Math.floor(end / fiveMinutes2) * fiveMinutes2;
-    if (end > nowMs || anchor(closed - fiveMinutes2) !== anchor(end - 1)) return null;
-    return reference.get(closed)?.[key] ?? null;
-  })]));
-}
-function applyCommonVwap2(bundle, reference, rows, span, nowMs) {
-  const series = projectCommonVwap2(reference, rows, span, nowMs);
-  for (const [key, values] of Object.entries(series)) {
-    bundle[key === "VWAP_STANDARD" ? "dailyVwap" : key.toLowerCase()] = values;
-  }
-  return bundle;
-}
-
-// src/engine/volumeFilter.mjs
-function normalizeVolumeFilter2(cfg = {}) {
-  const { enabled, maType, multiplier } = { ...DEFAULT_VOLUME_FILTER2, ...cfg };
-  if (typeof enabled !== "boolean" || !VOLUME_MA_TYPES2.includes(maType) || !VOLUME_MULTIPLIERS2.includes(multiplier)) throw Error("INVALID_VOLUME_SETTINGS");
-  return { enabled, maType, multiplier };
-}
-function evaluateVolumeFilter2({ volume, volSma20, volEma20, ...cfg }) {
-  const { enabled, maType, multiplier } = normalizeVolumeFilter2(cfg);
-  const baseline = maType === "SMA20" ? volSma20 : volEma20;
-  const valid = Number.isFinite(volume) && volume >= 0 && Number.isFinite(baseline) && baseline > 0;
-  const pass = !enabled || valid && volume >= baseline * multiplier;
-  return { pass, passed: pass, state: !enabled ? "DISABLED" : !valid ? "WAIT_DATA" : pass ? "PASS" : "LOW_VOLUME", baseline: valid ? baseline : null };
-}
-
 // src/engine/studies.mjs
 var extraLines2 = {
   AVWAP15M: ["avwap15m", "#FFD700"],
@@ -4386,6 +4373,82 @@ function sessionStudies2(histories, now) {
   return { previous, four, orb, cpr, fib };
 }
 var levelImages2 = ["CPR D", "CPR W", "CPR M", "CPR Y", "FIBONACCI", "ORB", "PRIOR DAY", "4H OHLC", "SUPPORT RANGE"];
+
+// src/github/wait09.mjs
+function anchorWait092(five, end, minutes) {
+  const step = 3e5, start = Math.floor((end - 1) / (minutes * 6e4)) * minutes * 6e4;
+  const last = Math.floor(end / step) * step;
+  if (last <= start) return "MISSING COMPLETED 5m CANDLE";
+  if (!five?.length || five[0].ts > start) return "INSUFFICIENT CANDLE HISTORY";
+  let next = start, volume = 0;
+  for (const c of five) {
+    if (c.ts < start) continue;
+    if (c.ts >= last) break;
+    if (c.ts !== next) return "MISSING COMPLETED 5m CANDLE";
+    next += step;
+    volume += c.volume;
+  }
+  if (next !== last) return "MISSING COMPLETED 5m CANDLE";
+  return volume > 0 ? null : minutes === 1440 ? "ZERO-VOLUME VWAP" : "ZERO-VOLUME AVWAP " + minutes + "m";
+}
+function historyWait092(rows, span, end) {
+  if (!rows?.length) return "INSUFFICIENT CANDLE HISTORY";
+  if (rows.at(-1).ts < end - span) return "STALE API RESPONSE";
+  if (rows.at(-1).ts !== end - span || rows.some((r, i) => r.ts % span || i && r.ts !== rows[i - 1].ts + span)) return "MISSING COMPLETED CANDLE";
+  if (rows.length < 200) return "INSUFFICIENT INDICATOR WARM-UP (" + rows.length + "/200)";
+  return null;
+}
+
+// src/engine/volumeFilter.mjs
+function normalizeVolumeFilter2(cfg = {}) {
+  const { enabled, maType, multiplier } = { ...DEFAULT_VOLUME_FILTER2, ...cfg };
+  if (typeof enabled !== "boolean" || !VOLUME_MA_TYPES2.includes(maType) || !VOLUME_MULTIPLIERS2.includes(multiplier)) throw Error("INVALID_VOLUME_SETTINGS");
+  return { enabled, maType, multiplier };
+}
+function evaluateVolumeFilter2({ volume, volSma20, volEma20, ...cfg }) {
+  const { enabled, maType, multiplier } = normalizeVolumeFilter2(cfg);
+  const baseline = maType === "SMA20" ? volSma20 : volEma20;
+  const valid = Number.isFinite(volume) && volume >= 0 && Number.isFinite(baseline) && baseline > 0;
+  const pass = !enabled || valid && volume >= baseline * multiplier;
+  return { pass, passed: pass, state: !enabled ? "DISABLED" : !valid ? "WAIT_DATA" : pass ? "PASS" : "LOW_VOLUME", baseline: valid ? baseline : null };
+}
+
+// src/engine/commonVwap.mjs
+var fiveMinutes2 = 3e5;
+var anchors2 = { VWAP_STANDARD: getDailySessionStartMs2, AVWAP15M: getAvwap15mAnchorMs2, AVWAP30M: (t) => Math.floor(t / 18e5) * 18e5, AVWAP1H: getAvwap1hAnchorMs2, AVWAP4H: getAvwap4hAnchorMs2 };
+function commonVwap2(rows, nowMs) {
+  const states = {}, out = /* @__PURE__ */ new Map();
+  for (const c of [...rows].sort((a, b) => a.ts - b.ts)) {
+    if (!Number.isFinite(c.ts) || c.ts % fiveMinutes2 || c.ts + fiveMinutes2 > nowMs) continue;
+    const values = {};
+    for (const [key, anchorFn] of Object.entries(anchors2)) {
+      const anchor = anchorFn(c.ts);
+      let s = states[key];
+      if (!s || s.anchor !== anchor) s = states[key] = { anchor, next: anchor, pv: 0, vol: 0, valid: true };
+      if (c.ts !== s.next || ![c.high, c.low, c.close, c.volume].every(Number.isFinite) || c.volume < 0) s.valid = false;
+      s.next = c.ts + fiveMinutes2;
+      s.pv += c.close * c.volume;
+      s.vol += c.volume;
+      values[key] = s.valid && s.vol > 0 ? s.pv / s.vol : null;
+    }
+    out.set(c.ts + fiveMinutes2, values);
+  }
+  return out;
+}
+function projectCommonVwap2(reference, rows, span, nowMs = Infinity) {
+  return Object.fromEntries(Object.entries(anchors2).map(([key, anchor]) => [key, rows.map((c) => {
+    const end = c.ts + span, closed = Math.floor(end / fiveMinutes2) * fiveMinutes2;
+    if (end > nowMs || anchor(closed - fiveMinutes2) !== anchor(end - 1)) return null;
+    return reference.get(closed)?.[key] ?? null;
+  })]));
+}
+function applyCommonVwap2(bundle, reference, rows, span, nowMs) {
+  const series = projectCommonVwap2(reference, rows, span, nowMs);
+  for (const [key, values] of Object.entries(series)) {
+    bundle[key === "VWAP_STANDARD" ? "dailyVwap" : key.toLowerCase()] = values;
+  }
+  return bundle;
+}
 
 // src/engine/strategies26.mjs
 function evaluateStrategySignal2(strategyId, ctx) {
@@ -4530,6 +4593,75 @@ function sizeNetTrade2({ side, entry, stop, budget, capital, spec, fx, rr, fundi
   return { qty, target, plannedRiskInr: loss * qty };
 }
 
+// src/core/dataValidator.mjs
+var RESOLUTION_MS2 = Object.freeze({
+  "1m": 60 * 1e3,
+  "3m": 3 * 60 * 1e3,
+  "5m": 5 * 60 * 1e3,
+  "15m": 15 * 60 * 1e3,
+  "30m": 30 * 60 * 1e3,
+  "1h": 60 * 60 * 1e3,
+  "2h": 2 * 60 * 60 * 1e3,
+  "3h": 3 * 60 * 60 * 1e3,
+  "4h": 4 * 60 * 60 * 1e3,
+  "6h": 6 * 60 * 60 * 1e3,
+  "1d": 24 * 60 * 60 * 1e3,
+  "D": 24 * 60 * 60 * 1e3,
+  "1w": 7 * 24 * 60 * 60 * 1e3,
+  "W": 7 * 24 * 60 * 60 * 1e3,
+  "1M": 30 * 24 * 60 * 60 * 1e3,
+  "M": 30 * 24 * 60 * 60 * 1e3
+});
+function validateCandles2(candles, {
+  timeframe = "5m",
+  nowMs = Date.now(),
+  maxStaleMs = null,
+  requireClosed = true,
+  allowSynthetic = false
+} = {}) {
+  const tfMs = RESOLUTION_MS2[timeframe];
+  if (!tfMs) return { ok: false, state: "WAIT DATA", reason: `UNSUPPORTED_TIMEFRAME:${timeframe}`, candles: [] };
+  if (!Array.isArray(candles) || candles.length === 0) return { ok: false, state: "WAIT DATA", reason: "EMPTY_CANDLES", candles: [] };
+  const seenTs = /* @__PURE__ */ new Set();
+  const normalized = [];
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    if (!c || typeof c !== "object") return { ok: false, state: "WAIT DATA", reason: `MALFORMED_CANDLE_AT_${i}`, candles: [] };
+    if (!allowSynthetic && (c.synthetic === true || c.mock === true || c.random === true || c.source === "synthetic" || c.source === "mock")) {
+      return { ok: false, state: "WAIT DATA", reason: "SYNTHETIC_OR_MOCK_REJECTED_IN_PROD", candles: [] };
+    }
+    const ts = Number(c.ts ?? c.time ?? c.timestamp);
+    const open = Number(c.open);
+    const high = Number(c.high);
+    const low = Number(c.low);
+    const close = Number(c.close);
+    const volume = Number(c.volume);
+    if (!Number.isFinite(ts) || ts <= 0) return { ok: false, state: "WAIT DATA", reason: `INVALID_TIMESTAMP_AT_${i}`, candles: [] };
+    if (![open, high, low, close, volume].every(Number.isFinite) || open <= 0 || high <= 0 || low <= 0 || close <= 0 || volume < 0) {
+      return { ok: false, state: "WAIT DATA", reason: `MALFORMED_OHLCV_AT_${i}`, candles: [] };
+    }
+    if (high < Math.max(open, close) || low > Math.min(open, close) || high < low) {
+      return { ok: false, state: "WAIT DATA", reason: `INVALID_OHLC_BOUNDS_AT_${i}`, candles: [] };
+    }
+    if (ts % tfMs !== 0) return { ok: false, state: "WAIT DATA", reason: `MISALIGNED_TIMESTAMP_AT_${i}`, candles: [] };
+    if (requireClosed && ts + tfMs > nowMs) return { ok: false, state: "WAIT DATA", reason: `UNCLOSED_OR_FUTURE_CANDLE_AT_${i}`, candles: [] };
+    if (seenTs.has(ts)) return { ok: false, state: "WAIT DATA", reason: `DUPLICATE_CANDLE_TS_${ts}`, candles: [] };
+    seenTs.add(ts);
+    if (i > 0) {
+      const prevTs = normalized[i - 1].ts;
+      if (ts < prevTs) return { ok: false, state: "WAIT DATA", reason: `UNSORTED_CANDLES_AT_${i}`, candles: [] };
+      if (ts - prevTs !== tfMs) return { ok: false, state: "WAIT DATA", reason: `MISSING_GAP_CANDLE_BETWEEN_${prevTs}_AND_${ts}`, candles: [] };
+    }
+    normalized.push({ ts, open, high, low, close, volume });
+  }
+  const lastCandle = normalized[normalized.length - 1];
+  const staleThreshold = maxStaleMs ?? tfMs * 3;
+  if (nowMs - (lastCandle.ts + tfMs) > staleThreshold) {
+    return { ok: false, state: "WAIT DATA", reason: "STALE_CANDLE_FEED", candles: [] };
+  }
+  return { ok: true, state: "OK", reason: "VERIFIED", candles: normalized };
+}
+
 // src/github/reportPlan.mjs
 function sizeAlertTrade2(input) {
   const { entry, stop, side, rr, spec } = input;
@@ -4660,10 +4792,31 @@ function reportParts2({ market = "BTCUSD", strategies, decision, charts, events 
   const context = updates.join("\n");
   const eventClose = decision.closed ?? plan?.closed;
   const eventKey = Number.isSafeInteger(eventClose) ? [frame, eventClose - RESOLUTION_MS2[frame], ...decision.completedPlan ? [action] : []].join(":") : void 0;
-  return { eventKey, messages: textEnabled ? [lines.join("\n").slice(0, 3900)] : [], charts: charts.map((c, i) => ({
+  return { eventKey, messages: textEnabled || ["BUY", "SELL"].includes(action) ? [lines.join("\n").slice(0, 3900)] : [], charts: charts.map((c, i) => ({
     ...c,
     caption: [title, "Event close: " + stamp, c.caption, context.slice(i * 650, (i + 1) * 650)].filter(Boolean).join("\n").slice(0, 1e3)
   })), fallback: "", silent: false };
+}
+
+// src/engine/mtfStatus.mjs
+var STATUS_TFS2 = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "1d"];
+function timeframeStatus2(candles, tf, nowMs = Date.now()) {
+  const span = RESOLUTION_MS2[tf];
+  if (!STATUS_TFS2.includes(tf)) return null;
+  const v = validateCandles2(candles, { timeframe: tf, nowMs });
+  if (!v.ok || v.candles.length < 200 || v.candles.at(-1).ts !== Math.floor(nowMs / span) * span - span) return null;
+  return statusAt2(v.candles, tf, computeIndicatorBundle2(v.candles), v.candles.length - 1);
+}
+function statusAt2(rows, tf, b, i) {
+  if (i < 199) return null;
+  const c = rows[i], adx = b.adx14[i], wma = b.wma12[i], ema = b.ema21[i];
+  if (![adx, wma, ema].every(Number.isFinite)) return null;
+  const zone = evaluateMaZone2(c.close, wma, ema);
+  return { tf, ts: c.ts, price: c.close, adx, wma12: wma, ema21: ema, status: adx < 20 ? "CHOPPY" : zone.allowedSide === "LONG" ? "BULLISH" : zone.allowedSide === "SHORT" ? "BEARISH" : "MIXED" };
+}
+function statusTransition2(market, previous, current) {
+  if (!current || !previous || previous.tf !== current.tf || current.ts <= previous.ts || current.status === previous.status) return null;
+  return { id: [market, current.tf, current.ts, current.status].join(":"), market, ...current, previousStatus: previous.status, entryAuthorized: false };
 }
 
 // src/engine/mtfCrossovers.mjs
@@ -4694,6 +4847,64 @@ function latestMaCrosses2(rows, b, span) {
     }
   }
   return latest.sort((a, b2) => b2.closedAt - a.closedAt);
+}
+
+// src/engine/hlc.mjs
+function historyBarsForVwap(span, end, minimum = 500) {
+  if (!span || DAY_MS2 % span !== 0) return minimum;
+  const firstVisible = end - 60 * span;
+  return Math.max(minimum, (end - getDailySessionStartMs2(firstVisible)) / span);
+}
+function completedCloseVwap(candles, rows, span) {
+  const byOpen = /* @__PURE__ */ new Map();
+  let day3 = null, next = 0, pv = 0, volume = 0, complete3 = false;
+  for (const c of rows) {
+    const session = getDailySessionStartMs2(c.ts);
+    if (session !== day3) {
+      day3 = session;
+      next = session;
+      pv = 0;
+      volume = 0;
+      complete3 = true;
+    }
+    complete3 &&= c.ts === next && Number.isFinite(c.close) && Number.isFinite(c.volume) && c.volume >= 0;
+    next = c.ts + span;
+    if (!complete3) continue;
+    pv += c.close * c.volume;
+    volume += c.volume;
+    if (volume > 0) byOpen.set(c.ts, pv / volume);
+  }
+  return candles.map((c) => byOpen.get(c.ts) ?? null);
+}
+function hlcOverlays2(candles, b = computeIndicatorBundle2(candles), { span, sessionRows = candles } = {}) {
+  const out = {};
+  for (const [name, fn, n, key, color] of [["WMA12", calcWma2, 12, "wma12", "#000000"], ["WMA144", calcWma2, 144, "wma144", "#00FFFF"], ["EMA21", calcEma2, 21, "ema21", "#00FF00"], ["EMA50", calcEma2, 50, "ema50", "#008000"], ["EMA200", calcEma2, 200, "ema200", "#FF00FF"]]) {
+    for (const [suffix, source, style] of [["H", "high", "solid"], ["C", "close", "solid"], ["L", "low", "solid"]]) out[name + suffix] = { values: suffix === "C" && b[key] ? b[key] : fn(candles.map((c) => c[source]), n), color, style };
+  }
+  for (const [suffix, source, style] of [["H", "high", "solid"], ["C", "close", "solid"], ["L", "low", "solid"]]) {
+    let day3 = null, pv = 0, v = 0;
+    const values = candles.map((c) => {
+      const d = getDailySessionStartMs2(c.ts);
+      if (d !== day3) {
+        day3 = d;
+        pv = 0;
+        v = 0;
+      }
+      pv += c[source] * c.volume;
+      v += c.volume;
+      return v > 0 ? pv / v : null;
+    });
+    out["VWAP" + suffix] = { values, color: "#6A6AFF", style };
+  }
+  out.VWAP_STANDARD = { values: b.dailyVwap, color: "#6A6AFF", style: "solid" };
+  if (span > 0 && DAY_MS2 % span === 0) out.VWAPC.values = completedCloseVwap(candles, sessionRows, span);
+  return out;
+}
+function overlayPreferences2(overlays, saved = {}) {
+  return Object.fromEntries(Object.entries(overlays).map(([key, v]) => {
+    const p = saved[key] ?? {};
+    return [key, { ...v, enabled: typeof p.enabled === "boolean" ? p.enabled : /^(WMA12[HCL]|EMA21C|EMA50[HCL]|WMA144[HCL]|EMA200[HCL]|VWAPC)$/.test(key), width: Number.isInteger(p.width) && p.width >= 1 && p.width <= 5 ? p.width : 2, style: ["solid", "dashed", "dotted"].includes(p.style) ? p.style : v.style }];
+  }));
 }
 
 // src/engine/waitRange.mjs
@@ -4783,7 +4994,7 @@ function masterTrend2(histories, nowMs = Date.now(), frames = STATUS_TFS2, aggre
     const full = histories[tf];
     const cached = full?.length === v.candles.length && full.at(-1).ts === v.candles.at(-1).ts ? bundles?.get(tf) : null;
     const closes = cached ? null : v.candles.map((c) => c.close);
-    const w = cached ? cached.wma12.at(-1) : calcWma2(closes.slice(-12), 12).at(-1);
+    const w = calcWma2(v.candles.slice(-12).map((c) => c.close), 12).at(-1);
     const e = cached ? cached.ema21.at(-1) : calcEma2(closes, 21).at(-1);
     const a = cached ? cached.ema200.at(-1) : calcEma2(closes, 200).at(-1);
     if (![w, e, a].every(Number.isFinite)) {
@@ -4982,11 +5193,11 @@ var keys2 = ["WMA12C", "WMA144C", "EMA21C", "EMA50C", "EMA200C", "VWAPC"];
 var allLines2 = ["AVWAP30M", "VWAP_STANDARD", ...Object.keys(extraLines2), ...keys2, ...["WMA12", "WMA144", "EMA21", "EMA50", "EMA200", "VWAP"].flatMap((k) => [k + "H", k + "L"]), "VWAPC"];
 var selectedIndicators2 = ["WMA12H", "WMA12C", "WMA12L", "EMA21C", "EMA50H", "EMA50C", "EMA50L", "WMA144H", "WMA144C", "WMA144L", "EMA200H", "EMA200C", "EMA200L", "VWAPC"];
 var HD_INDICATORS = Object.freeze([...selectedIndicators2]);
-var mainFrames = ["5m", "15m", "1h"];
+var mainFrames = STATUS_TFS2;
 var marketPrice = (market, x) => Number.isFinite(x) ? x.toFixed(["XRPUSD", "SOLUSD"].includes(market) ? 4 : 2) : "WAIT DATA";
 var fmt3 = (x) => Number.isFinite(x) ? x.toFixed(2) : "\u2014";
 function monitorSettings2(raw) {
-  const defaults = { ...entryDefaults2, markets: ["BTCUSD", "ETHUSD"], every5mStatus: true, buyEntry: true, sellEntry: true, retestEntry: true, directionAlerts: true, candleRecovery: true, directionInterval: 15, imageMode: "change", rangeMode: "AUTO_ATR", rangeAtr: 3, rangePercent: 1, rangePoints: 1e3, masterTheme: "dark", layout: "grid", signalTf: "5m", night: false, nightStart: "22:00", nightEnd: "06:00", rr: 3, volumeFilter: false, volumeMA: "SMA20", multiplier: 1, images: [], strategies: [], details: true, alertFrames: STATUS_TFS2, frames: STATUS_TFS2, summary: true, widths: {}, colors: {}, styles: {}, indicators: selectedIndicators2, alerts: ["status", "cross", "break", "retest"], charts: true, hdChart: true, darkChart: false, telegramText: true, master: true, volume: false, atr: false, levels: false };
+  const defaults = { ...entryDefaults2, markets: ["BTCUSD"], every5mStatus: false, buyEntry: true, sellEntry: true, retestEntry: true, directionAlerts: true, candleRecovery: true, directionInterval: 15, imageMode: "change", rangeMode: "AUTO_ATR", rangeAtr: 3, rangePercent: 1, rangePoints: 1e3, masterTheme: "dark", layout: "grid", signalTf: "5m", night: false, nightStart: "22:00", nightEnd: "06:00", rr: 3, volumeFilter: false, volumeMA: "SMA20", multiplier: 1, images: [], strategies: [], details: true, alertFrames: STATUS_TFS2, frames: STATUS_TFS2, summary: false, widths: {}, colors: {}, styles: {}, indicators: selectedIndicators2, alerts: ["status", "cross", "break", "retest"], charts: true, hdChart: false, darkChart: false, telegramText: true, master: true, volume: false, atr: false, levels: false };
   const input = raw === void 0 ? {} : JSON.parse(raw);
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("INVALID_SETTINGS");
   for (const [key, value] of Object.entries(input)) {
@@ -5020,7 +5231,7 @@ function monitorSettings2(raw) {
     } else if (typeof value !== "boolean") throw Error("INVALID_SETTINGS");
   }
   const config = { ...defaults, ...input };
-  config.darkChart = input.darkChart ?? input.summary ?? defaults.darkChart;
+  config.darkChart = input.darkChart ?? defaults.darkChart;
   if (config.night && config.nightStart === config.nightEnd) throw Error("INVALID_SETTINGS");
   return config;
 }
@@ -5139,7 +5350,7 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
     events.push({ frame: e.tf, close: e.ts + RESOLUTION_MS2[e.tf], message });
   }
   for (const e of changes) if (!fastFrames2.includes(e.tf) && fresh(e.tf, e.ts)) change(e);
-  const summarize = s.summary || s.darkChart || manualStatus;
+  const summarize = s.darkChart || manualStatus;
   for (const frame of /* @__PURE__ */ new Set([...s.frames, ...fastFrames2, s.signalTf, ...s.alertFrames, ...summarize || s.hdChart ? STATUS_TFS2 : []])) {
     const visible = s.frames.includes(frame) || s.hdChart, span = RESOLUTION_MS2[frame];
     const source = histories[frame];
@@ -5310,6 +5521,7 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
       alignment: indicatorAlignment
     });
   }
+  const signalAlert = ["BUY", "SELL"].includes(decision.action);
   if (s.charts) {
     const selected = mainFrames.filter((frame) => s.frames.includes(frame)).map((frame) => panels.find((p) => p.tf === frame)).filter(Boolean);
     if (selected.some((p) => !p.missing)) {
@@ -5379,7 +5591,7 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
   ].join("\n");
   const retestEvent = events.some((e) => /\bRETEST\b|RETEST_/.test(e.message));
   const masterEvent = ["BUY", "SELL", "EXIT", "SL", "TARGET"].includes(decision.action) || events.some((e) => /WMA12 CLOSE CROSSOVER/.test(e.message));
-  if ((manualStatus || s.darkChart && (masterEvent || retestEvent)) && summaryPanels.some((p) => !p.missing)) {
+  if (s.darkChart && summaryPanels.some((p) => !p.missing)) {
     charts.push({
       pageNumber: 3,
       summary: STATUS_TFS2.map((tf2) => summaryPanels.find((p) => p.tf === tf2) ?? { tf: tf2, missing: true }),
@@ -5399,7 +5611,8 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
   for (const chart of charts) chart.market = market;
   const close = histories[s.signalTf]?.findLast((c) => c.ts + RESOLUTION_MS2[s.signalTf] <= nowMs)?.ts + RESOLUTION_MS2[s.signalTf];
   const delivery = directionDelivery({ vwapReference, rows: histories["15m"], nowMs, settings: s, previous: previousDirection ?? null }) ?? {};
-  if (!s.directionAlerts) {
+  const waitMuted = decision.action === "WAIT" && !s.every5mStatus;
+  if (!s.directionAlerts || waitMuted) {
     delivery.directionChanged = false;
     delivery.periodicDue = false;
   }
@@ -5414,6 +5627,291 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
   const latest = fastEvents.at(-1);
   const fastSummary = latest ? fastEvents.length + " fast candle event(s) \u2022 " + latest.frame + " " + formatIstTimestamp2(latest.close) + " \u2022 " + latest.message : null;
   return { dataReasons, report, decision, missedEntry, nextDirection: delivery?.nextState, muted: quietTime2(s, nowMs), charts, fastCloses, fastSummary, details: s.details, triggered: triggers.length > 0, text: [...s.strategies.length ? [s.strategies.join(" + ")] : [], s.signalTf + " \u2022 " + decision.action, ...triggers, ...lines].join("\n\n") };
+}
+
+// src/github/monitorStore.mjs
+async function readMonitor2(env) {
+  let row;
+  try {
+    row = await env.CONTROL_DB.prepare("SELECT payload FROM v15_monitor_settings WHERE account='ASSTRADES'").first();
+  } catch (e) {
+    if (!String(e.message).includes("no such table: v15_monitor_settings")) throw e;
+  }
+  const raw = row?.payload ?? env.ASSTRADES_ALERT_SETTINGS;
+  const input = raw === void 0 ? {} : JSON.parse(raw);
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("INVALID_SETTINGS");
+  const { alertControlsVersion, ...preferences } = input;
+  if (alertControlsVersion !== void 0 && alertControlsVersion !== 1) throw Error("INVALID_SETTINGS");
+  const settings = monitorSettings2(JSON.stringify(preferences));
+  if (raw !== void 0 && alertControlsVersion !== 1) {
+    Object.assign(settings, { markets: ["BTCUSD"], charts: true, hdChart: false, darkChart: false, summary: false, images: [] });
+  }
+  settings.every5mStatus = false;
+  return settings;
+}
+async function monitorApi2(request, env) {
+  const reply = (data, status = 200) => Response.json(data, { status });
+  const db = env.CONTROL_DB;
+  if (!db) return reply({ ok: false }, 503);
+  if (request.method === "POST") {
+    const raw = await request.text();
+    if (raw.length > 8192) return reply({ ok: false }, 413);
+    let settings, telegram2, mobile2, interval2;
+    try {
+      const input = JSON.parse(raw);
+      interval2 = input.interval;
+      if (interval2 !== void 0 && !["5m", "15m"].includes(interval2)) throw Error();
+      telegram2 = input.telegram;
+      mobile2 = input.mobile;
+      if (mobile2 !== void 0 && typeof mobile2 !== "boolean") throw Error();
+      if (typeof telegram2 !== "boolean" || !input.settings) throw Error();
+      if (!input.settings || typeof input.settings !== "object" || Array.isArray(input.settings)) throw Error();
+      const { alertControlsVersion, ...preferences } = input.settings;
+      if (alertControlsVersion !== void 0 && alertControlsVersion !== 1) throw Error();
+      settings = monitorSettings2(JSON.stringify(preferences));
+      const prior = await readMonitor2(env);
+      for (const key of Object.keys(prior)) if (!Object.hasOwn(input.settings, key)) settings[key] = prior[key];
+      settings.alertControlsVersion = 1;
+      settings.every5mStatus = false;
+    } catch {
+      return reply({ ok: false }, 400);
+    }
+    await db.batch([
+      db.prepare("INSERT INTO v15_monitor_settings(account,payload) VALUES('ASSTRADES',?) ON CONFLICT(account) DO UPDATE SET payload=excluded.payload").bind(JSON.stringify(settings)),
+      db.prepare("INSERT INTO v12_notification_settings(account,telegram) VALUES('ASSTRADES',?) ON CONFLICT(account) DO UPDATE SET telegram=excluded.telegram").bind(+telegram2),
+      ...interval2 === void 0 ? [] : [db.prepare("UPDATE v10_background_settings SET tf=?,updated_at=? WHERE account='ASSTRADES' AND tf<>?").bind(interval2, Date.now(), interval2)],
+      ...mobile2 === void 0 ? [] : [db.prepare("UPDATE v12_notification_settings SET mobile=? WHERE account='ASSTRADES'").bind(+mobile2)]
+    ]);
+  } else if (request.method !== "GET") return reply({ ok: false }, 405);
+  const { telegram, mobile } = await backgroundStore2(db).readNotifications();
+  return reply({ ok: true, interval: (await backgroundStore2(db).read()).tf, settings: await readMonitor2(env), telegram, mobile });
+}
+
+// src/github/alertOutputPolicy.mjs
+var actionableAlert = (action) => ["BUY", "SELL", "EXIT", "SL", "TARGET"].includes(action);
+function queuedAlertAction(job) {
+  if (actionableAlert(job?.action)) return job.action;
+  if (job?.action !== void 0) return null;
+  const first = job?.messages?.[0] ?? "";
+  const entry = /^SIGNAL ALERT — FRESH (BUY|SELL) — AUTO ORDERS OFF(?:\n|$)/.exec(first);
+  if (entry) return entry[1];
+  const close = /^TRADE MANAGEMENT ALERT — (EXIT|SL|TARGET) — NOT A NEW ENTRY — AUTO ORDERS OFF(?:\n|$)/.exec(first);
+  if (close) return close[1];
+  const match = /^\w+:\d+:(EXIT|SL|TARGET)$/.exec(job?.eventKey ?? "");
+  return match ? match[1] : null;
+}
+function enabledAlertPhoto(chart, settings) {
+  const field = { 1: "charts", 2: "hdChart", 3: "darkChart" }[chart.pageNumber];
+  return field ? settings[field] === true : true;
+}
+
+// src/github/telegramOutbox.mjs
+var ttl2 = 30 * 6e4;
+var active2 = "EXISTS(SELECT 1 FROM v10_background_settings b JOIN v12_notification_settings n ON n.account=b.account WHERE b.account='ASSTRADES' AND b.mode='CLOUD_ACTIVE' AND b.tf=v16_telegram_outbox.tf AND n.automatic=1 AND n.telegram=1)";
+async function hasOutbox2(db) {
+  return !!await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='v16_telegram_outbox'").first();
+}
+function enqueue2(db, s, report) {
+  const key = report.eventKey ?? s.tf + ":" + s.candleTs;
+  const id = "ASSTRADES-V10:" + s.market + ":" + key + ":report";
+  return db.prepare(`INSERT INTO v16_telegram_outbox(account,id,tf,created,due,state,payload)
+ SELECT 'ASSTRADES',?,?,?,?,'READY',? FROM v10_latest_snapshot
+ WHERE account='ASSTRADES' AND market=? AND tf=? AND generated_at=?
+ ON CONFLICT(id) DO NOTHING`).bind(id, s.tf, s.generatedAt, s.generatedAt, JSON.stringify(report), s.market, s.tf, s.generatedAt);
+}
+async function drain2(db, transport, now = Date.now(), env = {}) {
+  const run = (sql, ...args) => db.prepare(sql).bind(...args).run();
+  const result = (status) => ({ channel: "telegram", status });
+  await run("DELETE FROM v16_telegram_outbox WHERE account='ASSTRADES' AND state IN ('DONE','FAILED') AND created<?", now - 864e5);
+  await run("UPDATE v16_telegram_outbox SET state='UNCERTAIN',payload='' WHERE account='ASSTRADES' AND state='SENDING' AND due<?", now - 12e4);
+  await run("UPDATE v16_telegram_outbox SET state='FAILED',payload='' WHERE account='ASSTRADES' AND state='READY' AND created<?", now - ttl2);
+  const settings = await readMonitor2({ ...env, CONTROL_DB: db });
+  if (quietTime2(settings, now)) return result("MUTED");
+  if (!settings.markets.length) return result("MUTED");
+  const allowed = settings.markets.map(() => "id LIKE ?").join(" OR ");
+  const row = await db.prepare(`SELECT * FROM v16_telegram_outbox WHERE account='ASSTRADES' AND state='READY'
+  AND due<=? AND (${allowed}) AND ${active2} ORDER BY created LIMIT 1`).bind(now, ...settings.markets.map((m) => "ASSTRADES-V10:" + m + ":%")).first();
+  if (!row) return result("EMPTY");
+  const { id } = row;
+  const job = JSON.parse(row.payload);
+  if (!queuedAlertAction(job)) {
+    await run("UPDATE v16_telegram_outbox SET state='FAILED',payload='' WHERE account='ASSTRADES' AND id=? AND state='READY' AND part=?", id, row.part);
+    return result("FAILED");
+  }
+  const client = telegramClient2(transport);
+  if (job.charts?.some((c) => c.market && c.market !== id.split(":")[1])) return result("MARKET_MISMATCH");
+  const parts = [...job.messages, ...job.charts];
+  if (row.fallback || row.part >= parts.length) {
+    await run("UPDATE v16_telegram_outbox SET state='FAILED',payload='' WHERE account='ASSTRADES' AND id=? AND state='READY' AND part=?", id, row.part);
+    return result("FAILED");
+  }
+  let verified = false;
+  for (let i = row.part; i < parts.length; i++) {
+    const photo = typeof parts[i] !== "string";
+    const current = await readMonitor2({ ...env, CONTROL_DB: db });
+    if (!current.markets.includes(id.split(":")[1]) || quietTime2(current, now)) return result("MUTED");
+    if (photo && !enabledAlertPhoto(parts[i], current)) {
+      const next2 = i + 1, state2 = next2 === parts.length ? "DONE" : "READY";
+      const saved2 = await run(`UPDATE v16_telegram_outbox SET state=?,part=?,attempts=0,payload=CASE WHEN ?='READY' THEN payload ELSE '' END
+    WHERE account='ASSTRADES' AND id=? AND state='READY' AND part=? AND ${active2}`, state2, next2, state2, id, i);
+      if (!saved2.meta.changes) return result("SKIPPED");
+      if (state2 === "DONE") return result("DONE");
+      continue;
+    }
+    const claim = await run(`UPDATE v16_telegram_outbox SET state='SENDING',due=? WHERE account='ASSTRADES' AND id=? AND state='READY' AND part=? AND due<=? AND ${active2}`, now, id, i, now);
+    if (!claim.meta.changes) return result("SKIPPED");
+    let state = "READY", next = i + 1, attempts = 0, due = now;
+    try {
+      if (!verified) {
+        await client.verify();
+        verified = true;
+      }
+      const msg = photo ? await client.photo(parts[i]) : await client.text(parts[i]);
+      if (!confirmed2(msg, photo)) throw Object.assign(Error("NO_RECEIPT"), { uncertain: true });
+    } catch (e) {
+      if (e.uncertain) state = "UNCERTAIN";
+      else if (e.retry && (i !== row.part || row.attempts < 2)) {
+        attempts = i === row.part ? row.attempts + 1 : 1;
+        next = i;
+        due = now + Math.max(3e4 * 2 ** attempts, e.delay || 0);
+      } else state = "FAILED";
+    }
+    if (state === "FAILED" || state === "UNCERTAIN") next = i;
+    if (state === "READY" && next >= parts.length) state = "DONE";
+    const saved = await run(`UPDATE v16_telegram_outbox SET state=?,part=?,attempts=?,due=?,fallback=0,payload=CASE WHEN ?='READY' THEN payload ELSE '' END
+   WHERE account='ASSTRADES' AND id=? AND state='SENDING' AND part=?`, state, next, attempts, due, state, id, i);
+    if (!saved.meta.changes) return result("UNCERTAIN");
+    if (state !== "READY") return result(state === "DONE" ? "SENT" : state);
+    if (next === i) return result("RETRY");
+  }
+  return result("EMPTY");
+}
+
+// src/github/snapshotApi.mjs
+async function snapshotApi2(request, env, provider = "GITHUB", expectedGeneration, report) {
+  if (!["GITHUB", "CLOUD"].includes(provider)) return Response.json({ ok: false }, { status: 400 });
+  const url = new URL(request.url), origin3 = request.headers.get("Origin"), allowed = "https://asstrades-ship-it.github.io";
+  const headers = { "Cache-Control": "no-store", "Vary": "Origin" };
+  if (origin3 === allowed) headers["Access-Control-Allow-Origin"] = allowed;
+  const json = (body, status = 200) => Response.json(body, { status, headers });
+  if (origin3 && origin3 !== allowed) return json({ ok: false }, 403);
+  if (!env.CONTROL_DB) return json({ ok: false }, 503);
+  const db = env.CONTROL_DB;
+  try {
+    if (request.method === "GET") {
+      const tf = url.searchParams.get("tf"), market = url.searchParams.get("market") ?? "BTCUSD";
+      if (!MARKETS2.includes(market)) return json({ ok: false }, 400);
+      if (!["5m", "15m"].includes(tf)) return json({ ok: false }, 400);
+      const checkpoint = url.searchParams.get("checkpoint") === "1";
+      if (checkpoint && (env.HYBRID_FREE_MODE !== "true" || typeof env.CONTROL_TOKEN !== "string" || env.CONTROL_TOKEN.length < 32 || request.headers.get("Authorization") !== "Bearer " + env.CONTROL_TOKEN)) return json({ ok: false }, 401);
+      const row = await db.prepare("SELECT payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market=? AND tf=?" + (checkpoint ? "" : " AND generated_at>=?")).bind(market, tf, ...checkpoint ? [] : [Date.now() - 9e5]).first();
+      const stored = row ? JSON.parse(row.payload) : null;
+      if (stored?.account !== "ASSTRADES" || stored.market !== market || stored.tf !== tf || stored.autoOrders !== false || stored.researchOnly !== true || stored.liveDelivery !== false)
+        return json({ ok: false, error: "WAIT_DATA" }, 404);
+      return json(stored);
+    }
+    if (request.method !== "POST") return json({ ok: false }, 405);
+    if (typeof env.CONTROL_TOKEN !== "string" || env.CONTROL_TOKEN.length < 32 || request.headers.get("Authorization") !== "Bearer " + env.CONTROL_TOKEN) return json({ ok: false }, 401);
+    if (env.HYBRID_FREE_MODE === "true" && provider === "GITHUB") {
+      const header = request.headers.get("X-Expected-Generation");
+      if (header === "null") expectedGeneration = null;
+      else if (header && /^\d+$/.test(header) && Number.isSafeInteger(Number(header))) expectedGeneration = Number(header);
+      else return json({ ok: false, error: "CHECKPOINT_REQUIRED" }, 400);
+    }
+    const raw = await request.text();
+    if (raw.length > 2e5) return json({ ok: false }, 413);
+    const s = JSON.parse(raw), now = Date.now(), span = { "5m": 3e5, "15m": 9e5 }[s.tf];
+    if (s.version !== 1 || s.account !== "ASSTRADES" || !MARKETS2.includes(s.market) || !span || s.researchOnly !== true || s.autoOrders !== false || s.liveDelivery !== false || !Number.isFinite(s.price) || !Number.isInteger(s.candleTs) || s.candleTs % span !== 0 || s.candleTs + span > now || now - s.candleTs > span * 3 || !Number.isInteger(s.generatedAt) || s.generatedAt > now || now - s.generatedAt > 9e5) return json({ ok: false, error: "INVALID_SNAPSHOT" }, 400);
+    const fields = ["version", "account", "market", "tf", "candleTs", "generatedAt", "price", "marketZone", "signal", "plans", "ranges", "changes", "summary", "mtfSummary", "chart", "researchOnly", "autoOrders", "liveDelivery"];
+    if (s.fastCloses) fields.push("fastCloses", "alertState", "entryFrame", "entryChecks", "entryStrategies", "researchPlan", "finalDecision", "directionCheckpoint", "missedEntry");
+    const guard = expectedGeneration === void 0 ? "" : ` AND (SELECT generated_at FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market=? AND tf=?) IS ?`;
+    const args = expectedGeneration === void 0 ? [] : [s.market, s.tf, expectedGeneration];
+    const payload = JSON.stringify(Object.fromEntries(fields.filter((k) => Object.hasOwn(s, k)).map((k) => [k, s[k]])));
+    const publish = db.prepare("INSERT INTO v10_latest_snapshot(account,market,tf,candle_ts,generated_at,payload) SELECT 'ASSTRADES',?,?,?,?,? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?" + guard + " ON CONFLICT(account,market,tf) DO UPDATE SET candle_ts=excluded.candle_ts,generated_at=excluded.generated_at,payload=excluded.payload WHERE excluded.candle_ts>v10_latest_snapshot.candle_ts OR (excluded.candle_ts=v10_latest_snapshot.candle_ts AND excluded.generated_at>v10_latest_snapshot.generated_at)").bind(s.market, s.tf, s.candleTs, s.generatedAt, payload, provider + "_ACTIVE", s.tf, ...args);
+    const r = report && provider === "CLOUD" ? (await db.batch([publish, enqueue2(db, s, report)]))[0] : await publish.run();
+    return r.meta?.changes === 1 ? json({ ok: true }) : json({ ok: false, error: "STOPPED_OR_STALE" }, 409);
+  } catch {
+    return json({ ok: false, error: "SNAPSHOT_FAILED" }, 400);
+  }
+}
+
+// src/github/deliveryLedger.mjs
+function deliveryLedger2(db, provider = "GITHUB") {
+  if (!["GITHUB", "CLOUD"].includes(provider)) throw Error("INVALID_PROVIDER");
+  return {
+    async claim(event, tf, now = Date.now()) {
+      if (!["telegram", "push"].includes(event.channel) || typeof event.id !== "string" || !MARKETS2.some((m) => event.id.startsWith("ASSTRADES-V10:" + m + ":")) || event.id.length > 512 || !["5m", "15m"].includes(tf)) throw Error("INVALID_EVENT");
+      const r = await db.prepare("INSERT OR IGNORE INTO v10_delivery_ledger(account,event_id,channel,state,updated_at) SELECT 'ASSTRADES',?,?,'CLAIMED',? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?").bind(event.id, event.channel, now, provider + "_ACTIVE", tf).run();
+      return r.meta?.changes === 1;
+    },
+    async finish(event, success, now = Date.now()) {
+      const r = await db.prepare("UPDATE v10_delivery_ledger SET state=?,updated_at=? WHERE account='ASSTRADES' AND event_id=? AND channel=? AND state='CLAIMED'").bind(success ? "SENT" : "FAILED", now, event.id, event.channel).run();
+      return r.meta?.changes === 1;
+    }
+  };
+}
+async function deliverResearchEvents2({ events, tf, ledger, senders, approved = false }) {
+  if (approved !== true) throw Error("DELIVERY_NOT_APPROVED");
+  const results = [];
+  for (const event of events) {
+    const send = senders[event.channel];
+    if (typeof send !== "function") continue;
+    if (!await ledger.claim(event, tf)) {
+      results.push({ channel: event.channel, status: "SKIPPED" });
+      continue;
+    }
+    let success = false, errorCode;
+    try {
+      await send(event);
+      success = true;
+    } catch (e) {
+      const status = Number(e?.statusCode);
+      errorCode = Number.isInteger(status) && status >= 400 && status <= 599 ? "HTTP_" + status : ["PUSH_REDIRECT", "PUSH_EXPIRED", "PUSH_ENCRYPTION", "VAPID_PAIR_INVALID", "PUSH_NETWORK", "PUSH_TIMEOUT", "INVALID_PUSH_KEYS", "PUSH_TOO_LARGE", "INVALID_PUSH_ENDPOINT", "TELEGRAM_DESTINATION_MISMATCH", "INVALID_PUSH_EVENT", "INVALID_EVENT", "BOT_ISOLATION", "INVALID_MESSAGE", "TELEGRAM_HTTP_FAILURE", "TELEGRAM_REJECTED"].includes(e?.message) ? e.message : "TRANSPORT_ERROR";
+    }
+    await ledger.finish(event, success);
+    results.push({ channel: event.channel, status: success ? "SENT" : "FAILED", ...!success ? { errorCode } : {} });
+  }
+  return results;
+}
+
+// src/github/deliveryApi.mjs
+async function deliveryApi2(request, env) {
+  const reply = (body, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+  if (request.method !== "POST") return reply({ ok: false }, 405);
+  if (typeof env.CONTROL_TOKEN !== "string" || env.CONTROL_TOKEN.length < 32 || request.headers.get("Authorization") !== "Bearer " + env.CONTROL_TOKEN) return reply({ ok: false }, 401);
+  if (!env.CONTROL_DB) return reply({ ok: false }, 503);
+  try {
+    const raw = await request.text();
+    if (raw.length > 2048) return reply({ ok: false }, 413);
+    const b = JSON.parse(raw);
+    if (env.HYBRID_FREE_MODE === "true") {
+      const match2 = typeof b.id === "string" && b.id.match(/^ASSTRADES-V10:([A-Z0-9]+USD):ENTRY:(5m|15m):(\d+):(BUY|SELL):(telegram|push)$/);
+      if (!match2 || !MARKETS2.includes(match2[1]) || match2[5] !== b.channel) return reply({ ok: false }, 400);
+      const ledger2 = deliveryLedger2(env.CONTROL_DB), event2 = { id: b.id, channel: b.channel }, path2 = new URL(request.url).pathname;
+      if (path2.endsWith("/claim")) {
+        const close = Number(match2[3]), now = Date.now();
+        if (!Number.isSafeInteger(close) || close % RESOLUTION_MS2[match2[2]] || close > now || now - close > 6e5 || !["5m", "15m"].includes(b.tf)) return reply({ ok: false }, 400);
+        const store = backgroundStore2(env.CONTROL_DB), settings = await store.read();
+        const channels = notificationChannels2(settings, await store.readNotifications(), "GITHUB");
+        const selected = await readMonitor2(env);
+        if (settings.tf !== b.tf || !selected.markets.includes(match2[1]) || !(b.channel === "telegram" ? channels.telegram : channels.mobile)) return reply({ ok: true, claimed: false });
+        return reply({ ok: true, claimed: await ledger2.claim(event2, b.tf) });
+      }
+      if (path2.endsWith("/finish") && typeof b.success === "boolean") return reply({ ok: true, finished: await ledger2.finish(event2, b.success) });
+      return reply({ ok: false }, 400);
+    }
+    const match = typeof b.id === "string" && b.id.match(/^ASSTRADES-V10:BTCUSD:(5m|15m):(\d+):(BUY|SELL|WAIT|MIXED|CHOPPY|EXIT|TARGET|SL):(telegram|push)$/);
+    if (!match || match[4] !== b.channel) return reply({ ok: false }, 400);
+    const event = { id: b.id, channel: b.channel }, ledger = deliveryLedger2(env.CONTROL_DB), path = new URL(request.url).pathname;
+    if (path.endsWith("/claim")) {
+      if (b.tf !== match[1] || Math.abs(Date.now() - Number(match[2])) > 36e5) return reply({ ok: false }, 400);
+      return reply({ ok: true, claimed: await ledger.claim(event, b.tf) });
+    }
+    if (path.endsWith("/finish") && typeof b.success === "boolean") return reply({ ok: true, finished: await ledger.finish(event, b.success) });
+    return reply({ ok: false }, 400);
+  } catch {
+    return reply({ ok: false }, 400);
+  }
 }
 
 // src/github/mtfAlertScanner.mjs
@@ -5686,7 +6184,7 @@ async function workerChartPng2(chart) {
     return a;
   }, []);
   const detailRows = master ? [...wrap("SIGNAL " + master.action), ...String(master.sharedDetails ?? "").split("\n").flatMap(wrap), ...master.events.flatMap(wrap), ...String(master.studies ?? "").split("\n").flatMap(wrap)] : [];
-  const compact = !!chart?.compact && !summary, hd = !!chart?.hd && compact, scale = hd ? 1.5 : 1;
+  const compact = !!chart?.compact && !summary, hd = !!chart?.hd && compact, scale = hd || compact && chart.pageNumber === 1 ? 1.5 : 1;
   if (chart?.hd && (!hd || panels.length !== STATUS_TFS2.length || panels.some((p, i) => p.tf !== STATUS_TFS2[i]))) throw Error("INVALID_HD_LAYOUT");
   const logicalWidth = compact ? 1440 : 720, logicalHeight = hd ? 2700 : 540 * (compact ? Math.ceil(panels.length / 2) : panels.length);
   const w = logicalWidth * scale, h = master ? 250 + summary.length * 108 + detailRows.length * 22 : summary ? 120 + summary.length * 74 : logicalHeight * scale, stride = w * 3 + 1;
@@ -5829,7 +6327,7 @@ async function workerChartPng2(chart) {
       const green = [20, 120, 65], bear = [180, 35, 45], amber = [250, 210, 75], white = [255, 255, 255];
       rect(0, top, 720, 42, [237, 243, 252]);
       label(10, top + 8, p.tf, ink2, 2);
-      rect(65, top + 4, 100, 22, direction === "LONG" ? green : direction === "SHORT" ? bear : amber);
+      rect(65, top + 4, 100, 22, direction === "LONG" ? chart.pageNumber === 1 ? ink2 : green : direction === "SHORT" ? bear : amber);
       label(72, top + 8, direction, direction === "MIXED" ? ink2 : white, 2);
       rect(170, top + 4, 100, 22, signal === "BUY" ? green : signal === "SELL" ? bear : amber);
       label(176, top + 8, signal, signal === "BUY" || signal === "SELL" ? white : ink2, 2);
@@ -5947,15 +6445,19 @@ async function workerChartPng2(chart) {
     if (compact && !hd) {
       const ladder = [{ name: "CLOSE", value: end.close, color: blue2 }, ...Object.entries(p.overlays ?? {}).filter(([, o]) => o.enabled !== false && Array.isArray(o.values)).map(([name, o]) => ({ name, value: o.values.at(-1), color: /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((v) => parseInt(v, 16)) : ink2 }))].filter((o) => Number.isFinite(o.value)).sort((a, b) => b.value - a.value);
       rect(494, top + 48, 226, 300, [245, 248, 252]);
-      label(500, top + 54, "PRICE LADDER", ink2, 2);
+      label(500, top + 54, "PRICE / DIFF", ink2, 2);
       ladder.slice(0, 18).forEach((o, i) => {
-        const large = ladder.length <= 10, size = large ? 2 : 1;
+        const large = ladder.length <= 10, size = chart.pageNumber === 1 ? 1 : large ? 2 : 1;
         const y = top + 78 + i * (large ? 25 : 14);
         if (o.name === "CLOSE") rect(498, y - 2, 218, large ? 22 : 13, [220, 235, 255]);
         rect(500, y, 8, large ? 14 : 7, o.color);
         label(512, y, o.name.replace("VWAP_STANDARD", "VWAP").replace(/^(WMA12|WMA144|EMA21|EMA50|EMA200)C$/, "$1"), ink2, size);
         const val = fmt4(o.value);
-        label(714 - val.length * 6 * size, y, val, ink2, size);
+        if (chart.pageNumber === 1) {
+          label(636 - val.length * 6, y, val, ink2, 1);
+          const difference = o.name === "CLOSE" ? "" : (o.value - end.close >= 0 ? "+" : "") + fmt4(o.value - end.close);
+          label(714 - difference.length * 6, y, difference, o.value >= end.close ? red2 : [20, 120, 65], 1);
+        } else label(714 - val.length * 6 * size, y, val, ink2, size);
       });
     }
     if (compact && !hd) {
@@ -6088,60 +6590,6 @@ async function cloudTransport2(env, channels, { sendNotification, fetchFn = fetc
   return transport;
 }
 
-// src/github/telegramClient.mjs
-function telegramClient2({ botToken, chatId, fetchFn = fetch, renderChart }) {
-  const api = "https://api.telegram.org/bot" + encodeURIComponent(String(botToken).trim()) + "/";
-  async function call(method, body) {
-    const multipart = body instanceof FormData;
-    let response, data;
-    try {
-      response = await fetchFn(api + method, {
-        method: "POST",
-        redirect: "manual",
-        signal: AbortSignal.timeout(15e3),
-        ...multipart ? { body } : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-      });
-      data = await response.json();
-    } catch {
-      throw Object.assign(Error("TELEGRAM_HTTP_FAILURE"), { uncertain: method !== "getMe", retry: method === "getMe" });
-    }
-    if (!response.ok || data?.ok !== true) {
-      const code = Number(data?.error_code ?? response.status);
-      const rejected = data?.ok === false;
-      throw Object.assign(Error(response.ok ? "TELEGRAM_REJECTED" : "TELEGRAM_HTTP_FAILURE"), {
-        uncertain: !rejected && method !== "getMe",
-        retry: code === 429 || code >= 500,
-        delay: Math.max(0, Number(data?.parameters?.retry_after) || 0) * 1e3
-      });
-    }
-    if (method !== "getMe" && data.result?.chat?.id != null) {
-      const chat = data.result.chat;
-      const matches = String(chatId).startsWith("@") ? ("@" + chat.username).toLowerCase() === String(chatId).toLowerCase() : String(chat.id) === String(chatId);
-      if (!matches) throw Object.assign(Error("TELEGRAM_DESTINATION_MISMATCH"), { uncertain: true });
-    }
-    return data.result;
-  }
-  return {
-    async verify() {
-      if (!botToken?.trim() || !chatId) throw Object.assign(Error("NOT_CONFIGURED"), { retry: true });
-      const bot = await call("getMe", {});
-      if (bot?.username?.toLowerCase() !== "asstradesbot") throw Error("BOT_ISOLATION");
-    },
-    text: (message) => call("sendMessage", { chat_id: chatId, text: message }),
-    async photo(frame) {
-      const png = await renderChart(frame);
-      const form = new FormData();
-      form.set("chat_id", String(chatId));
-      form.set("caption", frame.caption ?? "ASSTRADES " + (frame.market ?? "BTCUSD") + " | Research candle chart");
-      form.set("photo", new Blob([png], { type: "image/png" }), "btc-chart.png");
-      return call("sendPhoto", form);
-    }
-  };
-}
-function confirmed2(msg, photo = false) {
-  return Number.isSafeInteger(msg?.message_id) && msg.message_id > 0 && (!photo || msg.photo?.some((p) => p.file_id && p.width > 0 && p.height > 0));
-}
-
 // src/github/deliverySenders.mjs
 function createDeliverySenders2({ botToken, chatId, subscription, sendNotification, renderChart, chart, charts, testMode = false, fetchFn = fetch } = {}) {
   const senders = {};
@@ -6153,7 +6601,8 @@ function createDeliverySenders2({ botToken, chatId, subscription, sendNotificati
       if (charts?.length && typeof renderChart !== "function") throw Error("INVALID_EVENT");
       await client.verify();
       for (const message of event.messages) {
-        if (typeof message !== "string" || !["RESEARCH TEST \u2014 NOT A LIVE SIGNAL", "AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL"].some((prefix) => message.startsWith(prefix)) || message.length > 4096) throw Error("INVALID_MESSAGE");
+        const allowed = /^(?:RESEARCH TEST — NOT A LIVE SIGNAL|AUTOMATIC RESEARCH — NOT A LIVE SIGNAL|SIGNAL ALERT — FRESH (?:BUY|SELL) — AUTO ORDERS OFF|TRADE MANAGEMENT ALERT — (?:EXIT|SL|TARGET) — NOT A NEW ENTRY — AUTO ORDERS OFF)/;
+        if (typeof message !== "string" || !allowed.test(message) || message.length > 4096) throw Error("INVALID_MESSAGE");
         const receipt = await client.text(testing ? message.replace(/^AUTOMATIC RESEARCH/, "RESEARCH TEST") : message);
         if (!confirmed2(receipt)) throw Error("TEXT_UNCONFIRMED");
       }
@@ -6178,111 +6627,6 @@ function createDeliverySenders2({ botToken, chatId, subscription, sendNotificati
     };
   }
   return senders;
-}
-
-// src/github/backgroundSettings.mjs
-function normalizeBackgroundSettings2(input = {}) {
-  const mode = input.mode ?? "STOP";
-  if (!["STOP", "GITHUB_ACTIVE", "CLOUD_ACTIVE"].includes(mode)) throw Error("INVALID_MODE");
-  const tf = input.tf ?? "15m";
-  if (!["5m", "15m"].includes(tf)) throw Error("INVALID_TF");
-  return { account: "ASSTRADES", mode, tf, researchOnly: true, autoOrders: false, liveDelivery: false };
-}
-function backgroundSlot2(settings, provider, nowMs = Date.now()) {
-  const s = normalizeBackgroundSettings2(settings);
-  if (!Number.isSafeInteger(nowMs) || nowMs < 0) throw Error("INVALID_TIME");
-  if (s.mode === "STOP" || s.mode !== provider + "_ACTIVE") return null;
-  const interval = s.tf === "5m" ? 3e5 : 9e5;
-  return { account: s.account, tf: s.tf, slot: Math.floor(nowMs / interval) * interval };
-}
-function normalizeNotificationSettings2(input = {}) {
-  for (const k of ["automatic", "mobile", "telegram"]) if (input[k] !== void 0 && typeof input[k] !== "boolean") throw Error("INVALID_NOTIFICATION_SETTING");
-  return { account: "ASSTRADES", automatic: input.automatic === true, mobile: input.mobile === true, telegram: input.telegram === true };
-}
-function notificationChannels2(settings, preferences, provider = "GITHUB") {
-  if (!["GITHUB", "CLOUD"].includes(provider)) return { mobile: false, telegram: false };
-  const p = normalizeNotificationSettings2(preferences);
-  const active3 = settings?.account === "ASSTRADES" && settings.mode === provider + "_ACTIVE" && settings.autoOrders === false && settings.researchOnly === true && settings.liveDelivery === false && p.automatic;
-  return { mobile: !!(active3 && p.mobile), telegram: !!(active3 && p.telegram) };
-}
-
-// src/github/backgroundStore.mjs
-function backgroundStore2(db) {
-  if (!db || typeof db.prepare !== "function") throw Error("DB_REQUIRED");
-  return {
-    async readNotifications() {
-      const r = await db.prepare("SELECT automatic,mobile,telegram FROM v12_notification_settings WHERE account='ASSTRADES'").first();
-      return normalizeNotificationSettings2({ automatic: r?.automatic === 1, mobile: r?.mobile === 1, telegram: r?.telegram === 1 });
-    },
-    async saveNotifications(input) {
-      const s = normalizeNotificationSettings2(input);
-      await db.prepare("INSERT INTO v12_notification_settings(account,automatic,mobile,telegram) VALUES('ASSTRADES',?,?,?) ON CONFLICT(account) DO UPDATE SET automatic=excluded.automatic,mobile=excluded.mobile,telegram=excluded.telegram").bind(+s.automatic, +s.mobile, +s.telegram).run();
-      return s;
-    },
-    async read() {
-      const r = await db.prepare("SELECT mode,tf FROM v10_background_settings WHERE account='ASSTRADES'").first();
-      return normalizeBackgroundSettings2(r ?? {});
-    },
-    async save(input, now = Date.now()) {
-      const s = normalizeBackgroundSettings2(input);
-      await db.prepare("UPDATE v10_background_settings SET mode=?,tf=?,updated_at=? WHERE account='ASSTRADES'").bind(s.mode, s.tf, now).run();
-      return s;
-    },
-    async claim(provider, now = Date.now()) {
-      const s = await this.read(), slot = backgroundSlot2(s, provider, now);
-      if (!slot) return false;
-      const r = await db.prepare("INSERT OR IGNORE INTO v10_background_claims(account,tf,slot,provider) SELECT account,tf,?,? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?").bind(slot.slot, provider, s.mode, s.tf).run();
-      return r.success === true && r.meta?.changes === 1;
-    },
-    async claimEvent(id, now = Date.now()) {
-      if (typeof id !== "string" || !id.length || id.length > 512) throw Error("INVALID_EVENT");
-      const r = await db.prepare("INSERT OR IGNORE INTO v10_background_events(account,event_id,created_at) VALUES ('ASSTRADES',?,?)").bind(id, now).run();
-      return r.success === true && r.meta?.changes === 1;
-    }
-  };
-}
-
-// src/github/monitorStore.mjs
-async function readMonitor2(env) {
-  let row;
-  try {
-    row = await env.CONTROL_DB.prepare("SELECT payload FROM v15_monitor_settings WHERE account='ASSTRADES'").first();
-  } catch (e) {
-    if (!String(e.message).includes("no such table: v15_monitor_settings")) throw e;
-  }
-  return monitorSettings2(row?.payload ?? env.ASSTRADES_ALERT_SETTINGS);
-}
-async function monitorApi2(request, env) {
-  const reply = (data, status = 200) => Response.json(data, { status });
-  const db = env.CONTROL_DB;
-  if (!db) return reply({ ok: false }, 503);
-  if (request.method === "POST") {
-    const raw = await request.text();
-    if (raw.length > 8192) return reply({ ok: false }, 413);
-    let settings, telegram2, mobile2, interval;
-    try {
-      const input = JSON.parse(raw);
-      interval = input.interval;
-      if (interval !== void 0 && !["5m", "15m"].includes(interval)) throw Error();
-      telegram2 = input.telegram;
-      mobile2 = input.mobile;
-      if (mobile2 !== void 0 && typeof mobile2 !== "boolean") throw Error();
-      if (typeof telegram2 !== "boolean" || !input.settings) throw Error();
-      settings = monitorSettings2(JSON.stringify(input.settings));
-      const prior = await readMonitor2(env);
-      for (const key of Object.keys(prior)) if (!Object.hasOwn(input.settings, key)) settings[key] = prior[key];
-    } catch {
-      return reply({ ok: false }, 400);
-    }
-    await db.batch([
-      db.prepare("INSERT INTO v15_monitor_settings(account,payload) VALUES('ASSTRADES',?) ON CONFLICT(account) DO UPDATE SET payload=excluded.payload").bind(JSON.stringify(settings)),
-      db.prepare("INSERT INTO v12_notification_settings(account,telegram) VALUES('ASSTRADES',?) ON CONFLICT(account) DO UPDATE SET telegram=excluded.telegram").bind(+telegram2),
-      ...interval === void 0 ? [] : [db.prepare("UPDATE v10_background_settings SET tf=?,updated_at=? WHERE account='ASSTRADES' AND tf<>?").bind(interval, Date.now(), interval)],
-      ...mobile2 === void 0 ? [] : [db.prepare("UPDATE v12_notification_settings SET mobile=? WHERE account='ASSTRADES'").bind(+mobile2)]
-    ]);
-  } else if (request.method !== "GET") return reply({ ok: false }, 405);
-  const { telegram, mobile } = await backgroundStore2(db).readNotifications();
-  return reply({ ok: true, interval: (await backgroundStore2(db).read()).tf, settings: await readMonitor2(env), telegram, mobile });
 }
 
 // src/github/manualReports.mjs
@@ -6356,38 +6700,35 @@ async function sendCurrentStatus2(request, env, headers) {
     for (const market of settings.markets) {
       const receipts = [];
       try {
-        let chart;
+        let monitor;
         try {
-          const { monitor } = await combinedPreview2({
-            market,
-            tf: settings.signalTf,
-            nowMs,
-            manualStatus: true,
-            monitorOptions: { ...settings, charts: false, hdChart: false }
-          });
-          chart = monitor?.charts.find((c) => c.pageNumber === 3);
+          ({ monitor } = await combinedPreview2({ market, tf: settings.signalTf, nowMs, manualStatus: true, monitorOptions: settings }));
         } catch (e) {
           if (!(e instanceof TypeError || ["TimeoutError", "AbortError"].includes(e.name) || /^(UPSTREAM_HTTP_\d{3}|INVALID_OR_STALE_HISTORY|MARKET_MISMATCH)$/.test(e.message))) throw e;
         }
+        const charts = (monitor?.charts ?? []).filter((c) => enabledAlertPhoto(c, settings));
+        const requested = [settings.charts && 1, settings.hdChart && 2, settings.darkChart && 3].filter(Boolean);
+        const unavailable = requested.filter((p) => !charts.some((c) => c.pageNumber === p));
         const caption = "TEST \u2022 " + market + " CURRENT STATUS";
         const message = [
           "TEST \u2022 AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL",
-          chart?.masterDetails.sharedDetails ?? market + " \u2022 WAIT DATA \u2022 Image 3 unavailable for " + settings.signalTf + " closed candles.",
-          "Auto orders OFF"
+          "Auto orders OFF",
+          ...unavailable.length ? [market + " \u2022 WAIT DATA \u2022 Image " + unavailable.join(", ") + " unavailable for " + settings.signalTf + " closed candles."] : [],
+          monitor?.text ?? market + " \u2022 WAIT DATA \u2022 Chart data unavailable for " + settings.signalTf + " closed candles."
         ].join("\n");
         const msg = await client.text(message.slice(0, 4096));
         if (!confirmed2(msg)) throw Error("NO_RECEIPT");
         receipts.push(msg.message_id);
-        if (chart) {
+        for (const chart of charts) {
           const photo = await client.photo({ ...chart, caption: [
             caption,
             chart.caption,
-            chart.masterDetails.sharedDetails
+            chart.masterDetails?.sharedDetails ?? ""
           ].join("\n").slice(0, 1024) });
           if (!confirmed2(photo, true)) throw Error("NO_RECEIPT");
           receipts.push(photo.message_id);
         }
-        results.push({ market, ok: true, receipts, ...!chart ? { reason: "SUMMARY_UNAVAILABLE" } : {} });
+        results.push({ market, ok: true, receipts, ...unavailable.length ? { reason: unavailable.length === 1 && unavailable[0] === 3 ? "SUMMARY_UNAVAILABLE" : "SELECTED_IMAGE_UNAVAILABLE" } : {} });
       } catch {
         results.push({ market, ok: false, receipts, reason: "DELIVERY_FAILED" });
       }
@@ -6465,6 +6806,7 @@ async function deviceAuthorization2(request, env, path) {
     await db.prepare("INSERT INTO v12_device_sessions(token_hash,expires_at) VALUES(?,?)").bind(await hash2(token2), expires).run();
     return { response: reply({ ok: true, token: token2, expires }) };
   }
+  if (path === "/background/lock" && request.method === "POST" && master) return { response: reply({ ok: true, locked: true }) };
   if (master && path !== "/background/device-session") return { allowed: true };
   const token = bearer.slice(7);
   if (!/^device_[a-f0-9]{64}$/.test(token) || !bearer.startsWith("Bearer ")) return { allowed: false };
@@ -6473,7 +6815,22 @@ async function deviceAuthorization2(request, env, path) {
     await db.prepare("DELETE FROM v12_device_sessions WHERE token_hash=?").bind(digest).run();
     return { response: reply({ ok: true }) };
   }
-  if (!["/background/monitor", "/background/settings", "/background/notifications"].includes(path)) return { allowed: false };
+  const allowedPaths = ["/background/monitor", "/background/settings", "/background/notifications", "/background/controls"];
+  if (path === "/background/device-session" && request.method === "POST") {
+    const row2 = await db.prepare("SELECT expires_at FROM v12_device_sessions WHERE token_hash=? AND expires_at>?").bind(digest, now).first();
+    if (!row2) return { allowed: false };
+    const next = "device_" + hex2(crypto.getRandomValues(new Uint8Array(32))), expires = now + 7 * 864e5;
+    await db.prepare("INSERT INTO v12_device_sessions(token_hash,expires_at) VALUES(?,?)").bind(await hash2(next), expires).run();
+    await db.prepare("DELETE FROM v12_device_sessions WHERE token_hash=?").bind(digest).run();
+    return { response: reply({ ok: true, token: next, expires }) };
+  }
+  if (path === "/background/lock" && request.method === "POST") {
+    const row2 = await db.prepare("SELECT expires_at FROM v12_device_sessions WHERE token_hash=? AND expires_at>?").bind(digest, now).first();
+    if (!row2) return { allowed: false };
+    await db.prepare("DELETE FROM v12_device_sessions WHERE token_hash=?").bind(digest).run();
+    return { response: reply({ ok: true, locked: true }) };
+  }
+  if (!allowedPaths.includes(path)) return { allowed: false };
   const row = await db.prepare("SELECT expires_at FROM v12_device_sessions WHERE token_hash=? AND expires_at>?").bind(digest, now).first();
   return { allowed: !!row };
 }
@@ -6488,131 +6845,50 @@ async function backgroundControlApi2(request, env) {
     return json({ ok: true, ...cloudReadiness2(env) });
   }
   if (path === "/background/cron") return cloudCronApi2(request, env);
-  if (path !== "/background/monitor" && path !== "/background/settings" && path !== "/background/claim" && path !== "/background/notifications" && path !== "/background/device-session") return json({ ok: false }, 404);
+  if (path !== "/background/monitor" && path !== "/background/settings" && path !== "/background/claim" && path !== "/background/notifications" && path !== "/background/device-session" && path !== "/background/controls" && path !== "/background/lock") return json({ ok: false }, 404);
   if (!env.CONTROL_DB) return json({ ok: false, error: "DB_UNAVAILABLE" }, 503);
   const store = backgroundStore2(env.CONTROL_DB);
   try {
     const auth = await deviceAuthorization2(request, env, path);
     if (auth.response) return auth.response;
     if (!auth.allowed) return json({ ok: false, error: "UNAUTHORIZED" }, 401);
+    if (path === "/background/lock") {
+      if (request.method !== "POST") return json({ ok: false }, 405);
+      return json({ ok: true, locked: true });
+    }
+    if (path === "/background/controls") {
+      if (request.method === "GET") {
+        const [settings2, preferences2] = await Promise.all([store.read(), store.readNotifications()]);
+        return json({ ok: true, controls: { account: "ASSTRADES", cloudflare: settings2.mode === "CLOUD_ACTIVE", github: settings2.mode === "GITHUB_ACTIVE", mobilePush: preferences2.mobile, telegram: preferences2.telegram } });
+      }
+      if (request.method !== "POST") return json({ ok: false }, 405);
+      const body2 = await request.json();
+      for (const key of ["cloudflare", "github", "mobilePush", "telegram"]) if (typeof body2[key] !== "boolean") return json({ ok: false, error: "INVALID_CONTROL_SETTING" }, 400);
+      if (env.HYBRID_FREE_MODE === "true" && body2.cloudflare) return json({ ok: false, error: "HYBRID_GITHUB_REQUIRED" }, 409);
+      if (body2.cloudflare && body2.github) return json({ ok: false, error: "CONFLICTING_PROVIDERS" }, 409);
+      if (body2.markets !== void 0 && (!Array.isArray(body2.markets) || body2.markets.some((x) => !MARKETS2.includes(x)) || new Set(body2.markets).size !== body2.markets.length)) return json({ ok: false, error: "INVALID_MARKETS" }, 400);
+      const current = await store.read(), previous = await store.readNotifications();
+      const mode = body2.cloudflare ? "CLOUD_ACTIVE" : body2.github ? "GITHUB_ACTIVE" : "STOP";
+      await store.save({ mode, tf: current.tf });
+      await store.saveNotifications({ automatic: previous.automatic, mobile: body2.mobilePush, telegram: body2.telegram });
+      const [settings, preferences] = await Promise.all([store.read(), store.readNotifications()]);
+      if (settings.mode !== mode || preferences.mobile !== body2.mobilePush || preferences.telegram !== body2.telegram || preferences.automatic !== previous.automatic) return json({ ok: false, error: "PERSISTENCE_VERIFY_FAILED" }, 503);
+      return json({ ok: true, controls: { account: "ASSTRADES", cloudflare: settings.mode === "CLOUD_ACTIVE", github: settings.mode === "GITHUB_ACTIVE", mobilePush: preferences.mobile, telegram: preferences.telegram } });
+    }
     if (path === "/background/monitor") return await monitorApi2(request, env);
-    if (path === "/background/settings" && request.method === "GET") return json({ ok: true, settings: await store.read() });
+    if (path === "/background/settings" && request.method === "GET") return json({ ok: true, settings: await store.read(), hybrid: env.HYBRID_FREE_MODE === "true" });
     if (path === "/background/notifications" && request.method === "GET") return json({ ok: true, preferences: await store.readNotifications() });
     if (request.method !== "POST") return json({ ok: false }, 405);
     const body = await request.json();
     if (path === "/background/notifications") return json({ ok: true, preferences: await store.saveNotifications(body) });
-    if (path === "/background/settings") return json({ ok: true, settings: await store.save(body) });
+    if (path === "/background/settings") {
+      if (env.HYBRID_FREE_MODE === "true" && body.mode === "CLOUD_ACTIVE") return json({ ok: false, error: "HYBRID_GITHUB_REQUIRED" }, 409);
+      return json({ ok: true, settings: await store.save(body) });
+    }
     if (!["GITHUB", "CLOUD"].includes(body.provider)) return json({ ok: false, error: "INVALID_PROVIDER" }, 400);
     return json({ ok: true, claimed: await store.claim(body.provider), researchOnly: true, liveDelivery: false, autoOrders: false });
   } catch {
     return json({ ok: false, error: "CONTROL_REQUEST_FAILED" }, 400);
-  }
-}
-
-// src/github/telegramOutbox.mjs
-var ttl2 = 30 * 6e4;
-var active2 = "EXISTS(SELECT 1 FROM v10_background_settings b JOIN v12_notification_settings n ON n.account=b.account WHERE b.account='ASSTRADES' AND b.mode='CLOUD_ACTIVE' AND b.tf=v16_telegram_outbox.tf AND n.automatic=1 AND n.telegram=1)";
-async function hasOutbox2(db) {
-  return !!await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='v16_telegram_outbox'").first();
-}
-function enqueue2(db, s, report) {
-  const key = report.eventKey ?? s.tf + ":" + s.candleTs;
-  const id = "ASSTRADES-V10:" + s.market + ":" + key + ":report";
-  return db.prepare(`INSERT INTO v16_telegram_outbox(account,id,tf,created,due,state,payload)
- SELECT 'ASSTRADES',?,?,?,?,'READY',? FROM v10_latest_snapshot
- WHERE account='ASSTRADES' AND market=? AND tf=? AND generated_at=?
- ON CONFLICT(id) DO NOTHING`).bind(id, s.tf, s.generatedAt, s.generatedAt, JSON.stringify(report), s.market, s.tf, s.generatedAt);
-}
-async function drain2(db, transport, now = Date.now(), env = {}) {
-  const run = (sql, ...args) => db.prepare(sql).bind(...args).run();
-  const result = (status) => ({ channel: "telegram", status });
-  await run("DELETE FROM v16_telegram_outbox WHERE account='ASSTRADES' AND state IN ('DONE','FAILED') AND created<?", now - 864e5);
-  await run("UPDATE v16_telegram_outbox SET state='UNCERTAIN',payload='' WHERE account='ASSTRADES' AND state='SENDING' AND due<?", now - 12e4);
-  await run("UPDATE v16_telegram_outbox SET state='FAILED',payload='' WHERE account='ASSTRADES' AND state='READY' AND created<?", now - ttl2);
-  const settings = await readMonitor2({ ...env, CONTROL_DB: db });
-  if (quietTime2(settings, now)) return result("MUTED");
-  if (!settings.markets.length) return result("MUTED");
-  const allowed = settings.markets.map(() => "id LIKE ?").join(" OR ");
-  const row = await db.prepare(`SELECT * FROM v16_telegram_outbox WHERE account='ASSTRADES' AND state='READY'
-  AND due<=? AND (${allowed}) AND ${active2} ORDER BY created LIMIT 1`).bind(now, ...settings.markets.map((m) => "ASSTRADES-V10:" + m + ":%")).first();
-  if (!row) return result("EMPTY");
-  const { id } = row;
-  const job = JSON.parse(row.payload), client = telegramClient2(transport);
-  if (job.charts?.some((c) => c.market && c.market !== id.split(":")[1])) return result("MARKET_MISMATCH");
-  const parts = [...job.messages, ...job.charts];
-  if (row.fallback || row.part >= parts.length) {
-    await run("UPDATE v16_telegram_outbox SET state='FAILED',payload='' WHERE account='ASSTRADES' AND id=? AND state='READY' AND part=?", id, row.part);
-    return result("FAILED");
-  }
-  let verified = false;
-  for (let i = row.part; i < parts.length; i++) {
-    const photo = typeof parts[i] !== "string";
-    const claim = await run(`UPDATE v16_telegram_outbox SET state='SENDING',due=? WHERE account='ASSTRADES' AND id=? AND state='READY' AND part=? AND due<=? AND ${active2}`, now, id, i, now);
-    if (!claim.meta.changes) return result("SKIPPED");
-    let state = "READY", next = i + 1, attempts = 0, due = now;
-    try {
-      if (!verified) {
-        await client.verify();
-        verified = true;
-      }
-      const msg = photo ? await client.photo(parts[i]) : await client.text(parts[i]);
-      if (!confirmed2(msg, photo)) throw Object.assign(Error("NO_RECEIPT"), { uncertain: true });
-    } catch (e) {
-      if (e.uncertain) state = "UNCERTAIN";
-      else if (e.retry && (i !== row.part || row.attempts < 2)) {
-        attempts = i === row.part ? row.attempts + 1 : 1;
-        next = i;
-        due = now + Math.max(3e4 * 2 ** attempts, e.delay || 0);
-      } else state = "FAILED";
-    }
-    if (state === "FAILED" || state === "UNCERTAIN") next = i;
-    if (state === "READY" && next >= parts.length) state = "DONE";
-    const saved = await run(`UPDATE v16_telegram_outbox SET state=?,part=?,attempts=?,due=?,fallback=0,payload=CASE WHEN ?='READY' THEN payload ELSE '' END
-   WHERE account='ASSTRADES' AND id=? AND state='SENDING' AND part=?`, state, next, attempts, due, state, id, i);
-    if (!saved.meta.changes) return result("UNCERTAIN");
-    if (state !== "READY") return result(state === "DONE" ? "SENT" : state);
-    if (next === i) return result("RETRY");
-  }
-  return result("EMPTY");
-}
-
-// src/github/snapshotApi.mjs
-async function snapshotApi2(request, env, provider = "GITHUB", expectedGeneration, report) {
-  if (!["GITHUB", "CLOUD"].includes(provider)) return Response.json({ ok: false }, { status: 400 });
-  const url = new URL(request.url), origin3 = request.headers.get("Origin"), allowed = "https://asstrades-ship-it.github.io";
-  const headers = { "Cache-Control": "no-store", "Vary": "Origin" };
-  if (origin3 === allowed) headers["Access-Control-Allow-Origin"] = allowed;
-  const json = (body, status = 200) => Response.json(body, { status, headers });
-  if (origin3 && origin3 !== allowed) return json({ ok: false }, 403);
-  if (!env.CONTROL_DB) return json({ ok: false }, 503);
-  const db = env.CONTROL_DB;
-  try {
-    if (request.method === "GET") {
-      const tf = url.searchParams.get("tf"), market = url.searchParams.get("market") ?? "BTCUSD";
-      if (!MARKETS2.includes(market)) return json({ ok: false }, 400);
-      if (!["5m", "15m"].includes(tf)) return json({ ok: false }, 400);
-      const row = await db.prepare("SELECT payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market=? AND tf=? AND generated_at>=?").bind(market, tf, Date.now() - 9e5).first();
-      const stored = row ? JSON.parse(row.payload) : null;
-      if (stored?.account !== "ASSTRADES" || stored.market !== market || stored.tf !== tf || stored.autoOrders !== false || stored.researchOnly !== true || stored.liveDelivery !== false)
-        return json({ ok: false, error: "WAIT_DATA" }, 404);
-      return json(stored);
-    }
-    if (request.method !== "POST") return json({ ok: false }, 405);
-    if (typeof env.CONTROL_TOKEN !== "string" || env.CONTROL_TOKEN.length < 32 || request.headers.get("Authorization") !== "Bearer " + env.CONTROL_TOKEN) return json({ ok: false }, 401);
-    const raw = await request.text();
-    if (raw.length > 2e5) return json({ ok: false }, 413);
-    const s = JSON.parse(raw), now = Date.now(), span = { "5m": 3e5, "15m": 9e5 }[s.tf];
-    if (s.version !== 1 || s.account !== "ASSTRADES" || !MARKETS2.includes(s.market) || !span || s.researchOnly !== true || s.autoOrders !== false || s.liveDelivery !== false || !Number.isFinite(s.price) || !Number.isInteger(s.candleTs) || s.candleTs % span !== 0 || s.candleTs + span > now || now - s.candleTs > span * 3 || !Number.isInteger(s.generatedAt) || s.generatedAt > now || now - s.generatedAt > 9e5) return json({ ok: false, error: "INVALID_SNAPSHOT" }, 400);
-    const fields = ["version", "account", "market", "tf", "candleTs", "generatedAt", "price", "marketZone", "signal", "plans", "ranges", "changes", "summary", "mtfSummary", "chart", "researchOnly", "autoOrders", "liveDelivery"];
-    if (s.fastCloses) fields.push("fastCloses", "alertState", "entryFrame", "entryChecks", "entryStrategies", "researchPlan", "finalDecision", "directionCheckpoint", "missedEntry");
-    const guard = expectedGeneration === void 0 ? "" : ` AND (SELECT generated_at FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market=? AND tf=?) IS ?`;
-    const args = expectedGeneration === void 0 ? [] : [s.market, s.tf, expectedGeneration];
-    const payload = JSON.stringify(Object.fromEntries(fields.filter((k) => Object.hasOwn(s, k)).map((k) => [k, s[k]])));
-    const publish = db.prepare("INSERT INTO v10_latest_snapshot(account,market,tf,candle_ts,generated_at,payload) SELECT 'ASSTRADES',?,?,?,?,? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?" + guard + " ON CONFLICT(account,market,tf) DO UPDATE SET candle_ts=excluded.candle_ts,generated_at=excluded.generated_at,payload=excluded.payload WHERE excluded.candle_ts>v10_latest_snapshot.candle_ts OR (excluded.candle_ts=v10_latest_snapshot.candle_ts AND excluded.generated_at>v10_latest_snapshot.generated_at)").bind(s.market, s.tf, s.candleTs, s.generatedAt, payload, provider + "_ACTIVE", s.tf, ...args);
-    const r = report && provider === "CLOUD" ? (await db.batch([publish, enqueue2(db, s, report)]))[0] : await publish.run();
-    return r.meta?.changes === 1 ? json({ ok: true }) : json({ ok: false, error: "STOPPED_OR_STALE" }, 409);
-  } catch {
-    return json({ ok: false, error: "SNAPSHOT_FAILED" }, 400);
   }
 }
 
@@ -6625,8 +6901,8 @@ function product092(market, p) {
   const value = n(p.contract_value), tick = n(p.tick_size), fee = n(p.taker_commission_rate), maker = n(p.maker_commission_rate);
   const initial = n(p.initial_margin) / 100, maintenance = n(p.maintenance_margin) / 100;
   const leverage = n(p.default_leverage), limit = n(p.position_size_limit), notional = n(p.position_notional_limit);
-  const tier = n(p.max_leverage_notional), interval = n(p.product_specs.rate_exchange_interval), annual = n(p.annualized_funding);
-  if (![value, tick, fee, initial, maintenance, leverage, limit, notional, tier, interval].every((v) => Number.isFinite(v) && v > 0) || !Number.isFinite(maker) || maker < 0 || maker >= 1 || fee >= 1 || !Number.isFinite(annual) || annual < 0 || maintenance >= initial || initial > 1 || leverage < 1 || initial * leverage > 1.000001 || !Number.isSafeInteger(limit) || 86400 % interval !== 0) return reject("INVALID_MARGIN_FEE_OR_CONTRACT");
+  const tier = n(p.max_leverage_notional), interval2 = n(p.product_specs.rate_exchange_interval), annual = n(p.annualized_funding);
+  if (![value, tick, fee, initial, maintenance, leverage, limit, notional, tier, interval2].every((v) => Number.isFinite(v) && v > 0) || !Number.isFinite(maker) || maker < 0 || maker >= 1 || fee >= 1 || !Number.isFinite(annual) || annual < 0 || maintenance >= initial || initial > 1 || leverage < 1 || initial * leverage > 1.000001 || !Number.isSafeInteger(limit) || 86400 % interval2 !== 0) return reject("INVALID_MARGIN_FEE_OR_CONTRACT");
   const lotSize = n(p.lot_size ?? p.quantity_step), minimum = n(p.minimum_order_size ?? p.min_order_size);
   const precision = n(p.quantity_precision ?? 0);
   if (!Number.isSafeInteger(lotSize) || lotSize < 1 || !Number.isSafeInteger(minimum) || minimum < 1 || minimum % lotSize || minimum > limit || precision !== 0) return reject("MISSING_OR_INVALID_LOT_OR_MINIMUM");
@@ -6646,7 +6922,7 @@ function product092(market, p) {
     feeRate: fee,
     makerRate: maker,
     slippagePct: 2e-4,
-    fundingIntervalSeconds: interval,
+    fundingIntervalSeconds: interval2,
     fundingRatePer8h: annual / 100 / 365 / 3
   };
 }
@@ -6686,12 +6962,12 @@ function validateSharedSnapshot2(s, { market, tf, nowMs = Date.now(), maxAgeMs =
 async function scanCloud2({ env, nowMs = Date.now(), fetchFn = fetch, previewFn = combinedPreview2, market = "BTCUSD", claimed = false, selected } = {}) {
   if (!env?.CONTROL_DB) throw Error("DB_UNAVAILABLE");
   const store = backgroundStore2(env.CONTROL_DB);
-  const safe = (s2) => s2?.account === "ASSTRADES" && s2.mode === "CLOUD_ACTIVE" && s2.researchOnly === true && s2.autoOrders === false && s2.liveDelivery === false && ["5m", "15m"].includes(s2.tf);
+  const safe2 = (s2) => s2?.account === "ASSTRADES" && s2.mode === "CLOUD_ACTIVE" && s2.researchOnly === true && s2.autoOrders === false && s2.liveDelivery === false && ["5m", "15m"].includes(s2.tf);
   const s = await store.read();
-  if (!safe(s)) return { scanned: false, reason: "INACTIVE" };
+  if (!safe2(s)) return { scanned: false, reason: "INACTIVE" };
   if (!claimed && !await store.claim("CLOUD", nowMs)) return { scanned: false, reason: "ALREADY_CLAIMED_OR_STOPPED" };
   const current = claimed ? s : await store.read();
-  if (!safe(current) || current.tf !== s.tf) return { scanned: false, reason: "SETTINGS_CHANGED" };
+  if (!safe2(current) || current.tf !== s.tf) return { scanned: false, reason: "SETTINGS_CHANGED" };
   let monitorOptions, invalid = false;
   try {
     monitorOptions = selected ?? await readMonitor2(env);
@@ -6725,48 +7001,9 @@ async function scanCloud2({ env, nowMs = Date.now(), fetchFn = fetch, previewFn 
   }
   if (!validateSharedSnapshot2(snapshot, { market, tf: s.tf, nowMs: Date.now() })) throw Error("INVALID_SNAPSHOT");
   const final = await store.read();
-  if (!safe(final) || final.tf !== s.tf) return { scanned: false, reason: "SETTINGS_CHANGED_AFTER_SCAN" };
+  if (!safe2(final) || final.tf !== s.tf) return { scanned: false, reason: "SETTINGS_CHANGED_AFTER_SCAN" };
   const channels = notificationChannels2(final, await store.readNotifications(), "CLOUD");
   return { scanned: true, checkedSettings: final, snapshot, previous, expectedGeneration: prior?.generated_at ?? null, monitor: preview.monitor, channels, published: false, liveDelivery: false, autoOrders: false };
-}
-
-// src/github/deliveryLedger.mjs
-function deliveryLedger2(db, provider = "GITHUB") {
-  if (!["GITHUB", "CLOUD"].includes(provider)) throw Error("INVALID_PROVIDER");
-  return {
-    async claim(event, tf, now = Date.now()) {
-      if (!["telegram", "push"].includes(event.channel) || typeof event.id !== "string" || !MARKETS2.some((m) => event.id.startsWith("ASSTRADES-V10:" + m + ":")) || event.id.length > 512 || !["5m", "15m"].includes(tf)) throw Error("INVALID_EVENT");
-      const r = await db.prepare("INSERT OR IGNORE INTO v10_delivery_ledger(account,event_id,channel,state,updated_at) SELECT 'ASSTRADES',?,?,'CLAIMED',? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?").bind(event.id, event.channel, now, provider + "_ACTIVE", tf).run();
-      return r.meta?.changes === 1;
-    },
-    async finish(event, success, now = Date.now()) {
-      const r = await db.prepare("UPDATE v10_delivery_ledger SET state=?,updated_at=? WHERE account='ASSTRADES' AND event_id=? AND channel=? AND state='CLAIMED'").bind(success ? "SENT" : "FAILED", now, event.id, event.channel).run();
-      return r.meta?.changes === 1;
-    }
-  };
-}
-async function deliverResearchEvents2({ events, tf, ledger, senders, approved = false }) {
-  if (approved !== true) throw Error("DELIVERY_NOT_APPROVED");
-  const results = [];
-  for (const event of events) {
-    const send = senders[event.channel];
-    if (typeof send !== "function") continue;
-    if (!await ledger.claim(event, tf)) {
-      results.push({ channel: event.channel, status: "SKIPPED" });
-      continue;
-    }
-    let success = false, errorCode;
-    try {
-      await send(event);
-      success = true;
-    } catch (e) {
-      const status = Number(e?.statusCode);
-      errorCode = Number.isInteger(status) && status >= 400 && status <= 599 ? "HTTP_" + status : ["PUSH_REDIRECT", "PUSH_EXPIRED", "PUSH_ENCRYPTION", "VAPID_PAIR_INVALID", "PUSH_NETWORK", "PUSH_TIMEOUT", "INVALID_PUSH_KEYS", "PUSH_TOO_LARGE", "INVALID_PUSH_ENDPOINT", "TELEGRAM_DESTINATION_MISMATCH", "INVALID_PUSH_EVENT", "INVALID_EVENT", "BOT_ISOLATION", "INVALID_MESSAGE", "TELEGRAM_HTTP_FAILURE", "TELEGRAM_REJECTED"].includes(e?.message) ? e.message : "TRANSPORT_ERROR";
-    }
-    await ledger.finish(event, success);
-    results.push({ channel: event.channel, status: success ? "SENT" : "FAILED", ...!success ? { errorCode } : {} });
-  }
-  return results;
 }
 
 // src/github/chartUrl.mjs
@@ -6877,6 +7114,7 @@ async function cloudScheduled2(controller, env, ctx, { scan = scanCloud2, log = 
     try {
       if (env.CLOUD_SCAN_READY !== "true") return { scanned: false, reason: "NOT_READY" };
       const nowMs = Date.now();
+      if (scan === scanCloud2 && (await backgroundStore2(env.CONTROL_DB).read()).mode !== "CLOUD_ACTIVE") return { scanned: false, reason: "INACTIVE" };
       const selected = scan === scanCloud2 ? await readMonitor2(env) : null;
       const markets = selected?.markets ?? ["BTCUSD"];
       if (!markets.length) return { scanned: false, reason: "NO_MARKETS" };
@@ -6924,8 +7162,10 @@ async function cloudScheduled2(controller, env, ctx, { scan = scanCloud2, log = 
             const settings = result.checkedSettings ?? await store.read();
             if (settings.mode !== "CLOUD_ACTIVE" || settings.tf !== result.snapshot.tf) return { scanned: false, reason: "SETTINGS_CHANGED_BEFORE_PUBLISH" };
             const channels = result.channels ?? notificationChannels2(settings, await store.readNotifications(), "CLOUD");
-            const muted3 = result.monitor?.muted;
-            const report = queued && env.CLOUD_DELIVERY_READY === "true" && channels.telegram && !muted3 && !result.monitor?.report?.silent ? result.monitor?.report : null;
+            const latestMonitor = selected ? await readMonitor2(env) : null;
+            const muted3 = result.monitor?.muted || !actionableAlert(result.monitor?.decision?.action ?? result.snapshot?.signal?.action) || latestMonitor && !latestMonitor.markets.includes(market);
+            const deliveryMonitor = result.monitor?.report && latestMonitor ? { ...result.monitor, report: { ...result.monitor.report, charts: (result.monitor.report.charts ?? []).filter((c) => enabledAlertPhoto(c, latestMonitor)) } } : result.monitor;
+            const report = queued && env.CLOUD_DELIVERY_READY === "true" && channels.telegram && !muted3 && !deliveryMonitor?.report?.silent ? { ...deliveryMonitor.report, action: result.monitor?.decision?.action ?? result.snapshot?.signal?.action } : null;
             const response = await snapshotApi2(new Request("https://629.asstrades.workers.dev/background/snapshot", { method: "POST", headers: { Authorization: "Bearer " + env.CONTROL_TOKEN, "Content-Type": "application/json" }, body: JSON.stringify(result.snapshot) }), env, "CLOUD", result.expectedGeneration, report);
             if (!response.ok) {
               log.error(JSON.stringify({ component: "ASSTRADES_CLOUD_CRON", stage, status: response.status }));
@@ -6938,7 +7178,7 @@ async function cloudScheduled2(controller, env, ctx, { scan = scanCloud2, log = 
               const transport = await transportFactory(env, channels);
               const latest = await store.read();
               const prefs = notificationChannels2(latest, await store.readNotifications(), "CLOUD");
-              delivery = await coordinateDelivery2({ monitor: result.monitor, snapshot: result.snapshot, previous: result.previous, settings: latest, channels: { mobile: channels.mobile && prefs.mobile, telegram: !queued && channels.telegram && prefs.telegram }, transport, ledger: deliveryLedger2(env.CONTROL_DB, "CLOUD"), approved: true, automatic: true, provider: "CLOUD" });
+              delivery = await coordinateDelivery2({ monitor: deliveryMonitor, snapshot: result.snapshot, previous: result.previous, settings: latest, channels: { mobile: channels.mobile && prefs.mobile, telegram: !queued && channels.telegram && prefs.telegram }, transport, ledger: deliveryLedger2(env.CONTROL_DB, "CLOUD"), approved: true, automatic: true, provider: "CLOUD" });
               if (report && prefs.telegram && recovery?.status !== "RETRY") {
                 const sent = await drain2(env.CONTROL_DB, transport, Date.now(), env);
                 delivery = { ...delivery, sent: delivery.sent || sent.status === "SENT", results: [...delivery.results ?? [], sent], reason: sent.status };
@@ -6981,10 +7221,24 @@ async function cloudScheduled2(controller, env, ctx, { scan = scanCloud2, log = 
 }
 
 // src/worker/v13ControlAdapter.mjs
-var paths2 = /* @__PURE__ */ new Set(["/background/monitor", "/background/settings", "/background/claim", "/background/notifications", "/background/device-session", "/background/cron", "/background/readiness"]);
+var paths2 = /* @__PURE__ */ new Set(["/background/monitor", "/background/settings", "/background/claim", "/background/notifications", "/background/device-session", "/background/controls", "/background/lock", "/background/cron", "/background/readiness"]);
 var origin2 = "https://asstrades-ship-it.github.io";
 function withV13Controls2(existing) {
   return { ...existing, async fetch(request, env, ctx) {
+    const path = new URL(request.url).pathname;
+    if (path === "/background/hybrid") return hybridApi(request, env);
+    if (hybridEnabled(env)) {
+      if (path === "/background/claim") return Response.json({ ok: false, error: "HYBRID_CLAIM_REQUIRED" }, { status: 409 });
+      if (path === "/background/snapshot") return snapshotApi2(request, env);
+      if (path.startsWith("/background/delivery/")) return deliveryApi2(request, env);
+      if (path === "/background/current-status" && request.method !== "OPTIONS") {
+        const headers2 = { "Access-Control-Allow-Origin": origin2, "Cache-Control": "no-store" };
+        if (request.method !== "POST" || typeof env.CONTROL_TOKEN !== "string" || env.CONTROL_TOKEN.length < 32 || request.headers.get("Authorization") !== "Bearer " + env.CONTROL_TOKEN) return Response.json({ ok: false }, { status: 401, headers: headers2 });
+        const result = await dispatchHybrid({ scheduledTime: Date.now() }, env, ctx, { manualTest: true });
+        return Response.json({ ok: result.dispatched, queued: result.dispatched, error: result.dispatched ? void 0 : result.reason }, { status: result.dispatched ? 202 : 503, headers: headers2 });
+      }
+      if (["/background/telegram-report", "/background/connectivity"].includes(path) && request.method !== "OPTIONS") return Response.json({ ok: false, error: "HYBRID_RUNNER_REQUIRED" }, { status: 503, headers: { "Access-Control-Allow-Origin": origin2, "Cache-Control": "no-store" } });
+    }
     if (["/background/telegram-test", "/background/telegram-report", "/background/current-status"].includes(new URL(request.url).pathname)) {
       const headers2 = { "Access-Control-Allow-Origin": "https://asstrades-ship-it.github.io", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Cache-Control": "no-store" };
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: headers2 });
@@ -7025,6 +7279,7 @@ function withV13Controls2(existing) {
     for (const [k, v] of Object.entries(headers)) h.set(k, v);
     return new Response(r.body, { status: r.status, headers: h });
   }, async scheduled(event, env, ctx) {
+    if (hybridEnabled(env)) return dispatchHybrid(event, env, ctx);
     if (env.CLOUD_SCAN_READY !== "true" || env.CLOUD_DELIVERY_READY !== "true" || env.CLOUD_CRON_READY !== "true") return;
     return cloudScheduled2(event, env, ctx);
   } };
