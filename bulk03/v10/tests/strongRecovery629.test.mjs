@@ -1,4 +1,4 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {reportPlan} from '../src/github/reportPlan.mjs';
@@ -117,5 +117,90 @@ for(const [side,reason,type,state] of [
 
   assert.equal(repeat.action,'WAIT');
   assert.equal(repeat.managementEvent,undefined);
+ });
+}
+
+for(const side of ['BUY','SELL']){
+ test('629 chronological recovery '+side,()=>{
+  const span=300000;
+  const d=side==='BUY'?1:-1;
+
+  function fixture(){
+   const rows=Array.from({length:300},(_,i)=>({
+    ts:1700000100000+i*span,
+    open:90000,close:90000,
+    high:90010,low:89990,volume:100
+   }));
+
+   const previous={
+    side,frame:'5m',entry:90000,
+    stop:90000-d*150,
+    target:90000+d*450,
+    closed:rows.at(-1).ts+span
+   };
+
+   function append(price,high,low){
+    rows.push({
+     ts:rows.at(-1).ts+span,
+     open:rows.at(-1).close,
+     close:price,high,low,volume:100
+    });
+    return rows.at(-1).ts+span;
+   }
+
+   function verify(action,at,price){
+    const input={
+     rows,frame:'5m',previous,
+     signal:{action:'WAIT'},
+     atr:20,rr:3,signalOnly:true,
+     nowMs:rows.at(-1).ts+span
+    };
+
+    const result=reportPlan(input);
+    assert.deepEqual(worker.reportPlan(input),result);
+    assert.equal(result.action,action);
+    assert.equal(result.closed,at);
+    assert.equal(result.price,price);
+    assert.deepEqual(result.completedPlan,previous);
+   }
+
+   return {append,verify,previous};
+  }
+
+  {
+   const f=fixture();
+   const price=90000-d*20;
+   const at=f.append(price,90025,89975);
+   f.append(90000,90500,89500);
+   f.verify('EXIT',at,price);
+  }
+
+  {
+   const f=fixture();
+   const at=f.append(
+    90000+d*100,
+    side==='BUY'?90450:90010,
+    side==='BUY'?89990:89550
+   );
+   f.append(90000-d*20,90110,89890);
+   f.verify('TARGET',at,f.previous.target);
+  }
+
+  {
+   const f=fixture();
+   const at=f.append(90000,90500,89500);
+   f.verify('SL',at,f.previous.stop);
+  }
+
+  {
+   const f=fixture();
+   const at=f.append(
+    90000,
+    side==='BUY'?90010:90150,
+    side==='BUY'?89850:89990
+   );
+   f.append(90000+d*100,90500,89500);
+   f.verify('SL',at,f.previous.stop);
+  }
  });
 }
