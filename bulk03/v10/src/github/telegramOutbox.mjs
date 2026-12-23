@@ -1,6 +1,7 @@
 import {telegramClient,confirmed} from './telegramClient.mjs';
 import {quietTime} from '../engine/studies.mjs';
 import {readMonitor} from './monitorStore.mjs';
+import {queuedAlertAction,enabledAlertPhoto} from './alertOutputPolicy.mjs';
 
 const ttl=30*60000;
 const active="EXISTS(SELECT 1 FROM v10_background_settings b JOIN v12_notification_settings n ON n.account=b.account WHERE b.account='ASSTRADES' AND b.mode='CLOUD_ACTIVE' AND b.tf=v16_telegram_outbox.tf AND n.automatic=1 AND n.telegram=1)";
@@ -36,7 +37,13 @@ export async function drain(db,transport,now=Date.now(),env={}){
   .bind(now,...settings.markets.map(m=>'ASSTRADES-V10:'+m+':%')).first();
  if(!row)return result('EMPTY');
  const {id}=row;
- const job=JSON.parse(row.payload),client=telegramClient(transport);
+ const job=JSON.parse(row.payload);
+ // Quarantine legacy WAIT/status jobs without touching snapshots or other accounts.
+ if(!queuedAlertAction(job)){
+  await run("UPDATE v16_telegram_outbox SET state='FAILED',payload='' WHERE account='ASSTRADES' AND id=? AND state='READY' AND part=?",id,row.part);
+  return result('FAILED');
+ }
+ const client=telegramClient(transport);
  if(job.charts?.some(c=>c.market&&c.market!==id.split(':')[1]))return result('MARKET_MISMATCH');
  const parts=[...job.messages,...job.charts];
  // Legacy text fallbacks must never run after a rejected WAIT photo.
@@ -47,6 +54,17 @@ export async function drain(db,transport,now=Date.now(),env={}){
  let verified=false;
  for(let i=row.part;i<parts.length;i++){
   const photo=typeof parts[i]!=='string';
+  // The settings are authoritative at delivery, including for retries.
+  const current=await readMonitor({...env,CONTROL_DB:db});
+  if(!current.markets.includes(id.split(':')[1])||quietTime(current,now))return result('MUTED');
+  if(photo&&!enabledAlertPhoto(parts[i],current)){
+   const next=i+1,state=next===parts.length?'DONE':'READY';
+   const saved=await run(`UPDATE v16_telegram_outbox SET state=?,part=?,attempts=0,payload=CASE WHEN ?='READY' THEN payload ELSE '' END
+    WHERE account='ASSTRADES' AND id=? AND state='READY' AND part=? AND ${active}`,state,next,state,id,i);
+   if(!saved.meta.changes)return result('SKIPPED');
+   if(state==='DONE')return result('DONE');
+   continue;
+  }
   const claim=await run(`UPDATE v16_telegram_outbox SET state='SENDING',due=? WHERE account='ASSTRADES' AND id=? AND state='READY' AND part=? AND due<=? AND ${active}`,now,id,i,now);
   if(!claim.meta.changes)return result('SKIPPED');
   let state='READY',next=i+1,attempts=0,due=now;

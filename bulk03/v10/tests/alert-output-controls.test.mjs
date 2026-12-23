@@ -52,3 +52,15 @@ test('fresh BUY/SELL report keeps approved text and only supplied image selectio
   assert.equal(report.silent,false);
  }
 });
+
+
+import {actionableAlert,queuedAlertAction,enabledAlertPhoto} from '../src/github/alertOutputPolicy.mjs';
+test('automatic gate rejects all informational and periodic decisions, including old queued reports',()=>{
+ for(const action of ['WAIT','STATUS','INFO','PERIODIC','WATCH',undefined])assert.equal(actionableAlert(action),false);
+ for(const action of ['BUY','SELL','EXIT','SL','TARGET'])assert.equal(actionableAlert(action),true);
+ assert.equal(queuedAlertAction({eventKey:'5m:123:INFO',messages:['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL']}),null);
+ assert.equal(queuedAlertAction({eventKey:'5m:123:PAGE1',charts:[{caption:'WAIT'}]}),null);
+ assert.equal(queuedAlertAction({action:'WAIT',messages:['SIGNAL ALERT — FRESH BUY — AUTO ORDERS OFF']}),null);
+ assert.equal(queuedAlertAction({messages:['SIGNAL ALERT — FRESH BUY — AUTO ORDERS OFF']}),'BUY');
+ for(const n of [1,2,3])assert.equal(enabledAlertPhoto({pageNumber:n},monitorSettings()),n===1);
+});

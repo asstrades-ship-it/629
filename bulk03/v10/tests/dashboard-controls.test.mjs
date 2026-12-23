@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mountMonitor,chartKey} from '../../../v10-assets/dashboard.mjs';
+import {mountMonitor,chartKey,cachedMarkets,verifiedMarkets,chartDataMarkets} from '../../../v10-assets/dashboard.mjs';
 import {monitorSettings} from '../src/github/telegramMonitor.mjs';
 
 class FakeElement{
@@ -46,6 +46,7 @@ test('Image 1/2/3 and individual market ON/OFF buttons update and save verified 
   assert.ok(image1&&image2&&image3&&btc&&eth,'all requested controls must render as buttons');
   assert.match(image1.textContent,/ON$/);assert.match(image2.textContent,/OFF$/);assert.match(image3.textContent,/OFF$/);
   assert.match(btc.textContent,/ON$/);assert.match(eth.textContent,/OFF$/);
+  for(const market of ['SOLUSD','XRPUSD','XAUTUSD','SLVONUSD','OILUSD'])assert.match(findButton(market).textContent,/OFF$/);
   image1.onclick();image2.onclick();image3.onclick();btc.onclick();eth.onclick();
   assert.match(image1.textContent,/OFF$/);assert.match(image2.textContent,/ON$/);assert.match(image3.textContent,/ON$/);
   assert.match(btc.textContent,/OFF$/);assert.match(eth.textContent,/ON$/);
@@ -63,4 +64,15 @@ test('Image 1/2/3 and individual market ON/OFF buttons update and save verified 
   assert.match(reloaded.textContent,/OFF$/);assert.match(reloaded2.textContent,/ON$/);assert.match(reloaded3.textContent,/ON$/);
   assert.match(reloadedBtc.textContent,/OFF$/);assert.match(reloadedEth.textContent,/ON$/);
  }finally{globalThis.document=oldDocument;globalThis.Option=oldOption;}
+});
+
+
+test('chart selection remains independent of authoritative monitoring and legacy local selectors are ignored',()=>{
+ assert.deepEqual(cachedMarkets(null),['BTCUSD']);
+ assert.deepEqual(cachedMarkets('["BTCUSD","UNKNOWN"]'),['BTCUSD']);
+ assert.deepEqual(cachedMarkets('[]'),[]);
+ assert.deepEqual(verifiedMarkets(['ETHUSD','BTCUSD']),['BTCUSD','ETHUSD']);
+ assert.throws(()=>verifiedMarkets(['BTCUSD','BTCUSD']));
+ assert.deepEqual(chartDataMarkets(['BTCUSD'],'ETHUSD'),['ETHUSD','BTCUSD']);
+ assert.deepEqual(chartDataMarkets([],'OILUSD'),['OILUSD']);
 });

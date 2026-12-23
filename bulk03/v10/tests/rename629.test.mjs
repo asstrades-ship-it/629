@@ -178,14 +178,12 @@ test('dashboard current-status route requires master auth and marks every manual
  assert.equal(reply.results[0].ok,true);
  assert.equal(reply.autoOrders,false);
  assert.deepEqual(reply.results.map(r=>r.market),['BTCUSD']);
- assert.deepEqual(reply.results.map(r=>r.receipts),[[1]]);
- assert.equal(sent.length,1);
+ assert.deepEqual(reply.results.map(r=>r.receipts),[[1,2]]);
+ assert.equal(sent.length,2);
  assert.equal(sent.filter(part=>part.includes('AUTOMATIC RESEARCH')).length,1);
- assert.equal(sent.filter(part=>part.includes('CURRENT STATUS')).length,0);
+ assert.equal(sent.filter(part=>part.includes('CURRENT STATUS')).length,1);
+ assert.match(sent[1],/Image 1 • Main Chart/);
  assert.ok(sent.every(part=>part.startsWith('TEST •')));
- for(const market of ['BTCUSD']){
-  assert.ok(!sent.some(part=>part.includes(market+' CURRENT STATUS')));
- }
 });
 
 for (const [condition, unavailable] of [
@@ -214,7 +212,7 @@ test('manual TEST falls back to confirmed market-labelled text when Image 3 is u
    ...(photo?{photo:[{width:720,height:540,file_id:'fixture'}]}:{})}});
  });
  const env={CONTROL_TOKEN:token,TELEGRAM_BOT_TOKEN:'fixture',TELEGRAM_CHAT_ID:'42',
-  CONTROL_DB:{prepare:sql=>({bind(){return this},first:()=>sql.includes('v15_monitor_settings')?{payload:JSON.stringify({markets:['BTCUSD','ETHUSD'],darkChart:true})}:null})}};
+  CONTROL_DB:{prepare:sql=>({bind(){return this},first:()=>sql.includes('v15_monitor_settings')?{payload:JSON.stringify({alertControlsVersion:1,markets:['BTCUSD','ETHUSD'],charts:false,hdChart:false,darkChart:true})}:null})}};
  const response=await worker.fetch(new Request(base+'/background/current-status',
   {method:'POST',headers:{Authorization:'Bearer '+token}}),env);
  assert.equal(response.status,200);

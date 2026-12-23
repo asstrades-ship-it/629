@@ -6,6 +6,7 @@ import {publishSnapshot} from './publishSnapshot.mjs';
 import {notificationChannels} from './backgroundSettings.mjs';
 import {remoteDeliveryLedger} from './remoteDeliveryLedger.mjs';
 import {cloudTransport} from './cloudTransport.mjs';
+import {actionableAlert,enabledAlertPhoto} from './alertOutputPolicy.mjs';
 
 const baseUrl='https://629.asstrades.workers.dev';
 export function schedulerGate(token,settings){
@@ -35,9 +36,11 @@ export async function scheduledResearch(env,{fetchFn=fetch,previewFn=combinedPre
  }
  const gate=schedulerGate(token,(await get('settings')).settings);
  if(gate!=='GITHUB_ACTIVE')return skip(gate);
+ const {settings:monitorOptions}=await get('monitor');
+ if(!monitorOptions.markets.includes('BTCUSD'))return skip('MARKET_DISABLED');
  let previous,monitor;
  const result=await runBackground({baseUrl,token,fetchFn,exportFn:async({market,tf})=>{
-  const {settings}=await get('monitor');
+  const settings=monitorOptions;
   previous=await get('snapshot?tf='+tf);
   if(previous&&(previous.account!=='ASSTRADES'||previous.market!==market||previous.tf!==tf||
      previous.researchOnly!==true||previous.autoOrders!==false||previous.liveDelivery!==false))throw Error('INVALID_PRIOR');
@@ -59,7 +62,10 @@ export async function scheduledResearch(env,{fetchFn=fetch,previewFn=combinedPre
  const test=env.APPROVED_TEST==='true'||env.APPROVED_PUSH==='true';
  const channels=test?{telegram:env.APPROVED_TEST==='true',mobile:env.APPROVED_PUSH==='true'}:notificationChannels(settings,preferences);
  const published={scanned:true,published:true,autoOrders:false};
- if(monitor.muted||monitor.report.silent||(!channels.telegram&&!channels.mobile))return {...published,reason:'DELIVERY_OFF'};
+ if(monitor.muted||monitor.report.silent||!actionableAlert(monitor.decision.action)||(!channels.telegram&&!channels.mobile))return {...published,reason:'DELIVERY_OFF'};
+ const {settings:latestMonitor}=await get('monitor');
+ if(!latestMonitor.markets.includes(snapshot.market))return {...published,reason:'MARKET_DISABLED'};
+ monitor={...monitor,report:{...monitor.report,charts:(monitor.report.charts??[]).filter(c=>enabledAlertPhoto(c,latestMonitor))}};
  const transport=await cloudTransport(env,channels,{fetchFn});
  transport.renderChart=workerChartPng;
  const remote=remoteDeliveryLedger({baseUrl,token,fetchFn});

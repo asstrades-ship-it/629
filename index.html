@@ -7,7 +7,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#070b14">
-<title>DELTA MONITOR PRO V12 — ASSTRADES</title>
+<title>629 — ASSTRADES PRO</title>
 <style>
   :root {
     --bg: #070b14;
@@ -418,11 +418,11 @@
   <div class="card">
     <div class="top-bar">
       <div class="title-wrap">
-        <h1>DELTA MONITOR PRO V12</h1><small>Build 629-API-REPAIR-2026.12.23 · ASSTRADES</small>
+        <h1>629 — ASSTRADES PRO</h1><small>Build 629-ALERT-CONTROLS-2026.12.23 · ASSTRADES</small>
         <p>12/144 WMA · 21/50/200 EMA · VWAP · RSI 14 · ADX 14 · 15m Trend · Wilder ATR · Volume SMA 20</p>
       </div>
       <div class="actions-row">
-        <select id="symbolSelect" aria-label="Select Symbol">
+        <select id="symbolSelect" aria-label="Select chart market">
           <option value="BTCUSD">BTCUSD</option>
           <option value="ETHUSD">ETHUSD</option>
           <option value="SOLUSD">SOLUSD</option>
@@ -437,7 +437,7 @@
           <option value="1.2">Vol ≥ 1.2x</option>
           <option value="1.5">Vol ≥ 1.5x</option>
         </select>
-        <button type="button" id="monitorAllBtn" class="active">Select monitor symbols</button>
+        <button type="button" id="monitorAllBtn">Background monitoring</button>
         <input id="masterToken" type="password" autocomplete="current-password" placeholder="Control password" aria-label="Control password"><button type="button" id="pauseAlertsBtn">Unlock alerts</button><span id="masterStatus" role="status"></span>
         <button type="button" id="testSoundBtn">Test sound</button>
         <button type="button" id="testAlertBtn">Preview alert locally</button>
@@ -728,7 +728,7 @@
 <details class="researchPanel"><summary>Session levels · 05:30 IST</summary><pre id="sessionStudies"></pre></details>
 <details class="researchPanel" id="research"><summary>Backtest strategies</summary></details>
 <details id="monitorSettings"><summary>Telegram charts and alert settings</summary>
-<p>Unlock alerts with the control password, then load settings. Save and apply shares your line settings with Telegram. Load settings on another device to sync.</p>
+<p>Viewing a chart does not enable monitoring. Unlock alerts, select the background markets and images, then Save and apply. Automatic WAIT/status messages are disabled.</p>
 <button type="button">Load settings</button><output role="status"></output><fieldset disabled></fieldset>
 <button type="button" id="saveMonitor" disabled>Save and apply</button></details>
 <details id="hlcPanel"><!-- collapsed by default --><summary>MA lines · Colour · Style · Width</summary><div id="hlcOptions"></div></details><div class="chart-box" id="expandedChart"><div style="display:flex;align-items:center;gap:6px;padding:4px 8px;color:#172033"><button type="button" id="zoomInBtn" aria-label="Zoom chart in" style="color:#172033;background:#e2e8f0">+</button><button type="button" id="zoomOutBtn" aria-label="Zoom chart out" style="color:#172033;background:#e2e8f0">−</button><span id="chartZoomCount" style="font-size:11px"></span><button type="button" id="chartFullToggle" style="margin:4px 8px;font-size:12px">⛶ Full Screen Chart</button></div>
@@ -798,7 +798,7 @@ import {calcAtr} from './v10-assets/engine/indicators.mjs';
 import {anchorWait09} from './v10-assets/wait09.mjs';
 import {commonVwap} from './v10-assets/engine/commonVwap.mjs';
 import {historyBarsForVwap} from './v10-assets/engine/hlc.mjs';
-import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
+import {completedIndicators,mountMonitor,MONITOR_MARKETS_CACHE,verifiedMarkets,cachedMarkets,chartDataMarkets} from './v10-assets/dashboard.mjs';
 (function () {
   'use strict';
 
@@ -864,8 +864,9 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     soundOn: storageGet('delta_mon_sound') !== 'false',
     entryExitAlertsOn: storageGet('delta_mon_ee_alerts') !== 'false',
     volThreshold: Number(storageGet('delta_mon_vol_thresh')) || 1.0,
-    monitorAll: storageGet('delta_mon_all') === 'true',
-    alertsPaused: false,
+    monitorMarkets: cachedMarkets(storageGet(MONITOR_MARKETS_CACHE)),
+    marketVerified: false,
+    alertsPaused: true,
     chartMode: 'candle',
     visibleCandles: Number(storageGet('delta_mon_vcandles')) || 75,
     showInd: {
@@ -1071,7 +1072,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     if (!('Notification' in window)) throw new Error('Notification API unavailable in this browser');
     if (Notification.permission !== 'granted') throw new Error('Notification permission: '+Notification.permission);
     if (!('serviceWorker' in navigator)) throw new Error('Service Worker unavailable');
-    const registration = await navigator.serviceWorker.register('./sw.js?v=629-api-repair-20261223', { scope: './', updateViaCache: 'none' });
+    const registration = await navigator.serviceWorker.register('./sw.js?v=629-alert-controls-20261223', { scope: './', updateViaCache: 'none' });
     await navigator.serviceWorker.ready;
     if (typeof registration.showNotification !== 'function') throw new Error('Service Worker notification API unavailable');
     await registration.showNotification('Delta Exchange alert', {
@@ -1090,7 +1091,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     if (storageGet('delta_emailTo') && storageGet('delta_emailServiceId') && storageGet('delta_emailTemplateId') && storageGet('delta_emailPublicKey')) sendEmailAlert(msg,type).then(()=>{document.getElementById('emailStatus').textContent='Last alert sent';}).catch(e=>{document.getElementById('emailStatus').textContent='Send error: '+e.message;});
   }
   function triggerAlert(msg, type = 'info', market = null) {
-    if (state.alertsPaused||quietTime(savedMonitor(),Date.now())) return;
+    if (state.alertsPaused||!state.marketVerified||!state.monitorMarkets.includes(market)||quietTime(savedMonitor(),Date.now())) return;
     showBanner(msg, type);
     addAlertHistory(msg, type);
     playAlertTone(type);
@@ -1098,6 +1099,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   }
 
   function evaluateCrossoversAndSignals(sym, tf, candles, ind, atrInfo, orb) {
+    if (!state.marketVerified||state.alertsPaused||!state.monitorMarkets.includes(sym)) return;
     if (tf === '1m' || tf === '3m') return; // Master MA warning display only.
     const key = getSeriesKey(sym, tf);
     // Never generate trading alerts from seed data, Binance fallback, or a spot price
@@ -1970,7 +1972,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   }
 
   async function fetchLiveSpotPrices() {
-    const targetSyms = selectedMonitorSymbols();
+    const targetSyms = chartDataMarkets(selectedMonitorSymbols(),state.symbol);
     for (const sym of targetSyms) {
       for (const host of ['https://api.india.delta.exchange']) {
         try {
@@ -1992,7 +1994,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     if (state.refreshInProgress) return;
     state.refreshInProgress = true;
     try {
-      const targets = selectedMonitorSymbols();
+      const targets = chartDataMarkets(selectedMonitorSymbols(),state.symbol);
       for (const sym of targets) {
         await fetchLiveCandles(sym, state.tf);
         if (state.tf !== '5m' && sym!==state.symbol) await fetchLiveCandles(sym,'5m');
@@ -2010,7 +2012,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
           }
         }
       }
-      for (const sym of targets) {
+      for (const sym of selectedMonitorSymbols()) {
         const key = getSeriesKey(sym, state.tf);
         const candles = ensureSeries(sym, state.tf);
         if (state.deltaCandleKeys[key] !== true || !candleFeedFresh(candles,state.tf)) continue;
@@ -2107,38 +2109,28 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     renderAll();
   });
 
-  function selectedMonitorSymbols(){
-    try{const saved=JSON.parse(storageGet('delta_mon_selected_v10')||'null');if(Array.isArray(saved))return SYMBOLS.filter(s=>saved.includes(s));}catch{}
-    return state.monitorAll?SYMBOLS.slice():['BTCUSD'];
-  }
+  function selectedMonitorSymbols(){return state.monitorMarkets.slice();}
   const monitorButton=document.getElementById('monitorAllBtn');
-  const monitorPanel=document.createElement('div');
-  monitorPanel.hidden=true;
-  monitorPanel.style.cssText='grid-column:1/-1;padding:12px;border:1px solid #64748b;border-radius:12px';
-  monitorPanel.innerHTML='<strong>Alert markets (foreground)</strong><div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0">'+SYMBOLS.map(s=>'<label><input type="checkbox" value="'+s+'"> '+s+'</label>').join('')+'</div><button type="button" data-action="all">Select all</button> <button type="button" data-action="none">Deselect all</button><p>Chart selection is independent. Background scanner settings are separate.</p>';
-  monitorButton.parentElement.appendChild(monitorPanel);
+  const monitorPanel=document.getElementById('monitorSettings');
   function syncMonitor(){
-    const selected=selectedMonitorSymbols();
-    monitorPanel.querySelectorAll('input').forEach(el=>el.checked=selected.includes(el.value));
-    monitorButton.textContent='Monitor '+selected.length+'/'+SYMBOLS.length+' symbols';
-    monitorButton.classList.toggle('active',selected.length>0);
+    const n=selectedMonitorSymbols().length;
+    monitorButton.textContent='Monitor '+n+'/'+SYMBOLS.length+(state.marketVerified?' · synced':' · unlock to verify');
+    monitorButton.classList.toggle('active',state.marketVerified&&n>0);
+    monitorButton.title='Background alert markets; independent of the chart selector';
   }
-  function saveMonitor(selected){
-    storageSet('delta_mon_selected_v10',JSON.stringify(selected));
-    state.monitorAll=selected.length===SYMBOLS.length;
-    storageSet('delta_mon_all',state.monitorAll);
+  function applyMonitorMarkets(markets){
+    state.monitorMarkets=verifiedMarkets(markets);
+    storageSet(MONITOR_MARKETS_CACHE,JSON.stringify(state.monitorMarkets));
+    state.marketVerified=true;
     syncMonitor();
-    refreshAllLiveData();
   }
-  monitorButton.addEventListener('click',()=>{monitorPanel.hidden=!monitorPanel.hidden;});
-  monitorPanel.addEventListener('change',()=>saveMonitor(Array.from(monitorPanel.querySelectorAll('input:checked'),el=>el.value)));
-  monitorPanel.addEventListener('click',e=>{if(e.target.dataset.action==='all')saveMonitor(SYMBOLS.slice());if(e.target.dataset.action==='none')saveMonitor([]);});
+  monitorButton.addEventListener('click',()=>{monitorPanel.open=true;monitorPanel.scrollIntoView({block:'start'});});
   syncMonitor();
 
   (()=>{const btn=document.getElementById('pauseAlertsBtn'),input=document.getElementById('masterToken'),status=document.getElementById('masterStatus');let token='',current=null;const base='https://629.asstrades.workers.dev/background/';async function call(path,body){const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('HTTP '+r.status);const j=await r.json();if(j.ok!==true)throw Error('Rejected');return j;}async function read(){const [a,b]=await Promise.all([call('settings'),call('notifications')]);if(a.settings?.account!=='ASSTRADES'||b.preferences?.account!=='ASSTRADES')throw Error('Account mismatch');current={settings:a.settings,prefs:b.preferences};state.alertsPaused=!(a.settings.mode!=='STOP'&&b.preferences.automatic);btn.textContent=state.alertsPaused?'Alerts OFF — Turn ON':'Alerts ON — Turn OFF';status.textContent='Verified · '+a.settings.mode+' · '+a.settings.tf;input.hidden=true;}const loadMonitor=mountMonitor(call,data=>{
       if(current){if(data.interval)current.settings.tf=data.interval;current.prefs.telegram=data.telegram;current.prefs.mobile=data.mobile;}
       storageSet('asstrades.settings',JSON.stringify(data.settings));
-      if(Array.isArray(data.settings.markets)){storageSet('delta_mon_selected_v10',JSON.stringify(data.settings.markets));state.monitorAll=data.settings.markets.length===SYMBOLS.length;storageSet('delta_mon_all',state.monitorAll);syncMonitor();}
+      applyMonitorMarkets(data.settings.markets);
       if(data.interval&&document.getElementById('sharedTf')){
         document.getElementById('sharedTf').value=data.interval;
         document.getElementById('sharedRefresh').click();
@@ -2159,8 +2151,23 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       }
       storageSet('ASSTRADES_PRO_HLC',JSON.stringify(hlcPrefs));
       renderAll();
+      refreshAllLiveData();
     });
-    document.getElementById('testTelegramBtn').onclick=async()=>{const button=document.getElementById('testTelegramBtn'),out=document.getElementById('telegramStatus');if(!current){out.textContent='Unlock alerts first';return;}button.disabled=true;out.textContent='Testing saved strategy and timeframe...';try{const response=await fetch(base+'current-status',{method:'POST',headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(120000)});const data=await response.json();out.textContent=(data.results??[]).map(x=>x.market+': '+(x.ok?'Sent':'Incomplete')+' ('+x.receipts.length+' receipts)').join(' · ')||'Status delivery failed';}catch(e){out.textContent='Delivery not verified: '+e.message;}finally{button.disabled=false;}};btn.onclick=async()=>{btn.disabled=true;try{if(!current){token=input.value.trim();input.value='';if(token.length<32)throw Error('Enter control password');await read();await loadMonitor();return;}const enable=state.alertsPaused;const p=current.prefs;if(enable&&!(p.telegram||p.mobile))throw Error('No delivery channel enabled');if(enable&&current.settings.mode==='STOP')await call('settings',{mode:'CLOUD_ACTIVE',tf:current.settings.tf??'5m'});await call('notifications',{automatic:enable,telegram:p.telegram,mobile:p.mobile});await read();if(state.alertsPaused===enable)throw Error('Readback mismatch');}catch(e){current=null;token='';input.hidden=false;btn.textContent='Unlock alerts';status.textContent='Not verified: '+e.message;}finally{btn.disabled=false;}};})();
+    // Refresh the shared market list on returning to this device. Do not redraw
+    // an open settings editor, because it may contain intentionally unsaved edits.
+    let marketSyncRunning=false;
+    async function refreshSharedMarkets(){
+      if(!current||marketSyncRunning||document.hidden||monitorPanel.open)return;
+      marketSyncRunning=true;
+      try{const data=await call('monitor');if(current)applyMonitorMarkets(data.settings.markets);}
+      catch{state.marketVerified=false;syncMonitor();}
+      finally{marketSyncRunning=false;}
+    }
+    monitorPanel.addEventListener('toggle',()=>{if(monitorPanel.open&&current)loadMonitor();});
+    window.addEventListener('focus',refreshSharedMarkets);
+    document.addEventListener('visibilitychange',refreshSharedMarkets);
+    setInterval(refreshSharedMarkets,60000);
+    document.getElementById('testTelegramBtn').onclick=async()=>{const button=document.getElementById('testTelegramBtn'),out=document.getElementById('telegramStatus');if(!current){out.textContent='Unlock alerts first';return;}button.disabled=true;out.textContent='Testing saved strategy and timeframe...';try{const response=await fetch(base+'current-status',{method:'POST',headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(120000)});const data=await response.json();out.textContent=(data.results??[]).map(x=>x.market+': '+(x.ok?'Sent':'Incomplete')+' ('+x.receipts.length+' receipts)').join(' · ')||'Status delivery failed';}catch(e){out.textContent='Delivery not verified: '+e.message;}finally{button.disabled=false;}};btn.onclick=async()=>{btn.disabled=true;try{if(!current){token=input.value.trim();input.value='';if(token.length<32)throw Error('Enter control password');await read();if(!await loadMonitor())throw Error('Shared settings not verified');return;}const enable=state.alertsPaused;const p=current.prefs;if(enable&&!(p.telegram||p.mobile))throw Error('No delivery channel enabled');if(enable&&current.settings.mode==='STOP')await call('settings',{mode:'CLOUD_ACTIVE',tf:current.settings.tf??'5m'});await call('notifications',{automatic:enable,telegram:p.telegram,mobile:p.mobile});await read();if(state.alertsPaused===enable)throw Error('Readback mismatch');}catch(e){current=null;token='';state.marketVerified=false;state.alertsPaused=true;syncMonitor();input.hidden=false;btn.textContent='Unlock alerts';status.textContent='Not verified: '+e.message;}finally{btn.disabled=false;}};})();
 
   document.getElementById('testSoundBtn').addEventListener('click', () => playAlertTone('bull'));
   document.getElementById('testAlertBtn').addEventListener('click', () => {
@@ -2176,7 +2183,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
       const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
       updatePhoneNotifyStatus();
       if (permission !== 'granted') { status.textContent = 'Notification permission: '+permission; return; }
-      const reg = await navigator.serviceWorker.register('./sw.js?v=629-api-repair-20261223', {scope:'./', updateViaCache:'none'});
+      const reg = await navigator.serviceWorker.register('./sw.js?v=629-alert-controls-20261223', {scope:'./', updateViaCache:'none'});
       const sub = await reg.pushManager.getSubscription();
       status.textContent = sub ? 'Permission granted · Device subscription found. Background delivery not yet verified.' : 'Permission granted · Complete secure device registration.';
       if (!sub) window.location.href='./push-setup-v10.html';
@@ -2257,7 +2264,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   // PWA Install Prompt
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=629-api-repair-20261223', {updateViaCache:'none'}).catch(err => console.warn('Service worker registration failed:', err));
+      navigator.serviceWorker.register('./sw.js?v=629-alert-controls-20261223', {updateViaCache:'none'}).catch(err => console.warn('Service worker registration failed:', err));
     });
   }
   window.addEventListener('beforeinstallprompt', (e) => {

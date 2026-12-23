@@ -9,7 +9,20 @@ export async function readMonitor(env){
   // Existing installations can keep scanning before the optional migration.
   if(!String(e.message).includes('no such table: v15_monitor_settings'))throw e;
  }
- return monitorSettings(row?.payload??env.ASSTRADES_ALERT_SETTINGS);
+ const raw=row?.payload??env.ASSTRADES_ALERT_SETTINGS;
+ const input=raw===undefined?{}:JSON.parse(raw);
+ if(!input||typeof input!=='object'||Array.isArray(input))throw Error('INVALID_SETTINGS');
+ const {alertControlsVersion,...preferences}=input;
+ if(alertControlsVersion!==undefined&&alertControlsVersion!==1)throw Error('INVALID_SETTINGS');
+ const settings=monitorSettings(JSON.stringify(preferences));
+ // Old versions serialized their old defaults as though the user chose them.
+ // Normalize only alert-market/output preferences, without writing to D1 on
+ // a read or touching any credentials, strategies, indicators or trade data.
+ if(raw!==undefined&&alertControlsVersion!==1){
+  Object.assign(settings,{markets:['BTCUSD'],charts:true,hdChart:false,darkChart:false,summary:false,images:[]});
+ }
+ settings.every5mStatus=false;
+ return settings;
 }
 
 export async function monitorApi(request,env){
@@ -27,9 +40,14 @@ export async function monitorApi(request,env){
    telegram=input.telegram;mobile=input.mobile;
    if(mobile!==undefined&&typeof mobile!=='boolean')throw Error();
    if(typeof telegram!=='boolean'||!input.settings)throw Error();
-   settings=monitorSettings(JSON.stringify(input.settings));
+   if(!input.settings||typeof input.settings!=='object'||Array.isArray(input.settings))throw Error();
+   const {alertControlsVersion,...preferences}=input.settings;
+   if(alertControlsVersion!==undefined&&alertControlsVersion!==1)throw Error();
+   settings=monitorSettings(JSON.stringify(preferences));
    const prior=await readMonitor(env);
    for(const key of Object.keys(prior))if(!Object.hasOwn(input.settings,key))settings[key]=prior[key];
+   settings.alertControlsVersion=1;
+   settings.every5mStatus=false;
   }catch{return reply({ok:false},400);}
   await db.batch([
    db.prepare("INSERT INTO v15_monitor_settings(account,payload) VALUES('ASSTRADES',?) ON CONFLICT(account) DO UPDATE SET payload=excluded.payload").bind(JSON.stringify(settings)),
