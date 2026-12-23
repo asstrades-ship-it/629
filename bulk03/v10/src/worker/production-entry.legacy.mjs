@@ -989,6 +989,7 @@ function reportPlan({market,product,previous,rows,frame,signal,atr,rr,signalOnly
    if(window.length!==12||!window.every(c=>Number.isFinite(c.close)))return NaN;
    return window.reduce((sum,c,j)=>sum+c.close*(j+1),0)/78;
   };
+  const terminalDecision=()=>{
   for(let i=0;i<rows.length;i++){
    const c=rows[i];
    if(c.ts<previous.closed)continue;
@@ -1007,6 +1008,9 @@ function reportPlan({market,product,previous,rows,frame,signal,atr,rr,signalOnly
     return {action:'EXIT',reason:'WMA12_CLOSE_EXIT',price:c.close,closed:at,completedPlan:previous};
   }
   if(signal&&signal.action!=='WAIT'&&signal.action!==previous.side)return {action:'EXIT',price:bar.close,closed,completedPlan:previous};
+  return null;
+  };
+  const terminal=terminalDecision();
   const managementEvents=[];
   let state=previous.managementState??'NORMAL';
   let cursor=previous.managementClosed??previous.closed;
@@ -1018,6 +1022,7 @@ function reportPlan({market,product,previous,rows,frame,signal,atr,rr,signalOnly
   const key=long?'high':'low';
   for(let i=12;i<rows.length;i++){
    const c=rows[i],at=c.ts+span;
+   if(terminal&&at>=terminal.closed)break;
    if(at<=cursor||c.ts<previous.closed)continue;
    const a=wmaAt(i-1,key),b=wmaAt(i,key);
    if(!Number.isFinite(a)||!Number.isFinite(b))break;
@@ -1041,6 +1046,11 @@ function reportPlan({market,product,previous,rows,frame,signal,atr,rr,signalOnly
     type:event,frame,closed:at,price:c.close,
     managementState:state
    });
+  }
+  if(terminal){
+   return managementEvents.length
+    ?{...terminal,managementEvents}
+    :terminal;
   }
   if(cursor>(previous.managementClosed??previous.closed)){
    const event=managementEvents.at(-1)?.type??null;
