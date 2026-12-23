@@ -66,42 +66,50 @@ export function reportPlan({market,product,previous,rows,frame,signal,atr,rr,sig
     return {action:'EXIT',reason:'WMA12_CLOSE_EXIT',price:c.close,closed:at,completedPlan:previous};
   }
   if(signal&&signal.action!=='WAIT'&&signal.action!==previous.side)return {action:'EXIT',price:bar.close,closed,completedPlan:previous};
-  if(rows.length>=13 && closed>(previous.managementClosed??previous.closed)){
-   const wmaAt=(i,key)=>{
-    const w=rows.slice(i-11,i+1);
-    if(w.length!==12||!w.every(c=>Number.isFinite(c[key])))return NaN;
-    return w.reduce((sum,c,j)=>sum+c[key]*(j+1),0)/78;
-   };
-   const i=rows.length-1;
-   const key=long?'high':'low';
+  const managementEvents=[];
+  let state=previous.managementState??'NORMAL';
+  let cursor=previous.managementClosed??previous.closed;
+  const wmaAt=(i,key)=>{
+   const w=rows.slice(i-11,i+1);
+   if(w.length!==12||!w.every(c=>Number.isFinite(c[key])))return NaN;
+   return w.reduce((sum,c,j)=>sum+c[key]*(j+1),0)/78;
+  };
+  const key=long?'high':'low';
+  for(let i=12;i<rows.length;i++){
+   const c=rows[i],at=c.ts+span;
+   if(at<=cursor||c.ts<previous.closed)continue;
    const a=wmaAt(i-1,key),b=wmaAt(i,key);
-   if(Number.isFinite(a)&&Number.isFinite(b)){
-    const wasStrong=long?rows[i-1].close>a:rows[i-1].close<a;
-    const isStrong=long?bar.close>b:bar.close<b;
-    const state=previous.managementState;
-    let next=state;
-    let event=null;
-    if(isStrong&&state==='EXIT_WARNING'){
-     next='STRONG';
-     event='RECOVERY';
-    }else if(isStrong&&!wasStrong&&state!=='STRONG'){
-     next='STRONG';
-     event=long?'STRONG_LONG':'STRONG_SHORT';
-    }else if(!isStrong&&wasStrong&&state!=='EXIT_WARNING'){
-     next='EXIT_WARNING';
-     event='WAIT_FOR_EXIT';
-    }else if(isStrong&&!state){
-     next='STRONG';
-    }
-    if(next){
-     return {
-      action:'WAIT',
-      reason:event??'HOLD',
-      managementEvent:event,
-      plan:{...previous,managementState:next,managementClosed:closed}
-     };
-    }
+   if(!Number.isFinite(a)||!Number.isFinite(b))break;
+   const wasStrong=long?rows[i-1].close>a:rows[i-1].close<a;
+   const isStrong=long?c.close>b:c.close<b;
+   let event=null;
+   if(isStrong&&state==='EXIT_WARNING'){
+    state='STRONG';
+    event='RECOVERY';
+   }else if(isStrong&&!wasStrong&&state!=='STRONG'){
+    state='STRONG';
+    event=long?'STRONG_LONG':'STRONG_SHORT';
+   }else if(!isStrong&&wasStrong&&state==='STRONG'){
+    state='EXIT_WARNING';
+    event='WAIT_FOR_EXIT';
+   }else if(isStrong&&state==='NORMAL'){
+    state='STRONG';
    }
+   cursor=at;
+   if(event)managementEvents.push({
+    type:event,frame,closed:at,price:c.close,
+    managementState:state
+   });
+  }
+  if(cursor>(previous.managementClosed??previous.closed)){
+   const event=managementEvents.at(-1)?.type??null;
+   return {
+    action:'WAIT',
+    reason:state==='EXIT_WARNING'?'WAIT_FOR_EXIT':event??'HOLD',
+    managementEvent:event,
+    managementEvents,
+    plan:{...previous,managementState:state,managementClosed:cursor}
+   };
   }
   return {action:'WAIT',reason:'HOLD',plan:previous};
  }
