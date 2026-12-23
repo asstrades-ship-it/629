@@ -57,6 +57,20 @@ export function mountMonitor(call,apply){
     if(on)s[key].push(...items);
    });
   }
+  function switchButton(title,checked,update){
+   const button=document.createElement('button');button.type='button';
+   button.style.cssText='display:block;width:100%;min-height:42px;text-align:left;margin:3px 0';
+   const render=()=>{button.textContent=title+': '+(checked?'ON':'OFF');button.classList.toggle('active',checked);button.setAttribute('aria-pressed',String(checked));};
+   button.onclick=()=>{checked=!checked;update(checked);render();};
+   render();fields.append(button);return button;
+  }
+  function switchOption(key,item,title){
+   switchButton(title,s[key].includes(item),on=>{
+    s[key]=s[key].filter(x=>x!==item);
+    if(on)s[key].push(item);
+    s[key]=MARKETS.filter(x=>s[key].includes(x));
+   });
+  }
   toggle('Telegram delivery',data.telegram,on=>model.telegram=on);
   toggle('Mobile push',data.mobile,on=>model.mobile=on);
   toggle('Night mode · silence alerts in IST',s.night,on=>s.night=on);
