@@ -13,6 +13,7 @@ test('Telegram image and market defaults are safe and independent',()=>{
  assert.equal(s.every5mStatus,false,'periodic WAIT/status alerts must default OFF');
  assert.deepEqual(s.markets,['BTCUSD']);
  assert.deepEqual(s.markets,MARKETS.filter(m=>m==='BTCUSD'));
+ assert.equal(monitorSettings(JSON.stringify({summary:true})).darkChart,false,'legacy summary defaults must not enable Image 3');
 });
 
 test('explicit image selections remain independent',()=>{
