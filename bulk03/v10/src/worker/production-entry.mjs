@@ -978,6 +978,43 @@ function reportPlan({ market, product, previous, rows, frame, signal, atr, rr, s
         return { action: "EXIT", reason: "WMA12_CLOSE_EXIT", price: bar.close, closed, completedPlan: previous };
     }
     if (signal && signal.action !== "WAIT" && signal.action !== previous.side) return { action: "EXIT", price: bar.close, closed, completedPlan: previous };
+    if (rows.length >= 13 && closed > (previous.managementClosed ?? previous.closed)) {
+      const wmaAt = (i2, key2) => {
+        const w = rows.slice(i2 - 11, i2 + 1);
+        if (w.length !== 12 || !w.every((c) => Number.isFinite(c[key2]))) return NaN;
+        return w.reduce((sum, c, j) => sum + c[key2] * (j + 1), 0) / 78;
+      };
+      const i = rows.length - 1;
+      const key = long2 ? "high" : "low";
+      const a = wmaAt(i - 1, key), b = wmaAt(i, key);
+      if (Number.isFinite(a) && Number.isFinite(b)) {
+        const wasStrong = long2 ? rows[i - 1].close > a : rows[i - 1].close < a;
+        const isStrong = long2 ? bar.close > b : bar.close < b;
+        const state = previous.managementState;
+        let next = state;
+        let event = null;
+        if (isStrong && state === "EXIT_WARNING") {
+          next = "STRONG";
+          event = "RECOVERY";
+        } else if (isStrong && !wasStrong && state !== "STRONG") {
+          next = "STRONG";
+          event = long2 ? "STRONG_LONG" : "STRONG_SHORT";
+        } else if (!isStrong && wasStrong && state !== "EXIT_WARNING") {
+          next = "EXIT_WARNING";
+          event = "WAIT_FOR_EXIT";
+        } else if (isStrong && !state) {
+          next = "STRONG";
+        }
+        if (next) {
+          return {
+            action: "WAIT",
+            reason: event ?? "HOLD",
+            managementEvent: event,
+            plan: { ...previous, managementState: next, managementClosed: closed }
+          };
+        }
+      }
+    }
     return { action: "WAIT", reason: "HOLD", plan: previous };
   }
   if (closed !== Math.floor(nowMs / span) * span) return { action: "WAIT", reason: "WAIT_DATA" };
@@ -988,7 +1025,28 @@ function reportPlan({ market, product, previous, rows, frame, signal, atr, rr, s
     const stop2 = entry2 - sign * risk, target = entry2 + sign * risk * rr;
     if (!Number.isFinite(risk) || risk <= 0 || !Number.isFinite(entry2) || entry2 <= 0 || stop2 <= 0 || target <= 0)
       return { action: "WAIT", reason: "INVALID_STOP" };
-    return { action: signal.action, plan: { side: signal.action, entry: entry2, stop: stop2, target, risk, signalOnly: true, rr, frame, closed, market, reason: signal.reason } };
+    const strong = long2 ? signal.reason === "WMA12_HIGH_BREAKOUT" : signal.reason === "WMA12_LOW_BREAKDOWN";
+    const entryType = strong ? long2 ? "STRONG_LONG" : "STRONG_SHORT" : long2 ? "LONG" : "SHORT";
+    return {
+      action: signal.action,
+      entryType,
+      plan: {
+        side: signal.action,
+        entry: entry2,
+        stop: stop2,
+        target,
+        risk,
+        signalOnly: true,
+        rr,
+        frame,
+        closed,
+        market,
+        reason: signal.reason,
+        entryType,
+        managementState: strong ? "STRONG" : "NORMAL",
+        managementClosed: closed
+      }
+    };
   }
   const spec = market === void 0 ? legacyBtc09 : product;
   if (market !== void 0 && (!spec?.ok || spec.market !== market)) return { action: "WAIT", reason: "INVALID_PRODUCT_DATA" };
@@ -4720,6 +4778,43 @@ function reportPlan2({ market, product, previous, rows, frame, signal, atr, rr, 
         return { action: "EXIT", reason: "WMA12_CLOSE_EXIT", price: bar.close, closed, completedPlan: previous };
     }
     if (signal && signal.action !== "WAIT" && signal.action !== previous.side) return { action: "EXIT", price: bar.close, closed, completedPlan: previous };
+    if (rows.length >= 13 && closed > (previous.managementClosed ?? previous.closed)) {
+      const wmaAt = (i2, key2) => {
+        const w = rows.slice(i2 - 11, i2 + 1);
+        if (w.length !== 12 || !w.every((c) => Number.isFinite(c[key2]))) return NaN;
+        return w.reduce((sum, c, j) => sum + c[key2] * (j + 1), 0) / 78;
+      };
+      const i = rows.length - 1;
+      const key = long2 ? "high" : "low";
+      const a = wmaAt(i - 1, key), b = wmaAt(i, key);
+      if (Number.isFinite(a) && Number.isFinite(b)) {
+        const wasStrong = long2 ? rows[i - 1].close > a : rows[i - 1].close < a;
+        const isStrong = long2 ? bar.close > b : bar.close < b;
+        const state = previous.managementState;
+        let next = state;
+        let event = null;
+        if (isStrong && state === "EXIT_WARNING") {
+          next = "STRONG";
+          event = "RECOVERY";
+        } else if (isStrong && !wasStrong && state !== "STRONG") {
+          next = "STRONG";
+          event = long2 ? "STRONG_LONG" : "STRONG_SHORT";
+        } else if (!isStrong && wasStrong && state !== "EXIT_WARNING") {
+          next = "EXIT_WARNING";
+          event = "WAIT_FOR_EXIT";
+        } else if (isStrong && !state) {
+          next = "STRONG";
+        }
+        if (next) {
+          return {
+            action: "WAIT",
+            reason: event ?? "HOLD",
+            managementEvent: event,
+            plan: { ...previous, managementState: next, managementClosed: closed }
+          };
+        }
+      }
+    }
     return { action: "WAIT", reason: "HOLD", plan: previous };
   }
   if (closed !== Math.floor(nowMs / span) * span) return { action: "WAIT", reason: "WAIT_DATA" };
@@ -4730,7 +4825,28 @@ function reportPlan2({ market, product, previous, rows, frame, signal, atr, rr, 
     const stop2 = entry2 - sign * risk, target = entry2 + sign * risk * rr;
     if (!Number.isFinite(risk) || risk <= 0 || !Number.isFinite(entry2) || entry2 <= 0 || stop2 <= 0 || target <= 0)
       return { action: "WAIT", reason: "INVALID_STOP" };
-    return { action: signal.action, plan: { side: signal.action, entry: entry2, stop: stop2, target, risk, signalOnly: true, rr, frame, closed, market, reason: signal.reason } };
+    const strong = long2 ? signal.reason === "WMA12_HIGH_BREAKOUT" : signal.reason === "WMA12_LOW_BREAKDOWN";
+    const entryType = strong ? long2 ? "STRONG_LONG" : "STRONG_SHORT" : long2 ? "LONG" : "SHORT";
+    return {
+      action: signal.action,
+      entryType,
+      plan: {
+        side: signal.action,
+        entry: entry2,
+        stop: stop2,
+        target,
+        risk,
+        signalOnly: true,
+        rr,
+        frame,
+        closed,
+        market,
+        reason: signal.reason,
+        entryType,
+        managementState: strong ? "STRONG" : "NORMAL",
+        managementClosed: closed
+      }
+    };
   }
   const spec = market === void 0 ? legacyBtc092 : product;
   if (market !== void 0 && (!spec?.ok || spec.market !== market)) return { action: "WAIT", reason: "INVALID_PRODUCT_DATA" };
@@ -5363,6 +5479,9 @@ function entryDirection(rows, reference, nowMs) {
   return v.every((x) => p > x) ? "BUY" : v.every((x) => p < x) ? "SELL" : "MIXED";
 }
 function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, settings: s, lastCloses = {}, previousPlan, baseDecision, previousDirection, previousMissed, manualStatus = false }) {
+  if (previousPlan && STATUS_TFS2.includes(previousPlan.frame)) {
+    s = { ...s, signalTf: previousPlan.frame };
+  }
   vwapReference ??= commonVwap2(histories["5m"] ?? [], nowMs);
   const panels = [], summaryPanels = [], charts = [], lines = ["ASSTRADES " + market + " \u2022 completed candles"], events = [];
   let decision = { action: "WAIT", reason: "WAIT_DATA", plan: previousPlan ?? null };

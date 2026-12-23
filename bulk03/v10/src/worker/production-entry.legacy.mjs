@@ -1005,6 +1005,43 @@ function reportPlan({market,product,previous,rows,frame,signal,atr,rr,signalOnly
     return {action:'EXIT',reason:'WMA12_CLOSE_EXIT',price:bar.close,closed,completedPlan:previous};
   }
   if(signal&&signal.action!=='WAIT'&&signal.action!==previous.side)return {action:'EXIT',price:bar.close,closed,completedPlan:previous};
+  if(rows.length>=13 && closed>(previous.managementClosed??previous.closed)){
+   const wmaAt=(i,key)=>{
+    const w=rows.slice(i-11,i+1);
+    if(w.length!==12||!w.every(c=>Number.isFinite(c[key])))return NaN;
+    return w.reduce((sum,c,j)=>sum+c[key]*(j+1),0)/78;
+   };
+   const i=rows.length-1;
+   const key=long?'high':'low';
+   const a=wmaAt(i-1,key),b=wmaAt(i,key);
+   if(Number.isFinite(a)&&Number.isFinite(b)){
+    const wasStrong=long?rows[i-1].close>a:rows[i-1].close<a;
+    const isStrong=long?bar.close>b:bar.close<b;
+    const state=previous.managementState;
+    let next=state;
+    let event=null;
+    if(isStrong&&state==='EXIT_WARNING'){
+     next='STRONG';
+     event='RECOVERY';
+    }else if(isStrong&&!wasStrong&&state!=='STRONG'){
+     next='STRONG';
+     event=long?'STRONG_LONG':'STRONG_SHORT';
+    }else if(!isStrong&&wasStrong&&state!=='EXIT_WARNING'){
+     next='EXIT_WARNING';
+     event='WAIT_FOR_EXIT';
+    }else if(isStrong&&!state){
+     next='STRONG';
+    }
+    if(next){
+     return {
+      action:'WAIT',
+      reason:event??'HOLD',
+      managementEvent:event,
+      plan:{...previous,managementState:next,managementClosed:closed}
+     };
+    }
+   }
+  }
   return {action:'WAIT',reason:'HOLD',plan:previous};
  }
  if(closed!==Math.floor(nowMs/span)*span)return {action:'WAIT',reason:'WAIT_DATA'};
@@ -1015,7 +1052,25 @@ function reportPlan({market,product,previous,rows,frame,signal,atr,rr,signalOnly
   const stop=entry-sign*risk,target=entry+sign*risk*rr;
   if(!Number.isFinite(risk)||risk<=0||!Number.isFinite(entry)||entry<=0||stop<=0||target<=0)
    return {action:'WAIT',reason:'INVALID_STOP'};
-  return {action:signal.action,plan:{side:signal.action,entry,stop,target,risk,signalOnly:true,rr,frame,closed,market,reason:signal.reason}};
+  const strong=long
+   ?signal.reason==='WMA12_HIGH_BREAKOUT'
+   :signal.reason==='WMA12_LOW_BREAKDOWN';
+  const entryType=strong
+   ?(long?'STRONG_LONG':'STRONG_SHORT')
+   :(long?'LONG':'SHORT');
+  return {
+   action:signal.action,
+   entryType,
+   plan:{
+    side:signal.action,
+    entry,stop,target,risk,
+    signalOnly:true,rr,frame,closed,market,
+    reason:signal.reason,
+    entryType,
+    managementState:strong?'STRONG':'NORMAL',
+    managementClosed:closed
+   }
+  };
  }
  const spec=market===undefined?legacyBtc09:product;
  if(market!==undefined&&(!spec?.ok||spec.market!==market))return {action:'WAIT',reason:'INVALID_PRODUCT_DATA'};
