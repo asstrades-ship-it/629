@@ -270,3 +270,84 @@ for(const side of ['BUY','SELL']){
   assert.equal(repeat.managementEvent,undefined);
  });
 }
+
+for(const side of ['BUY','SELL']){
+ for(const action of ['SL','TARGET','EXIT']){
+  test('629 terminal management history '+side+' '+action,()=>{
+   const span=300000;
+   const d=side==='BUY'?1:-1;
+   const rows=Array.from({length:300},(_,i)=>({
+    ts:1700000100000+i*span,
+    open:90000,close:90000,
+    high:90010,low:89990,volume:100
+   }));
+
+   const previous={
+    side,frame:'5m',entry:90000,
+    stop:90000-d*150,
+    target:90000+d*450,
+    closed:rows.at(-1).ts+span,
+    managementState:'NORMAL',
+    managementClosed:rows.at(-1).ts+span
+   };
+
+   function append(price,high=price+10,low=price-10){
+    rows.push({
+     ts:rows.at(-1).ts+span,
+     open:price,close:price,high,low,volume:100
+    });
+    return rows.at(-1).ts+span;
+   }
+
+   for(const offset of [40,10,45]){
+    append(90000+d*offset);
+   }
+
+   let price,at;
+
+   if(action==='SL'){
+    price=previous.stop;
+    at=append(price);
+   }else if(action==='TARGET'){
+    price=previous.target;
+    at=append(price);
+   }else{
+    price=90000-d*20;
+    at=append(price);
+   }
+
+   append(90000+d*60);
+
+   const input={
+    rows,frame:'5m',previous,
+    signal:{action:'WAIT'},
+    atr:20,rr:3,signalOnly:true,
+    nowMs:rows.at(-1).ts+span
+   };
+
+   const result=reportPlan(input);
+
+   assert.deepEqual(worker.reportPlan(input),result);
+   assert.equal(result.action,action);
+   assert.equal(result.price,price);
+   assert.equal(result.closed,at);
+
+   assert.deepEqual(
+    result.managementEvents.map(e=>e.type),
+    [
+     side==='BUY'?'STRONG_LONG':'STRONG_SHORT',
+     'WAIT_FOR_EXIT',
+     'RECOVERY'
+    ]
+   );
+
+   assert.deepEqual(
+    result.managementEvents.map(e=>e.closed),
+    [1,2,3].map(i=>previous.closed+i*span)
+   );
+
+   assert.ok(result.managementEvents.every(e=>e.closed<at));
+   assert.deepEqual(result.completedPlan,previous);
+  });
+ }
+}
