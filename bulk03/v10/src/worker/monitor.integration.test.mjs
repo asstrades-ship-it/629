@@ -505,7 +505,7 @@ test(pageOne?'scheduled WAIT sends Page 1 once per five-minute slot through the 
  db.db.exec("UPDATE v10_background_settings SET tf='5m'");
  db.db.exec(readFileSync(new URL('../../migrations/0016_telegram_outbox.sql',import.meta.url),'utf8'));
  db.db.exec(readFileSync(new URL('../../migrations/0015_monitor.sql',import.meta.url),'utf8'));
- db.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(JSON.stringify({markets:['BTCUSD'],charts:pageOne,hdChart:false,darkChart:false,telegramText:pageOne}));
+ db.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(JSON.stringify({markets:['BTCUSD'],charts:pageOne,hdChart:false,darkChart:false,telegramText:pageOne,every5mStatus:pageOne}));
  const env={CONTROL_DB:db,CONTROL_TOKEN:'t'.repeat(36),TELEGRAM_BOT_TOKEN:' 123:abc ',TELEGRAM_CHAT_ID:'fixture',CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true',ASSTRADES_ALERT_SETTINGS:JSON.stringify({markets:['BTCUSD']})};
  const calls=[];
  t.mock.method(globalThis,'fetch',async(url,opts)=>{
@@ -665,7 +665,7 @@ if(isProduction)test('09 ETH WMA signal survives product-sizing outage and text/
  t.after(()=>CONTROL_DB.db.close());
  CONTROL_DB.db.exec("UPDATE v10_background_settings SET tf='5m'");
  const env={CONTROL_DB,CONTROL_TOKEN:'x'.repeat(32),CLOUD_SCAN_READY:'true',CLOUD_DELIVERY_READY:'true',CLOUD_CRON_READY:'true',
- TELEGRAM_BOT_TOKEN:'123:fixture',TELEGRAM_CHAT_ID:'42',ASSTRADES_ALERT_SETTINGS:JSON.stringify({markets:['ETHUSD'],summary:true,charts:false,darkChart:false})};
+ TELEGRAM_BOT_TOKEN:'123:fixture',TELEGRAM_CHAT_ID:'42',ASSTRADES_ALERT_SETTINGS:JSON.stringify({markets:['ETHUSD'],summary:true,charts:true,darkChart:false})};
  let now=Date.UTC(2026,11,15,18,27);
  const sent=[];
  t.mock.method(Date,'now',()=>now);
