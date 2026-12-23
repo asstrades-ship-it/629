@@ -42,7 +42,7 @@ test('scheduled Worker publishes '+side+' once, authenticates bot and uploads on
  }
  else{
   CONTROL_DB.db.exec(readFileSync(new URL('../../migrations/0015_monitor.sql',import.meta.url),'utf8'));
-  CONTROL_DB.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(JSON.stringify({markets:['BTCUSD'],every5mStatus:true,charts:false,hdChart:true,darkChart:false,telegramText:true}));
+  CONTROL_DB.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(JSON.stringify({markets:['BTCUSD'],every5mStatus:true,charts:true,hdChart:true,darkChart:true,telegramText:true}));
  }
  if(pages.length===3){
   CONTROL_DB.db.exec(readFileSync(new URL('../../migrations/0016_telegram_outbox.sql',import.meta.url),'utf8'));
