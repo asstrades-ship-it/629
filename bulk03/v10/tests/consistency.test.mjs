@@ -28,7 +28,7 @@ function monitor(bars,options={},extra={}){
  const nowMs=extra.nowMs??start+bars.length*step;
  const histories=extra.histories??{'5m':bars,'15m':flat15m(nowMs)};
  return currentMonitor({nowMs,tf:'5m',histories,changes:[],
-  settings:currentSettings(JSON.stringify({frames:['5m'],...options})),...extra});
+  settings:currentSettings(JSON.stringify({frames:['5m'],hdChart:true,darkChart:true,...options})),...extra});
 }
 function flat15m(nowMs){
  const span=900000,end=Math.floor(nowMs/span)*span;
