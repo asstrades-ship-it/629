@@ -65,8 +65,8 @@ async function control(path,body){
  check(r.ok,'CONTROL_HTTP_'+r.status);const data=await r.json();check(data.ok===true,'CONTROL_REJECTED');return data;
 }
 async function github(path){
- check((env.GITHUB_DISPATCH_TOKEN??'').length>=32,'DISPATCH_TOKEN_MISSING');
- const r=await fetch('https://api.github.com/repos/asstrades-ship-it/629'+path,{headers:{Authorization:'Bearer '+env.GITHUB_DISPATCH_TOKEN,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'629-guarded-release'},redirect:'error',signal:AbortSignal.timeout(15000)});
+ check((env.DISPATCH_TOKEN_629??'').length>=32,'DISPATCH_TOKEN_629_MISSING');
+ const r=await fetch('https://api.github.com/repos/asstrades-ship-it/629'+path,{headers:{Authorization:'Bearer '+env.DISPATCH_TOKEN_629,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'629-guarded-release'},redirect:'error',signal:AbortSignal.timeout(15000)});
  check(r.ok,'GITHUB_HTTP_'+r.status);return r.json();
 }
 async function githubPublic(path){
@@ -111,9 +111,11 @@ async function exportD1(){
 async function preflight(){
  const b=await inspect({requireLatest:true});const h=await health();await verifyBaseFrontend();
  const k=(()=>{try{key();return true;}catch{return false;}})();
- console.log('629_PREFLIGHT '+JSON.stringify({version:b.version,cron:b.cron,dbVerified:true,mode:b.state.mode,automatic:b.state.automatic===1,autoOrders:h.autoOrders,dispatchConfigured:(env.GITHUB_DISPATCH_TOKEN??'').length>=32,backupKeyConfigured:k,controlConfigured:(env.CONTROL_TOKEN??'').length>=32}));
+ const dispatchConfigured=(env.DISPATCH_TOKEN_629??'').length>=32;
+ if(dispatchConfigured)await githubReady();
+ console.log('629_PREFLIGHT '+JSON.stringify({version:b.version,cron:b.cron,dbVerified:true,mode:b.state.mode,automatic:b.state.automatic===1,autoOrders:h.autoOrders,dispatchConfigured,dispatchReadVerified:dispatchConfigured,backupKeyConfigured:k,controlConfigured:(env.CONTROL_TOKEN??'').length>=32}));
  out('previous_version',b.version);out('settings_hash',b.settingsHash);
- if(env.REQUIRE_ACTIVATION_KEYS==='true'){key();auth();await githubReady();check(!b.config.bindings.some(x=>['HYBRID_FREE_MODE','GITHUB_DISPATCH_TOKEN'].includes(x.name)),'ALREADY_HYBRID_INSPECT_FIRST');}
+ if(env.REQUIRE_ACTIVATION_KEYS==='true'){key();auth();check(dispatchConfigured,'DISPATCH_TOKEN_629_MISSING');check(!b.config.bindings.some(x=>['HYBRID_FREE_MODE','GITHUB_DISPATCH_TOKEN'].includes(x.name)),'ALREADY_HYBRID_INSPECT_FIRST');}
 }
 async function backup(){
  check(env.PREVIOUS_VERSION&&env.EXPECTED_SETTINGS_HASH,'PREFLIGHT_REQUIRED');const k=key();
@@ -156,7 +158,7 @@ async function deploy(){
   await sleep(300000);
   const stop=await inspect({requireLatest:true});check(stop.version===b.version&&stop.state.mode==='STOP'&&stop.state.automatic===0&&JSON.stringify(inventory(stop.config))===JSON.stringify(inventory(b.config)),'STOP_OR_BINDING_CHANGED');
   const bindings=stop.config.bindings.map(x=>({type:'inherit',name:x.name}));
-  bindings.push({type:'plain_text',name:'HYBRID_FREE_MODE',text:'true'},{type:'secret_text',name:'GITHUB_DISPATCH_TOKEN',text:env.GITHUB_DISPATCH_TOKEN});
+  bindings.push({type:'plain_text',name:'HYBRID_FREE_MODE',text:'true'},{type:'secret_text',name:'GITHUB_DISPATCH_TOKEN',text:env.DISPATCH_TOKEN_629});
   const form=new FormData();
   form.set('metadata',JSON.stringify({main_module:'production-entry.mjs',compatibility_date:stop.config.compatibility_date,compatibility_flags:stop.config.compatibility_flags??[],bindings}));
   form.set('production-entry.mjs',new Blob([file],{type:'application/javascript+module'}),'production-entry.mjs');
