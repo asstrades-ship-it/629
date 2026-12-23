@@ -29,11 +29,11 @@ test('Image 1/2/3 and individual market ON/OFF buttons update and save verified 
  globalThis.Option=class{constructor(text,value){this.text=text;this.value=value;}};
  globalThis.document={getElementById:id=>elements.get(id)??null,createElement:tag=>new FakeElement(tag)};
  const original={settings:monitorSettings(),telegram:false,mobile:false,interval:'5m'};
- let saved=null;
+ let data=structuredClone(original),saved=null;
  const call=async(path,body)=>{
   assert.equal(path,'monitor');
-  if(body){saved=structuredClone(body);return {...original,settings:structuredClone(body.settings),interval:body.interval??'5m'};}
-  return structuredClone(original);
+  if(body){saved=structuredClone(body);data={...original,settings:structuredClone(body.settings),interval:body.interval??'5m'};}
+  return structuredClone(data);
  };
  try{
   const loadHandler=mountMonitor(call,()=>{});
@@ -55,5 +55,12 @@ test('Image 1/2/3 and individual market ON/OFF buttons update and save verified 
   assert.equal(saved.settings.hdChart,true);
   assert.equal(saved.settings.darkChart,true);
   assert.deepEqual(saved.settings.markets,['ETHUSD']);
+  await loadHandler();
+  const reloaded=findButton('Image 1 · Main Chart');
+  const reloaded2=findButton('Image 2 · HD MTF');
+  const reloaded3=findButton('Image 3 · Master Summary');
+  const reloadedBtc=findButton('BTCUSD'),reloadedEth=findButton('ETHUSD');
+  assert.match(reloaded.textContent,/OFF$/);assert.match(reloaded2.textContent,/ON$/);assert.match(reloaded3.textContent,/ON$/);
+  assert.match(reloadedBtc.textContent,/OFF$/);assert.match(reloadedEth.textContent,/ON$/);
  }finally{globalThis.document=oldDocument;globalThis.Option=oldOption;}
 });
