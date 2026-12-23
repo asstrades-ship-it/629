@@ -84,7 +84,7 @@ test('WMA12 close crossover remains informational and produces the ten-timeframe
  const primary=primaryEntry({histories:data,tf:'5m',nowMs});
  assert.equal(primary.action,'WAIT');
  assert.equal(primary.closeCrossover,'ABOVE');
- const settings=monitorSettings(JSON.stringify({alerts:['cross'],alertFrames:['5m'],darkChart:true}));
+ const settings=monitorSettings(JSON.stringify({alerts:['cross'],alertFrames:['5m'],hdChart:true,darkChart:true}));
  const monitor=telegramMonitor({market:'BTCUSD',histories:data,tf:'5m',nowMs,settings,changes:[],automatic:true});
  assert.match(monitor.report.messages.join('\n'),/WMA12 CLOSE CROSSOVER ABOVE.*information only/);
  const eventChart=monitor.report.charts.find(c=>c.hd);
@@ -108,7 +108,7 @@ test('WMA signal-only plan bypasses product and lot sizing but preserves directi
 
 test('quiet five-minute WAIT sends only the Main Chart and preserves the ten-frame HD preview',async()=>{
  const data=histories();
- const settings=monitorSettings(JSON.stringify({frames:['5m','15m','1h'],summary:false}));
+ const settings=monitorSettings(JSON.stringify({frames:['5m','15m','1h'],every5mStatus:true,hdChart:true,summary:false}));
  const monitor=telegramMonitor({market:'ETHUSD',histories:data,tf:'5m',nowMs,settings,changes:[],
   previousDirection:{direction:'MIXED',stamp:nowMs-900000,bucket:-1}});
  assert.deepEqual(monitor.report.charts.map(c=>c.pageNumber),[1]);
