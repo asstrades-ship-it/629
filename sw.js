@@ -1,3 +1,6 @@
+// Service-worker update marker: 629-API-REPAIR-2026.12.23. No CacheStorage page cache is used.
+self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));
+self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
 importScripts('./v12-alert-store.js');
 
 self.addEventListener('push', event => {

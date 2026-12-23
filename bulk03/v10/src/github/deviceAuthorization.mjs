@@ -11,12 +11,28 @@ export async function deviceAuthorization(request,env,path){
  await db.prepare('INSERT INTO v12_device_sessions(token_hash,expires_at) VALUES(?,?)').bind(await hash(token),expires).run();
  return {response:reply({ok:true,token,expires})};
  }
+ if(path==='/background/lock'&&request.method==='POST'&&master)return {response:reply({ok:true,locked:true})};
  if(master&&path!=='/background/device-session')return {allowed:true};
  const token=bearer.slice(7);
  if(!/^device_[a-f0-9]{64}$/.test(token)||!bearer.startsWith('Bearer '))return {allowed:false};
  const digest=await hash(token);
  if(path==='/background/device-session'&&request.method==='DELETE'){await db.prepare('DELETE FROM v12_device_sessions WHERE token_hash=?').bind(digest).run();return {response:reply({ok:true})};}
- if(!['/background/monitor','/background/settings','/background/notifications'].includes(path))return {allowed:false};
+ const allowedPaths=['/background/monitor','/background/settings','/background/notifications','/background/controls'];
+ if(path==='/background/device-session'&&request.method==='POST'){
+  const row=await db.prepare('SELECT expires_at FROM v12_device_sessions WHERE token_hash=? AND expires_at>?').bind(digest,now).first();
+  if(!row)return {allowed:false};
+  const next='device_'+hex(crypto.getRandomValues(new Uint8Array(32))),expires=now+7*86400000;
+  await db.prepare('INSERT INTO v12_device_sessions(token_hash,expires_at) VALUES(?,?)').bind(await hash(next),expires).run();
+  await db.prepare('DELETE FROM v12_device_sessions WHERE token_hash=?').bind(digest).run();
+  return {response:reply({ok:true,token:next,expires})};
+ }
+ if(path==='/background/lock'&&request.method==='POST'){
+  const row=await db.prepare('SELECT expires_at FROM v12_device_sessions WHERE token_hash=? AND expires_at>?').bind(digest,now).first();
+  if(!row)return {allowed:false};
+  await db.prepare('DELETE FROM v12_device_sessions WHERE token_hash=?').bind(digest).run();
+  return {response:reply({ok:true,locked:true})};
+ }
+ if(!allowedPaths.includes(path))return {allowed:false};
  const row=await db.prepare('SELECT expires_at FROM v12_device_sessions WHERE token_hash=? AND expires_at>?').bind(digest,now).first();
  return {allowed:!!row};
 }
