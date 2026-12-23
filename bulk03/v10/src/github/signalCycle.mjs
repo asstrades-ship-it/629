@@ -70,6 +70,11 @@ export function cycleCompletion(market,decision){
     !Number.isFinite(exitPrice)||exitPrice<=0)
   throw Error('INVALID_CYCLE_COMPLETION');
 
+ if(
+  (decision.action==='SL'&&exitPrice!==cycle.stop)||
+  (decision.action==='TARGET'&&exitPrice!==cycle.target)
+ )throw Error('INVALID_TERMINAL_PRICE');
+
  const movement=cycle.side==='BUY'
   ?exitPrice-cycle.entry
   :cycle.entry-exitPrice;

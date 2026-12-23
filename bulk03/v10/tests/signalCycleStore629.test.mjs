@@ -360,3 +360,84 @@ test('629 invalid management event protection',()=>{
   sql.close();
  }
 });
+
+for(const side of ['BUY','SELL']){
+ test('629 frozen terminal safety '+side,async()=>{
+  const {sql,db,store}=fixture();
+
+  try{
+   const p=plan(side);
+   const d=side==='BUY'?1:-1;
+
+   await db.batch(store.entryStatements('BTCUSD',p,now));
+
+   const active=await store.active('BTCUSD');
+
+   for(const action of ['SL','TARGET']){
+    const price=action==='SL'?p.stop:p.target;
+
+    assert.throws(
+     ()=>store.completionStatements('BTCUSD',{
+      action,completedPlan:p,
+      price:price+d,
+      closed:closed+span
+     },now),
+     /INVALID_TERMINAL_PRICE/
+    );
+   }
+
+   const decision={
+    action:'TARGET',
+    completedPlan:p,
+    price:p.target,
+    closed:closed+span*5
+   };
+
+   for(const altered of [
+    {...p,entry:p.entry+d},
+    {...p,stop:p.stop-d},
+    {...p,target:p.target+d},
+    {...p,entryType:side==='BUY'?'STRONG_LONG':'STRONG_SHORT'}
+   ]){
+    await db.batch(store.completionStatements(
+     'BTCUSD',{
+      ...decision,
+      completedPlan:altered,
+      price:altered.target
+     },now
+    ));
+
+    assert.equal(
+     (await store.active('BTCUSD')).cycle_id,
+     active.cycle_id
+    );
+
+    assert.equal(
+     (await store.timeline(active.cycle_id)).length,1
+    );
+   }
+
+   await db.batch(store.completionStatements(
+    'BTCUSD',decision,now
+   ));
+
+   await db.batch(store.completionStatements(
+    'BTCUSD',decision,now
+   ));
+
+   assert.equal(await store.active('BTCUSD'),null);
+
+   const events=await store.timeline(active.cycle_id);
+
+   assert.equal(events.length,2);
+   assert.equal(events.at(-1).event_type,'TARGET');
+
+   assert.equal(
+    JSON.parse(events.at(-1).details).signalMovement,900
+   );
+
+  }finally{
+   sql.close();
+  }
+ });
+}

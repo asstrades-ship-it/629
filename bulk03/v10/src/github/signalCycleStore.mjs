@@ -138,9 +138,12 @@ export function cycleStore(db){
      exit_price=?,exit_at=?,
      last_event_at=?,updated_at=?
     WHERE cycle_id=? AND state='ACTIVE'
-     AND last_event_at<=?
+     AND last_event_at<?
+     AND entry_price=? AND stop_price=?
+     AND target_price=? AND entry_type=?
    `).bind(c.exitType,c.exitPrice,c.exitAt,
-    c.exitAt,now,c.cycleId,c.exitAt),
+    c.exitAt,now,c.cycleId,c.exitAt,
+    c.entry,c.stop,c.target,c.entryType),
 
    db.prepare(`
     INSERT INTO v18_signal_cycle_events
@@ -152,6 +155,8 @@ export function cycleStore(db){
      WHERE cycle_id=? AND state='CLOSED'
       AND exit_type=? AND exit_at=?
       AND exit_price=?
+      AND entry_price=? AND stop_price=?
+      AND target_price=? AND entry_type=?
     )
     ON CONFLICT(event_id) DO NOTHING
    `).bind(
@@ -162,7 +167,8 @@ export function cycleStore(db){
      signalMovement:c.signalMovement,
      autoOrders:false
     }),
-    c.cycleId,c.exitType,c.exitAt,c.exitPrice
+    c.cycleId,c.exitType,c.exitAt,c.exitPrice,
+    c.entry,c.stop,c.target,c.entryType
    )
   ];
  }
