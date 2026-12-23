@@ -60,7 +60,7 @@ export function monitorSettings(raw){
  }
  const config={...defaults,...input};
  // Legacy saved preferences used "summary" for the Image 3 switch.
- config.darkChart=input.darkChart??input.summary??defaults.darkChart;
+ config.darkChart=input.darkChart??defaults.darkChart;
  if(config.night&&config.nightStart===config.nightEnd)throw Error('INVALID_SETTINGS');
  return config;
 }
