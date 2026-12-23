@@ -864,7 +864,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
     soundOn: storageGet('delta_mon_sound') !== 'false',
     entryExitAlertsOn: storageGet('delta_mon_ee_alerts') !== 'false',
     volThreshold: Number(storageGet('delta_mon_vol_thresh')) || 1.0,
-    monitorAll: storageGet('delta_mon_all') !== 'false',
+    monitorAll: storageGet('delta_mon_all') === 'true',
     alertsPaused: false,
     chartMode: 'candle',
     visibleCandles: Number(storageGet('delta_mon_vcandles')) || 75,
@@ -2109,7 +2109,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
 
   function selectedMonitorSymbols(){
     try{const saved=JSON.parse(storageGet('delta_mon_selected_v10')||'null');if(Array.isArray(saved))return SYMBOLS.filter(s=>saved.includes(s));}catch{}
-    return state.monitorAll?SYMBOLS.slice():[state.symbol];
+    return state.monitorAll?SYMBOLS.slice():['BTCUSD'];
   }
   const monitorButton=document.getElementById('monitorAllBtn');
   const monitorPanel=document.createElement('div');
@@ -2138,6 +2138,7 @@ import {completedIndicators,mountMonitor} from './v10-assets/dashboard.mjs';
   (()=>{const btn=document.getElementById('pauseAlertsBtn'),input=document.getElementById('masterToken'),status=document.getElementById('masterStatus');let token='',current=null;const base='https://629.asstrades.workers.dev/background/';async function call(path,body){const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('HTTP '+r.status);const j=await r.json();if(j.ok!==true)throw Error('Rejected');return j;}async function read(){const [a,b]=await Promise.all([call('settings'),call('notifications')]);if(a.settings?.account!=='ASSTRADES'||b.preferences?.account!=='ASSTRADES')throw Error('Account mismatch');current={settings:a.settings,prefs:b.preferences};state.alertsPaused=!(a.settings.mode!=='STOP'&&b.preferences.automatic);btn.textContent=state.alertsPaused?'Alerts OFF — Turn ON':'Alerts ON — Turn OFF';status.textContent='Verified · '+a.settings.mode+' · '+a.settings.tf;input.hidden=true;}const loadMonitor=mountMonitor(call,data=>{
       if(current){if(data.interval)current.settings.tf=data.interval;current.prefs.telegram=data.telegram;current.prefs.mobile=data.mobile;}
       storageSet('asstrades.settings',JSON.stringify(data.settings));
+      if(Array.isArray(data.settings.markets)){storageSet('delta_mon_selected_v10',JSON.stringify(data.settings.markets));state.monitorAll=data.settings.markets.length===SYMBOLS.length;storageSet('delta_mon_all',state.monitorAll);syncMonitor();}
       if(data.interval&&document.getElementById('sharedTf')){
         document.getElementById('sharedTf').value=data.interval;
         document.getElementById('sharedRefresh').click();
