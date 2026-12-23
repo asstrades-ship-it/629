@@ -27,6 +27,8 @@ export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=cons
   try{
    if(env.CLOUD_SCAN_READY!=='true')return {scanned:false,reason:'NOT_READY'};
    const nowMs=Date.now();
+   // Do not load monitor preferences, acquire a lease or drain outbox when inactive.
+   if(scan===scanCloud&&(await backgroundStore(env.CONTROL_DB).read()).mode!=='CLOUD_ACTIVE')return {scanned:false,reason:'INACTIVE'};
    const selected=scan===scanCloud?await readMonitor(env):null;
    const markets=selected?.markets??['BTCUSD'];
    if(!markets.length)return {scanned:false,reason:'NO_MARKETS'};

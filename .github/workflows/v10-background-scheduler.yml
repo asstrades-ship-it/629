@@ -4,6 +4,10 @@ on:
     - cron: '2-59/5 * * * *'
   workflow_dispatch:
     inputs:
+      hybrid_slot:
+        description: '629 authenticated Cloudflare dispatch slot (UTC milliseconds)'
+        type: string
+        default: ''
       validation_slot:
         description: 'Offline CI only, UTC five-minute boundary in milliseconds'
         type: string
@@ -23,7 +27,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   scan:
-    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/main' && !inputs.validation_slot
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/main' && vars.ALLOW_629_HYBRID == 'true' && !inputs.validation_slot && !inputs.confirm_telegram_test && !inputs.confirm_push_test
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -31,26 +35,30 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ vars.ASSTRADES_629_HYBRID_SHA }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24.22.3'
+      - name: Verify the pinned 629 source
+        env:
+          EXPECTED: ${{ vars.ASSTRADES_629_HYBRID_SHA }}
+        run: '[[ "$EXPECTED" =~ ^[0-9a-f]{40}$ ]] && [[ "$(git rev-parse HEAD)" == "$EXPECTED" ]]'
       - name: Check provider and scan a claimed research slot
         env:
           CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
-          APPROVED_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm_telegram_test }}
-          APPROVED_PUSH: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm_push_test }}
+          ALLOW_629_HYBRID: ${{ vars.ALLOW_629_HYBRID }}
+          HYBRID_SLOT: ${{ inputs.hybrid_slot }}
           VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           node --input-type=module <<'JS'
-          import {scheduledResearch} from './bulk03/v10/src/github/scheduler629.mjs';
-          const outcome=await scheduledResearch(process.env);
+          import {runHybrid} from './bulk03/v10/src/github/hybridScheduler.mjs';
+          const outcome=await runHybrid(process.env);
           console.log(JSON.stringify(outcome));
-          if(outcome.reason==='CONTROL_TOKEN_MISSING_OR_SHORT'||outcome.results?.some(r=>r.status==='FAILED'))process.exitCode=1;
+          if(outcome.outcomes?.some(r=>r.reason==='MARKET_SCAN_OR_DELIVERY_FAILED'||r.results?.some(x=>x.status==='FAILED')))process.exitCode=1;
           JS
 
   controlled-test:

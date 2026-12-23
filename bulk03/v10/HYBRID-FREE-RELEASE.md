@@ -1,0 +1,16 @@
+# 629 hybrid candidate — not activated
+Only this repository and Draft PR #4. Automatic orders remain OFF. Existing D1, data, settings, secrets and cron are preserved. No new entry rules.
+ 
+## Why
+The active Worker reported exceededResources and CPU far above the Workers Free per-invocation allowance. Existing preview code already caches frame-level calculations; the remaining candle and chart work cannot safely fit the Free CPU budget. Native GitHub schedule has exhibited gaps of hours. The candidate keeps the existing Cloudflare five-minute cron as a lightweight dispatch; GitHub's scheduled event is best-effort backup, not a timing guarantee. Public repository standard GitHub-hosted Linux runners are free; no larger runners or paid services. At 5 minutes, approximately 8,640 triggers/month; runner queue and execution time must be measured under actual market workload before calling this reliable. Cloudflare makes only one GitHub API request per successful dispatch.
+ 
+## Guarded architecture
+- The Worker remains inactive for hybrid until HYBRID_FREE_MODE=true and the new repository-scoped GITHUB_DISPATCH_TOKEN secret exists. Use a fine-grained token scoped ONLY to 629 Actions: write; never put it in the frontend or logs. Existing secrets unchanged. GitHub also requires ALLOW_629_HYBRID=true and ASSTRADES_629_HYBRID_SHA set to the full tested source SHA.
+- The workflow must be published to the default branch main only after source verification and separate release approval. Existing cron expression stays unchanged. First pause alerts/STOP, then install the verified Worker and matching frontend/workflow with readiness flags, then enable GITHUB_ACTIVE and approved channels. No legacy Cloudflare scan can run in hybrid mode; the legacy claim endpoint is blocked. A missing secret fails closed. Do not enable both paths.
+- D1 atomic event identities prevent concurrent duplicate slot claims and duplicate BUY/SELL events across reporting candles. Each market has its own snapshot and CAS generation; the scanner reads shared settings and rechecks before publishing and delivery. WAIT, information, periodic, exit/target/SL calculations may update state but are not new automatic deliveries.
+- Cloudflare heavy manual status/HD report/connectivity endpoints fail closed in hybrid; an explicit GitHub-side live HD test workflow and actual receipts are required before production cutover. The simple text Telegram test is separate. No live transport in candidate CI.
+- Image 1 defaults to all ten timeframes in existing compact chart layout at 2160x4050, preserving price ladder with price/difference labels; individual image preferences are independent. Verify rendered reference visually and on mobile before activation.
+- D1 key growth, billable Rows Read/Written and Worker CPU must be verified in read-only preflight after deployment, with seven enabled markets worst case. Monitor dispatch timestamps and execution for missed slots; GitHub provides no five-minute SLA. No automatic orders at any stage.
+ 
+## Rollback
+Disable the GitHub activation variable, set STOP, then separately approve fallback to the prior Worker version; preserve D1 and existing settings. Never restore a known CPU-exceeding scanner automatically. No 529 operations.
