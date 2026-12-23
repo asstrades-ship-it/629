@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {monitorSettings} from '../src/github/telegramMonitor.mjs';
+import {reportParts} from '../src/github/reportPlan.mjs';
+import {MARKETS} from '../src/core/constants.mjs';
+
+test('Telegram image and market defaults are safe and independent',()=>{
+ const s=monitorSettings();
+ assert.equal(s.charts,true,'Image 1 Main Chart must default ON');
+ assert.equal(s.hdChart,false,'Image 2 must default OFF');
+ assert.equal(s.darkChart,false,'Image 3 must default OFF');
+ assert.equal(s.summary,false,'legacy Image 3 setting must default OFF');
+ assert.deepEqual(s.markets,['BTCUSD']);
+ assert.deepEqual(s.markets,MARKETS.filter(m=>m==='BTCUSD'));
+});
+
+test('explicit image selections remain independent',()=>{
+ const s=monitorSettings(JSON.stringify({charts:true,hdChart:false,darkChart:true,markets:['BTCUSD','ETHUSD']}));
+ assert.equal(s.charts,true);
+ assert.equal(s.hdChart,false);
+ assert.equal(s.darkChart,true);
+ assert.deepEqual(s.markets,['BTCUSD','ETHUSD']);
+});
+
+test('WAIT, periodic status and crossover-only events never enter Telegram outbox',()=>{
+ const report=reportParts({
+  market:'BTCUSD',decision:{action:'WAIT',reason:'NO_SIGNAL'},
+  charts:[{pageNumber:1,caption:'Image 1'},{pageNumber:2,caption:'Image 2'},{pageNumber:3,caption:'Image 3'}],
+  events:[{frame:'5m',close:1800000000000,message:'WMA12 CLOSE CROSSOVER BUY'}],
+  delivery:{directionChanged:true,periodicDue:true,statusClose:1800000000000},
+  frame:'5m',nowMs:1800000000000,textEnabled:true
+ });
+ assert.deepEqual(report.messages,[]);
+ assert.deepEqual(report.charts,[]);
+ assert.equal(report.silent,true);
+});
+
+test('fresh BUY/SELL report keeps approved text and only supplied image selections',()=>{
+ for(const action of ['BUY','SELL']){
+  const report=reportParts({
+   market:'BTCUSD',decision:{action,reason:'CLOSE_CONFIRMED',closed:1800000000000,
+    plan:{side:action,entry:90000,stop:89500,target:91500,closed:1800000000000}},
+   charts:[{pageNumber:1,caption:'Image 1 • Main Chart'}],
+   frame:'5m',nowMs:1800000000000,textEnabled:false
+  });
+  assert.equal(report.messages.length,1,'BUY/SELL text remains mandatory');
+  assert.match(report.messages[0],new RegExp('FRESH '+action));
+  assert.match(report.messages[0],/Auto orders OFF/);
+  assert.deepEqual(report.charts.map(x=>x.pageNumber),[1]);
+  assert.equal(report.silent,false);
+ }
+});
