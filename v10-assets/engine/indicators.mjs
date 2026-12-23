@@ -9,9 +9,46 @@ export function calcWma(values, period) {
   const out = new Array(values.length).fill(null);
   if (!Array.isArray(values) || period <= 0 || values.length < period) return out;
   const denom = (period * (period + 1)) / 2;
-  for (let i = period - 1; i < values.length; i++) {
-    let weightedSum = 0;
-    for (let j = 0; j < period; j++) weightedSum += values[i - period + 1 + j] * (j + 1);
+  const direct = () => {
+    for (let i = period - 1; i < values.length; i++) {
+      let weightedSum = 0;
+      for (let j = 0; j < period; j++) weightedSum += values[i - period + 1 + j] * (j + 1);
+      out[i] = weightedSum / denom;
+    }
+    return out;
+  };
+  // Keep the original coercion and NaN recovery behavior for unusual inputs.
+  if (!Number.isSafeInteger(period)) return direct();
+  const numeric = new Array(values.length);
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+    if (value !== null && !['number', 'string', 'boolean'].includes(typeof value)) return direct();
+    const n = Number(value);
+    if (!Number.isFinite(n)) return direct();
+    numeric[i] = n;
+  }
+  // A sliding weighted sum makes each subsequent WMA point O(1), rather than
+  // multiplying every candle in every overlapping window. Periodic rebasing
+  // bounds floating-point drift without changing the closed-candle inputs.
+  let windowSum = 0, weightedSum = 0;
+  for (let j = 0; j < period; j++) {
+    windowSum += numeric[j];
+    weightedSum += numeric[j] * (j + 1);
+  }
+  out[period - 1] = weightedSum / denom;
+  for (let i = period; i < values.length; i++) {
+    const next = numeric[i], previous = numeric[i - period];
+    weightedSum = weightedSum - windowSum + period * next;
+    windowSum = windowSum - previous + next;
+    if ((i - period + 1) % 128 === 0) {
+      windowSum = 0;
+      weightedSum = 0;
+      for (let j = 0; j < period; j++) {
+        const value = numeric[i - period + 1 + j];
+        windowSum += value;
+        weightedSum += value * (j + 1);
+      }
+    }
     out[i] = weightedSum / denom;
   }
   return out;
@@ -220,7 +257,7 @@ export function stepRetestState(prevState, candle, level, side) {
   return { phase: "IDLE", direction: null, breakCandleTs: null, confirmed: false };
 }
 
-export function computeIndicatorBundle(candles5m) {
+export function computeIndicatorBundle(candles5m, {projectAnchors=false}={}) {
   const closes = candles5m.map((c) => c.close);
   const volumes = candles5m.map((c) => c.volume);
   const wma12 = calcWma(closes, 12);
@@ -228,10 +265,10 @@ export function computeIndicatorBundle(candles5m) {
   const ema21 = calcEma(closes, 21);
   const ema50 = calcEma(closes, 50);
   const ema200 = calcEma(closes, 200);
-  const dailyVwap = calcAnchoredVwapSeries(candles5m, getDailySessionStartMs);
-  const avwap15m = calcAnchoredVwapSeries(candles5m, getAvwap15mAnchorMs);
-  const avwap1h = calcAnchoredVwapSeries(candles5m, getAvwap1hAnchorMs);
-  const avwap4h = calcAnchoredVwapSeries(candles5m, getAvwap4hAnchorMs);
+  const dailyVwap = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, getDailySessionStartMs);
+  const avwap15m = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, getAvwap15mAnchorMs);
+  const avwap1h = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, getAvwap1hAnchorMs);
+  const avwap4h = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, getAvwap4hAnchorMs);
   const rsi14 = calcRsi(closes, 14);
   const adx14 = calcAdx(candles5m, 14);
   const atr14 = calcAtr(candles5m, 14);
