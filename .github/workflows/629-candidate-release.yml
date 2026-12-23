@@ -115,7 +115,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
-          GITHUB_DISPATCH_TOKEN: ${{ secrets.GITHUB_DISPATCH_TOKEN }}
+          GITHUB_DISPATCH_TOKEN: ${{ secrets.DISPATCH_TOKEN_629 }}
           BACKUP_KEY_629: ${{ secrets.BACKUP_KEY_629 }}
           REQUIRE_ACTIVATION_KEYS: ${{ github.event_name == 'workflow_dispatch' && (inputs.operation == 'backup' || inputs.operation == 'deploy') }}
         run: node bulk03/v10/scripts/guarded-hybrid-release.mjs preflight
@@ -180,7 +180,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
-          GITHUB_DISPATCH_TOKEN: ${{ secrets.GITHUB_DISPATCH_TOKEN }}
+          GITHUB_DISPATCH_TOKEN: ${{ secrets.DISPATCH_TOKEN_629 }}
           BACKUP_KEY_629: ${{ secrets.BACKUP_KEY_629 }}
           ALLOW_629_RELEASE: ${{ vars.ALLOW_629_RELEASE }}
           PREVIOUS_VERSION: ${{ needs.preflight.outputs.previous_version }}
@@ -204,7 +204,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
-          GITHUB_DISPATCH_TOKEN: ${{ secrets.GITHUB_DISPATCH_TOKEN }}
+          GITHUB_DISPATCH_TOKEN: ${{ secrets.DISPATCH_TOKEN_629 }}
           ALLOW_629_RELEASE: ${{ vars.ALLOW_629_RELEASE }}
           ALLOW_629_HYBRID: ${{ vars.ALLOW_629_HYBRID }}
           ASSTRADES_629_HYBRID_SHA: ${{ vars.ASSTRADES_629_HYBRID_SHA }}
