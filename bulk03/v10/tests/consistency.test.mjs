@@ -80,7 +80,7 @@ for(const [name,worker] of Object.entries({standalone:api,modular})){
 }
 test('dashboard checkbox toggles survive a Worker reload and reach the HD report',async t=>{
  const controls={},labels={};
- const element=()=>({add(){},replaceChildren(){},append(box,title){
+ const element=()=>({style:{},classList:{toggle(){}},setAttribute(){},textContent:'',onclick:null,add(){},replaceChildren(){},append(box,title){
   if(box?.type==='checkbox')labels[title.slice(0,3)]=box;
  },querySelector:key=>controls[key]??={}});
  const panel=element();
