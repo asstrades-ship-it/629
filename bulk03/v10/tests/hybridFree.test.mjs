@@ -58,3 +58,35 @@ test('hybrid processes independently enabled markets, publishes WAIT silently an
  assert.equal(first.scanned,true);assert.deepEqual(seen,chosen.markets);assert.deepEqual(published.map(s=>s.market),chosen.markets);assert.deepEqual(sent,chosen.markets.filter(m=>m!=='SOLUSD'));
  assert.equal((await runHybrid(env,args)).reason,'ALREADY_CLAIMED_OR_STOPPED');assert.equal(seen.length,chosen.markets.length);
 });
+
+import {runHybridTest} from '../src/github/hybridTest.mjs';
+test('explicit hybrid HD test queues separately from the automatic scan and cannot repeat in a slot',async()=>{
+ const {env}=envFixture(),bodies=[];
+ const fetchFn=async(url,init)=>{bodies.push(JSON.parse(init.body));return new Response(null,{status:204});};
+ const opts={fetchFn,now,manualTest:true};
+ assert.equal((await dispatchHybrid({scheduledTime:now},env,null,opts)).dispatched,true);
+ assert.equal((await dispatchHybrid({scheduledTime:now},env,null,opts)).reason,'DUPLICATE');
+ assert.equal((await dispatchHybrid({scheduledTime:now},env,null,{fetchFn,now})).dispatched,true);
+ assert.deepEqual(bodies,[{ref:'main',inputs:{confirm_telegram_test:'true'}},{ref:'main',inputs:{hybrid_slot:String(slot)}}]);
+});
+test('explicit test sends clearly labelled text and only enabled images once, without running auto scanner',async()=>{
+ const selected={markets:['ETHUSD'],charts:true,hdChart:false,darkChart:false};
+ let claims=0,delivered=0;
+ const fetchFn=async(url,init)=>{
+  const path=new URL(url).pathname;
+  if(path.endsWith('/hybrid')){
+   if(init.method==='GET')return Response.json({ok:true,ready:true,settings});
+   assert.deepEqual(JSON.parse(init.body),{testRun:'123'});
+   return Response.json({ok:true,claimed:++claims===1,settings});
+  }
+  if(path.endsWith('/settings'))return Response.json({ok:true,settings});
+  if(path.endsWith('/monitor'))return Response.json({ok:true,telegram:true,settings:selected});
+  assert.fail(path);
+ };
+ const args={fetchFn,previewFn:async({market})=>({liveDelivery:false,snapshot:{account:'ASSTRADES',market,autoOrders:false},monitor:{text:'closed candle fixture',charts:[1,2,3].map(pageNumber=>({pageNumber,market}))}}),productFn:async()=>({ok:true}),transportFactory:async()=>({}),senderFactory:x=>({telegram:async event=>{delivered++;assert.equal(x.testMode,true);assert.deepEqual(x.charts.map(p=>p.pageNumber),[1]);assert.match(event.messages[0],/^RESEARCH TEST — NOT A LIVE SIGNAL/);event.receipts.push(123);}}),clock:()=>now};
+ const env={ALLOW_629_HYBRID:'true',APPROVED_TEST:'true',CONTROL_TOKEN:token,GITHUB_RUN_ID:'123',GITHUB_RUN_ATTEMPT:'1'};
+ assert.deepEqual(await runHybridTest(env,args),{ok:true,market:'ETHUSD',photoReceipts:1,autoOrders:false});
+ await assert.rejects(runHybridTest(env,args),/ALREADY_CLAIMED/);
+ await assert.rejects(runHybridTest({...env,APPROVED_TEST:'false'},args),/NOT_APPROVED/);
+ assert.equal(delivered,1);
+});

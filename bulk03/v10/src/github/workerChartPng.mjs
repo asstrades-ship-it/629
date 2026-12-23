@@ -110,7 +110,7 @@ export async function workerChartPng(chart){
    const green=[20,120,65],bear=[180,35,45],amber=[250,210,75],white=[255,255,255];
    rect(0,top,720,42,[237,243,252]);
    label(10,top+8,p.tf,ink,2);
-   rect(65,top+4,100,22,direction==='LONG'?green:direction==='SHORT'?bear:amber);
+   rect(65,top+4,100,22,direction==='LONG'?(chart.pageNumber===1?ink:green):direction==='SHORT'?bear:amber);
    label(72,top+8,direction,direction==='MIXED'?ink:white,2);
    rect(170,top+4,100,22,signal==='BUY'?green:signal==='SELL'?bear:amber);
    label(176,top+8,signal,signal==='BUY'||signal==='SELL'?white:ink,2);

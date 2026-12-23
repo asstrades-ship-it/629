@@ -13,7 +13,7 @@ on:
         type: string
         default: ''
       confirm_telegram_test:
-        description: 'Send one research Telegram test if a new event exists'
+        description: 'Send one explicitly labelled Telegram HD TEST group'
         type: boolean
         default: false
       confirm_push_test:
@@ -59,6 +59,36 @@ jobs:
           const outcome=await runHybrid(process.env);
           console.log(JSON.stringify(outcome));
           if(outcome.outcomes?.some(r=>r.reason==='MARKET_SCAN_OR_DELIVERY_FAILED'||r.results?.some(x=>x.status==='FAILED')))process.exitCode=1;
+          JS
+
+  hybrid-hd-test:
+    # Explicit manual confirmation; never triggered by the cron or a source push.
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/main' && vars.ALLOW_629_HYBRID == 'true' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && inputs.confirm_telegram_test && !inputs.confirm_push_test && !inputs.validation_slot && !inputs.hybrid_slot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ vars.ASSTRADES_629_HYBRID_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Verify the pinned 629 source
+        env:
+          EXPECTED: ${{ vars.ASSTRADES_629_HYBRID_SHA }}
+        run: '[[ "$EXPECTED" =~ ^[0-9a-f]{40}$ ]] && [[ "$(git rev-parse HEAD)" == "$EXPECTED" ]]'
+      - name: Send one explicitly labelled TEST group
+        env:
+          ALLOW_629_HYBRID: ${{ vars.ALLOW_629_HYBRID }}
+          APPROVED_TEST: 'true'
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import {runHybridTest} from './bulk03/v10/src/github/hybridTest.mjs';
+          console.log(JSON.stringify(await runHybridTest(process.env)));
           JS
 
   controlled-test:
