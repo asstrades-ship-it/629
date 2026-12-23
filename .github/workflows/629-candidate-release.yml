@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: prepare is read-only; deploy and rollback require separate production approval
+        description: prepare packages only; preflight is read-only; deploy and rollback require separate approval
         type: choice
-        options: [prepare, deploy, rollback]
+        options: [prepare, preflight, deploy, rollback]
         default: prepare
         required: true
       candidate_sha:
@@ -84,7 +84,7 @@ jobs:
           retention-days: 30
 
   production-preflight:
-    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy' && github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit' && inputs.candidate_sha == '95c4ec5de74599f28a6e74ea353d158d824e2f5e' && vars.ALLOW_629_RELEASE == 'true'
+    if: github.event_name == 'workflow_dispatch' && (inputs.operation == 'preflight' || (inputs.operation == 'deploy' && vars.ALLOW_629_RELEASE == 'true')) && github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit' && inputs.candidate_sha == '95c4ec5de74599f28a6e74ea353d158d824e2f5e'
     needs: validate-and-package
     environment: production
     runs-on: ubuntu-24.04
