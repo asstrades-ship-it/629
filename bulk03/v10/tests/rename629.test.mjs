@@ -184,8 +184,9 @@ test('dashboard current-status route requires master auth and marks every manual
  assert.equal(sent.filter(part=>part.includes('CURRENT STATUS')).length,0);
  assert.ok(sent.every(part=>part.startsWith('TEST •')));
  for(const market of ['BTCUSD']){
-  assert.ok(sent.some(part=>part.includes('MARKET '+market+' • 5m')));
-  assert.ok(sent.some(part=>part.includes(market+' CURRENT STATUS')));
+  assert.ok(sent.some(part=>part.includes('629 '+market)));
+  assert.ok(sent.some(part=>part.includes('Image 1 • Main Chart')));
+  assert.ok(!sent.some(part=>part.includes(market+' CURRENT STATUS')));
  }
 });
 
