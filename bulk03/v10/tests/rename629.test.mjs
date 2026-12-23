@@ -215,7 +215,7 @@ test('manual TEST falls back to confirmed market-labelled text when Image 3 is u
    ...(photo?{photo:[{width:720,height:540,file_id:'fixture'}]}:{})}});
  });
  const env={CONTROL_TOKEN:token,TELEGRAM_BOT_TOKEN:'fixture',TELEGRAM_CHAT_ID:'42',
-  CONTROL_DB:{prepare:sql=>({bind(){return this},first:()=>sql.includes('v15_monitor_settings')?{payload:JSON.stringify({markets:['BTCUSD','ETHUSD']})}:null})}};
+  CONTROL_DB:{prepare:sql=>({bind(){return this},first:()=>sql.includes('v15_monitor_settings')?{payload:JSON.stringify({markets:['BTCUSD','ETHUSD'],darkChart:true})}:null})}};
  const response=await worker.fetch(new Request(base+'/background/current-status',
   {method:'POST',headers:{Authorization:'Bearer '+token}}),env);
  assert.equal(response.status,200);
