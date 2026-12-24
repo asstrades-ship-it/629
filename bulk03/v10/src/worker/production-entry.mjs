@@ -83,10 +83,10 @@ function telegramClient({ botToken, chatId, fetchFn = fetch, renderChart }) {
     }
     if (!response.ok || data?.ok !== true) {
       const code = Number(data?.error_code ?? response.status);
-      const rejected = data?.ok === false;
+      const rateLimited = code === 429, serverFailure = code >= 500;
       throw Object.assign(Error(response.ok ? "TELEGRAM_REJECTED" : "TELEGRAM_HTTP_FAILURE"), {
-        uncertain: !rejected && method !== "getMe",
-        retry: code === 429 || code >= 500,
+        uncertain: method !== "getMe" && (!data || data?.ok !== false || serverFailure),
+        retry: rateLimited || method === "getMe" && serverFailure,
         delay: Math.max(0, Number(data?.parameters?.retry_after) || 0) * 1e3
       });
     }
@@ -1026,7 +1026,8 @@ function reportParts({ market = "BTCUSD", strategies, decision, charts, events =
     const silent = !messages.length && !selectedPhotos.length;
     return { messages, charts: selectedPhotos, fallback: "", silent, eventKey: eventKey2, eventClose: eventClose2 };
   }
-  const lines = ["AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL", title, "Candle close: " + stamp];
+  const alertHeading = ["BUY", "SELL"].includes(action) ? "SIGNAL ALERT \u2014 FRESH " + action + " \u2014 AUTO ORDERS OFF" : "TRADE MANAGEMENT ALERT \u2014 " + action + " \u2014 NOT A NEW ENTRY \u2014 AUTO ORDERS OFF";
+  const lines = [alertHeading, title, "Candle close: " + stamp];
   if (decision.completedPlan) {
     lines.push(side + " \u2022 " + action + " level: " + decision.price.toFixed(2));
     lines.push("Entry candle close: " + formatIstTimestamp(plan.closed));
@@ -1495,8 +1496,9 @@ function scheduledReport629({ market = "BTCUSD", page, decision, previousAlert, 
   if (summary) photos.push({ ...summary, caption: caption.slice(0, 1024) });
   if (entry || terminal || targetHit) {
     const p = completedPlan ?? plan;
+    const alertHeading = entry ? "SIGNAL ALERT \u2014 FRESH " + action + " \u2014 AUTO ORDERS OFF" : "TRADE MANAGEMENT ALERT \u2014 " + action + " \u2014 NOT A NEW ENTRY \u2014 AUTO ORDERS OFF";
     messages.push([
-      "AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL",
+      alertHeading,
       "629 " + market + " \u2022 " + frame,
       ...lines,
       p.side === "BUY" ? "BUY / LONG" : "SELL / SHORT",
@@ -2637,19 +2639,19 @@ async function combinedPreview({ product, automatic = false, market = "BTCUSD", 
     const atr = (t === tf ? calcAtr(c) : projected(t).atr14).at(-1), price = c.at(-1).close;
     mtf[t] = { atr, low: price - atr, high: price + atr };
   }
-  const snapshot = dashboardSnapshot(candles, { market, tf, mtf });
-  applyCommonVwap(snapshot.series, vwapReference, candles, RESOLUTION_MS[tf], nowMs);
-  bundles.set(tf, snapshot.series);
-  snapshot.ma.VWAP = snapshot.series.dailyVwap.at(-1);
-  const level = snapshot.ma.VWAP;
-  snapshot.direction.VWAP = !Number.isFinite(level) ? "UNAVAILABLE" : snapshot.candle.close > level ? "ABOVE" : snapshot.candle.close < level ? "BELOW" : "AT";
+  const snapshot2 = dashboardSnapshot(candles, { market, tf, mtf });
+  applyCommonVwap(snapshot2.series, vwapReference, candles, RESOLUTION_MS[tf], nowMs);
+  bundles.set(tf, snapshot2.series);
+  snapshot2.ma.VWAP = snapshot2.series.dailyVwap.at(-1);
+  const level = snapshot2.ma.VWAP;
+  snapshot2.direction.VWAP = !Number.isFinite(level) ? "UNAVAILABLE" : snapshot2.candle.close > level ? "ABOVE" : snapshot2.candle.close < level ? "BELOW" : "AT";
   const { levels: rawLevels, missing } = collectMaLevels(histories, nowMs, frameOverlays);
   const levels = rawLevels.flatMap((level2) => {
     if (level2.indicator !== "VWAP_STANDARD") return [level2];
     const price = projected(level2.tf).dailyVwap.at(-1);
     return Number.isFinite(price) ? [{ ...level2, price }] : [];
   });
-  const plans = independentEntries(candles, tf, nowMs, frameOverlays(tf)).map((e) => ({ ...e, ...smartMaPlan({ ...e, atr: snapshot.atr, levels, missing }) }));
+  const plans = independentEntries(candles, tf, nowMs, frameOverlays(tf)).map((e) => ({ ...e, ...smartMaPlan({ ...e, atr: snapshot2.atr, levels, missing }) }));
   function currentStatus(t, offset = 0) {
     const h = histories[t];
     return h ? statusAt(h, t, projected(t), h.length - 1 - offset) : null;
@@ -2679,7 +2681,7 @@ async function combinedPreview({ product, automatic = false, market = "BTCUSD", 
   const overlays = overlayPreferences(frameOverlays(tf), preferences);
   const hlcText = Object.entries(overlays).filter(([, v]) => v.enabled).map(([k, v]) => {
     const n = v.values.at(-1);
-    return k + " " + (Number.isFinite(n) ? n.toFixed(2) + " | " + (snapshot.candle.close > n ? "ABOVE" : snapshot.candle.close < n ? "BELOW" : "AT") : "Unavailable");
+    return k + " " + (Number.isFinite(n) ? n.toFixed(2) + " | " + (snapshot2.candle.close > n ? "ABOVE" : snapshot2.candle.close < n ? "BELOW" : "AT") : "Unavailable");
   }).join("\n");
   if (monitorOptions && histories["1d"]) {
     try {
@@ -2696,7 +2698,7 @@ async function combinedPreview({ product, automatic = false, market = "BTCUSD", 
     const entries = independentEntries(rows, frame, nowMs, frameOverlays(frame)).map((e) => ({ ...e, ...smartMaPlan({ ...e, atr, levels, missing }) }));
     monitorDecision = { ...strategyDecision(entries, currentStatus(frame)?.status ?? "WAIT DATA"), frame, captionPlan: entries.find((x) => x.strategy === "WMA12C") };
   }
-  return { ...monitorOptions ? { monitor: telegramMonitor({ dataReasons, market, product, automatic, bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, lastCloses, previousPlan, previousAlert, alertLevels: levels, baseDecision: monitorDecision, settings: monitorOptions }) } : {}, snapshot, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent)].join("\n"), text: dashboardText(snapshot) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
+  return { ...monitorOptions ? { monitor: telegramMonitor({ dataReasons, market, product, automatic, bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, lastCloses, previousPlan, previousAlert, alertLevels: levels, baseDecision: monitorDecision, settings: monitorOptions }) } : {}, snapshot: snapshot2, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent)].join("\n"), text: dashboardText(snapshot2) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot2.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
 }
 __name(combinedPreview, "combinedPreview");
 function addCompletedBar(history, candle, end, span) {
@@ -3215,7 +3217,8 @@ function createDeliverySenders({ botToken, chatId, subscription, sendNotificatio
       if (charts?.length && typeof renderChart !== "function") throw Error("INVALID_EVENT");
       await client.verify();
       for (const message of event.messages) {
-        if (typeof message !== "string" || !["RESEARCH TEST \u2014 NOT A LIVE SIGNAL", "AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL"].some((prefix) => message.startsWith(prefix)) || message.length > 4096) throw Error("INVALID_MESSAGE");
+        const allowed = /^(?:RESEARCH TEST — NOT A LIVE SIGNAL|AUTOMATIC RESEARCH — NOT A LIVE SIGNAL|SIGNAL ALERT — FRESH (?:BUY|SELL) — AUTO ORDERS OFF|TRADE MANAGEMENT ALERT — (?:EXIT|SL|TARGET) — NOT A NEW ENTRY — AUTO ORDERS OFF)/;
+        if (typeof message !== "string" || !allowed.test(message) || message.length > 4096) throw Error("INVALID_MESSAGE");
         const receipt = await client.text(testing ? message.replace(/^AUTOMATIC RESEARCH/, "RESEARCH TEST") : message);
         if (!confirmed(receipt)) throw Error("TEXT_UNCONFIRMED");
       }
@@ -3408,26 +3411,26 @@ async function scanCloud({ env, nowMs = Date.now(), fetchFn = fetch, previewFn =
   const lastCloses = { ...Object.fromEntries(["1m", "3m"].map((frame) => [frame, saved?.[frame] ?? prior?.generated_at ?? nowMs - 3e5])), ...saved };
   const product = await loadProduct09(market, fetchFn);
   const preview = await previewFn({ automatic: true, product, market, tf: s.tf, nowMs, fetchFn, monitorOptions, lastCloses, previousAlert: previous?.alertState, previousPlan: previous?.researchPlan ? { ...previous.researchPlan, market } : null });
-  const snapshot = sharedAlertSnapshot(preview, nowMs);
+  const snapshot2 = sharedAlertSnapshot(preview, nowMs);
   if (preview.monitor) {
     if (invalid) preview.monitor.muted = true;
-    snapshot.fastCloses = preview.monitor.fastCloses;
-    snapshot.alertState = preview.monitor.alertState ?? previous?.alertState ?? null;
-    snapshot.entryFrame = preview.monitor.decision.plan?.frame ?? preview.monitor.decision.completedPlan?.frame ?? monitorOptions.signalTf;
-    snapshot.entryStrategies = monitorOptions.strategies;
-    snapshot.entryChecks = preview.monitor.decision.checks ?? {};
-    snapshot.researchPlan = preview.monitor.decision.plan ?? null;
+    snapshot2.fastCloses = preview.monitor.fastCloses;
+    snapshot2.alertState = preview.monitor.alertState ?? previous?.alertState ?? null;
+    snapshot2.entryFrame = preview.monitor.decision.plan?.frame ?? preview.monitor.decision.completedPlan?.frame ?? monitorOptions.signalTf;
+    snapshot2.entryStrategies = monitorOptions.strategies;
+    snapshot2.entryChecks = preview.monitor.decision.checks ?? {};
+    snapshot2.researchPlan = preview.monitor.decision.plan ?? null;
     const { action, reason } = preview.monitor.decision;
-    snapshot.finalDecision = { ...snapshot.finalDecision, decision: action, candidate: action, reason: reason ?? action };
-    snapshot.signal = { action, reason: reason ?? action };
-    snapshot.summary = preview.monitor.text;
-    snapshot.mtfSummary = "";
+    snapshot2.finalDecision = { ...snapshot2.finalDecision, decision: action, candidate: action, reason: reason ?? action };
+    snapshot2.signal = { action, reason: reason ?? action };
+    snapshot2.summary = preview.monitor.text;
+    snapshot2.mtfSummary = "";
   }
-  if (!validateSharedSnapshot(snapshot, { market, tf: s.tf, nowMs: Date.now() })) throw Error("INVALID_SNAPSHOT");
+  if (!validateSharedSnapshot(snapshot2, { market, tf: s.tf, nowMs: Date.now() })) throw Error("INVALID_SNAPSHOT");
   const final = await store.read();
   if (!safe(final) || final.tf !== s.tf) return { scanned: false, reason: "SETTINGS_CHANGED_AFTER_SCAN" };
   const channels = notificationChannels(final, await store.readNotifications(), "CLOUD");
-  return { scanned: true, checkedSettings: final, snapshot, previous, expectedGeneration: prior?.generated_at ?? null, monitor: preview.monitor, channels, published: false, liveDelivery: false, autoOrders: false };
+  return { scanned: true, checkedSettings: final, snapshot: snapshot2, previous, expectedGeneration: prior?.generated_at ?? null, monitor: preview.monitor, channels, published: false, liveDelivery: false, autoOrders: false };
 }
 __name(scanCloud, "scanCloud");
 function chartUrl(s) {
@@ -3443,20 +3446,20 @@ function mobilePushPayload(s) {
   return { title: "629 V11 TEST | " + s.market + " | " + s.tf + " | " + decisionText(s).decision, body: decisionText(s).text, data: { url: chartUrl(s) }, tag: "ASSTRADES-V10:" + s.market + ":" + s.tf + ":" + s.candleTs + ":" + action };
 }
 __name(mobilePushPayload, "mobilePushPayload");
-function planSharedDelivery(snapshot, previous, { monitor, nowMs = Date.now() } = {}) {
-  if (!MARKETS.includes(snapshot?.market) || !validateSharedSnapshot(snapshot, { market: snapshot.market, tf: snapshot?.tf, nowMs }) || !["5m", "15m"].includes(snapshot.tf)) throw Error("INVALID_SNAPSHOT");
-  if (snapshot.market !== "BTCUSD") {
-    if (previous?.account === "ASSTRADES" && previous.market === snapshot.market && previous.tf === snapshot.tf && previous.candleTs >= snapshot.candleTs) return [];
+function planSharedDelivery(snapshot2, previous, { monitor, nowMs = Date.now() } = {}) {
+  if (!MARKETS.includes(snapshot2?.market) || !validateSharedSnapshot(snapshot2, { market: snapshot2.market, tf: snapshot2?.tf, nowMs }) || !["5m", "15m"].includes(snapshot2.tf)) throw Error("INVALID_SNAPSHOT");
+  if (snapshot2.market !== "BTCUSD") {
+    if (previous?.account === "ASSTRADES" && previous.market === snapshot2.market && previous.tf === snapshot2.tf && previous.candleTs >= snapshot2.candleTs) return [];
     const r = monitor?.report;
     if (!r || r.silent || !r.messages?.length && !r.charts?.length) return [];
-    if (r.charts?.some((c) => c.market !== snapshot.market)) throw Error("MARKET_MISMATCH");
-    const key = r.eventKey ?? snapshot.tf + ":" + snapshot.candleTs;
-    return [{ channel: "telegram", id: "ASSTRADES-V10:" + snapshot.market + ":" + key + ":telegram", messages: r.messages ?? [] }];
+    if (r.charts?.some((c) => c.market !== snapshot2.market)) throw Error("MARKET_MISMATCH");
+    const key = r.eventKey ?? snapshot2.tf + ":" + snapshot2.candleTs;
+    return [{ channel: "telegram", id: "ASSTRADES-V10:" + snapshot2.market + ":" + key + ":telegram", messages: r.messages ?? [] }];
   }
-  const push = mobilePushPayload(snapshot);
+  const push = mobilePushPayload(snapshot2);
   const status = /* @__PURE__ */ __name((s) => JSON.stringify([s?.marketZone, s?.signal?.action ?? s?.signal]), "status");
-  const comparable = previous?.account === "ASSTRADES" && previous.market === snapshot.market && previous.tf === snapshot.tf;
-  if (comparable && previous.candleTs >= snapshot.candleTs) return [];
+  const comparable = previous?.account === "ASSTRADES" && previous.market === snapshot2.market && previous.tf === snapshot2.tf;
+  if (comparable && previous.candleTs >= snapshot2.candleTs) return [];
   const scheduled = monitor?.report;
   if (scheduled?.eventOnly) {
     if (scheduled.silent) return [];
@@ -3472,19 +3475,19 @@ function planSharedDelivery(snapshot, previous, { monitor, nowMs = Date.now() } 
     } });
     return deliveries2;
   }
-  const changed = comparable && status(previous) !== status(snapshot);
-  const events = Array.isArray(snapshot.changes) ? snapshot.changes : [];
+  const changed = comparable && status(previous) !== status(snapshot2);
+  const events = Array.isArray(snapshot2.changes) ? snapshot2.changes : [];
   const pushTriggered = !!monitor?.report?.eventKey || changed || events.length > 0 || !!monitor?.fastSummary || !!monitor?.triggered;
   const report = monitor?.report;
   const telegramTriggered = report ? !report.silent : monitor ? monitor.triggered : pushTriggered;
   if (!telegramTriggered && !pushTriggered) return [];
   if (report?.eventKey) {
     push.tag = "ASSTRADES-V10:BTCUSD:" + report.eventKey;
-    push.title = "629 V11 TEST | BTCUSD | " + (monitor.decision?.completedPlan?.frame ?? monitor.decision?.plan?.frame ?? snapshot.tf) + " | " + (monitor.decision?.action ?? snapshot.signal?.action ?? "WAIT");
+    push.title = "629 V11 TEST | BTCUSD | " + (monitor.decision?.completedPlan?.frame ?? monitor.decision?.plan?.frame ?? snapshot2.tf) + " | " + (monitor.decision?.action ?? snapshot2.signal?.action ?? "WAIT");
     push.body = report.messages[0]?.split("\n").slice(1, 11).join("\n") || push.body;
   }
   const id = push.tag;
-  const summary = [decisionText(snapshot).text, monitor?.text, ...monitor?.details === false || monitor?.text === snapshot.summary ? [] : [snapshot.summary, snapshot.mtfSummary], "Open Chart: " + chartUrl(snapshot)].filter((x) => typeof x === "string").join("\n\n");
+  const summary = [decisionText(snapshot2).text, monitor?.text, ...monitor?.details === false || monitor?.text === snapshot2.summary ? [] : [snapshot2.summary, snapshot2.mtfSummary], "Open Chart: " + chartUrl(snapshot2)].filter((x) => typeof x === "string").join("\n\n");
   const chunks = [];
   let chunk22 = "";
   for (const line of summary.split("\n")) {
@@ -3497,7 +3500,7 @@ function planSharedDelivery(snapshot, previous, { monitor, nowMs = Date.now() } 
     }
   }
   if (chunk22) chunks.push(chunk22);
-  const final = push.title + "\n" + push.body + "\nOpen Chart: " + chartUrl(snapshot);
+  const final = push.title + "\n" + push.body + "\nOpen Chart: " + chartUrl(snapshot2);
   if (chunks.length && chunks.at(-1).length + final.length + 2 <= 3500) chunks[chunks.length - 1] += "\n\n" + final;
   else chunks.push(final);
   if (monitor?.fastSummary) push.body = monitor.fastSummary + "\n" + push.body;
@@ -3505,14 +3508,14 @@ function planSharedDelivery(snapshot, previous, { monitor, nowMs = Date.now() } 
   return deliveries.filter((e) => e.channel === "telegram" ? telegramTriggered : pushTriggered);
 }
 __name(planSharedDelivery, "planSharedDelivery");
-async function coordinateDelivery({ monitor, snapshot, previous, ledger, settings, transport, approved = false, channels, automatic = false, provider = "GITHUB", nowMs = Date.now() } = {}) {
+async function coordinateDelivery({ monitor, snapshot: snapshot2, previous, ledger, settings, transport, approved = false, channels, automatic = false, provider = "GITHUB", nowMs = Date.now() } = {}) {
   if (approved !== true) return { sent: false, reason: "NOT_APPROVED" };
   if (!["GITHUB", "CLOUD"].includes(provider)) return { sent: false, reason: "INVALID_PROVIDER" };
-  if (settings?.account !== "ASSTRADES" || settings.mode !== provider + "_ACTIVE" || settings.tf !== snapshot?.tf || settings.researchOnly !== true || settings.autoOrders !== false || settings.liveDelivery !== false) return { sent: false, reason: "INACTIVE_OR_UNSAFE" };
-  const events = planSharedDelivery(snapshot, previous, { nowMs, monitor }).filter((e) => !channels || (e.channel === "push" ? channels.mobile === true : channels.telegram === true)).map((e) => automatic ? e.channel === "push" ? { ...e, payload: { ...e.payload, title: e.payload.title.replace(/629 V\d+ TEST/, "629 V12 AUTO RESEARCH") } } : { ...e, messages: e.messages.map((m) => m.replace("RESEARCH TEST \u2014 NOT A LIVE SIGNAL", "AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL").replace(/629 V\d+ TEST/g, "629 V12 AUTO RESEARCH")) } : e);
+  if (settings?.account !== "ASSTRADES" || settings.mode !== provider + "_ACTIVE" || settings.tf !== snapshot2?.tf || settings.researchOnly !== true || settings.autoOrders !== false || settings.liveDelivery !== false) return { sent: false, reason: "INACTIVE_OR_UNSAFE" };
+  const events = planSharedDelivery(snapshot2, previous, { nowMs, monitor }).filter((e) => !channels || (e.channel === "push" ? channels.mobile === true : channels.telegram === true)).map((e) => automatic ? e.channel === "push" ? { ...e, payload: { ...e.payload, title: e.payload.title.replace(/629 V\d+ TEST/, "629 V12 AUTO RESEARCH") } } : { ...e, messages: e.messages.map((m) => m.replace("RESEARCH TEST \u2014 NOT A LIVE SIGNAL", "AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL").replace(/629 V\d+ TEST/g, "629 V12 AUTO RESEARCH")) } : e);
   if (!events.length) return { sent: false, reason: "NO_CHANGE" };
-  const senders = createDeliverySenders({ ...transport, testMode: !automatic, charts: monitor?.report?.charts ?? monitor?.charts, chart: snapshot.chart });
-  const results = await deliverResearchEvents({ events, tf: snapshot.tf, ledger, senders, approved: true });
+  const senders = createDeliverySenders({ ...transport, testMode: !automatic, charts: monitor?.report?.charts ?? monitor?.charts, chart: snapshot2.chart });
+  const results = await deliverResearchEvents({ events, tf: snapshot2.tf, ledger, senders, approved: true });
   return { sent: results.some((r) => r.status === "SENT"), results, autoOrders: false, liveDelivery: false };
 }
 __name(coordinateDelivery, "coordinateDelivery");
@@ -3889,9 +3892,42 @@ function calcWma2(values, period) {
   const out = new Array(values.length).fill(null);
   if (!Array.isArray(values) || period <= 0 || values.length < period) return out;
   const denom = period * (period + 1) / 2;
-  for (let i = period - 1; i < values.length; i++) {
-    let weightedSum = 0;
-    for (let j = 0; j < period; j++) weightedSum += values[i - period + 1 + j] * (j + 1);
+  const direct = () => {
+    for (let i = period - 1; i < values.length; i++) {
+      let weightedSum2 = 0;
+      for (let j = 0; j < period; j++) weightedSum2 += values[i - period + 1 + j] * (j + 1);
+      out[i] = weightedSum2 / denom;
+    }
+    return out;
+  };
+  if (!Number.isSafeInteger(period)) return direct();
+  const numeric = new Array(values.length);
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+    if (value !== null && !["number", "string", "boolean"].includes(typeof value)) return direct();
+    const n = Number(value);
+    if (!Number.isFinite(n)) return direct();
+    numeric[i] = n;
+  }
+  let windowSum = 0, weightedSum = 0;
+  for (let j = 0; j < period; j++) {
+    windowSum += numeric[j];
+    weightedSum += numeric[j] * (j + 1);
+  }
+  out[period - 1] = weightedSum / denom;
+  for (let i = period; i < values.length; i++) {
+    const next = numeric[i], previous = numeric[i - period];
+    weightedSum = weightedSum - windowSum + period * next;
+    windowSum = windowSum - previous + next;
+    if ((i - period + 1) % 128 === 0) {
+      windowSum = 0;
+      weightedSum = 0;
+      for (let j = 0; j < period; j++) {
+        const value = numeric[i - period + 1 + j];
+        windowSum += value;
+        weightedSum += value * (j + 1);
+      }
+    }
     out[i] = weightedSum / denom;
   }
   return out;
@@ -4660,7 +4696,7 @@ function reportParts2({ market = "BTCUSD", strategies, decision, charts, events 
   const context = updates.join("\n");
   const eventClose = decision.closed ?? plan?.closed;
   const eventKey = Number.isSafeInteger(eventClose) ? [frame, eventClose - RESOLUTION_MS2[frame], ...decision.completedPlan ? [action] : []].join(":") : void 0;
-  return { eventKey, messages: textEnabled ? [lines.join("\n").slice(0, 3900)] : [], charts: charts.map((c, i) => ({
+  return { eventKey, messages: textEnabled || ["BUY", "SELL"].includes(action) ? [lines.join("\n").slice(0, 3900)] : [], charts: charts.map((c, i) => ({
     ...c,
     caption: [title, "Event close: " + stamp, c.caption, context.slice(i * 650, (i + 1) * 650)].filter(Boolean).join("\n").slice(0, 1e3)
   })), fallback: "", silent: false };
@@ -4783,7 +4819,7 @@ function masterTrend2(histories, nowMs = Date.now(), frames = STATUS_TFS2, aggre
     const full = histories[tf];
     const cached = full?.length === v.candles.length && full.at(-1).ts === v.candles.at(-1).ts ? bundles?.get(tf) : null;
     const closes = cached ? null : v.candles.map((c) => c.close);
-    const w = cached ? cached.wma12.at(-1) : calcWma2(closes.slice(-12), 12).at(-1);
+    const w = calcWma2(v.candles.slice(-12).map((c) => c.close), 12).at(-1);
     const e = cached ? cached.ema21.at(-1) : calcEma2(closes, 21).at(-1);
     const a = cached ? cached.ema200.at(-1) : calcEma2(closes, 200).at(-1);
     if (![w, e, a].every(Number.isFinite)) {
@@ -4986,7 +5022,7 @@ var mainFrames = ["5m", "15m", "1h"];
 var marketPrice = (market, x) => Number.isFinite(x) ? x.toFixed(["XRPUSD", "SOLUSD"].includes(market) ? 4 : 2) : "WAIT DATA";
 var fmt3 = (x) => Number.isFinite(x) ? x.toFixed(2) : "\u2014";
 function monitorSettings2(raw) {
-  const defaults = { ...entryDefaults2, markets: ["BTCUSD", "ETHUSD"], every5mStatus: true, buyEntry: true, sellEntry: true, retestEntry: true, directionAlerts: true, candleRecovery: true, directionInterval: 15, imageMode: "change", rangeMode: "AUTO_ATR", rangeAtr: 3, rangePercent: 1, rangePoints: 1e3, masterTheme: "dark", layout: "grid", signalTf: "5m", night: false, nightStart: "22:00", nightEnd: "06:00", rr: 3, volumeFilter: false, volumeMA: "SMA20", multiplier: 1, images: [], strategies: [], details: true, alertFrames: STATUS_TFS2, frames: STATUS_TFS2, summary: true, widths: {}, colors: {}, styles: {}, indicators: selectedIndicators2, alerts: ["status", "cross", "break", "retest"], charts: true, hdChart: true, darkChart: false, telegramText: true, master: true, volume: false, atr: false, levels: false };
+  const defaults = { ...entryDefaults2, markets: ["BTCUSD"], every5mStatus: false, buyEntry: true, sellEntry: true, retestEntry: true, directionAlerts: true, candleRecovery: true, directionInterval: 15, imageMode: "change", rangeMode: "AUTO_ATR", rangeAtr: 3, rangePercent: 1, rangePoints: 1e3, masterTheme: "dark", layout: "grid", signalTf: "5m", night: false, nightStart: "22:00", nightEnd: "06:00", rr: 3, volumeFilter: false, volumeMA: "SMA20", multiplier: 1, images: [], strategies: [], details: true, alertFrames: STATUS_TFS2, frames: STATUS_TFS2, summary: false, widths: {}, colors: {}, styles: {}, indicators: selectedIndicators2, alerts: ["status", "cross", "break", "retest"], charts: true, hdChart: false, darkChart: false, telegramText: true, master: true, volume: false, atr: false, levels: false };
   const input = raw === void 0 ? {} : JSON.parse(raw);
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("INVALID_SETTINGS");
   for (const [key, value] of Object.entries(input)) {
@@ -5020,7 +5056,7 @@ function monitorSettings2(raw) {
     } else if (typeof value !== "boolean") throw Error("INVALID_SETTINGS");
   }
   const config = { ...defaults, ...input };
-  config.darkChart = input.darkChart ?? input.summary ?? defaults.darkChart;
+  config.darkChart = input.darkChart ?? defaults.darkChart;
   if (config.night && config.nightStart === config.nightEnd) throw Error("INVALID_SETTINGS");
   return config;
 }
@@ -5139,7 +5175,7 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
     events.push({ frame: e.tf, close: e.ts + RESOLUTION_MS2[e.tf], message });
   }
   for (const e of changes) if (!fastFrames2.includes(e.tf) && fresh(e.tf, e.ts)) change(e);
-  const summarize = s.summary || s.darkChart || manualStatus;
+  const summarize = s.darkChart || manualStatus;
   for (const frame of /* @__PURE__ */ new Set([...s.frames, ...fastFrames2, s.signalTf, ...s.alertFrames, ...summarize || s.hdChart ? STATUS_TFS2 : []])) {
     const visible = s.frames.includes(frame) || s.hdChart, span = RESOLUTION_MS2[frame];
     const source = histories[frame];
@@ -5310,6 +5346,7 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
       alignment: indicatorAlignment
     });
   }
+  const signalAlert = ["BUY", "SELL"].includes(decision.action);
   if (s.charts) {
     const selected = mainFrames.filter((frame) => s.frames.includes(frame)).map((frame) => panels.find((p) => p.tf === frame)).filter(Boolean);
     if (selected.some((p) => !p.missing)) {
@@ -5379,7 +5416,7 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
   ].join("\n");
   const retestEvent = events.some((e) => /\bRETEST\b|RETEST_/.test(e.message));
   const masterEvent = ["BUY", "SELL", "EXIT", "SL", "TARGET"].includes(decision.action) || events.some((e) => /WMA12 CLOSE CROSSOVER/.test(e.message));
-  if ((manualStatus || s.darkChart && (masterEvent || retestEvent)) && summaryPanels.some((p) => !p.missing)) {
+  if (s.darkChart && summaryPanels.some((p) => !p.missing)) {
     charts.push({
       pageNumber: 3,
       summary: STATUS_TFS2.map((tf2) => summaryPanels.find((p) => p.tf === tf2) ?? { tf: tf2, missing: true }),
@@ -5399,7 +5436,8 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
   for (const chart of charts) chart.market = market;
   const close = histories[s.signalTf]?.findLast((c) => c.ts + RESOLUTION_MS2[s.signalTf] <= nowMs)?.ts + RESOLUTION_MS2[s.signalTf];
   const delivery = directionDelivery({ vwapReference, rows: histories["15m"], nowMs, settings: s, previous: previousDirection ?? null }) ?? {};
-  if (!s.directionAlerts) {
+  const waitMuted = decision.action === "WAIT" && !s.every5mStatus;
+  if (!s.directionAlerts || waitMuted) {
     delivery.directionChanged = false;
     delivery.periodicDue = false;
   }
@@ -5486,19 +5524,19 @@ async function combinedPreview2({ product, market = "BTCUSD", tf = "15m", chartT
     const atr = (t === tf ? calcAtr2(c) : projected(t).atr14).at(-1), price = c.at(-1).close;
     mtf[t] = { atr, low: price - atr, high: price + atr };
   }
-  const snapshot = dashboardSnapshot2(candles, { market, tf, mtf });
-  applyCommonVwap2(snapshot.series, vwapReference, candles, RESOLUTION_MS2[tf], nowMs);
-  bundles.set(tf, snapshot.series);
-  snapshot.ma.VWAP = snapshot.series.dailyVwap.at(-1);
-  const level = snapshot.ma.VWAP;
-  snapshot.direction.VWAP = !Number.isFinite(level) ? "UNAVAILABLE" : snapshot.candle.close > level ? "ABOVE" : snapshot.candle.close < level ? "BELOW" : "AT";
+  const snapshot2 = dashboardSnapshot2(candles, { market, tf, mtf });
+  applyCommonVwap2(snapshot2.series, vwapReference, candles, RESOLUTION_MS2[tf], nowMs);
+  bundles.set(tf, snapshot2.series);
+  snapshot2.ma.VWAP = snapshot2.series.dailyVwap.at(-1);
+  const level = snapshot2.ma.VWAP;
+  snapshot2.direction.VWAP = !Number.isFinite(level) ? "UNAVAILABLE" : snapshot2.candle.close > level ? "ABOVE" : snapshot2.candle.close < level ? "BELOW" : "AT";
   const { levels: rawLevels, missing } = collectMaLevels2(histories, nowMs, frameOverlays);
   const levels = rawLevels.flatMap((level2) => {
     if (level2.indicator !== "VWAP_STANDARD") return [level2];
     const price = projected(level2.tf).dailyVwap.at(-1);
     return Number.isFinite(price) ? [{ ...level2, price }] : [];
   });
-  const plans = independentEntries2(candles, tf, nowMs, frameOverlays(tf)).map((e) => ({ ...e, ...smartMaPlan2({ ...e, atr: snapshot.atr, levels, missing }) }));
+  const plans = independentEntries2(candles, tf, nowMs, frameOverlays(tf)).map((e) => ({ ...e, ...smartMaPlan2({ ...e, atr: snapshot2.atr, levels, missing }) }));
   const statusLines = STATUS_TFS2.map((t) => {
     const s = timeframeStatus2(histories[t], t, nowMs);
     return t + ": " + (s ? s.status + " | " + s.price.toFixed(2) : "WAIT DATA");
@@ -5524,7 +5562,7 @@ async function combinedPreview2({ product, market = "BTCUSD", tf = "15m", chartT
   const overlays = overlayPreferences2(frameOverlays(tf), preferences);
   const hlcText = Object.entries(overlays).filter(([, v]) => v.enabled).map(([k, v]) => {
     const n = v.values.at(-1);
-    return k + " " + (Number.isFinite(n) ? n.toFixed(2) + " | " + (snapshot.candle.close > n ? "ABOVE" : snapshot.candle.close < n ? "BELOW" : "AT") : "Unavailable");
+    return k + " " + (Number.isFinite(n) ? n.toFixed(2) + " | " + (snapshot2.candle.close > n ? "ABOVE" : snapshot2.candle.close < n ? "BELOW" : "AT") : "Unavailable");
   }).join("\n");
   const baseDecision = strategyDecision2(plans, entryMarket);
   let monitorDecision = baseDecision;
@@ -5534,7 +5572,7 @@ async function combinedPreview2({ product, market = "BTCUSD", tf = "15m", chartT
     const entries = independentEntries2(rows, frame, nowMs, frameOverlays(frame)).map((e) => ({ ...e, ...smartMaPlan2({ ...e, atr, levels, missing }) }));
     monitorDecision = { ...strategyDecision2(entries, timeframeStatus2(rows, frame, nowMs)?.status ?? "WAIT DATA"), frame };
   }
-  return { ...monitorOptions ? { monitor: telegramMonitor2({ dataReasons, market, product, bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, lastCloses, previousPlan, previousDirection, previousMissed, manualStatus, baseDecision: monitorDecision, settings: monitorOptions }) } : {}, snapshot, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange2), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent2)].join("\n"), text: dashboardText2(snapshot) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi2(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
+  return { ...monitorOptions ? { monitor: telegramMonitor2({ dataReasons, market, product, bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, lastCloses, previousPlan, previousDirection, previousMissed, manualStatus, baseDecision: monitorDecision, settings: monitorOptions }) } : {}, snapshot: snapshot2, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange2), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent2)].join("\n"), text: dashboardText2(snapshot2) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi2(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot2.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
 }
 function addCompletedBar2(history, candle, end, span) {
   const numeric = (v) => (typeof v === "number" || typeof v === "string" && v.trim()) && Number.isFinite(Number(v));
@@ -6107,10 +6145,12 @@ function telegramClient2({ botToken, chatId, fetchFn = fetch, renderChart }) {
     }
     if (!response.ok || data?.ok !== true) {
       const code = Number(data?.error_code ?? response.status);
-      const rejected = data?.ok === false;
+      const rateLimited = code === 429, serverFailure = code >= 500;
       throw Object.assign(Error(response.ok ? "TELEGRAM_REJECTED" : "TELEGRAM_HTTP_FAILURE"), {
-        uncertain: !rejected && method !== "getMe",
-        retry: code === 429 || code >= 500,
+        // Only an explicit 429 rejection is safe to retry. Network loss and 5xx
+        // responses may follow acceptance, so quarantine the current part.
+        uncertain: method !== "getMe" && (!data || data?.ok !== false || serverFailure),
+        retry: rateLimited || method === "getMe" && serverFailure,
         delay: Math.max(0, Number(data?.parameters?.retry_after) || 0) * 1e3
       });
     }
@@ -6153,7 +6193,8 @@ function createDeliverySenders2({ botToken, chatId, subscription, sendNotificati
       if (charts?.length && typeof renderChart !== "function") throw Error("INVALID_EVENT");
       await client.verify();
       for (const message of event.messages) {
-        if (typeof message !== "string" || !["RESEARCH TEST \u2014 NOT A LIVE SIGNAL", "AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL"].some((prefix) => message.startsWith(prefix)) || message.length > 4096) throw Error("INVALID_MESSAGE");
+        const allowed = /^(?:RESEARCH TEST — NOT A LIVE SIGNAL|AUTOMATIC RESEARCH — NOT A LIVE SIGNAL|SIGNAL ALERT — FRESH (?:BUY|SELL) — AUTO ORDERS OFF|TRADE MANAGEMENT ALERT — (?:EXIT|SL|TARGET) — NOT A NEW ENTRY — AUTO ORDERS OFF)/;
+        if (typeof message !== "string" || !allowed.test(message) || message.length > 4096) throw Error("INVALID_MESSAGE");
         const receipt = await client.text(testing ? message.replace(/^AUTOMATIC RESEARCH/, "RESEARCH TEST") : message);
         if (!confirmed2(receipt)) throw Error("TEXT_UNCONFIRMED");
       }
@@ -6180,69 +6221,19 @@ function createDeliverySenders2({ botToken, chatId, subscription, sendNotificati
   return senders;
 }
 
-// src/github/backgroundSettings.mjs
-function normalizeBackgroundSettings2(input = {}) {
-  const mode = input.mode ?? "STOP";
-  if (!["STOP", "GITHUB_ACTIVE", "CLOUD_ACTIVE"].includes(mode)) throw Error("INVALID_MODE");
-  const tf = input.tf ?? "15m";
-  if (!["5m", "15m"].includes(tf)) throw Error("INVALID_TF");
-  return { account: "ASSTRADES", mode, tf, researchOnly: true, autoOrders: false, liveDelivery: false };
-}
-function backgroundSlot2(settings, provider, nowMs = Date.now()) {
-  const s = normalizeBackgroundSettings2(settings);
-  if (!Number.isSafeInteger(nowMs) || nowMs < 0) throw Error("INVALID_TIME");
-  if (s.mode === "STOP" || s.mode !== provider + "_ACTIVE") return null;
-  const interval = s.tf === "5m" ? 3e5 : 9e5;
-  return { account: s.account, tf: s.tf, slot: Math.floor(nowMs / interval) * interval };
-}
-function normalizeNotificationSettings2(input = {}) {
-  for (const k of ["automatic", "mobile", "telegram"]) if (input[k] !== void 0 && typeof input[k] !== "boolean") throw Error("INVALID_NOTIFICATION_SETTING");
-  return { account: "ASSTRADES", automatic: input.automatic === true, mobile: input.mobile === true, telegram: input.telegram === true };
-}
-function notificationChannels2(settings, preferences, provider = "GITHUB") {
-  if (!["GITHUB", "CLOUD"].includes(provider)) return { mobile: false, telegram: false };
-  const p = normalizeNotificationSettings2(preferences);
-  const active3 = settings?.account === "ASSTRADES" && settings.mode === provider + "_ACTIVE" && settings.autoOrders === false && settings.researchOnly === true && settings.liveDelivery === false && p.automatic;
-  return { mobile: !!(active3 && p.mobile), telegram: !!(active3 && p.telegram) };
-}
-
-// src/github/backgroundStore.mjs
-function backgroundStore2(db) {
-  if (!db || typeof db.prepare !== "function") throw Error("DB_REQUIRED");
-  return {
-    async readNotifications() {
-      const r = await db.prepare("SELECT automatic,mobile,telegram FROM v12_notification_settings WHERE account='ASSTRADES'").first();
-      return normalizeNotificationSettings2({ automatic: r?.automatic === 1, mobile: r?.mobile === 1, telegram: r?.telegram === 1 });
-    },
-    async saveNotifications(input) {
-      const s = normalizeNotificationSettings2(input);
-      await db.prepare("INSERT INTO v12_notification_settings(account,automatic,mobile,telegram) VALUES('ASSTRADES',?,?,?) ON CONFLICT(account) DO UPDATE SET automatic=excluded.automatic,mobile=excluded.mobile,telegram=excluded.telegram").bind(+s.automatic, +s.mobile, +s.telegram).run();
-      return s;
-    },
-    async read() {
-      const r = await db.prepare("SELECT mode,tf FROM v10_background_settings WHERE account='ASSTRADES'").first();
-      return normalizeBackgroundSettings2(r ?? {});
-    },
-    async save(input, now = Date.now()) {
-      const s = normalizeBackgroundSettings2(input);
-      await db.prepare("UPDATE v10_background_settings SET mode=?,tf=?,updated_at=? WHERE account='ASSTRADES'").bind(s.mode, s.tf, now).run();
-      return s;
-    },
-    async claim(provider, now = Date.now()) {
-      const s = await this.read(), slot = backgroundSlot2(s, provider, now);
-      if (!slot) return false;
-      const r = await db.prepare("INSERT OR IGNORE INTO v10_background_claims(account,tf,slot,provider) SELECT account,tf,?,? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?").bind(slot.slot, provider, s.mode, s.tf).run();
-      return r.success === true && r.meta?.changes === 1;
-    },
-    async claimEvent(id, now = Date.now()) {
-      if (typeof id !== "string" || !id.length || id.length > 512) throw Error("INVALID_EVENT");
-      const r = await db.prepare("INSERT OR IGNORE INTO v10_background_events(account,event_id,created_at) VALUES ('ASSTRADES',?,?)").bind(id, now).run();
-      return r.success === true && r.meta?.changes === 1;
-    }
-  };
-}
-
 // src/github/monitorStore.mjs
+var snapshotSQL = `SELECT
+ (SELECT payload FROM v15_monitor_settings WHERE account='ASSTRADES') payload,
+ (SELECT tf FROM v10_background_settings WHERE account='ASSTRADES') tf,
+ (SELECT telegram FROM v12_notification_settings WHERE account='ASSTRADES') telegram,
+ (SELECT mobile FROM v12_notification_settings WHERE account='ASSTRADES') mobile`;
+async function snapshot(env) {
+  const row = await env.CONTROL_DB.prepare(snapshotSQL).first();
+  const settings = parseMonitor(row.payload ?? env.ASSTRADES_ALERT_SETTINGS);
+  const data = { settings, interval: row.tf ?? "15m", telegram: row.telegram === 1, mobile: row.mobile === 1 };
+  const hash3 = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(data)));
+  return { row, data: { ...data, revision: Array.from(new Uint8Array(hash3), (x) => x.toString(16).padStart(2, "0")).join("") } };
+}
 async function readMonitor2(env) {
   let row;
   try {
@@ -6250,7 +6241,16 @@ async function readMonitor2(env) {
   } catch (e) {
     if (!String(e.message).includes("no such table: v15_monitor_settings")) throw e;
   }
-  return monitorSettings2(row?.payload ?? env.ASSTRADES_ALERT_SETTINGS);
+  return parseMonitor(row?.payload ?? env.ASSTRADES_ALERT_SETTINGS);
+}
+function parseMonitor(raw) {
+  const input = raw === void 0 ? {} : JSON.parse(raw);
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("INVALID_SETTINGS");
+  const { alertControlsVersion, ...preferences } = input;
+  if (alertControlsVersion !== void 0 && alertControlsVersion !== 1) throw Error("INVALID_SETTINGS");
+  const settings = monitorSettings2(JSON.stringify(preferences));
+  settings.every5mStatus = false;
+  return settings;
 }
 async function monitorApi2(request, env) {
   const reply = (data, status = 200) => Response.json(data, { status });
@@ -6259,30 +6259,59 @@ async function monitorApi2(request, env) {
   if (request.method === "POST") {
     const raw = await request.text();
     if (raw.length > 8192) return reply({ ok: false }, 413);
-    let settings, telegram2, mobile2, interval;
+    let settings, telegram, mobile, interval;
+    const { row, data } = await snapshot(env);
     try {
       const input = JSON.parse(raw);
       interval = input.interval;
       if (interval !== void 0 && !["5m", "15m"].includes(interval)) throw Error();
-      telegram2 = input.telegram;
-      mobile2 = input.mobile;
-      if (mobile2 !== void 0 && typeof mobile2 !== "boolean") throw Error();
-      if (typeof telegram2 !== "boolean" || !input.settings) throw Error();
-      settings = monitorSettings2(JSON.stringify(input.settings));
-      const prior = await readMonitor2(env);
+      telegram = input.telegram;
+      mobile = input.mobile;
+      if (mobile !== void 0 && typeof mobile !== "boolean") throw Error();
+      if (typeof telegram !== "boolean" || !input.settings) throw Error();
+      if (!input.settings || typeof input.settings !== "object" || Array.isArray(input.settings)) throw Error();
+      const { alertControlsVersion, ...preferences } = input.settings;
+      if (alertControlsVersion !== void 0 && alertControlsVersion !== 1) throw Error();
+      settings = monitorSettings2(JSON.stringify(preferences));
+      if (input.revision !== void 0 && input.revision !== data.revision) return reply({ ok: false, error: "STALE_SETTINGS" }, 409);
+      const prior = data.settings;
       for (const key of Object.keys(prior)) if (!Object.hasOwn(input.settings, key)) settings[key] = prior[key];
+      settings.alertControlsVersion = 1;
+      settings.every5mStatus = false;
     } catch {
       return reply({ ok: false }, 400);
     }
-    await db.batch([
-      db.prepare("INSERT INTO v15_monitor_settings(account,payload) VALUES('ASSTRADES',?) ON CONFLICT(account) DO UPDATE SET payload=excluded.payload").bind(JSON.stringify(settings)),
-      db.prepare("INSERT INTO v12_notification_settings(account,telegram) VALUES('ASSTRADES',?) ON CONFLICT(account) DO UPDATE SET telegram=excluded.telegram").bind(+telegram2),
-      ...interval === void 0 ? [] : [db.prepare("UPDATE v10_background_settings SET tf=?,updated_at=? WHERE account='ASSTRADES' AND tf<>?").bind(interval, Date.now(), interval)],
-      ...mobile2 === void 0 ? [] : [db.prepare("UPDATE v12_notification_settings SET mobile=? WHERE account='ASSTRADES'").bind(+mobile2)]
+    const [saved] = await db.batch([
+      db.prepare(`INSERT INTO v15_monitor_settings(account,payload)
+    SELECT 'ASSTRADES',? FROM (${snapshotSQL})
+    WHERE payload IS ? AND tf IS ? AND telegram IS ? AND mobile IS ?
+    ON CONFLICT(account) DO UPDATE SET payload=excluded.payload`).bind(JSON.stringify(settings), row.payload, row.tf, row.telegram, row.mobile),
+      db.prepare(`INSERT INTO v12_notification_settings(account,telegram,mobile)
+    SELECT 'ASSTRADES',?,? WHERE changes()=1
+    ON CONFLICT(account) DO UPDATE SET telegram=excluded.telegram,mobile=excluded.mobile`).bind(+telegram, +(mobile ?? data.mobile)),
+      ...interval === void 0 ? [] : [db.prepare("UPDATE v10_background_settings SET tf=?,updated_at=? WHERE changes()=1 AND account='ASSTRADES' AND tf<>?").bind(interval, Date.now(), interval)]
     ]);
+    if (!saved.meta.changes) return reply({ ok: false, error: "STALE_SETTINGS" }, 409);
   } else if (request.method !== "GET") return reply({ ok: false }, 405);
-  const { telegram, mobile } = await backgroundStore2(db).readNotifications();
-  return reply({ ok: true, interval: (await backgroundStore2(db).read()).tf, settings: await readMonitor2(env), telegram, mobile });
+  return reply({ ok: true, ...(await snapshot(env)).data });
+}
+
+// src/github/alertOutputPolicy.mjs
+var actionableAlert = (action) => ["BUY", "SELL", "EXIT", "SL", "TARGET"].includes(action);
+function queuedAlertAction(job) {
+  if (actionableAlert(job?.action)) return job.action;
+  if (job?.action !== void 0) return null;
+  const first = job?.messages?.[0] ?? "";
+  const entry = /^SIGNAL ALERT — FRESH (BUY|SELL) — AUTO ORDERS OFF(?:\n|$)/.exec(first);
+  if (entry) return entry[1];
+  const close = /^TRADE MANAGEMENT ALERT — (EXIT|SL|TARGET) — NOT A NEW ENTRY — AUTO ORDERS OFF(?:\n|$)/.exec(first);
+  if (close) return close[1];
+  const match = /^\w+:\d+:(EXIT|SL|TARGET)$/.exec(job?.eventKey ?? "");
+  return match ? match[1] : null;
+}
+function enabledAlertPhoto(chart, settings) {
+  const field = { 1: "charts", 2: "hdChart", 3: "darkChart" }[chart.pageNumber];
+  return field ? settings[field] === true : true;
 }
 
 // src/github/manualReports.mjs
@@ -6356,38 +6385,35 @@ async function sendCurrentStatus2(request, env, headers) {
     for (const market of settings.markets) {
       const receipts = [];
       try {
-        let chart;
+        let monitor;
         try {
-          const { monitor } = await combinedPreview2({
-            market,
-            tf: settings.signalTf,
-            nowMs,
-            manualStatus: true,
-            monitorOptions: { ...settings, charts: false, hdChart: false }
-          });
-          chart = monitor?.charts.find((c) => c.pageNumber === 3);
+          ({ monitor } = await combinedPreview2({ market, tf: settings.signalTf, nowMs, manualStatus: true, monitorOptions: settings }));
         } catch (e) {
           if (!(e instanceof TypeError || ["TimeoutError", "AbortError"].includes(e.name) || /^(UPSTREAM_HTTP_\d{3}|INVALID_OR_STALE_HISTORY|MARKET_MISMATCH)$/.test(e.message))) throw e;
         }
+        const charts = (monitor?.charts ?? []).filter((c) => enabledAlertPhoto(c, settings));
+        const requested = [settings.charts && 1, settings.hdChart && 2, settings.darkChart && 3].filter(Boolean);
+        const unavailable = requested.filter((p) => !charts.some((c) => c.pageNumber === p));
         const caption = "TEST \u2022 " + market + " CURRENT STATUS";
         const message = [
           "TEST \u2022 AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL",
-          chart?.masterDetails.sharedDetails ?? market + " \u2022 WAIT DATA \u2022 Image 3 unavailable for " + settings.signalTf + " closed candles.",
-          "Auto orders OFF"
+          "Auto orders OFF",
+          ...unavailable.length ? [market + " \u2022 WAIT DATA \u2022 Image " + unavailable.join(", ") + " unavailable for " + settings.signalTf + " closed candles."] : [],
+          monitor?.text ?? market + " \u2022 WAIT DATA \u2022 Chart data unavailable for " + settings.signalTf + " closed candles."
         ].join("\n");
         const msg = await client.text(message.slice(0, 4096));
         if (!confirmed2(msg)) throw Error("NO_RECEIPT");
         receipts.push(msg.message_id);
-        if (chart) {
+        for (const chart of charts) {
           const photo = await client.photo({ ...chart, caption: [
             caption,
             chart.caption,
-            chart.masterDetails.sharedDetails
+            chart.masterDetails?.sharedDetails ?? ""
           ].join("\n").slice(0, 1024) });
           if (!confirmed2(photo, true)) throw Error("NO_RECEIPT");
           receipts.push(photo.message_id);
         }
-        results.push({ market, ok: true, receipts, ...!chart ? { reason: "SUMMARY_UNAVAILABLE" } : {} });
+        results.push({ market, ok: true, receipts, ...unavailable.length ? { reason: unavailable.length === 1 && unavailable[0] === 3 ? "SUMMARY_UNAVAILABLE" : "SELECTED_IMAGE_UNAVAILABLE" } : {} });
       } catch {
         results.push({ market, ok: false, receipts, reason: "DELIVERY_FAILED" });
       }
@@ -6428,6 +6454,68 @@ async function cloudCronControl2(env, enabled, { fetchFn = fetch, tf = "5m" } = 
   return { configured: enabled, propagationPending: true };
 }
 
+// src/github/backgroundSettings.mjs
+function normalizeBackgroundSettings2(input = {}) {
+  const mode = input.mode ?? "STOP";
+  if (!["STOP", "GITHUB_ACTIVE", "CLOUD_ACTIVE"].includes(mode)) throw Error("INVALID_MODE");
+  const tf = input.tf ?? "15m";
+  if (!["5m", "15m"].includes(tf)) throw Error("INVALID_TF");
+  return { account: "ASSTRADES", mode, tf, researchOnly: true, autoOrders: false, liveDelivery: false };
+}
+function backgroundSlot2(settings, provider, nowMs = Date.now()) {
+  const s = normalizeBackgroundSettings2(settings);
+  if (!Number.isSafeInteger(nowMs) || nowMs < 0) throw Error("INVALID_TIME");
+  if (s.mode === "STOP" || s.mode !== provider + "_ACTIVE") return null;
+  const interval = s.tf === "5m" ? 3e5 : 9e5;
+  return { account: s.account, tf: s.tf, slot: Math.floor(nowMs / interval) * interval };
+}
+function normalizeNotificationSettings2(input = {}) {
+  for (const k of ["automatic", "mobile", "telegram"]) if (input[k] !== void 0 && typeof input[k] !== "boolean") throw Error("INVALID_NOTIFICATION_SETTING");
+  return { account: "ASSTRADES", automatic: input.automatic === true, mobile: input.mobile === true, telegram: input.telegram === true };
+}
+function notificationChannels2(settings, preferences, provider = "GITHUB") {
+  if (!["GITHUB", "CLOUD"].includes(provider)) return { mobile: false, telegram: false };
+  const p = normalizeNotificationSettings2(preferences);
+  const active3 = settings?.account === "ASSTRADES" && settings.mode === provider + "_ACTIVE" && settings.autoOrders === false && settings.researchOnly === true && settings.liveDelivery === false && p.automatic;
+  return { mobile: !!(active3 && p.mobile), telegram: !!(active3 && p.telegram) };
+}
+
+// src/github/backgroundStore.mjs
+function backgroundStore2(db) {
+  if (!db || typeof db.prepare !== "function") throw Error("DB_REQUIRED");
+  return {
+    async readNotifications() {
+      const r = await db.prepare("SELECT automatic,mobile,telegram FROM v12_notification_settings WHERE account='ASSTRADES'").first();
+      return normalizeNotificationSettings2({ automatic: r?.automatic === 1, mobile: r?.mobile === 1, telegram: r?.telegram === 1 });
+    },
+    async saveNotifications(input) {
+      const s = normalizeNotificationSettings2(input);
+      await db.prepare("INSERT INTO v12_notification_settings(account,automatic,mobile,telegram) VALUES('ASSTRADES',?,?,?) ON CONFLICT(account) DO UPDATE SET automatic=excluded.automatic,mobile=excluded.mobile,telegram=excluded.telegram").bind(+s.automatic, +s.mobile, +s.telegram).run();
+      return s;
+    },
+    async read() {
+      const r = await db.prepare("SELECT mode,tf FROM v10_background_settings WHERE account='ASSTRADES'").first();
+      return normalizeBackgroundSettings2(r ?? {});
+    },
+    async save(input, now = Date.now()) {
+      const s = normalizeBackgroundSettings2(input);
+      await db.prepare("UPDATE v10_background_settings SET mode=?,tf=?,updated_at=? WHERE account='ASSTRADES'").bind(s.mode, s.tf, now).run();
+      return s;
+    },
+    async claim(provider, now = Date.now()) {
+      const s = await this.read(), slot = backgroundSlot2(s, provider, now);
+      if (!slot) return false;
+      const r = await db.prepare("INSERT OR IGNORE INTO v10_background_claims(account,tf,slot,provider) SELECT account,tf,?,? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?").bind(slot.slot, provider, s.mode, s.tf).run();
+      return r.success === true && r.meta?.changes === 1;
+    },
+    async claimEvent(id, now = Date.now()) {
+      if (typeof id !== "string" || !id.length || id.length > 512) throw Error("INVALID_EVENT");
+      const r = await db.prepare("INSERT OR IGNORE INTO v10_background_events(account,event_id,created_at) VALUES ('ASSTRADES',?,?)").bind(id, now).run();
+      return r.success === true && r.meta?.changes === 1;
+    }
+  };
+}
+
 // src/github/cloudCronApi.mjs
 async function cloudCronApi2(request, env, { control = cloudCronControl2 } = {}) {
   const json = (data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
@@ -6465,6 +6553,7 @@ async function deviceAuthorization2(request, env, path) {
     await db.prepare("INSERT INTO v12_device_sessions(token_hash,expires_at) VALUES(?,?)").bind(await hash2(token2), expires).run();
     return { response: reply({ ok: true, token: token2, expires }) };
   }
+  if (path === "/background/lock" && request.method === "POST" && master) return { response: reply({ ok: true, locked: true }) };
   if (master && path !== "/background/device-session") return { allowed: true };
   const token = bearer.slice(7);
   if (!/^device_[a-f0-9]{64}$/.test(token) || !bearer.startsWith("Bearer ")) return { allowed: false };
@@ -6473,7 +6562,22 @@ async function deviceAuthorization2(request, env, path) {
     await db.prepare("DELETE FROM v12_device_sessions WHERE token_hash=?").bind(digest).run();
     return { response: reply({ ok: true }) };
   }
-  if (!["/background/monitor", "/background/settings", "/background/notifications"].includes(path)) return { allowed: false };
+  const allowedPaths = ["/background/monitor", "/background/settings", "/background/notifications", "/background/controls"];
+  if (path === "/background/device-session" && request.method === "POST") {
+    const row2 = await db.prepare("SELECT expires_at FROM v12_device_sessions WHERE token_hash=? AND expires_at>?").bind(digest, now).first();
+    if (!row2) return { allowed: false };
+    const next = "device_" + hex2(crypto.getRandomValues(new Uint8Array(32))), expires = now + 7 * 864e5;
+    await db.prepare("INSERT INTO v12_device_sessions(token_hash,expires_at) VALUES(?,?)").bind(await hash2(next), expires).run();
+    await db.prepare("DELETE FROM v12_device_sessions WHERE token_hash=?").bind(digest).run();
+    return { response: reply({ ok: true, token: next, expires }) };
+  }
+  if (path === "/background/lock" && request.method === "POST") {
+    const row2 = await db.prepare("SELECT expires_at FROM v12_device_sessions WHERE token_hash=? AND expires_at>?").bind(digest, now).first();
+    if (!row2) return { allowed: false };
+    await db.prepare("DELETE FROM v12_device_sessions WHERE token_hash=?").bind(digest).run();
+    return { response: reply({ ok: true, locked: true }) };
+  }
+  if (!allowedPaths.includes(path)) return { allowed: false };
   const row = await db.prepare("SELECT expires_at FROM v12_device_sessions WHERE token_hash=? AND expires_at>?").bind(digest, now).first();
   return { allowed: !!row };
 }
@@ -6488,13 +6592,35 @@ async function backgroundControlApi2(request, env) {
     return json({ ok: true, ...cloudReadiness2(env) });
   }
   if (path === "/background/cron") return cloudCronApi2(request, env);
-  if (path !== "/background/monitor" && path !== "/background/settings" && path !== "/background/claim" && path !== "/background/notifications" && path !== "/background/device-session") return json({ ok: false }, 404);
+  if (path !== "/background/monitor" && path !== "/background/settings" && path !== "/background/claim" && path !== "/background/notifications" && path !== "/background/device-session" && path !== "/background/controls" && path !== "/background/lock") return json({ ok: false }, 404);
   if (!env.CONTROL_DB) return json({ ok: false, error: "DB_UNAVAILABLE" }, 503);
   const store = backgroundStore2(env.CONTROL_DB);
   try {
     const auth = await deviceAuthorization2(request, env, path);
     if (auth.response) return auth.response;
     if (!auth.allowed) return json({ ok: false, error: "UNAUTHORIZED" }, 401);
+    if (path === "/background/lock") {
+      if (request.method !== "POST") return json({ ok: false }, 405);
+      return json({ ok: true, locked: true });
+    }
+    if (path === "/background/controls") {
+      if (request.method === "GET") {
+        const [settings2, preferences2] = await Promise.all([store.read(), store.readNotifications()]);
+        return json({ ok: true, controls: { account: "ASSTRADES", cloudflare: settings2.mode === "CLOUD_ACTIVE", github: settings2.mode === "GITHUB_ACTIVE", mobilePush: preferences2.mobile, telegram: preferences2.telegram } });
+      }
+      if (request.method !== "POST") return json({ ok: false }, 405);
+      const body2 = await request.json();
+      for (const key of ["cloudflare", "github", "mobilePush", "telegram"]) if (typeof body2[key] !== "boolean") return json({ ok: false, error: "INVALID_CONTROL_SETTING" }, 400);
+      if (body2.cloudflare && body2.github) return json({ ok: false, error: "CONFLICTING_PROVIDERS" }, 409);
+      if (body2.markets !== void 0 && (!Array.isArray(body2.markets) || body2.markets.some((x) => !["BTCUSD", "ETHUSD"].includes(x)) || new Set(body2.markets).size !== body2.markets.length)) return json({ ok: false, error: "INVALID_MARKETS" }, 400);
+      const current = await store.read(), previous = await store.readNotifications();
+      const mode = body2.cloudflare ? "CLOUD_ACTIVE" : body2.github ? "GITHUB_ACTIVE" : "STOP";
+      await store.save({ mode, tf: current.tf });
+      await store.saveNotifications({ automatic: previous.automatic, mobile: body2.mobilePush, telegram: body2.telegram });
+      const [settings, preferences] = await Promise.all([store.read(), store.readNotifications()]);
+      if (settings.mode !== mode || preferences.mobile !== body2.mobilePush || preferences.telegram !== body2.telegram || preferences.automatic !== previous.automatic) return json({ ok: false, error: "PERSISTENCE_VERIFY_FAILED" }, 503);
+      return json({ ok: true, controls: { account: "ASSTRADES", cloudflare: settings.mode === "CLOUD_ACTIVE", github: settings.mode === "GITHUB_ACTIVE", mobilePush: preferences.mobile, telegram: preferences.telegram } });
+    }
     if (path === "/background/monitor") return await monitorApi2(request, env);
     if (path === "/background/settings" && request.method === "GET") return json({ ok: true, settings: await store.read() });
     if (path === "/background/notifications" && request.method === "GET") return json({ ok: true, preferences: await store.readNotifications() });
@@ -6537,7 +6663,12 @@ async function drain2(db, transport, now = Date.now(), env = {}) {
   AND due<=? AND (${allowed}) AND ${active2} ORDER BY created LIMIT 1`).bind(now, ...settings.markets.map((m) => "ASSTRADES-V10:" + m + ":%")).first();
   if (!row) return result("EMPTY");
   const { id } = row;
-  const job = JSON.parse(row.payload), client = telegramClient2(transport);
+  const job = JSON.parse(row.payload);
+  if (!queuedAlertAction(job)) {
+    await run("UPDATE v16_telegram_outbox SET state='FAILED',payload='' WHERE account='ASSTRADES' AND id=? AND state='READY' AND part=?", id, row.part);
+    return result("FAILED");
+  }
+  const client = telegramClient2(transport);
   if (job.charts?.some((c) => c.market && c.market !== id.split(":")[1])) return result("MARKET_MISMATCH");
   const parts = [...job.messages, ...job.charts];
   if (row.fallback || row.part >= parts.length) {
@@ -6547,6 +6678,16 @@ async function drain2(db, transport, now = Date.now(), env = {}) {
   let verified = false;
   for (let i = row.part; i < parts.length; i++) {
     const photo = typeof parts[i] !== "string";
+    const current = await readMonitor2({ ...env, CONTROL_DB: db });
+    if (!current.markets.includes(id.split(":")[1]) || quietTime2(current, now)) return result("MUTED");
+    if (photo && !enabledAlertPhoto(parts[i], current)) {
+      const next2 = i + 1, state2 = next2 === parts.length ? "DONE" : "READY";
+      const saved2 = await run(`UPDATE v16_telegram_outbox SET state=?,part=?,attempts=0,payload=CASE WHEN ?='READY' THEN payload ELSE '' END
+    WHERE account='ASSTRADES' AND id=? AND state='READY' AND part=? AND ${active2}`, state2, next2, state2, id, i);
+      if (!saved2.meta.changes) return result("SKIPPED");
+      if (state2 === "DONE") return result("DONE");
+      continue;
+    }
     const claim = await run(`UPDATE v16_telegram_outbox SET state='SENDING',due=? WHERE account='ASSTRADES' AND id=? AND state='READY' AND part=? AND due<=? AND ${active2}`, now, id, i, now);
     if (!claim.meta.changes) return result("SKIPPED");
     let state = "READY", next = i + 1, attempts = 0, due = now;
@@ -6707,27 +6848,27 @@ async function scanCloud2({ env, nowMs = Date.now(), fetchFn = fetch, previewFn 
   const lastCloses = { ...Object.fromEntries(["1m", "3m"].map((frame) => [frame, saved?.[frame] ?? prior?.generated_at ?? nowMs - 3e5])), ...saved };
   const product = await loadProduct092(market, fetchFn);
   const preview = await previewFn({ market, product, tf: s.tf, nowMs, fetchFn, monitorOptions, lastCloses, previousPlan: previous?.researchPlan, previousDirection: previous?.directionCheckpoint ?? null, previousMissed: previous?.missedEntry ?? null });
-  const snapshot = sharedAlertSnapshot2(preview, nowMs);
+  const snapshot2 = sharedAlertSnapshot2(preview, nowMs);
   if (preview.monitor) {
     if (invalid) preview.monitor.muted = true;
-    snapshot.fastCloses = preview.monitor.fastCloses;
-    snapshot.missedEntry = preview.monitor.missedEntry ?? null;
-    snapshot.directionCheckpoint = preview.monitor.nextDirection ?? previous?.directionCheckpoint ?? null;
-    snapshot.entryFrame = monitorOptions.signalTf;
-    snapshot.entryStrategies = monitorOptions.strategies;
-    snapshot.entryChecks = preview.monitor.decision.checks ?? {};
-    snapshot.researchPlan = preview.monitor.decision.plan ?? null;
+    snapshot2.fastCloses = preview.monitor.fastCloses;
+    snapshot2.missedEntry = preview.monitor.missedEntry ?? null;
+    snapshot2.directionCheckpoint = preview.monitor.nextDirection ?? previous?.directionCheckpoint ?? null;
+    snapshot2.entryFrame = monitorOptions.signalTf;
+    snapshot2.entryStrategies = monitorOptions.strategies;
+    snapshot2.entryChecks = preview.monitor.decision.checks ?? {};
+    snapshot2.researchPlan = preview.monitor.decision.plan ?? null;
     const { action, reason } = preview.monitor.decision;
-    snapshot.finalDecision = { ...snapshot.finalDecision, decision: action, candidate: action, reason: reason ?? action };
-    snapshot.signal = { action, reason: reason ?? action };
-    snapshot.summary = preview.monitor.text;
-    snapshot.mtfSummary = "";
+    snapshot2.finalDecision = { ...snapshot2.finalDecision, decision: action, candidate: action, reason: reason ?? action };
+    snapshot2.signal = { action, reason: reason ?? action };
+    snapshot2.summary = preview.monitor.text;
+    snapshot2.mtfSummary = "";
   }
-  if (!validateSharedSnapshot2(snapshot, { market, tf: s.tf, nowMs: Date.now() })) throw Error("INVALID_SNAPSHOT");
+  if (!validateSharedSnapshot2(snapshot2, { market, tf: s.tf, nowMs: Date.now() })) throw Error("INVALID_SNAPSHOT");
   const final = await store.read();
   if (!safe(final) || final.tf !== s.tf) return { scanned: false, reason: "SETTINGS_CHANGED_AFTER_SCAN" };
   const channels = notificationChannels2(final, await store.readNotifications(), "CLOUD");
-  return { scanned: true, checkedSettings: final, snapshot, previous, expectedGeneration: prior?.generated_at ?? null, monitor: preview.monitor, channels, published: false, liveDelivery: false, autoOrders: false };
+  return { scanned: true, checkedSettings: final, snapshot: snapshot2, previous, expectedGeneration: prior?.generated_at ?? null, monitor: preview.monitor, channels, published: false, liveDelivery: false, autoOrders: false };
 }
 
 // src/github/deliveryLedger.mjs
@@ -6794,41 +6935,41 @@ function matchesTelegramMarket2(market, report) {
   };
   return report.messages.every(labelled) && report.charts.every((c) => c?.market === market && labelled(c.caption));
 }
-function planSharedDelivery2(snapshot, previous, { monitor, nowMs = Date.now() } = {}) {
-  if (!MARKETS2.includes(snapshot?.market) || !validateSharedSnapshot2(snapshot, { market: snapshot?.market, tf: snapshot?.tf, nowMs }) || !["5m", "15m"].includes(snapshot.tf)) throw Error("INVALID_SNAPSHOT");
-  if (previous?.account === "ASSTRADES" && previous.market === snapshot.market && previous.tf === snapshot.tf && previous.candleTs >= snapshot.candleTs) return [];
+function planSharedDelivery2(snapshot2, previous, { monitor, nowMs = Date.now() } = {}) {
+  if (!MARKETS2.includes(snapshot2?.market) || !validateSharedSnapshot2(snapshot2, { market: snapshot2?.market, tf: snapshot2?.tf, nowMs }) || !["5m", "15m"].includes(snapshot2.tf)) throw Error("INVALID_SNAPSHOT");
+  if (previous?.account === "ASSTRADES" && previous.market === snapshot2.market && previous.tf === snapshot2.tf && previous.candleTs >= snapshot2.candleTs) return [];
   const report = monitor?.report;
-  if (report && !matchesTelegramMarket2(snapshot.market, report)) throw Error("MARKET_MISMATCH");
-  if (snapshot.market !== "BTCUSD") {
+  if (report && !matchesTelegramMarket2(snapshot2.market, report)) throw Error("MARKET_MISMATCH");
+  if (snapshot2.market !== "BTCUSD") {
     if (!report || report.silent || !report.messages?.length && !report.charts?.length) return [];
-    const key = report.eventKey ?? snapshot.tf + ":" + snapshot.candleTs;
-    return [{ channel: "telegram", id: "ASSTRADES-V10:" + snapshot.market + ":" + key + ":telegram", messages: report.messages ?? [] }];
+    const key = report.eventKey ?? snapshot2.tf + ":" + snapshot2.candleTs;
+    return [{ channel: "telegram", id: "ASSTRADES-V10:" + snapshot2.market + ":" + key + ":telegram", messages: report.messages ?? [] }];
   }
-  const push = mobilePushPayload2(snapshot);
-  const comparable = previous?.account === "ASSTRADES" && previous.market === snapshot.market && previous.tf === snapshot.tf;
-  if (comparable && previous.candleTs >= snapshot.candleTs) return [];
+  const push = mobilePushPayload2(snapshot2);
+  const comparable = previous?.account === "ASSTRADES" && previous.market === snapshot2.market && previous.tf === snapshot2.tf;
+  if (comparable && previous.candleTs >= snapshot2.candleTs) return [];
   if (monitor?.report?.silent === true) return [];
   if (monitor?.report?.silent === false || monitor?.report?.messages?.length && ["BUY", "SELL", "EXIT", "SL", "TARGET"].includes(monitor?.decision?.action)) {
     const report2 = monitor.report;
     if (report2.eventKey) {
-      push.tag = "ASSTRADES-V10:" + snapshot.market + ":" + report2.eventKey;
-      push.title = "ASSTRADES V11 TEST | " + snapshot.market + " | " + (monitor.decision?.completedPlan?.frame ?? monitor.decision?.plan?.frame ?? snapshot.tf) + " | " + (monitor.decision?.action ?? snapshot.signal?.action ?? "WAIT");
+      push.tag = "ASSTRADES-V10:" + snapshot2.market + ":" + report2.eventKey;
+      push.title = "ASSTRADES V11 TEST | " + snapshot2.market + " | " + (monitor.decision?.completedPlan?.frame ?? monitor.decision?.plan?.frame ?? snapshot2.tf) + " | " + (monitor.decision?.action ?? snapshot2.signal?.action ?? "WAIT");
       push.body = report2.messages[0]?.split("\n").slice(1, 11).join("\n") || push.body;
     }
     const id2 = push.tag;
     return [
-      ...report2.messages.length || report2.charts.length ? [{ channel: "telegram", id: report2.eventKey ? "ASSTRADES-V10:" + snapshot.market + ":" + report2.eventKey + ":telegram" : id2 + ":telegram", messages: report2.messages }] : [],
+      ...report2.messages.length || report2.charts.length ? [{ channel: "telegram", id: report2.eventKey ? "ASSTRADES-V10:" + snapshot2.market + ":" + report2.eventKey + ":telegram" : id2 + ":telegram", messages: report2.messages }] : [],
       { channel: "push", id: id2 + ":push", payload: push }
     ];
   }
   const status = (s) => JSON.stringify([s?.marketZone, s?.signal?.action ?? s?.signal]);
-  const changed = comparable && status(previous) !== status(snapshot);
-  const events = Array.isArray(snapshot.changes) ? snapshot.changes : [];
+  const changed = comparable && status(previous) !== status(snapshot2);
+  const events = Array.isArray(snapshot2.changes) ? snapshot2.changes : [];
   const pushTriggered = changed || events.length > 0 || !!monitor?.fastSummary;
   const telegramTriggered = monitor ? monitor.triggered : pushTriggered;
   if (!telegramTriggered && !pushTriggered) return [];
   const id = push.tag;
-  const summary = [decisionText2(snapshot).text, monitor?.text, ...monitor?.details === false || monitor?.text === snapshot.summary ? [] : [snapshot.summary, snapshot.mtfSummary], "Open Chart: " + chartUrl2(snapshot)].filter((x) => typeof x === "string").join("\n\n");
+  const summary = [decisionText2(snapshot2).text, monitor?.text, ...monitor?.details === false || monitor?.text === snapshot2.summary ? [] : [snapshot2.summary, snapshot2.mtfSummary], "Open Chart: " + chartUrl2(snapshot2)].filter((x) => typeof x === "string").join("\n\n");
   const chunks = [];
   let chunk3 = "";
   for (const line of summary.split("\n")) {
@@ -6841,7 +6982,7 @@ function planSharedDelivery2(snapshot, previous, { monitor, nowMs = Date.now() }
     }
   }
   if (chunk3) chunks.push(chunk3);
-  const final = push.title + "\n" + push.body + "\nOpen Chart: " + chartUrl2(snapshot);
+  const final = push.title + "\n" + push.body + "\nOpen Chart: " + chartUrl2(snapshot2);
   if (chunks.length && chunks.at(-1).length + final.length + 2 <= 3500) chunks[chunks.length - 1] += "\n\n" + final;
   else chunks.push(final);
   if (monitor?.fastSummary) push.body = monitor.fastSummary + "\n" + push.body;
@@ -6850,14 +6991,14 @@ function planSharedDelivery2(snapshot, previous, { monitor, nowMs = Date.now() }
 }
 
 // src/github/deliveryCoordinator.mjs
-async function coordinateDelivery2({ monitor, snapshot, previous, ledger, settings, transport, approved = false, channels, automatic = false, provider = "GITHUB", nowMs = Date.now() } = {}) {
+async function coordinateDelivery2({ monitor, snapshot: snapshot2, previous, ledger, settings, transport, approved = false, channels, automatic = false, provider = "GITHUB", nowMs = Date.now() } = {}) {
   if (approved !== true) return { sent: false, reason: "NOT_APPROVED" };
   if (!["GITHUB", "CLOUD"].includes(provider)) return { sent: false, reason: "INVALID_PROVIDER" };
-  if (settings?.account !== "ASSTRADES" || settings.mode !== provider + "_ACTIVE" || settings.tf !== snapshot?.tf || settings.researchOnly !== true || settings.autoOrders !== false || settings.liveDelivery !== false) return { sent: false, reason: "INACTIVE_OR_UNSAFE" };
-  const events = planSharedDelivery2(snapshot, previous, { nowMs, monitor }).filter((e) => !channels || (e.channel === "push" ? channels.mobile === true : channels.telegram === true)).map((e) => automatic ? e.channel === "push" ? { ...e, payload: { ...e.payload, title: e.payload.title.replace(/ASSTRADES V\d+ TEST/, "ASSTRADES V12 AUTO RESEARCH") } } : { ...e, messages: e.messages.map((m) => m.replace("RESEARCH TEST \u2014 NOT A LIVE SIGNAL", "AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL").replace(/ASSTRADES V\d+ TEST/g, "ASSTRADES V12 AUTO RESEARCH")) } : e);
+  if (settings?.account !== "ASSTRADES" || settings.mode !== provider + "_ACTIVE" || settings.tf !== snapshot2?.tf || settings.researchOnly !== true || settings.autoOrders !== false || settings.liveDelivery !== false) return { sent: false, reason: "INACTIVE_OR_UNSAFE" };
+  const events = planSharedDelivery2(snapshot2, previous, { nowMs, monitor }).filter((e) => !channels || (e.channel === "push" ? channels.mobile === true : channels.telegram === true)).map((e) => automatic ? e.channel === "push" ? { ...e, payload: { ...e.payload, title: e.payload.title.replace(/ASSTRADES V\d+ TEST/, "ASSTRADES V12 AUTO RESEARCH") } } : { ...e, messages: e.messages.map((m) => m.replace("RESEARCH TEST \u2014 NOT A LIVE SIGNAL", "AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL").replace(/ASSTRADES V\d+ TEST/g, "ASSTRADES V12 AUTO RESEARCH")) } : e);
   if (!events.length) return { sent: false, reason: "NO_CHANGE" };
-  const senders = createDeliverySenders2({ ...transport, testMode: !automatic, charts: monitor?.report?.charts ?? monitor?.charts, chart: snapshot.chart });
-  const results = await deliverResearchEvents2({ events, tf: snapshot.tf, ledger, senders, approved: true });
+  const senders = createDeliverySenders2({ ...transport, testMode: !automatic, charts: monitor?.report?.charts ?? monitor?.charts, chart: snapshot2.chart });
+  const results = await deliverResearchEvents2({ events, tf: snapshot2.tf, ledger, senders, approved: true });
   return { sent: results.some((r) => r.status === "SENT"), results, autoOrders: false, liveDelivery: false };
 }
 
@@ -6924,8 +7065,10 @@ async function cloudScheduled2(controller, env, ctx, { scan = scanCloud2, log = 
             const settings = result.checkedSettings ?? await store.read();
             if (settings.mode !== "CLOUD_ACTIVE" || settings.tf !== result.snapshot.tf) return { scanned: false, reason: "SETTINGS_CHANGED_BEFORE_PUBLISH" };
             const channels = result.channels ?? notificationChannels2(settings, await store.readNotifications(), "CLOUD");
-            const muted3 = result.monitor?.muted;
-            const report = queued && env.CLOUD_DELIVERY_READY === "true" && channels.telegram && !muted3 && !result.monitor?.report?.silent ? result.monitor?.report : null;
+            const latestMonitor = selected ? await readMonitor2(env) : null;
+            const muted3 = result.monitor?.muted || !actionableAlert(result.monitor?.decision?.action ?? result.snapshot?.signal?.action) || latestMonitor && !latestMonitor.markets.includes(market);
+            const deliveryMonitor = result.monitor?.report && latestMonitor ? { ...result.monitor, report: { ...result.monitor.report, charts: (result.monitor.report.charts ?? []).filter((c) => enabledAlertPhoto(c, latestMonitor)) } } : result.monitor;
+            const report = queued && env.CLOUD_DELIVERY_READY === "true" && channels.telegram && !muted3 && !deliveryMonitor?.report?.silent ? { ...deliveryMonitor.report, action: result.monitor?.decision?.action ?? result.snapshot?.signal?.action } : null;
             const response = await snapshotApi2(new Request("https://629.asstrades.workers.dev/background/snapshot", { method: "POST", headers: { Authorization: "Bearer " + env.CONTROL_TOKEN, "Content-Type": "application/json" }, body: JSON.stringify(result.snapshot) }), env, "CLOUD", result.expectedGeneration, report);
             if (!response.ok) {
               log.error(JSON.stringify({ component: "ASSTRADES_CLOUD_CRON", stage, status: response.status }));
@@ -6938,7 +7081,7 @@ async function cloudScheduled2(controller, env, ctx, { scan = scanCloud2, log = 
               const transport = await transportFactory(env, channels);
               const latest = await store.read();
               const prefs = notificationChannels2(latest, await store.readNotifications(), "CLOUD");
-              delivery = await coordinateDelivery2({ monitor: result.monitor, snapshot: result.snapshot, previous: result.previous, settings: latest, channels: { mobile: channels.mobile && prefs.mobile, telegram: !queued && channels.telegram && prefs.telegram }, transport, ledger: deliveryLedger2(env.CONTROL_DB, "CLOUD"), approved: true, automatic: true, provider: "CLOUD" });
+              delivery = await coordinateDelivery2({ monitor: deliveryMonitor, snapshot: result.snapshot, previous: result.previous, settings: latest, channels: { mobile: channels.mobile && prefs.mobile, telegram: !queued && channels.telegram && prefs.telegram }, transport, ledger: deliveryLedger2(env.CONTROL_DB, "CLOUD"), approved: true, automatic: true, provider: "CLOUD" });
               if (report && prefs.telegram && recovery?.status !== "RETRY") {
                 const sent = await drain2(env.CONTROL_DB, transport, Date.now(), env);
                 delivery = { ...delivery, sent: delivery.sent || sent.status === "SENT", results: [...delivery.results ?? [], sent], reason: sent.status };
@@ -6981,7 +7124,7 @@ async function cloudScheduled2(controller, env, ctx, { scan = scanCloud2, log = 
 }
 
 // src/worker/v13ControlAdapter.mjs
-var paths2 = /* @__PURE__ */ new Set(["/background/monitor", "/background/settings", "/background/claim", "/background/notifications", "/background/device-session", "/background/cron", "/background/readiness"]);
+var paths2 = /* @__PURE__ */ new Set(["/background/monitor", "/background/settings", "/background/claim", "/background/notifications", "/background/device-session", "/background/controls", "/background/lock", "/background/cron", "/background/readiness"]);
 var origin2 = "https://asstrades-ship-it.github.io";
 function withV13Controls2(existing) {
   return { ...existing, async fetch(request, env, ctx) {

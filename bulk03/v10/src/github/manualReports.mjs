@@ -8,6 +8,7 @@ import {combinedPreview,loadCompletedCandles} from './combinedPreview.mjs';
 import {cloudTransport} from './cloudTransport.mjs';
 import {createDeliverySenders} from './deliverySenders.mjs';
 import {readMonitor} from './monitorStore.mjs';
+import {enabledAlertPhoto} from './alertOutputPolicy.mjs';
 import {telegramClient,confirmed} from './telegramClient.mjs';
 function reportLevels(rows) {
   const current = rows.at(-1), previous = rows.at(-2);
@@ -85,29 +86,30 @@ export async function sendCurrentStatus(request,env,headers){
   for(const market of settings.markets){
    const receipts=[];
    try{
-    let chart;
+    let monitor;
     try{
-     const {monitor}=await combinedPreview({market,tf:settings.signalTf,nowMs,manualStatus:true,
-      monitorOptions:{...settings,charts:false,hdChart:false}});
-     chart=monitor?.charts.find(c=>c.pageNumber===3);
+     ({monitor}=await combinedPreview({market,tf:settings.signalTf,nowMs,manualStatus:true,monitorOptions:settings}));
     }catch(e){
      if(!(e instanceof TypeError||['TimeoutError','AbortError'].includes(e.name)||
       /^(UPSTREAM_HTTP_\d{3}|INVALID_OR_STALE_HISTORY|MARKET_MISMATCH)$/.test(e.message)))throw e;
     }
+    const charts=(monitor?.charts??[]).filter(c=>enabledAlertPhoto(c,settings));
+    const requested=[settings.charts&&1,settings.hdChart&&2,settings.darkChart&&3].filter(Boolean);
+    const unavailable=requested.filter(p=>!charts.some(c=>c.pageNumber===p));
     const caption='TEST • '+market+' CURRENT STATUS';
-    const message=['TEST • AUTOMATIC RESEARCH — NOT A LIVE SIGNAL',
-     chart?.masterDetails.sharedDetails??(market+' • WAIT DATA • Image 3 unavailable for '+settings.signalTf+' closed candles.'),
-     'Auto orders OFF'].join('\n');
+    const message=['TEST • AUTOMATIC RESEARCH — NOT A LIVE SIGNAL','Auto orders OFF',
+     ...(unavailable.length?[market+' • WAIT DATA • Image '+unavailable.join(', ')+' unavailable for '+settings.signalTf+' closed candles.']:[]),
+     monitor?.text??(market+' • WAIT DATA • Chart data unavailable for '+settings.signalTf+' closed candles.')].join('\n');
     const msg=await client.text(message.slice(0,4096));
     if(!confirmed(msg))throw Error('NO_RECEIPT');
     receipts.push(msg.message_id);
-    if(chart){
+    for(const chart of charts){
      const photo=await client.photo({...chart,caption:[caption,chart.caption,
-      chart.masterDetails.sharedDetails].join('\n').slice(0,1024)});
+      chart.masterDetails?.sharedDetails??''].join('\n').slice(0,1024)});
      if(!confirmed(photo,true))throw Error('NO_RECEIPT');
      receipts.push(photo.message_id);
     }
-    results.push({market,ok:true,receipts,...(!chart?{reason:'SUMMARY_UNAVAILABLE'}:{})});
+    results.push({market,ok:true,receipts,...(unavailable.length?{reason:unavailable.length===1&&unavailable[0]===3?'SUMMARY_UNAVAILABLE':'SELECTED_IMAGE_UNAVAILABLE'}:{})});
    }catch{results.push({market,ok:false,receipts,reason:'DELIVERY_FAILED'});}
   }
   return reply({ok:results.length>0&&results.every(r=>r.ok),results},results.length>0&&results.every(r=>r.ok)?200:503);

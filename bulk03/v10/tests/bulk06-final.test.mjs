@@ -32,7 +32,7 @@ test('default monitor enables the requested 14 indicators with BTCUSD only; ETHU
  assert.deepEqual(settings.markets,['BTCUSD']);
  assert.deepEqual(monitorSettings(JSON.stringify({markets:['ETHUSD']})).markets,['ETHUSD']);
  assert.equal(settings.signalTf,'5m');
- assert.equal(settings.every5mStatus,true);
+ assert.equal(settings.every5mStatus,false);
  const overlays=hlcOverlays(candles('15m'));
  assert.equal(overlays.EMA50C.color,'#008000');
  assert.equal(overlays.VWAPC.color,'#6A6AFF');
@@ -84,7 +84,7 @@ test('WMA12 close crossover remains informational and produces the ten-timeframe
  const primary=primaryEntry({histories:data,tf:'5m',nowMs});
  assert.equal(primary.action,'WAIT');
  assert.equal(primary.closeCrossover,'ABOVE');
- const settings=monitorSettings(JSON.stringify({alerts:['cross'],alertFrames:['5m'],darkChart:true}));
+ const settings=monitorSettings(JSON.stringify({alerts:['cross'],alertFrames:['5m'],hdChart:true,darkChart:true}));
  const monitor=telegramMonitor({market:'BTCUSD',histories:data,tf:'5m',nowMs,settings,changes:[],automatic:true});
  assert.match(monitor.report.messages.join('\n'),/WMA12 CLOSE CROSSOVER ABOVE.*information only/);
  const eventChart=monitor.report.charts.find(c=>c.hd);
@@ -108,7 +108,7 @@ test('WMA signal-only plan bypasses product and lot sizing but preserves directi
 
 test('quiet five-minute WAIT sends only the Main Chart and preserves the ten-frame HD preview',async()=>{
  const data=histories();
- const settings=monitorSettings(JSON.stringify({frames:['5m','15m','1h'],summary:false}));
+ const settings=monitorSettings(JSON.stringify({frames:['5m','15m','1h'],every5mStatus:true,hdChart:true,summary:false}));
  const monitor=telegramMonitor({market:'ETHUSD',histories:data,tf:'5m',nowMs,settings,changes:[],
   previousDirection:{direction:'MIXED',stamp:nowMs-900000,bucket:-1}});
  assert.deepEqual(monitor.report.charts.map(c=>c.pageNumber),[1]);
@@ -128,7 +128,7 @@ test('quiet five-minute WAIT sends only the Main Chart and preserves the ten-fra
 test('WMA event image has ten closed timeframe panels and mocked Telegram gets image plus text',async()=>{
  const data=histories();
  trigger(data['5m'],'BUY');
- const settings=monitorSettings();
+ const settings=monitorSettings(JSON.stringify({hdChart:true}));
  const monitor=telegramMonitor({market:'BTCUSD',histories:data,tf:'5m',nowMs,settings,changes:[]});
  assert.equal(monitor.decision.action,'BUY');
  const eventChart=monitor.report.charts.find(c=>c.hd);

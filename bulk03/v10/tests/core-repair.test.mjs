@@ -76,10 +76,9 @@ test('WAIT stays photo-only under noisy events and no-photo configuration stays 
 test('missing frame groups do not invent secondary or Master Summary images',()=>{
  const histories={'5m':Array.from({length:250},(_,i)=>row(250-i))};
  const result=api.telegramMonitor({histories,settings:api.monitorSettings(),tf:frame,nowMs,changes:[]});
- assert.deepEqual(result.report.charts.map(c=>c.pageNumber),[1]);
- assert.ok(result.report.charts[0].panels.every(p=>p.missing||p.tf==='5m'));
- const chart=result.charts.find(c=>c.hd);
- assert.ok(chart.panels.every(p=>p.missing||p.tf==='5m'));
+ assert.deepEqual(result.report.charts,[],'default WAIT status stays silent');
+ assert.deepEqual(result.charts.map(c=>c.pageNumber),[1],'Image 1 remains available in the monitor preview');
+ assert.equal(result.charts.some(c=>c.hd),false,'Image 2 is OFF by default');
 });
 test('completed history accepts identical duplicates, ignores current bar, rejects conflicts and malformed series',async()=>{
  const bars=Array.from({length:220},(_,i)=>({...row(220-i),time:row(220-i).ts/1000}));

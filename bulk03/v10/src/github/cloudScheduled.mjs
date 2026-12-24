@@ -2,6 +2,7 @@ import {hasOutbox,drain} from './telegramOutbox.mjs';
 import {cloudTransport} from './cloudTransport.mjs';
 import {snapshotApi} from './snapshotApi.mjs';
 import {readMonitor} from './monitorStore.mjs';
+import {actionableAlert,enabledAlertPhoto} from './alertOutputPolicy.mjs';
 import {scanCloud} from './cloudScanner.mjs';
 import {backgroundStore} from './backgroundStore.mjs';
 import {notificationChannels} from './backgroundSettings.mjs';
@@ -61,8 +62,11 @@ export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=cons
    const settings=result.checkedSettings??await store.read();
    if(settings.mode!=='CLOUD_ACTIVE'||settings.tf!==result.snapshot.tf)return {scanned:false,reason:'SETTINGS_CHANGED_BEFORE_PUBLISH'};
    const channels=result.channels??notificationChannels(settings,await store.readNotifications(),'CLOUD');
-   const muted=result.monitor?.muted;
-   const report=queued&&env.CLOUD_DELIVERY_READY==='true'&&channels.telegram&&!muted&&!result.monitor?.report?.silent?result.monitor?.report:null;
+   // A disabled market must stay silent even if settings changed during the scan.
+   const latestMonitor=selected?await readMonitor(env):null;
+   const muted=result.monitor?.muted||!actionableAlert(result.monitor?.decision?.action??result.snapshot?.signal?.action)||(latestMonitor&&!latestMonitor.markets.includes(market));
+   const deliveryMonitor=result.monitor?.report&&latestMonitor?{...result.monitor,report:{...result.monitor.report,charts:(result.monitor.report.charts??[]).filter(c=>enabledAlertPhoto(c,latestMonitor))}}:result.monitor;
+   const report=queued&&env.CLOUD_DELIVERY_READY==='true'&&channels.telegram&&!muted&&!deliveryMonitor?.report?.silent?{...deliveryMonitor.report,action:result.monitor?.decision?.action??result.snapshot?.signal?.action}:null;
    const response=await snapshotApi(new Request('https://629.asstrades.workers.dev/background/snapshot',{method:'POST',headers:{Authorization:'Bearer '+env.CONTROL_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(result.snapshot)}),env,'CLOUD',result.expectedGeneration,report);
    if(!response.ok){log.error(JSON.stringify({component:'ASSTRADES_CLOUD_CRON',stage,status:response.status}));outcomes.push({scanned:true,published:false,reason:'PUBLISH_REJECTED'});continue;}
    stage='DELIVERY';
@@ -71,7 +75,7 @@ export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=cons
     const transport=await transportFactory(env,channels);
     const latest=await store.read();
     const prefs=notificationChannels(latest,await store.readNotifications(),'CLOUD');
-    delivery=await coordinateDelivery({monitor:result.monitor,snapshot:result.snapshot,previous:result.previous,settings:latest,channels:{mobile:channels.mobile&&prefs.mobile,telegram:!queued&&channels.telegram&&prefs.telegram},transport,ledger:deliveryLedger(env.CONTROL_DB,'CLOUD'),approved:true,automatic:true,provider:'CLOUD'});
+    delivery=await coordinateDelivery({monitor:deliveryMonitor,snapshot:result.snapshot,previous:result.previous,settings:latest,channels:{mobile:channels.mobile&&prefs.mobile,telegram:!queued&&channels.telegram&&prefs.telegram},transport,ledger:deliveryLedger(env.CONTROL_DB,'CLOUD'),approved:true,automatic:true,provider:'CLOUD'});
     if(report&&prefs.telegram&&recovery?.status!=='RETRY'){
      const sent=await drain(env.CONTROL_DB,transport,Date.now(),env);
      delivery={...delivery,sent:delivery.sent||sent.status==='SENT',results:[...(delivery.results??[]),sent],reason:sent.status};

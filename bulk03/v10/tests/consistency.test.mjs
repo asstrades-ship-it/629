@@ -28,7 +28,7 @@ function monitor(bars,options={},extra={}){
  const nowMs=extra.nowMs??start+bars.length*step;
  const histories=extra.histories??{'5m':bars,'15m':flat15m(nowMs)};
  return currentMonitor({nowMs,tf:'5m',histories,changes:[],
-  settings:currentSettings(JSON.stringify({frames:['5m'],...options})),...extra});
+  settings:currentSettings(JSON.stringify({frames:['5m'],hdChart:true,darkChart:true,...options})),...extra});
 }
 function flat15m(nowMs){
  const span=900000,end=Math.floor(nowMs/span)*span;
@@ -44,7 +44,7 @@ function fixture(t,worker){
  const env={CONTROL_DB:{prepare(sql){
   const stmt=db.prepare(sql);
   let args=[];
-  return {bind(...v){args=v;return this},first:()=>stmt.get(...args),run:()=>stmt.run(...args)};
+  return {bind(...v){args=v;return this},first:()=>stmt.get(...args),run:()=>({meta:stmt.run(...args)})};
  },batch:items=>items.map(i=>i.run())}};
  const call=async(_,body)=>{
   const response=await worker.monitorApi(new Request('https://fixture.invalid/',body?{method:'POST',body:JSON.stringify(body)}:{}),env);
@@ -80,7 +80,7 @@ for(const [name,worker] of Object.entries({standalone:api,modular})){
 }
 test('dashboard checkbox toggles survive a Worker reload and reach the HD report',async t=>{
  const controls={},labels={};
- const element=()=>({add(){},replaceChildren(){},append(box,title){
+ const element=()=>({style:{},classList:{toggle(){}},setAttribute(){},textContent:'',onclick:null,add(){},replaceChildren(){},append(box,title){
   if(box?.type==='checkbox')labels[title.slice(0,3)]=box;
  },querySelector:key=>controls[key]??={}});
  const panel=element();

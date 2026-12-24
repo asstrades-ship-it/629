@@ -13,7 +13,7 @@ const api=file?await import('data:text/javascript;base64,'+Buffer.from(readFileS
  '\nexport {telegramMonitor,monitorSettings,reportPlan,reportParts,workerChartPng,createDeliverySenders};').toString('base64')):
  {...monitor,...plans,...renderer,...transport};
 const nowMs=Date.UTC(2026,11,15,12);
-const settings=api.monitorSettings(file?undefined:JSON.stringify({every5mStatus:true,charts:true,hdChart:true}));
+const settings=api.monitorSettings(JSON.stringify({every5mStatus:true,charts:true,hdChart:true,darkChart:true}));
 function scan(action,previousPlan){
  const histories=Object.fromEntries(settings.alertFrames.map(tf=>{
   const span=RESOLUTION_MS[tf],end=Math.floor(nowMs/span)*span;
@@ -32,9 +32,9 @@ for(const action of ['BUY','SELL','WAIT','SL','TARGET','EXIT']){
   }:undefined;
   const {decision,report}=scan(previous?'BUY':action,previous);
   assert.equal(decision.action,action);
-  assert.equal(report.charts.length,action==='WAIT'?1:['BUY','SELL'].includes(action)?3:2);
+  assert.equal(report.charts.length,action==='WAIT'?1:3);
   assert.equal(report.messages.length,action==='WAIT'?0:1);
-  if(!file)assert.deepEqual(report.charts.map(c=>c.pageNumber),action==='WAIT'?[1]:['BUY','SELL'].includes(action)?[1,2,3]:[1,2]);
+  if(!file)assert.deepEqual(report.charts.map(c=>c.pageNumber),action==='WAIT'?[1]:[1,2,3]);
   if(action==='WAIT')assert.equal(report.fallback,'');
   else{
    const body=report.messages[0],plan=previous??decision.plan;

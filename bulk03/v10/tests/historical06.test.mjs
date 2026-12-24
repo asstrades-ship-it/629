@@ -26,7 +26,8 @@ async function replay({nowMs,data},settings){
   const q=new URL(url).searchParams;
   return Response.json({success:true,result:data[q.get('resolution')].filter(c=>c.time>=+q.get('start')&&c.time<+q.get('end'))});
  };
- const p=await combinedPreview({tf:'5m',nowMs,fetchFn,monitorOptions:monitorSettings(settings)});
+ const prefs={...(settings?JSON.parse(settings):{}),hdChart:true};
+  const p=await combinedPreview({tf:'5m',nowMs,fetchFn,monitorOptions:monitorSettings(JSON.stringify(prefs))});
  return p.monitor;
 }
 function checkPanel(p,data,nowMs){
