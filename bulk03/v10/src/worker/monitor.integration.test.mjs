@@ -29,7 +29,7 @@ function database(){
  }};
 }
 
-for(const side of (isProduction?['BUY','SELL']:['SELL']))for(const pages of [[1,2,3]])
+for(const side of (isProduction?['BUY','SELL']:['SELL']))for(const pages of (isProduction?[[],[1],[2],[3],[1,2],[1,3],[2,3],[1,2,3]]:[[1,2,3]]))
 test('scheduled Worker publishes '+side+' once, authenticates bot and uploads only enabled PNGs ('+pages.join(', ')+')',async t=>{
  const CONTROL_DB=database();
  // Pin the clock so the second idempotency check cannot cross a five-minute candle boundary.
@@ -44,7 +44,7 @@ test('scheduled Worker publishes '+side+' once, authenticates bot and uploads on
   CONTROL_DB.db.exec(readFileSync(new URL('../../migrations/0015_monitor.sql',import.meta.url),'utf8'));
   CONTROL_DB.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(JSON.stringify({alertControlsVersion:1,markets:['BTCUSD'],every5mStatus:true,charts:true,hdChart:true,darkChart:true,telegramText:true}));
  }
- if(pages.length===3){
+ if(isProduction||pages.length===3){
   CONTROL_DB.db.exec(readFileSync(new URL('../../migrations/0016_telegram_outbox.sql',import.meta.url),'utf8'));
  }
  const photos=[],messages=[],calls=[];
@@ -128,10 +128,10 @@ test('scheduled Worker publishes '+side+' once, authenticates bot and uploads on
  }
  assert.equal((await worker.scheduled({},env)).scanned,false);
  assert.equal(photos.length,pages.length);
- if(pages.length===3){
+ if(isProduction||pages.length===3){
   const outbox=CONTROL_DB.db.prepare('SELECT state,part FROM v16_telegram_outbox').get();
   assert.equal(outbox.state,'DONE');
-  assert.equal(outbox.part,4);
+  assert.equal(outbox.part,1+pages.length);
  }else assert.equal(CONTROL_DB.db.prepare('SELECT state FROM v10_delivery_ledger').get().state,'SENT');
  CONTROL_DB.db.close();
 });
