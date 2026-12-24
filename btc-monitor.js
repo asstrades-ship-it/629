@@ -2,6 +2,7 @@
 // BTCUSD configurable timeframes; verified Delta candles only; no simulated/Binance trading alerts.
 'use strict';
 const fs = require('node:fs');
+const {commonVWAP}=require('./common-vwap.cjs');
 const SYMBOLS = ['BTCUSD'];
 const TF_CONFIG = {'5m':{ms:300000},'15m':{ms:900000},'30m':{ms:1800000},'1h':{ms:3600000},'4h':{ms:14400000}};
 const state = {candlesByKey:{},deltaCandleKeys:{},lastEvaluatedCandle:{},alertBaselineReady:{},lastSignalState:{},entryExitAlertsOn:true,volThreshold:1.0,alertsPaused:false};
@@ -201,7 +202,7 @@ function ensureSeries(sym,tf){return state.candlesByKey[getSeriesKey(sym,tf)] ||
     return {
       wma12:  calcWMA(closes, 12),
       wma144: calcWMA(closes, 144),
-      ema20:  calcEMA(closes, 20),
+      ema21:  calcEMA(closes, 21),
       ema50:  calcEMA(closes, 50),
       ema200: calcEMA(closes, 200),
       vwap:   calcVWAP(candles),
@@ -222,11 +223,11 @@ function ensureSeries(sym,tf){return state.candlesByKey[getSeriesKey(sym,tf)] ||
     if (i < 50) return { direction: 'UNAVAILABLE', label: 'Waiting for closed 15m candle' };
     const closed = candles.slice(0, i + 1);
     const mtf = computeIndicators(closed);
-    const price = closed[i].c, e20 = mtf.ema20[i], e50 = mtf.ema50[i];
-    if (![e20, e50].every(Number.isFinite)) return { direction: 'UNAVAILABLE', label: '15m EMA warming up' };
-    if (price > e20 && e20 > e50) return { direction: 'BULLISH', label: 'Bullish · 15m 20 EMA > 50 EMA', price, e20, e50 };
-    if (price < e20 && e20 < e50) return { direction: 'BEARISH', label: 'Bearish · 15m 20 EMA < 50 EMA', price, e20, e50 };
-    return { direction: 'NEUTRAL', label: 'Neutral · 15m EMAs mixed', price, e20, e50 };
+    const price = closed[i].c, e21 = mtf.ema21[i], e50 = mtf.ema50[i];
+    if (![e21, e50].every(Number.isFinite)) return { direction: 'UNAVAILABLE', label: '15m EMA warming up' };
+    if (price > e21 && e21 > e50) return { direction: 'BULLISH', label: 'Bullish · 15m 21 EMA > 50 EMA', price, e21, e50 };
+    if (price < e21 && e21 < e50) return { direction: 'BEARISH', label: 'Bearish · 15m 21 EMA < 50 EMA', price, e21, e50 };
+    return { direction: 'NEUTRAL', label: 'Neutral · 15m EMAs mixed', price, e21, e50 };
   }
 
   function calc1hORB(sym, activeTf, activeCandles) {
@@ -289,7 +290,7 @@ function ensureSeries(sym,tf){return state.candlesByKey[getSeriesKey(sym,tf)] ||
     const checks = [
       { key: 'wma12', label: '12 WMA', val: ind.wma12[i], prevVal: ind.wma12[i - 1] },
       { key: 'wma144', label: '144 WMA', val: ind.wma144[i], prevVal: ind.wma144[i - 1] },
-      { key: 'ema20', label: '20 EMA', val: ind.ema20[i], prevVal: ind.ema20[i - 1] },
+      { key: 'ema21', label: '21 EMA', val: ind.ema21[i], prevVal: ind.ema21[i - 1] },
       { key: 'ema50', label: '50 EMA', val: ind.ema50[i], prevVal: ind.ema50[i - 1] },
       { key: 'ema200', label: '200 EMA', val: ind.ema200[i], prevVal: ind.ema200[i - 1] },
       { key: 'vwap', label: 'VWAP', val: ind.vwap[i], prevVal: ind.vwap[i - 1] }
@@ -316,24 +317,24 @@ function ensureSeries(sym,tf){return state.candlesByKey[getSeriesKey(sym,tf)] ||
     state.alertBaselineReady[evalKey] = true;
 
     if (!state.entryExitAlertsOn) return;
-    const e20 = ind.ema20[i], e50 = ind.ema50[i], e200 = ind.ema200[i], vw = ind.vwap[i];
+    const e21 = ind.ema21[i], e50 = ind.ema50[i], e200 = ind.ema200[i], vw = ind.vwap[i];
     const rsi = ind.rsi14[i], adx = ind.adx14[i];
-    if (![e20, e50, vw].every(Number.isFinite)) return;
+    if (![e21, e50, vw].every(Number.isFinite)) return;
     const recentVols = candles.slice(Math.max(0, i - 20), i).map(x => x.v || 0);
     const avgVol = recentVols.length ? recentVols.reduce((a, b) => a + b, 0) / recentVols.length : 0;
     const volRatio = avgVol > 0 ? (candles[i].v || 0) / avgVol : 0;
     const atr = atrInfo.tfAtr || atrInfo.atr1h || Math.abs(curr - e50);
     const mtfTrend = getClosed15mTrend(sym);
-    const bullTrend = curr > e20 && e20 > e50 && (!Number.isFinite(e200) || e50 >= e200) && curr > vw;
-    const bearTrend = curr < e20 && e20 < e50 && (!Number.isFinite(e200) || e50 <= e200) && curr < vw;
+    const bullTrend = curr > e21 && e21 > e50 && (!Number.isFinite(e200) || e50 >= e200) && curr > vw;
+    const bearTrend = curr < e21 && e21 < e50 && (!Number.isFinite(e200) || e50 <= e200) && curr < vw;
     const trendStrengthOk = Number.isFinite(adx) && adx >= 20;
     const longFilters = Number.isFinite(rsi) && rsi > 50 && trendStrengthOk && mtfTrend.direction === 'BULLISH';
     const shortFilters = Number.isFinite(rsi) && rsi < 50 && trendStrengthOk && mtfTrend.direction === 'BEARISH';
     let sigType = 'NONE';
     if (bullTrend && longFilters && volRatio >= state.volThreshold && candles[i].c >= candles[i].o) sigType = 'LONG_ENTRY';
     else if (bearTrend && shortFilters && volRatio >= state.volThreshold && candles[i].c < candles[i].o) sigType = 'SHORT_ENTRY';
-    else if (prev >= ind.ema20[i - 1] && curr < e20 && curr < vw) sigType = 'LONG_EXIT';
-    else if (prev <= ind.ema20[i - 1] && curr > e20 && curr > vw) sigType = 'SHORT_EXIT';
+    else if (prev >= ind.ema21[i - 1] && curr < e21 && curr < vw) sigType = 'LONG_EXIT';
+    else if (prev <= ind.ema21[i - 1] && curr > e21 && curr > vw) sigType = 'SHORT_EXIT';
 
     const sigKey = `${sym}_${tf}_signal`;
     const lastSig = state.lastSignalState[sigKey] || 'NONE';
@@ -343,9 +344,9 @@ function ensureSeries(sym,tf){return state.candlesByKey[getSeriesKey(sym,tf)] ||
       } else if (sigType === 'SHORT_ENTRY') {
         triggerAlert(`SHORT ENTRY ${sym} (${tf}) @ ${formatPrice(curr, sym)} | RSI ${rsi.toFixed(1)} | ADX ${adx.toFixed(1)} | 15m BEAR | SL ${formatPrice(curr + atr * 1.5, sym)} | TP1 ${formatPrice(curr - atr * 1.5, sym)} | TP2 ${formatPrice(curr - atr * 3, sym)} | Vol ${volRatio.toFixed(2)}x`, 'bear');
       } else if (sigType === 'LONG_EXIT') {
-        triggerAlert(`EXIT LONG ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed below 20 EMA & VWAP`, 'bear');
+        triggerAlert(`EXIT LONG ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed below 21 EMA & VWAP`, 'bear');
       } else if (sigType === 'SHORT_EXIT') {
-        triggerAlert(`EXIT SHORT ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed above 20 EMA & VWAP`, 'bull');
+        triggerAlert(`EXIT SHORT ${sym} (${tf}) @ ${formatPrice(curr, sym)} — candle closed above 21 EMA & VWAP`, 'bull');
       }
     }
     state.lastSignalState[sigKey] = sigType;
@@ -353,7 +354,7 @@ function ensureSeries(sym,tf){return state.candlesByKey[getSeriesKey(sym,tf)] ||
 
 async function getDeltaCandles(sym,tf){
  const seconds={'5m':300,'15m':900,'30m':1800,'1h':3600,'4h':14400}[tf];
- const end=Math.floor(Date.now()/1000),start=end-seconds*245;
+ const end=Math.floor(Date.now()/1000),start=end-seconds*(tf==='5m'?350:245);
  const hosts=['https://api.india.delta.exchange','https://api.delta.exchange'];
  for(const host of hosts){
   try{
@@ -379,10 +380,22 @@ async function getDeltaCandles(sym,tf){
 async function sendTelegram(msg){
  const token=process.env.TELEGRAM_BOT_TOKEN,chat=process.env.TELEGRAM_CHAT_ID;
  if(!token||!chat)throw new Error('Missing Telegram GitHub secrets');
- const r=await fetch('https://api.telegram.org/bot'+token+'/sendMessage',{
-  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chat,text:'📊 Delta Exchange alert\n'+msg})
- });
- const j=await r.json();if(!r.ok||!j.ok)throw new Error('Telegram send failed: '+(j.description||r.status));
+ for(let attempt=0;attempt<3;attempt++){
+  let r,j;
+  try{
+   r=await fetch('https://api.telegram.org/bot'+token+'/sendMessage',{
+    method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify({chat_id:chat,text:'📊 Delta Exchange alert\n'+msg})
+   });
+   j=await r.json();
+  }catch{throw Error('Telegram delivery uncertain; check chat before retry');}
+  if(r.ok&&j.ok)return;
+  if(r.status===429&&attempt<2){
+   const wait=Number(j.parameters?.retry_after);
+   if(Number.isFinite(wait)&&wait>=0&&wait<=30){await new Promise(resolve=>setTimeout(resolve,(wait+1)*1000));continue;}
+  }
+  throw Error('Telegram send failed: HTTP '+r.status);
+ }
+
 }
 async function main(){
  const path='btc-monitor-state.json';
@@ -399,7 +412,7 @@ async function main(){
  console.log('Active timeframes:',active.join(', ')||'NONE');
  if(!active.length)return;
  const sym='BTCUSD';
- for(const interval of new Set([...active,'15m','1h','4h'])){
+ for(const interval of new Set([...active,'5m','15m','1h','4h'])){
   const key=getSeriesKey(sym,interval);
   state.candlesByKey[key]=await getDeltaCandles(sym,interval);
   state.deltaCandleKeys[key]=true;
@@ -411,17 +424,44 @@ async function main(){
   const old=byTf[tf];
   if(!old?.initialized){byTf[tf]={initialized:true,lastCandle:last,lastSignal:'NONE'};persist();console.log(tf,'Baseline initialized');continue;}
   if(last<=old.lastCandle){console.log(tf,'No new completed candle');continue;}
-  if(Date.now()-close>12*60*1000){old.lastCandle=last;old.lastSignal='NONE';persist();console.log(tf,'Stale candle skipped');continue;}
+  const pending=candles.filter(c=>c.t>old.lastCandle);
+  const step=TF_CONFIG[tf].ms;
+  const expected=(last-old.lastCandle)/step;
+  if(pending.length!==expected || pending.some((c,i)=>c.t!==old.lastCandle+(i+1)*step) || candles.findIndex(c=>c.t===pending[0]?.t)<199){
+   console.warn(tf,'Recovery blocked: missing history or warmup');continue;
+  }
+  const fullSeries=state.candlesByKey;
+  for(const bar of pending){
+   const last=bar.t,close=last+step;
+   const delayed=Date.now()-close>12*60*1000 || pending.length>1;
+   state.candlesByKey=Object.fromEntries(Object.entries(fullSeries).map(([key,rows])=>{
+    const interval=key.split('__')[1];
+    if(!TF_CONFIG[interval])throw Error('Unknown series key '+key);
+    return [key,rows.filter(c=>c.t+TF_CONFIG[interval].ms<=close)];
+   }));
+   try{
+   const candles=ensureSeries(sym,tf);
   const evalKey=sym+'_'+tf;
   state.alertBaselineReady[evalKey]=true;
-  state.lastSignalState[evalKey+'_signal']=old.lastSignal||'NONE';
+  state.lastSignalState[evalKey+'_signal']=byTf[tf].lastSignal||'NONE';
   alerts.length=0;
   const ind=computeIndicators(candles),atrInfo=getAnchorATRs(sym,tf,candles),orb=calc1hORB(sym,tf,candles);
   evaluateCrossoversAndSignals(sym,tf,candles,ind,atrInfo,orb);
   const ist=new Date(close).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',hour12:true});
-  for(const alert of alerts)await sendTelegram(alert.msg+'\nCandle close: '+ist+' IST');
+  const ref=commonVWAP(ensureSeries(sym,'5m'),close);
+  const refText='\n5m reference (information only): '+Object.entries(ref).map(([k,v])=>k.toUpperCase()+': '+formatPrice(v,sym)).join(' | ');
+  const delivered=byTf[tf].delivered||{};
+  byTf[tf].delivered=delivered;
+  for(const alert of alerts){
+   const id=JSON.stringify([last,alert.type,alert.msg]);
+   if(delivered[id])continue;
+   await sendTelegram((delayed?'DELAYED ALERT — NOT FRESH ENTRY\n':'')+alert.msg+'\nCandle close: '+ist+' IST'+refText);
+   delivered[id]=true;persist();
+  }
   byTf[tf]={initialized:true,lastCandle:last,lastSignal:state.lastSignalState[evalKey+'_signal']||'NONE'};
   persist();console.log(tf,'Completed candle',new Date(last).toISOString(),'alerts',alerts.length);
+   }finally{state.candlesByKey=fullSeries;}
+  }
  }
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1;});

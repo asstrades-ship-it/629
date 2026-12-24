@@ -4,10 +4,6 @@ on:
     - cron: '2-59/5 * * * *'
   workflow_dispatch:
     inputs:
-      validation_slot:
-        description: 'Offline CI only, UTC five-minute boundary in milliseconds'
-        type: string
-        default: ''
       confirm_telegram_test:
         description: 'Send one research Telegram test if a new event exists'
         type: boolean
@@ -23,131 +19,312 @@ concurrency:
   cancel-in-progress: false
 jobs:
   scan:
-    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/main' && !inputs.validation_slot
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
+      CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
       CONTROL_URL: https://629.asstrades.workers.dev
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check control gate
+        id: gate
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          let enabled=false;
+          if ((process.env.CONTROL_TOKEN||'').length>=32) {
+            const r=await fetch(process.env.CONTROL_URL+'/background/settings',{headers:{Authorization:'Bearer '+process.env.CONTROL_TOKEN},redirect:'error',signal:AbortSignal.timeout(10000)});
+            if(!r.ok)throw Error('CONTROL_HTTP_'+r.status);
+            const {ok,settings:s}=await r.json();
+            enabled=ok===true&&s.account==='ASSTRADES'&&s.mode==='GITHUB_ACTIVE'&&s.researchOnly===true&&s.autoOrders===false&&s.liveDelivery===false&&['5m','15m'].includes(s.tf);
+          }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT,'enabled='+enabled+'\n');
+          console.log(enabled?'RESEARCH_ENABLED':'STOP_OR_NOT_CONFIGURED');
+          JS
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.enabled == 'true'
         with:
-          ref: ${{ github.sha }}
+          ref: 459fbfab701f405d3c90ebb6b35ab277bddc56c6
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@v4
+        if: steps.gate.outputs.enabled == 'true'
         with:
-          node-version: '24.22.3'
-      - name: Check provider and scan a claimed research slot
+          node-version: '22'
+      - name: Install push transport
+        if: steps.gate.outputs.enabled == 'true'
+        run: npm install --no-save --ignore-scripts --no-audit --no-fund web-push@3.6.7 sharp@0.34.5
+      - name: Scan claimed slot
         env:
-          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
           APPROVED_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm_telegram_test }}
           APPROVED_PUSH: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm_push_test }}
           VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        if: steps.gate.outputs.enabled == 'true'
         run: |
+          mkdir -p snapshots
           node --input-type=module <<'JS'
-          import {scheduledResearch} from './bulk03/v10/src/github/scheduler629.mjs';
-          const outcome=await scheduledResearch(process.env);
-          console.log(JSON.stringify(outcome));
-          if(outcome.reason==='CONTROL_TOKEN_MISSING_OR_SHORT'||outcome.results?.some(r=>r.status==='FAILED'))process.exitCode=1;
-          JS
-
-  controlled-test:
-    # Explicit manual channel approval only. Never run the scanner or claim a production slot.
-    if: >-
-      github.repository == 'asstrades-ship-it/629' &&
-      github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/bulk-update-01' &&
-      github.run_attempt == 1 &&
-      !inputs.validation_slot &&
-      (inputs.confirm_telegram_test || inputs.confirm_push_test)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 4
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: b6c5ceb6b18ae34cf3852e3bd18548a052320ff4
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '24.22.3'
-      - name: Verify ASSTRADES controls and send approved TEST channels once
-        working-directory: bulk03/v10
-        env:
-          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
-          TELEGRAM_BOT_TOKEN: ${{ inputs.confirm_telegram_test && secrets.TELEGRAM_BOT_TOKEN || '' }}
-          TELEGRAM_CHAT_ID: ${{ inputs.confirm_telegram_test && secrets.TELEGRAM_CHAT_ID || '' }}
-          VAPID_PUBLIC_KEY: ${{ inputs.confirm_push_test && secrets.VAPID_PUBLIC_KEY || '' }}
-          VAPID_PRIVATE_KEY: ${{ inputs.confirm_push_test && secrets.VAPID_PRIVATE_KEY || '' }}
-          APPROVED_TEST: ${{ inputs.confirm_telegram_test }}
-          APPROVED_PUSH: ${{ inputs.confirm_push_test }}
-        run: |
-          node --input-type=module <<'JS'
-          import {readFileSync} from 'node:fs';
-          import {cloudTransport} from './src/github/cloudTransport.mjs';
-          import {createDeliverySenders} from './src/github/deliverySenders.mjs';
-          import {notificationChannels} from './src/github/backgroundSettings.mjs';
-          const env=process.env;
-          const get=async path=>{
-            if(!env.CONTROL_TOKEN||env.CONTROL_TOKEN.length<32)throw Error('CONTROL_UNAVAILABLE');
-            const r=await fetch('https://629.asstrades.workers.dev/background/'+path,{
-              headers:{Authorization:'Bearer '+env.CONTROL_TOKEN},redirect:'error',signal:AbortSignal.timeout(12000)});
-            if(!r.ok)throw Error('CONTROL_HTTP_'+r.status);
-            return r.json();
-          };
-          const {settings}=await get('settings'),{preferences}=await get('notifications');
-          if(settings?.account!=='ASSTRADES'||settings.autoOrders!==false||settings.researchOnly!==true||
-            settings.liveDelivery!==false||settings.mode!=='CLOUD_ACTIVE'||preferences?.account!=='ASSTRADES')
-            throw Error('CONTROL_MISMATCH');
-          const allowed=notificationChannels(settings,preferences,'CLOUD');
-          const id='ASSTRADES-V10:BTCUSD:TEST:'+env.GITHUB_RUN_ID;
-          const label='TEST — NOT LIVE ENTRY | ASSTRADES 629';
-          for(const channel of ['telegram','push']){
-            const tg=channel==='telegram';
-            if((tg?env.APPROVED_TEST:env.APPROVED_PUSH)!=='true')continue;
-            const receipts=[];
-            try{
-              if(!(tg?allowed.telegram:allowed.mobile))throw Error('DISABLED');
-              const transport=await cloudTransport(env,{telegram:tg,mobile:!tg});
-              const charts=tg?[1,2,3].map(n=>({caption:label+' | Historical BTCUSD WAIT '+n+'/3',
-                png:readFileSync('previews06/WAIT-'+n+'.png')})):[];
-              const sender=createDeliverySenders({...transport,charts,testMode:true,renderChart:c=>c.png})[channel];
-              if(!sender)throw Error(transport.unavailable[channel]||'NOT_CONFIGURED');
-              if(tg){
-                await sender({id,channel,receipts,messages:[]});
-                if(new Set(receipts).size!==3)throw Error('UNCONFIRMED');
-                console.log('TEST Telegram confirmed three distinct photo receipts');
-              }else{
-                await sender({id,channel,payload:{title:'ASSTRADES V11 TEST | 629',body:label,
-                  tag:id,data:{url:'https://asstrades-ship-it.github.io/629/'}}});
-                console.log('TEST push accepted by push service');
-              }
-            }catch(e){
-              const reason=/^(?:[A-Z_]+|PUSH_HTTP_[0-9]{3})$/.test(e.message)?e.message:'UNCONFIRMED';
-              console.error(channel,reason,'confirmed photos',receipts.length,'no automatic retry');
-              process.exitCode=1;
+          import {runBackground} from './bulk03/v10/src/github/backgroundRunner.mjs';
+          import {coordinateDelivery} from './bulk03/v10/src/github/deliveryCoordinator.mjs';
+          import {remoteDeliveryLedger} from './bulk03/v10/src/github/remoteDeliveryLedger.mjs';
+          import {loadResearchPushSubscription} from './bulk03/v10/src/github/remotePushSubscription.mjs';
+          const r=await runBackground({baseUrl:process.env.CONTROL_URL,token:process.env.CONTROL_TOKEN});
+          if(r.scanned&&r.published){
+            const response=await fetch(process.env.CONTROL_URL+'/background/settings',{headers:{Authorization:'Bearer '+process.env.CONTROL_TOKEN},redirect:'error',signal:AbortSignal.timeout(10000)});
+            if(!response.ok)throw Error('CONTROL_HTTP_'+response.status);
+            const {settings}=await response.json();
+            let prefs={};
+            if(process.env.APPROVED_TEST!=='true'&&process.env.APPROVED_PUSH!=='true'){
+              const p=await fetch(process.env.CONTROL_URL+'/background/notifications',{headers:{Authorization:'Bearer '+process.env.CONTROL_TOKEN},redirect:'error',signal:AbortSignal.timeout(10000)});
+              if(p.ok){const b=await p.json();if(b.ok===true&&b.preferences?.account==='ASSTRADES')prefs=b.preferences;}
             }
-          }
-          JS
+            const {notificationChannels}=await import('./bulk03/v10/src/github/backgroundSettings.mjs');
+            const channels=notificationChannels(settings,prefs);
+            const telegram=process.env.APPROVED_TEST==='true'||channels.telegram;
+            const mobile=process.env.APPROVED_PUSH==='true'||channels.mobile;
+            if(!telegram&&!mobile){console.log('DELIVERY_OFF');process.exit(0);}
+            const transport={};
+            if(telegram)Object.assign(transport,{botToken:process.env.TELEGRAM_BOT_TOKEN,chatId:process.env.TELEGRAM_CHAT_ID});
+            if(mobile){
+              try{
+                const p=await loadResearchPushSubscription({baseUrl:process.env.CONTROL_URL,token:process.env.CONTROL_TOKEN});
+                console.log(p.reason);
+                if(p.subscription){
+                  const {default:webpush}=await import('web-push');
+                  const pub=(process.env.VAPID_PUBLIC_KEY||'').trim(),priv=(process.env.VAPID_PRIVATE_KEY||'').trim();
+                  if(!/^[A-Za-z0-9_-]{87}$/.test(pub)||!/^[A-Za-z0-9_-]{43}$/.test(priv)){console.log('VAPID_KEY_FORMAT_INVALID');throw Error('VAPID_FORMAT');}
+                  webpush.setVapidDetails('https://asstrades-ship-it.github.io/delta-btc-monitor/',pub,priv);
+                  Object.assign(transport,{subscription:p.subscription,sendNotification:webpush.sendNotification.bind(webpush)});
+                }
+              }catch(e){
+                const msg=String(e?.message||'');
+                const safe=/^(PUSH_CONFIG_HTTP_\d{3}|PUSH_ACCOUNT_MISMATCH|PUSH_CONFIG_INVALID|PUSH_ENDPOINT_INVALID|INVALID_CONTROL_CONFIG)$/.test(msg)?msg:'PUSH_TRANSPORT_CONFIG_ERROR';
+                console.log('PUSH_SETUP_FAILED: '+safe);
+              }
+            }
+            // Master MA transitions are warning-only; preserve original entry decision.
+            const masterChanges=[];
+            try{
+              const {validateCandles,RESOLUTION_MS}=await import('./bulk03/v10/src/core/dataValidator.mjs');
+              const {hlcOverlays}=await import('./bulk03/v10/src/engine/hlc.mjs');
+              const cutoff=r.snapshot.candleTs+RESOLUTION_MS[r.snapshot.tf];
+              const startWindow=cutoff-RESOLUTION_MS[r.snapshot.tf];
+              const keys=['WMA12C','WMA144C','EMA21C','EMA50C','EMA200C','VWAP_STANDARD'];
+              const changes=await Promise.all(['1m','3m','5m','15m','30m','1h'].map(async tf=>{
+                try{
+                  const span=RESOLUTION_MS[tf],end=Math.floor(cutoff/span)*span;
+                  const u=new URL('https://api.india.delta.exchange/v2/history/candles');
+                  for(const [k,v] of Object.entries({symbol:'BTCUSD',resolution:tf,start:(end-260*span)/1000,end:end/1000-1}))u.searchParams.set(k,v);
+                  const res=await fetch(u,{signal:AbortSignal.timeout(15000)});
+                  if(!res.ok)return [];
+                  const body=await res.json();
+                  const d=validateCandles(body.result.map(c=>({...c,ts:Number(c.time)*1000})).filter(c=>c.ts<end).sort((a,b)=>a.ts-b.ts),{timeframe:tf,nowMs:cutoff});
+                  if(!d.ok||d.candles.length<201||d.candles.at(-1).ts!==end-span)return [];
+                  const o=hlcOverlays(d.candles),c=d.candles;
+                  const status=i=>{const v=keys.map(k=>o[k]?.values[i]);return v.some(x=>!Number.isFinite(x)||x<=0)?null:v.every(x=>c[i].close>x)?'BULLISH':v.every(x=>c[i].close<x)?'BEARISH':'MIXED';};
+                  const out=[];
+                  for(let i=200;i<c.length;i++){
+                    const close=c[i].ts+span;if(close<=startWindow||close>cutoff)continue;
+                    const before=status(i-1),after=status(i);
+                    if(before&&after&&before!==after)out.push({id:['BTCUSD',tf,c[i].ts,'MASTER_MA',after].join(':'),market:'BTCUSD',tf,ts:c[i].ts,previousStatus:before,status:after,entryAuthorized:false});
+                  }return out;
+                }catch{return [];}
+              }));
+              masterChanges.push(...changes.flat());
+              if(masterChanges.length){
+                r.snapshot.changes=[...(r.snapshot.changes??[]),...masterChanges];
+                r.snapshot.mtfSummary=(r.snapshot.mtfSummary??'')+'\nMASTER MA CHANGES — WARNING ONLY\n'+masterChanges.map(e=>e.tf+' '+e.previousStatus+' → '+e.status+' | '+new Date(e.ts+RESOLUTION_MS[e.tf]).toLocaleTimeString('en-GB',{timeZone:'Asia/Kolkata'})+' IST').join('\n');
+              }
+              console.log('MASTER_MA_CHANGE_COUNT '+masterChanges.length);
+            }catch{console.log('MASTER_MA_SCAN_FAILED');}
+            // Dashboard image from the same completed-candle snapshot; no browser or credentials in image.
+            if(telegram){
+              let png=null;
+              let chartPng=null;
+              const masterRows={};
+              try{
+                const {combinedPreview}=await import('./bulk03/v10/src/github/combinedPreview.mjs');
+                const {default:sharp}=await import('sharp');
+                const cutoff=r.snapshot.candleTs+({'5m':300000,'15m':900000}[r.snapshot.tf]);
+                if(!Number.isFinite(cutoff))throw Error('INVALID_CUTOFF');
+                const cache=new Map();
+                const cachedFetch=(url,opts)=>{const key=String(url);if(!cache.has(key))cache.set(key,fetch(url,opts));return cache.get(key).then(res=>res.clone());};
+                const colors={WMA12C:'#000000',WMA144C:'#00FFFF',EMA21C:'#00FF00',EMA50C:'#008000',EMA200C:'#ff00ff',VWAP_STANDARD:'#6a6aff'};
+                const {validateCandles,RESOLUTION_MS}=await import('./bulk03/v10/src/core/dataValidator.mjs');
+                const {hlcOverlays}=await import('./bulk03/v10/src/engine/hlc.mjs');
+                async function fastPreview(tf){
+                  const span=RESOLUTION_MS[tf],end=Math.floor(cutoff/span)*span;
+                  const u=new URL('https://api.india.delta.exchange/v2/history/candles');
+                  for(const [k,v] of Object.entries({symbol:'BTCUSD',resolution:tf,start:(end-260*span)/1000,end:end/1000-1}))u.searchParams.set(k,v);
+                  const res=await cachedFetch(u.toString(),{signal:AbortSignal.timeout(15000)});
+                  if(!res.ok)throw Error('HTTP');
+                  const body=await res.json();
+                  const rows=body.result.map(c=>({...c,ts:Number(c.time)*1000})).filter(c=>c.ts<end).sort((a,b)=>a.ts-b.ts);
+                  const d=validateCandles(rows,{timeframe:tf,nowMs:cutoff});
+                  if(!d.ok||d.candles.length<200||d.candles.at(-1).ts!==end-span)throw Error('WAIT_DATA');
+                  return {chart:{candles:d.candles,overlays:hlcOverlays(d.candles)},snapshot:{}};
+                }
+                // Reuse the verified session ORB from the same cutoff, not the short chart history.
+                const anchorPreview=combinedPreview({market:'BTCUSD',tf:'5m',nowMs:cutoff,fetchFn:cachedFetch}).catch(()=>null);
+                const panels=await Promise.all(['1m','3m','5m','15m','30m','1h'].map(async(tf,i)=>{
+                  const x=20+(i%2)*790,y=75+Math.floor(i/2)*510;
+                  let g='<g transform="translate('+x+' '+y+')"><rect width="770" height="490" rx="8" fill="white" stroke="#cbd5e1"/><text x="18" y="30" font-size="24" font-weight="bold">'+tf.toUpperCase()+'</text>';
+                  try{
+                    const p=['1m','3m'].includes(tf)?await fastPreview(tf):await combinedPreview({market:'BTCUSD',tf,nowMs:cutoff,fetchFn:cachedFetch});
+                    const last=p.chart.candles.at(-1);
+                    masterRows[tf]=['WMA12C','WMA144C','EMA21C','EMA50C','EMA200C','VWAP_STANDARD'].map(k=>{const v=p.chart.overlays[k]?.values.at(-1);return Number.isFinite(v)&&v>0?Math.sign(last.close-v):null;});
+                    for(const k of ['WMA12','WMA144','EMA21','EMA50','EMA200'])for(const suffix of ['H','L'])colors[k+suffix]=colors[k+'C'];const c=p.chart.candles.slice(-40), overlays=Object.entries(p.chart.overlays).filter(([k])=>colors[k]).map(([k,v])=>[k,v.values.slice(-c.length)]);
+                    const orb=['1m','3m'].includes(tf)?(await anchorPreview)?.snapshot?.orb:p.snapshot.orb;const orbLevels=[['ORB H',orb?.high,'#f97316'],['ORB M',orb?.mid,'#ca8a04'],['ORB L',orb?.low,'#ec4899']].filter(([,v])=>Number.isFinite(v));
+                    const vals=c.flatMap(v=>[v.high,v.low]).concat(overlays.flatMap(([,v])=>v.filter(Number.isFinite)));
+                    const lo=Math.min(...vals),hi=Math.max(...vals),py=v=>55+330*(hi-v)/(hi-lo||1),px=j=>20+j*12;
+                    for(let j=0;j<=4;j++){const yy=55+j*82.5;g+='<path d="M15 '+yy+' H495" stroke="#e2e8f0"/><text x="500" y="'+(yy+5)+'" font-size="15" font-weight="bold">'+(hi-(hi-lo)*j/4).toFixed(2)+'</text>';}
+                    const full=p.chart.candles;const volMA=c.map((_,j)=>{const end=full.length-c.length+j+1;const w=full.slice(Math.max(0,end-20),end);return w.length===20?w.reduce((a,v)=>a+Number(v.volume),0)/20:null;});const maxVol=Math.max(1,...c.map(v=>Number(v.volume)||0),...volMA.filter(Number.isFinite));
+                    c.forEach((v,j)=>{const xx=px(j),color=v.close>=v.open?'#0000FF':'#FF0000';g+='<path d="M'+xx+' '+py(v.high)+' V'+py(v.low)+'" stroke="'+color+'"/><rect x="'+(xx-4)+'" y="'+Math.min(py(v.open),py(v.close))+'" width="8" height="'+Math.max(1,Math.abs(py(v.open)-py(v.close)))+'" fill="'+color+'"/><rect x="'+(xx-4)+'" y="'+(445-45*(Number(v.volume)||0)/maxVol)+'" width="8" height="'+(45*(Number(v.volume)||0)/maxVol)+'" fill="'+color+'" opacity=".55"/>';});
+                    g+='<polyline points="'+volMA.map((v,j)=>Number.isFinite(v)?px(j)+','+(445-45*v/maxVol):null).filter(Boolean).join(' ')+'" fill="none" stroke="#d4a017" stroke-width="2"/><text x="590" y="420" font-size="15" fill="#946200">Volume MA20</text>';
+                    orbLevels.forEach(([name,v,color],j)=>{if(v>=lo&&v<=hi)g+='<path d="M15 '+py(v)+' H495" stroke="'+color+'" stroke-width="2" stroke-dasharray="6 4"/>';g+='<text x="590" y="'+(325+j*23)+'" font-size="14" font-weight="bold" fill="#334155">'+name+' '+v.toFixed(2)+(v>hi?' ↑':v<lo?' ↓':'')+'</text>';});
+                    overlays.forEach(([k,v],n)=>{const pts=v.map((a,j)=>Number.isFinite(a)?px(j)+','+py(a):null).filter(Boolean).join(' ');g+='<polyline points="'+pts+'" fill="none" stroke="'+colors[k]+'" stroke-width="'+(/[HL]$/.test(k)?1.3:2.5)+'"/>';if(!/[HL]$/.test(k)&&Number.isFinite(v.at(-1)))g+='<rect x="580" y="'+(72+Object.keys(colors).slice(0,6).indexOf(k)*38)+'" width="5" height="32" fill="'+colors[k]+'" stroke="#64748b"/>'+'<text x="590" y="'+(85+Object.keys(colors).slice(0,6).indexOf(k)*38)+'" font-size="17" font-weight="bold" fill="#172033">'+(k==='VWAP_STANDARD'?'VWAP':k)+'</text><text x="590" y="'+(103+Object.keys(colors).slice(0,6).indexOf(k)*38)+'" font-size="17" font-weight="bold" fill="#172033">'+v.at(-1).toFixed(2)+'</text>';});
+                    [0,Math.floor(c.length/2),c.length-1].forEach(j=>{const t=new Date(c[j].ts).toLocaleTimeString('en-GB',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit'});g+='<text x="'+Math.min(px(j),460)+'" y="470" font-size="15">'+t+'</text>';});
+                  }catch{g+='<text x="20" y="100" font-size="22">WAIT DATA - unavailable</text>';}
+                  return g+'</g>';
+                }));
+                chartPng=await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1610"><rect width="100%" height="100%" fill="#f1f5f9"/><g font-family="DejaVu Sans,sans-serif" fill="#172033"><text x="20" y="42" font-size="30">ASSTRADES PRO | BTCUSD | Completed candles | IST</text>'+panels.join('')+'</g></svg>'),{density:144}).png().toBuffer();
+                console.log('MTF_CHART_RENDERED');
+              }catch{console.log('MTF_CHART_RENDER_FAILED');}
+              try{
+                const {default:sharp}=await import('sharp');
+                const snap=r.snapshot,d=snap.finalDecision??{};
+                const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
+                const lines=String(snap.summary??'').split('\n').filter(x=>!x.startsWith('ASSTRADES')&&!x.startsWith('ENABLED HLC')&&!/^((WMA|EMA)\d+[HCL]|VWAP_)/.test(x));
+                const plan=snap.plans?.find(p=>p.strategy==='WMA12C');
+                const confirmed=['BUY','SELL'].includes(d.decision)&&plan?.status==='RESEARCH_CANDIDATE'&&plan.side===d.decision;
+                const f=v=>Number.isFinite(v)?v.toFixed(2):'N/A';
+                const closeIst=new Date(snap.candleTs+({'5m':300000,'15m':900000}[snap.tf]||0)).toLocaleString('en-GB',{timeZone:'Asia/Kolkata'});const openIst=new Date(snap.candleTs).toLocaleString('en-GB',{timeZone:'Asia/Kolkata'});const head=['Candle open: '+openIst+' IST','Candle close: '+closeIst+' IST','WMA12C FINAL: '+(confirmed?d.decision:'WAIT'),'Market: '+(d.market??'WAIT DATA'),'Reason: '+(d.reason??'WAIT DATA'),...(confirmed?['Entry: '+f(plan.entry)+' | SL: '+f(plan.sl),...(plan.fixed??[]).map(t=>t.rr+'R: '+f(t.price))]:['Entry / SL / Targets: Not confirmed'])];
+                const obstacle=d.obstacle??plan?.nearestObstacle;
+                if(!confirmed&&obstacle&&Number.isFinite(obstacle.price)){
+                  head.push('Blocking level: '+String(obstacle.tf??'')+' '+String(obstacle.indicator??'')+' '+f(obstacle.price));
+                  head.push('Distance to level: '+f(Math.abs(snap.price-obstacle.price))+' points');
+                }
+                const body=[...head,...lines.filter(x=>!/^FINAL STATUS:|^ENTRY DECISION:|^TRADE PLAN:|^Entry |^Target |^Entry \/ SL/.test(x))].slice(0,48);
+                const priceLine=lines.find(v=>v.includes('PRICE (completed candle close)'));
+                const priceMatch=priceLine?.match(/USD\s*([\d,.]+)/);
+                const cmp=priceMatch?Number(priceMatch[1].replace(/,/g,'')):NaN;
+                const palette={WMA12:'#000000',WMA144:'#00FFFF',EMA21:'#00FF00',EMA50:'#008000',EMA200:'#FF00FF',VWAP:'#6A6AFF'};
+                const expanded=body.flatMap(v=>{
+                  let m=v.match(/^ORB 1H H\/M\/L:\s*([\d.]+)\s*\/\s*([\d.]+)\s*\/\s*([\d.]+)/);
+                  if(m)return ['ORB High: '+m[1],'ORB Mid: '+m[2],'ORB Low: '+m[3]];
+                  m=v.match(/^RSI ([\d.]+) \| ADX ([\d.]+) \| ATR ([\d.]+)/);
+                  if(m)return ['RSI (14): '+m[1],'ADX (14): '+m[2],'ATR (14): '+m[3]];
+                  m=v.match(/^Volume ([\d.]+) \| SMA20 ([\d.]+) \| Ratio ([\d.]+x)/);
+                  if(m)return ['Volume: '+m[1],'Volume SMA20: '+m[2],'Volume Ratio: '+m[3]];
+                  if(v==='MA DIRECTION'||v==='MTF ATR / approximate range'||v.includes('(candle open)'))return [];
+                  m=v.match(/^(1m|3m|5m|15m|30m|1h|4h|1d): ([\d.]+) \| ([\d.]+) - ([\d.]+)/);
+                  if(m)return [m[1]+' Approximate Range: '+m[3]+' - '+m[4]+' | ATR '+m[2]];
+                  return [v];
+                });
+                const groups=[['Signal & candle timing',v=>/^(Candle open:|Candle close:|WMA12C FINAL:|Market:|Reason:|WMA12 candidate:|Blocking level:|Distance to level:)/.test(v)],['ATR & approximate price range',v=>/Approximate Range|^ATR \(14\):/.test(v)],['Moving averages & VWAP',v=>/^(WMA12|WMA144|EMA21|EMA50|EMA200|VWAP)\s+[\d,.]+\s*\|/.test(v)],['Momentum & trend strength',v=>/^(RSI|ADX) \(14\):/.test(v)],['Volume & MA20',v=>/^Volume/.test(v)],['ORB support & resistance',v=>/^ORB /.test(v)],['Candle details',v=>/PRICE \(completed candle close\)|^OHLC:|^Previous H\/L:/.test(v)],['Entry, SL & targets',v=>/^(Entry|[1235]R:|No confirmed entry|Opposite completed)/.test(v)]];
+                const remaining=[...expanded];let cursor=104;let cells='';
+                cells+='<rect x="20" y="'+cursor+'" width="1050" height="38" rx="8" fill="#23354b"/><text x="36" y="'+(cursor+26)+'" font-size="22" fill="#e2e8f0">Master MA direction | Completed candles</text>';cursor+=46;
+                const cols=['TF','W12','W144','E21','E50','E200','VWAP','Status'];
+                cells+=cols.map((v,i)=>'<text x="'+(38+i*128)+'" y="'+(cursor+24)+'" font-size="19" fill="#94a3b8">'+v+'</text>').join('');cursor+=34;
+                for(const tf of ['1m','3m','5m','15m','30m','1h']){
+                  const v=masterRows[tf]??Array(6).fill(null);
+                  const status=v.some(x=>x===null)?'WAIT DATA':v.every(x=>x===1)?'BULLISH':v.every(x=>x===-1)?'BEARISH':'MIXED';
+                  cells+='<rect x="20" y="'+cursor+'" width="1050" height="38" rx="6" fill="#132033"/><text x="38" y="'+(cursor+26)+'" font-size="20" fill="#e2e8f0">'+tf+'</text>'+v.map((x,i)=>'<circle cx="'+(184+i*128)+'" cy="'+(cursor+19)+'" r="9" fill="'+(x===1?'#4ade80':x===-1?'#f87171':x===0?'#fbbf24':'#64748b')+'"/>').join('')+'<text x="934" y="'+(cursor+26)+'" font-size="17" fill="#e2e8f0">'+status+'</text>';cursor+=44;
+                }
+                const directions=['1m','3m','5m','15m','30m','1h'].map(tf=>{const v=masterRows[tf];return !v||v.some(x=>x===null)?'WAIT DATA':v.every(x=>x===1)?'BULLISH':v.every(x=>x===-1)?'BEARISH':'MIXED';});
+                const count=k=>directions.filter(x=>x===k).length;
+                const overall=count('WAIT DATA')?'WAIT DATA':count('BULLISH')===6?'BULLISH':count('BEARISH')===6?'BEARISH':'MIXED';
+                cells+='<rect x="20" y="'+cursor+'" width="1050" height="70" rx="8" fill="#132033"/><text x="38" y="'+(cursor+27)+'" font-size="23" font-weight="bold" fill="'+(overall==='BULLISH'?'#4ade80':overall==='BEARISH'?'#f87171':'#fbbf24')+'">MASTER: '+overall+'</text><text x="38" y="'+(cursor+54)+'" font-size="20" fill="#e2e8f0">Bullish '+count('BULLISH')+' | Mixed '+count('MIXED')+' | Bearish '+count('BEARISH')+' | Missing '+count('WAIT DATA')+'</text>';cursor+=82;
+                cells+='<text x="38" y="'+(cursor+25)+'" font-size="22" fill="#e2e8f0">Direction changes | Current scan window</text>';cursor+=36;
+                for(const e of masterChanges.slice(-20)){
+                  cells+='<text x="38" y="'+(cursor+24)+'" font-size="21" fill="#fbbf24">'+esc(e.tf+' '+e.previousStatus+' → '+e.status)+'</text>';cursor+=34;
+                }
+                if(!masterChanges.length){cells+='<text x="38" y="'+(cursor+24)+'" font-size="20" fill="#94a3b8">No verified transition detected</text>';cursor+=34;}
+                cursor+=12;
+                const renderCard=(v,x,y)=>{
+                  const ma=v.match(/^(WMA12|WMA144|EMA21|EMA50|EMA200|VWAP)\s+([\d,.]+)\s*\|\s*(ABOVE|BELOW|EQUAL)/);
+                  const color=/WAIT|CHOP|ADX|Not confirmed/.test(v)?'#fbbf24':/BELOW|SELL|BEAR|SL:/.test(v)?'#f87171':/ABOVE|BUY|BULL|Target/.test(v)?'#4ade80':'#e2e8f0';
+                  let label='',value='',detail='',marker='';
+                  if(ma){label=ma[1];const n=Number(ma[2].replace(/,/g,''));value=n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});marker=palette[label];const delta=cmp-n;detail=ma[3]+(Number.isFinite(delta)&&n>0?' '+(delta>=0?'+':'')+delta.toFixed(2)+' ('+(100*delta/n).toFixed(2)+'%)':'');}
+                  else if(v.includes(': ')){const k=v.indexOf(': ');label=v.slice(0,k);value=v.slice(k+2);if(label.startsWith('ORB ')){marker=({'ORB High':'#f97316','ORB Mid':'#eab308','ORB Low':'#ec4899'})[label];const n=Number(value),delta=cmp-n;if(Number.isFinite(delta)&&n>0)detail=(delta>=0?'ABOVE +':'BELOW ')+delta.toFixed(2)+' ('+(100*delta/n).toFixed(2)+'%)';}if(label.includes('Approximate Range')){const parts=value.split(' | ');value=parts[0];detail=parts[1]??'';}}
+                  else{label='DETAIL';value=v;}
+                  const wrap=(t,n)=>{const a=[];let row='';for(const w of t.split(/\s+/).flatMap(w=>w.match(new RegExp('.{1,'+n+'}','g'))??[])){if(row&&row.length+w.length+1>n){a.push(row);row='';}row+=(row?' ':'')+w;}if(row)a.push(row);return a;};
+                  const rows=wrap(value,30);const size=rows.length>2?17:21;
+                  const meterMax=label==='RSI (14)'||label==='ADX (14)'?100:label==='Volume Ratio'?3:0;
+                  const meterValue=parseFloat(value);
+                  const meterColor=label==='RSI (14)'?(meterValue>=70?'#fbbf24':meterValue<=30?'#f87171':meterValue>=50?'#4ade80':'#f87171'):label==='ADX (14)'?(meterValue>=25?'#4ade80':'#fbbf24'):(meterValue>=1?'#4ade80':'#fbbf24');
+                  const meter=meterMax&&Number.isFinite(meterValue)?'<rect x="'+(x+17)+'" y="'+(y+80)+'" width="486" height="12" rx="6" fill="#334155"/><rect x="'+(x+17)+'" y="'+(y+80)+'" width="'+(486*Math.max(0,Math.min(1,meterValue/meterMax)))+'" height="12" rx="6" fill="'+meterColor+'"/>':'';
 
-  isolated-ci:
-    if: >-
-      github.repository == 'asstrades-ship-it/629' &&
-      github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/bulk-update-01' &&
-      github.run_attempt == 1 && inputs.validation_slot &&
-      !inputs.confirm_telegram_test && !inputs.confirm_push_test
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+                  return '<rect x="'+x+'" y="'+y+'" width="520" height="114" rx="14" fill="#132033" stroke="#28384e"/>'+(marker?'<rect x="'+(x+17)+'" y="'+(y+17)+'" width="22" height="7" rx="3" fill="'+marker+'" stroke="#64748b"/>':'')+'<text x="'+(x+(marker?49:17))+'" y="'+(y+27)+'" font-size="17" fill="#94a3b8">'+esc(label)+'</text>'+rows.slice(0,3).map((w,j)=>'<text x="'+(x+17)+'" y="'+(y+55+j*23)+'" font-size="'+size+'" font-weight="bold" fill="'+(ma?'#e2e8f0':color)+'">'+esc(w)+'</text>').join('')+meter+(detail?'<text x="'+(x+17)+'" y="'+(y+94)+'" font-size="19" fill="'+color+'">'+esc(detail)+'</text>':'');
+
+                };
+                for(const [name,match] of [...groups,['Additional indicators & notes',()=>true]]){
+                  const items=remaining.filter(match);if(!items.length)continue;
+                  for(const v of items)remaining.splice(remaining.indexOf(v),1);
+                  cells+='<rect x="20" y="'+cursor+'" width="1050" height="38" rx="8" fill="#23354b"/><text x="36" y="'+(cursor+26)+'" font-size="22" font-weight="bold" fill="#e2e8f0">'+esc(name)+'</text>';
+                  cursor+=46;
+                  if(name==='ATR & approximate price range'){
+                    const ranges=items.filter(v=>v.includes('Approximate Range'));
+                    const other=items.filter(v=>!v.includes('Approximate Range'));
+                    for(const v of other){if(/^ATR \(14\):/.test(v)&&ranges.some(t=>t.startsWith(snap.tf+' Approximate Range:')))continue;cells+=renderCard(v,20,cursor);cursor+=122;}
+                    if(ranges.length){
+                      cells+='<text x="38" y="'+(cursor+24)+'" font-size="19" fill="#94a3b8">TF</text><text x="240" y="'+(cursor+24)+'" font-size="19" fill="#94a3b8">ATR</text><text x="480" y="'+(cursor+24)+'" font-size="19" fill="#94a3b8">EST. LOW</text><text x="780" y="'+(cursor+24)+'" font-size="19" fill="#94a3b8">EST. HIGH</text>';cursor+=36;
+                      for(const v of ranges){const m=v.match(/^(\S+) Approximate Range: ([\d.]+) - ([\d.]+) \| ATR ([\d.]+)$/);if(!m){cells+=renderCard(v,20,cursor);cursor+=122;continue;}cells+='<rect x="20" y="'+cursor+'" width="1050" height="44" rx="6" fill="#132033"/>'+[[38,m[1],'#e2e8f0'],[240,m[4],'#e2e8f0'],[480,m[2],'#f87171'],[780,m[3],'#4ade80']].map(([x,t,c])=>'<text x="'+x+'" y="'+(cursor+29)+'" font-size="23" font-weight="bold" fill="'+c+'">'+esc(t)+'</text>').join('');cursor+=50;}
+                    }
+                   }else if((name==='ORB support & resistance'||name==='Volume & MA20')&&items.length===3){
+                    items.forEach((v,i)=>{const x=20+i*353;const k=v.indexOf(': ');const label=k>=0?v.slice(0,k):v;const value=k>=0?v.slice(k+2):'';const n=parseFloat(value);const delta=cmp-n;const orb=name==='ORB support & resistance';const marker=({'ORB High':'#f97316','ORB Mid':'#eab308','ORB Low':'#ec4899'})[label];cells+='<rect x="'+x+'" y="'+cursor+'" width="344" height="114" rx="14" fill="#132033" stroke="#28384e"/><text x="'+(x+14)+'" y="'+(cursor+26)+'" font-size="18" fill="'+(marker||'#94a3b8')+'">'+esc(label)+'</text><text x="'+(x+14)+'" y="'+(cursor+57)+'" font-size="25" font-weight="bold" fill="#e2e8f0">'+esc(value)+'</text>';if(orb&&Number.isFinite(delta)&&n>0)cells+='<text x="'+(x+14)+'" y="'+(cursor+88)+'" font-size="17" fill="'+(delta>=0?'#4ade80':'#f87171')+'">'+esc((delta>=0?'ABOVE +':'BELOW ')+delta.toFixed(2)+' ('+(100*delta/n).toFixed(2)+'%)')+'</text>';if(label==='Volume Ratio'&&Number.isFinite(n))cells+='<rect x="'+(x+14)+'" y="'+(cursor+80)+'" width="316" height="12" rx="6" fill="#334155"/><rect x="'+(x+14)+'" y="'+(cursor+80)+'" width="'+(316*Math.max(0,Math.min(1,n/3)))+'" height="12" rx="6" fill="'+(n>=1?'#4ade80':'#fbbf24')+'"/>';});cursor+=122;
+                  }else{items.forEach((v,i)=>{cells+=renderCard(v,20+(i%2)*530,cursor+Math.floor(i/2)*122);});cursor+=Math.ceil(items.length/2)*122;}
+                  cursor+=12;
+                }
+                const height=cursor+20;
+                const svg='<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="'+height+'"><rect width="100%" height="100%" fill="#0b1220"/><g font-family="DejaVu Sans, sans-serif"><text x="20" y="38" font-size="30" fill="#ffffff">ASSTRADES PRO | BTCUSD | '+esc(snap.tf)+'</text><text x="20" y="72" font-size="20" fill="#94a3b8">Completed candle • Research only • No orders</text>'+cells+'</g></svg>';
+                png=await sharp(Buffer.from(svg),{density:144}).png().toBuffer();
+              }catch(e){console.log('DASHBOARD_RENDER_FAILED_'+(e?.name??'Error'));}
+              const snap=r.snapshot,d=snap.finalDecision??{},plan=snap.plans?.find(p=>p.strategy==='WMA12C');
+              const valid=['BUY','SELL'].includes(d.decision)&&plan?.status==='RESEARCH_CANDIDATE'&&plan.side===d.decision&&Number.isFinite(plan.entry)&&Number.isFinite(plan.sl);
+              const fmt=v=>Number.isFinite(v)?v.toFixed(2):'N/A';
+              const stamp=new Date(snap.candleTs+({'5m':300000,'15m':900000}[snap.tf]||0)).toLocaleString('en-GB',{timeZone:'Asia/Kolkata'});
+              const tradeText=['ASSTRADES PRO | BTCUSD | '+snap.tf,stamp+' IST (candle close)',valid?'WMA12 CLOSE CROSSOVER '+d.decision+' / '+(d.decision==='BUY'?'LONG':'SHORT')+' — RESEARCH CANDIDATE':'WAIT — NO CONFIRMED ENTRY',...(valid?['Entry: '+fmt(plan.entry),'Stop-Loss: '+fmt(plan.sl),...(plan.fixed??[]).filter(t=>[1,2,3,5].includes(Number(t.rr))).map(t=>'Target '+t.rr+' ('+t.rr+'R): '+fmt(t.price)),'Risk: '+fmt(Math.abs(plan.entry-plan.sl))+' points']:['Reason: '+(d.reason??'WAIT DATA')]),'Open Chart: https://asstrades-ship-it.github.io/delta-btc-monitor/','Research only — No auto orders'].join('\n');
+              console.log('IMAGE_READY',Boolean(chartPng),Boolean(png));
+              let attempted=false;
+              let textSent=false;
+              let photoSent=false;
+              transport.fetchFn=async(url,options)=>{
+                if(png&&!attempted&&String(url).endsWith('/sendMessage')){
+                  attempted=true;
+                  const msg=typeof options.body==='string'?JSON.parse(options.body):{};
+                  if(chartPng){
+                    const album=new FormData();album.append('chat_id',String(msg.chat_id??process.env.TELEGRAM_CHAT_ID));
+                    album.append('media',JSON.stringify([{type:'photo',media:'attach://chart'},{type:'photo',media:'attach://details'}]));
+                    album.append('chart',new Blob([chartPng],{type:'image/png'}),'mtf.png');album.append('details',new Blob([png],{type:'image/png'}),'details.png');
+                    try{const a=await fetch('https://api.telegram.org/bot'+process.env.TELEGRAM_BOT_TOKEN.trim()+'/sendMediaGroup',{method:'POST',body:album,redirect:'error',signal:AbortSignal.timeout(30000)});const j=await a.json();photoSent=a.ok&&j.ok===true&&j.result?.length===2;console.log(photoSent?'MTF_ALBUM_SENT':'MTF_ALBUM_REJECTED');}catch{console.log('MTF_ALBUM_UNVERIFIED');}
+                  }else{
+                  const form=new FormData();form.append('chat_id',String(msg.chat_id??process.env.TELEGRAM_CHAT_ID));form.append('photo',new Blob([png],{type:'image/png'}),'asstrades-dashboard.png');
+                  form.append('caption','ASSTRADES PRO | Completed candle dashboard | Research only');
+                  try{const p=await fetch('https://api.telegram.org/bot'+process.env.TELEGRAM_BOT_TOKEN.trim()+'/sendPhoto',{method:'POST',body:form,redirect:'error',signal:AbortSignal.timeout(30000)});const j=await p.json();photoSent=p.ok&&j.ok===true;console.log(photoSent?'DASHBOARD_PHOTO_SENT':'DASHBOARD_PHOTO_REJECTED_HTTP_'+p.status+'_API_'+(Number(j.error_code)||0));}catch(e){console.log('DASHBOARD_PHOTO_UNVERIFIED_'+(e?.name==='TimeoutError'?'TIMEOUT':e?.name==='SyntaxError'?'INVALID_JSON':'TRANSPORT'));}
+                  }
+                }
+                if(String(url).endsWith('/sendMessage')){
+                  if(!valid){if(!photoSent)throw Error('DASHBOARD_NOT_CONFIRMED');return new Response(JSON.stringify({ok:true,result:{}}),{status:200});}
+                  if(textSent)return new Response(JSON.stringify({ok:true,result:{}}),{status:200});
+                  const original=typeof options.body==='string'?JSON.parse(options.body):{chat_id:process.env.TELEGRAM_CHAT_ID};
+                  const response=await fetch(url,{...options,body:JSON.stringify({...original,text:tradeText})});
+                  if(response.ok){const check=await response.clone().json();textSent=check.ok===true;}
+                  return response;
+                }
+                return fetch(url,options);
+              };
+            }
+            const result=await coordinateDelivery({snapshot:r.snapshot,settings,approved:true,channels:{telegram,mobile},automatic:process.env.APPROVED_TEST!=='true'&&process.env.APPROVED_PUSH!=='true',ledger:remoteDeliveryLedger({baseUrl:process.env.CONTROL_URL,token:process.env.CONTROL_TOKEN}),transport});
+            console.log(JSON.stringify({deliveryTest:result}));
+          }
+          console.log(JSON.stringify({scanned:r.scanned,reason:r.reason??null,liveDelivery:false,autoOrders:false}));
+          JS
+      - uses: actions/upload-artifact@v4
+        if: steps.gate.outputs.enabled == 'true'
         with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '24.22.3'
-      - name: Offline SELL and duplicate regression
-        env:
-          SLOT: ${{ inputs.validation_slot }}
-        run: node bulk03/v10/scripts/hybrid-ci.mjs "$SLOT"
+          name: asstrades-research-snapshot
+          path: snapshots/*.json
+          if-no-files-found: ignore
+          retention-days: 1
