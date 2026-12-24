@@ -20,7 +20,7 @@ const keys=['WMA12C','WMA144C','EMA21C','EMA50C','EMA200C','VWAPC'];
 const allLines=['AVWAP30M','VWAP_STANDARD',...Object.keys(extraLines),...keys,...['WMA12','WMA144','EMA21','EMA50','EMA200','VWAP'].flatMap(k=>[k+'H',k+'L']),'VWAPC'];
 const selectedIndicators=['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC'];
 export const HD_INDICATORS=Object.freeze([...selectedIndicators]);
-const mainFrames=['5m','15m','1h'];
+const mainFrames=STATUS_TFS;
 const marketPrice=(market,x)=>Number.isFinite(x)?x.toFixed(['XRPUSD','SOLUSD'].includes(market)?4:2):'WAIT DATA';
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'—';
 export function monitorSettings(raw){

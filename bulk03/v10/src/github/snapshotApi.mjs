@@ -14,7 +14,9 @@ export async function snapshotApi(request,env,provider='GITHUB',expectedGenerati
  const tf=url.searchParams.get('tf'),market=url.searchParams.get('market')??'BTCUSD';
  if(!MARKETS.includes(market))return json({ok:false},400);
  if(!['5m','15m'].includes(tf))return json({ok:false},400);
- const row=await db.prepare("SELECT payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market=? AND tf=? AND generated_at>=?").bind(market,tf,Date.now()-900000).first();
+ const checkpoint=url.searchParams.get('checkpoint')==='1';
+ if(checkpoint&&(env.HYBRID_FREE_MODE!=='true'||typeof env.CONTROL_TOKEN!=='string'||env.CONTROL_TOKEN.length<32||request.headers.get('Authorization')!=='Bearer '+env.CONTROL_TOKEN))return json({ok:false},401);
+ const row=await db.prepare("SELECT payload FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market=? AND tf=?"+(checkpoint?'':' AND generated_at>=?')).bind(market,tf,...(checkpoint?[]:[Date.now()-900000])).first();
  const stored=row?JSON.parse(row.payload):null;
       if(stored?.account!=='ASSTRADES'||stored.market!==market||stored.tf!==tf||
          stored.autoOrders!==false||stored.researchOnly!==true||stored.liveDelivery!==false)
@@ -23,6 +25,12 @@ export async function snapshotApi(request,env,provider='GITHUB',expectedGenerati
  }
  if(request.method!=='POST')return json({ok:false},405);
  if(typeof env.CONTROL_TOKEN!=='string'||env.CONTROL_TOKEN.length<32||request.headers.get('Authorization')!=='Bearer '+env.CONTROL_TOKEN)return json({ok:false},401);
+ if(env.HYBRID_FREE_MODE==='true'&&provider==='GITHUB'){
+  const header=request.headers.get('X-Expected-Generation');
+  if(header==='null')expectedGeneration=null;
+  else if(header&&/^\d+$/.test(header)&&Number.isSafeInteger(Number(header)))expectedGeneration=Number(header);
+  else return json({ok:false,error:'CHECKPOINT_REQUIRED'},400);
+ }
  const raw=await request.text();if(raw.length>200000)return json({ok:false},413);
  const s=JSON.parse(raw),now=Date.now(),span={'5m':300000,'15m':900000}[s.tf];
  if(s.version!==1||s.account!=='ASSTRADES'||!MARKETS.includes(s.market)||!span||s.researchOnly!==true||s.autoOrders!==false||s.liveDelivery!==false||!Number.isFinite(s.price)||!Number.isInteger(s.candleTs)||s.candleTs%span!==0||s.candleTs+span>now||now-s.candleTs>span*3||!Number.isInteger(s.generatedAt)||s.generatedAt>now||now-s.generatedAt>900000)return json({ok:false,error:'INVALID_SNAPSHOT'},400);

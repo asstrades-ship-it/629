@@ -97,8 +97,8 @@ test('scheduled Worker publishes '+side+' once, authenticates bot and uploads on
    assert.ok(png.length<10_000_000);
    const width=png.readUInt32BE(16),height=png.readUInt32BE(20);
    if(page===1){
-    assert.deepEqual([width,height],[1440,1080]);
-    assert.deepEqual(chart.panels.map(p=>p.tf),['5m','15m','1h']);
+    assert.deepEqual([width,height],[2160,4050]);
+    assert.deepEqual(chart.panels.map(p=>p.tf),['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d']);
     assert.match(caption,/5m • .* IST • \d+\.\d{2}/);
    }else if(page===2){
     assert.deepEqual([width,height],[2160,4050]);
@@ -114,7 +114,7 @@ test('scheduled Worker publishes '+side+' once, authenticates bot and uploads on
   assert.equal(photos.length,3);
   assert.deepEqual(result.monitor.charts.map(c=>c.pageNumber),[1,2,3]);
   const sizes=photos.map(([,png])=>[png.readUInt32BE(16),png.readUInt32BE(20)]);
-  assert.deepEqual(sizes[0],[1440,1080]);
+  assert.deepEqual(sizes[0],[2160,4050]);
   assert.deepEqual(sizes[1],[2160,4050]);
   assert.equal(sizes[2][0],720);
   assert.ok(sizes[2][1]>1760);
@@ -303,7 +303,7 @@ test('manual report verifies photo receipts and rejects incomplete responses '+m
 
 test('HD chart always has ten timeframes and exactly fourteen default indicator overlays',()=>{
  const nowMs=Date.UTC(2026,11,15,12);
- const settings=monitorSettings(JSON.stringify({frames:['2h','4h'],hdChart:true,strategies:Array.from({length:26},(_,i)=>'S'+String(i+1).padStart(2,'0'))}));
+ const settings=monitorSettings(JSON.stringify({frames:['2h','4h'],charts:false,hdChart:true,strategies:Array.from({length:26},(_,i)=>'S'+String(i+1).padStart(2,'0'))}));
  const histories=Object.fromEntries(settings.frames.map(tf=>[tf,Array.from({length:500},(_,i)=>({
   ts:nowMs-(500-i)*RESOLUTION_MS[tf],open:1000+i,high:1002+i,low:999+i,close:1001+i,volume:10
  }))]));
@@ -535,9 +535,9 @@ test(pageOne?'scheduled WAIT stays silent with legacy periodic status enabled':'
    const caption=opts.body.get('caption');
    assert.match(caption,/WAIT/);
    assert.match(caption,/Image 1 • Main Chart/);
-   assert.match(caption,/5m \/ 15m \/ 1h/);
+   assert.match(caption,/1m \/ 3m \/ 5m \/ 15m \/ 30m \/ 1h \/ 2h \/ 4h \/ 6h \/ 1d/);
    const png=Buffer.from(await opts.body.get('photo').arrayBuffer());
-   assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[1440,1080]);
+   assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[2160,4050]);
   }
   calls.push(u.pathname.split('/').at(-1));
   return Response.json({ok:true,result:{username:'asstradesbot',message_id:calls.length,photo:[{file_id:'id',width:720,height:1260}]}});

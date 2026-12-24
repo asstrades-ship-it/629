@@ -39,3 +39,10 @@ test('HD report requires all ten ordered panels and renders at Telegram-safe 216
  assert.deepEqual([...raw.subarray(blankRow+1,blankRow+4)],[255,255,255]);
  await assert.rejects(workerChartPng({compact:true,hd:true,panels:timeframes.slice(1).map(tf=>({...panel,tf}))}),/INVALID_HD_LAYOUT/);
 });
+
+test('Image 1 uses ten price-ladder panels at HD dimensions without switching to Image 2',async()=>{
+ const panels=['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d'].map(tf=>({tf,candles:[{open:10,high:12,low:9,close:11}],overlays:{WMA12H:{enabled:true,color:'#008000',values:[12]}}}));
+ const png=Buffer.from(await workerChartPng({pageNumber:1,compact:true,panels}));
+ assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[2160,4050]);
+ assert.ok(png.length<10000000);
+});

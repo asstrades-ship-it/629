@@ -1,12 +1,13 @@
 name: 629 Cloudflare read-only CPU metrics
 on:
   push:
-    branches: [629-bulk06-entry-exit]
+    branches: [629-bulk06-entry-exit, 629-alert-control-repair-2026-12-23]
     paths: ['.github/workflows/629-cloudflare-readonly-metrics.yml']
 permissions:
   contents: read
 jobs:
   metrics:
+    if: github.repository == 'asstrades-ship-it/629'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -16,6 +17,47 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Verify live production checkpoint and alert settings (read-only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const token=process.env.CLOUDFLARE_API_TOKEN;
+          assert.ok(token,'Cloudflare read credential unavailable');
+          const account='0be91e3375cc677d3efbb96d8f97d4a5';
+          const database='f7b694c5-eeac-43d2-87d9-1a0a31e9c7b9';
+          const root='https://api.cloudflare.com/client/v4/accounts/'+account+'/';
+          async function api(path,sql){
+            const response=await fetch(root+path,{method:sql?'POST':'GET',
+              headers:{Authorization:'Bearer '+token,...(sql?{'Content-Type':'application/json'}:{})},
+              body:sql?JSON.stringify({sql}):undefined,redirect:'error',signal:AbortSignal.timeout(15000)});
+            assert.equal(response.status,200,'Cloudflare read failed: HTTP '+response.status);
+            const data=await response.json();assert.equal(data.success,true,'Cloudflare rejected read');return data.result;
+          }
+          const base='workers/scripts/629';
+          const active=(await api(base+'/deployments')).deployments[0].versions;
+          assert.equal(active.length,1);assert.equal(active[0].percentage,100);
+          const config=await api(base+'/settings');
+          const cron=(await api(base+'/schedules')).schedules.map(r=>r.cron);
+          assert.deepEqual(cron,['2-59/5 * * * *']);
+          const binding=config.bindings.find(r=>r.type==='d1'&&r.name==='CONTROL_DB');
+          assert.equal(binding?.id??binding?.database_id,database);
+          const data=await api('d1/database/'+database+'/query',"SELECT payload FROM v15_monitor_settings WHERE account='ASSTRADES'");
+          const row=data[0]?.results?.[0];
+          assert.ok(row?.payload,'Existing monitor preferences not found');
+          const prefs=JSON.parse(row.payload);
+          const healthResponse=await fetch('https://629.asstrades.workers.dev/health',{redirect:'error',signal:AbortSignal.timeout(15000)});
+          assert.equal(healthResponse.status,200);
+          const health=await healthResponse.json();
+          assert.equal(health.app,'629');assert.equal(health.account,'ASSTRADES');assert.equal(health.autoOrders,false);
+          // No credential values, account secrets, or other persisted data are logged.
+          console.log('629_READONLY_BASELINE '+JSON.stringify({version:active[0].version_id,cron,controlDbVerified:true,
+            legacyControls:prefs.alertControlsVersion!==1,markets:Array.isArray(prefs.markets)?prefs.markets:null,
+            image1:typeof prefs.charts==='boolean'?prefs.charts:null,image2:typeof prefs.hdChart==='boolean'?prefs.hdChart:null,
+            image3:typeof prefs.darkChart==='boolean'?prefs.darkChart:null,periodic:typeof prefs.every5mStatus==='boolean'?prefs.every5mStatus:null,
+            scanner:health.scanner,telegram:health.telegram,mobile:health.mobile,autoOrders:health.autoOrders}));
+          JS
       - name: Query Cloudflare Workers invocation CPU metrics (read-only)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
