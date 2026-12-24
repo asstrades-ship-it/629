@@ -29,7 +29,7 @@ function database(){
  }};
 }
 
-for(const side of (isProduction?['BUY','SELL']:['SELL']))for(const pages of [[1,2,3]])
+for(const side of (isProduction?['BUY','SELL']:['SELL']))for(const pages of (isProduction?[[],[1],[2],[3],[1,2],[1,3],[2,3],[1,2,3]]:[[1,2,3]]))
 test('scheduled Worker publishes '+side+' once, authenticates bot and uploads only enabled PNGs ('+pages.join(', ')+')',async t=>{
  const CONTROL_DB=database();
  // Pin the clock so the second idempotency check cannot cross a five-minute candle boundary.
@@ -44,7 +44,7 @@ test('scheduled Worker publishes '+side+' once, authenticates bot and uploads on
   CONTROL_DB.db.exec(readFileSync(new URL('../../migrations/0015_monitor.sql',import.meta.url),'utf8'));
   CONTROL_DB.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(JSON.stringify({alertControlsVersion:1,markets:['BTCUSD'],every5mStatus:true,charts:true,hdChart:true,darkChart:true,telegramText:true}));
  }
- if(pages.length===3){
+ if(isProduction||pages.length===3){
   CONTROL_DB.db.exec(readFileSync(new URL('../../migrations/0016_telegram_outbox.sql',import.meta.url),'utf8'));
  }
  const photos=[],messages=[],calls=[];
@@ -128,10 +128,10 @@ test('scheduled Worker publishes '+side+' once, authenticates bot and uploads on
  }
  assert.equal((await worker.scheduled({},env)).scanned,false);
  assert.equal(photos.length,pages.length);
- if(pages.length===3){
+ if(isProduction||pages.length===3){
   const outbox=CONTROL_DB.db.prepare('SELECT state,part FROM v16_telegram_outbox').get();
   assert.equal(outbox.state,'DONE');
-  assert.equal(outbox.part,4);
+  assert.equal(outbox.part,1+pages.length);
  }else assert.equal(CONTROL_DB.db.prepare('SELECT state FROM v10_delivery_ledger').get().state,'SENT');
  CONTROL_DB.db.close();
 });
@@ -459,6 +459,19 @@ test('outbox resumes only rate-limited part after process restart, respects serv
  f.db.db.close();
 });
 
+for(const code of ['ECONNRESET','ETIMEDOUT']){
+ test('Telegram '+code+' after write never resends',async t=>{
+  const f=outboxFixture();
+  t.after(()=>f.db.db.close());
+  f.add({action:'SELL',messages:['entry'],charts:[]});
+  f.failWith(()=>{throw Object.assign(Error(code),{code});});
+  assert.equal((await f.run()).status,'UNCERTAIN');
+  await f.run(300000);
+  assert.equal(f.calls.length,1);
+  assert.equal(f.status().state,'UNCERTAIN');
+ });
+}
+
 test('ambiguous write and abandoned in-flight claim are quarantined',async()=>{
  for(const crash of [true,false]){
   const f=outboxFixture();
@@ -697,7 +710,22 @@ if(isProduction)test('09 ETH WMA signal survives product-sizing outage and text/
 });
 
 
-test('unversioned D1 controls normalize defaults without rewriting the row; verified saves survive restart',async t=>{
+test('simultaneous monitor saves commit exactly one full set of preferences',async t=>{
+ const db=database();t.after(()=>db.db.close());
+ db.db.exec(readFileSync(new URL('../../migrations/0015_monitor.sql',import.meta.url),'utf8'));
+ const env={CONTROL_DB:db,CONTROL_TOKEN:'x'.repeat(40)};
+ const call=body=>worker.fetch(new Request('https://example.com/background/monitor',{method:body?'POST':'GET',headers:{Authorization:'Bearer '+env.CONTROL_TOKEN},body:body&&JSON.stringify(body)}),env);
+ const {revision}=await (await call()).json();
+ const edits=[true,false].map(on=>({revision,telegram:on,mobile:!on,interval:on?'5m':'15m',settings:{charts:on,markets:on?['ETHUSD']:[]}}));
+ const results=await Promise.all(edits.map(call));
+ assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+ const winner=edits[results.findIndex(r=>r.ok)],current=await (await call()).json();
+ for(const key of ['telegram','mobile','interval'])assert.equal(current[key],winner[key]);
+ assert.deepEqual(current.settings.markets,winner.settings.markets);
+ assert.equal(current.settings.charts,winner.settings.charts);
+});
+
+test('unversioned D1 controls preserve selections without rewriting the row; verified saves survive restart',async t=>{
  const db=database();t.after(()=>db.db.close());
  db.db.exec(readFileSync(new URL('../../migrations/0015_monitor.sql',import.meta.url),'utf8'));
  const legacy={markets:['ETHUSD','SOLUSD'],charts:false,hdChart:true,darkChart:true,summary:true,every5mStatus:true,images:['EMA21C'],strategies:['S02'],indicators:['EMA21C'],signalTf:'15m',widths:{EMA21C:3}};
@@ -705,17 +733,20 @@ test('unversioned D1 controls normalize defaults without rewriting the row; veri
  db.db.prepare("INSERT INTO v15_monitor_settings VALUES('ASSTRADES',?)").run(raw);
  const env={CONTROL_DB:db,CONTROL_TOKEN:'x'.repeat(40)};
  const call=body=>worker.fetch(new Request('https://example.com/background/monitor',{method:body?'POST':'GET',headers:{Authorization:'Bearer '+env.CONTROL_TOKEN},body:body&&JSON.stringify(body)}),env);
- const first=(await (await call()).json()).settings;
- assert.deepEqual(first.markets,['BTCUSD']);
- assert.deepEqual([first.charts,first.hdChart,first.darkChart,first.every5mStatus],[true,false,false,false]);
+ const {settings:first,revision}=await (await call()).json();
+ assert.deepEqual(first.markets,legacy.markets);
+ assert.deepEqual([first.charts,first.hdChart,first.darkChart,first.every5mStatus],[false,true,true,false]);
  assert.deepEqual(first.strategies,legacy.strategies);
  assert.deepEqual(first.indicators,legacy.indicators);
  assert.deepEqual(first.widths,legacy.widths);
  assert.equal(first.signalTf,legacy.signalTf);
  assert.equal(db.db.prepare("SELECT payload FROM v15_monitor_settings WHERE account='ASSTRADES'").get().payload,raw);
  const modified={...first,markets:['ETHUSD','OILUSD'],charts:false,hdChart:true,darkChart:true,every5mStatus:true};
- const saved=(await (await call({settings:modified,telegram:true})).json()).settings;
+ const saved=(await (await call({revision,settings:modified,telegram:true})).json()).settings;
  assert.equal(JSON.parse(db.db.prepare("SELECT payload FROM v15_monitor_settings WHERE account='ASSTRADES'").get().payload).alertControlsVersion,1);
+ const stale=await call({revision,settings:first,telegram:false,mobile:true});
+ assert.equal(stale.status,409);
+ assert.equal((await (await call()).json()).telegram,true);
  assert.deepEqual(saved.markets,['ETHUSD','OILUSD']);
  assert.deepEqual([saved.charts,saved.hdChart,saved.darkChart,saved.every5mStatus],[false,true,true,false]);
  assert.deepEqual((await (await call()).json()).settings,saved);

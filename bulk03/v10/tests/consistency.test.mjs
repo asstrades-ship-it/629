@@ -44,7 +44,7 @@ function fixture(t,worker){
  const env={CONTROL_DB:{prepare(sql){
   const stmt=db.prepare(sql);
   let args=[];
-  return {bind(...v){args=v;return this},first:()=>stmt.get(...args),run:()=>stmt.run(...args)};
+  return {bind(...v){args=v;return this},first:()=>stmt.get(...args),run:()=>({meta:stmt.run(...args)})};
  },batch:items=>items.map(i=>i.run())}};
  const call=async(_,body)=>{
   const response=await worker.monitorApi(new Request('https://fixture.invalid/',body?{method:'POST',body:JSON.stringify(body)}:{}),env);

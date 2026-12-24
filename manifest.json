@@ -1,24 +1,17 @@
-
 {
-  "name": "Delta BTC Monitor",
-  "short_name": "BTC Monitor",
-  "description": "Delta Exchange BTC Market Monitor and Alerts",
-  "start_url": "/delta-btc-monitor/",
-  "scope": "/delta-btc-monitor/",
+  "name": "629",
+  "short_name": "629",
+  "description": "629 Market Monitor and Alerts",
+  "start_url": "/629/",
+  "scope": "/629/",
   "display": "standalone",
   "background_color": "#0b1020",
   "theme_color": "#0b1020",
   "icons": [
     {
-      "src": "icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
+      "src": "icon-629.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
       "purpose": "any"
     }
   ]

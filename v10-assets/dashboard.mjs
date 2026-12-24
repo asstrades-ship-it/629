@@ -150,7 +150,7 @@ export function mountMonitor(call,apply){
      }
     }
    }
-   const data=await call('monitor',write?{interval:model.newInterval,telegram:model.telegram,mobile:model.mobile,settings:model.settings}:undefined);
+   const data=await call('monitor',write?{revision:model.revision,interval:model.newInterval,telegram:model.telegram,mobile:model.mobile,settings:model.settings}:undefined);
    if(write&&JSON.stringify(model.settings.strategies)!==JSON.stringify(data.settings.strategies))
     throw Error('Strategy save could not be verified. Reload settings.');
    if(write)for(const key of ['markets','charts','hdChart','darkChart','telegramText','images','alerts','alertFrames','frames','every5mStatus','buyEntry','sellEntry','directionAlerts','candleRecovery']){
@@ -165,7 +165,7 @@ export function mountMonitor(call,apply){
    apply(data);
    status.textContent=(write?'Saved and applied':'Loaded from Worker')+' · '+(data.settings.strategies.join(' + ')||'WMA12 HIGH/LOW');
    return true;
-  }catch(e){status.textContent=e.message==='HTTP 401'?'Unlock alerts first':e.message;return false;}
+  }catch(e){status.textContent=e.message==='HTTP 409'?'Settings changed on another device. Reload before saving.':e.message==='HTTP 401'?'Unlock alerts first':e.message;return false;}
   finally{load.disabled=false;save.disabled=fields.disabled=!model;}
  }
  load.onclick=()=>sync(false);
