@@ -1,3 +1,4 @@
+import {chartStatus629,chartMaTrend629,chartCrosses629,drawChartMarkers629} from '../github/chartStatus629.mjs';
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -1623,8 +1624,8 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
   }
   __name(change, "change");
   for (const e of changes) if (!fastFrames.includes(e.tf) && fresh(e.tf, e.ts)) change(e);
-  for (const frame of /* @__PURE__ */ new Set([...s.frames, ...fastFrames, s.signalTf, ...s.alertFrames, ...s.summary ? STATUS_TFS : [], ...(automatic&&s.charts?STATUS_TFS:[])])) {
-    const visible=s.frames.includes(frame),span=RESOLUTION_MS[frame];
+  for (const frame of /* @__PURE__ */ new Set([...s.frames, ...fastFrames, s.signalTf, ...s.alertFrames, ...s.summary ? STATUS_TFS : [], ...(s.charts?STATUS_TFS:[])])) {
+    const visible=s.frames.includes(frame)||s.charts,span=RESOLUTION_MS[frame];
     const source=histories[frame];
   const rows=source?.at(-1)?.ts+span<=nowMs?source:source?.filter(c=>c.ts+span<=nowMs);
   const issue=dataReasons[frame]??historyWait09(rows,span,Math.floor(nowMs/span)*span);
@@ -1634,7 +1635,7 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
    if(s.summary)summaryPanels.push({tf:frame,missing:true,reason:issue});
    if(visible||automatic&&s.charts){
     lines.push(frame+' WAIT DATA — '+issue);
-    panels.push({tf:frame,missing:true});
+    panels.push({tf:frame,missing:true,reason:issue});
    }
    continue;
   }
@@ -1677,10 +1678,12 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
     const nearestResistances=lineValues.filter(x=>x.price>c.close).sort((a,b)=>a.price-b.price).slice(0,3);
     const support = state?.low ?? nearestSupports[0]?.price ?? Math.max(...values.filter((v) => v < c.close));
     const resistance = state?.high ?? nearestResistances[0]?.price ?? Math.min(...values.filter((v) => v > c.close));
+    let framePrimary;
     if (frame === s.signalTf) {
       const volumeGate=evaluateVolumeFilter({enabled:s.volumeFilter,maType:s.volumeMA,multiplier:s.multiplier,
      volume:c.volume,volSma20:b.volSma20.at(-2),volEma20:b.volEma20.at(-2)});
     const primary=selectedEntry??primaryEntry({histories,tf:frame,nowMs,rr:s.rr,settings:s,bundle:b,overlays:o,bundles});
+   framePrimary=primary;
    const permitted=primary.action==='BUY'?s.buyEntry:primary.action==='SELL'?s.sellEntry:true;
    const signal=enabled&&permitted?primary:null;
    decision = reportPlan({ ...((product!==undefined||market!=="BTCUSD")?{market,product}:{}), rows, frame, nowMs, signal: first < rows.length && c.ts+span>(lastCloses[frame]??0) ? signal : null, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr,signalOnly:true });
@@ -1690,6 +1693,7 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
      events.push({frame,close:c.ts+span,message:'WMA12 CLOSE CROSSOVER '+primary.closeCrossover+' • information only • close '+fmt(c.close)+' • WMA12C '+fmt(o.WMA12C.values.at(-1))});
       if(c.ts+span===Math.floor(nowMs/span)*span)fastCloses[frame]=c.ts+span;
       decision.checks=primary.checks;
+      decision.rawCandidate=primary.rawCandidate;
       decision.obstacles=primary.obstacles;
       const closed=c.ts+span;
       if(closed===Math.floor(nowMs/span)*span){
@@ -1741,18 +1745,27 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
      dataReasons[frame]=missing?anchorWait09(histories['5m'],c.ts+span,missing[1])??'INSUFFICIENT ANCHOR HISTORY':'INSUFFICIENT INDICATOR WARM-UP';
      lines.push(frame+' WAIT DATA — '+dataReasons[frame]);
     }
-    const latestCross=latestMaCrosses(rows,b,span);
+  framePrimary??=primaryEntry({histories,tf:frame,nowMs:c.ts+span,rr:s.rr,settings:s,bundle:b,overlays:o});
+  const eligible=enabled&&(framePrimary.action==='BUY'?s.buyEntry:framePrimary.action==='SELL'?s.sellEntry:true);
+  const display=chartStatus629({frame,selected:frame===s.signalTf,decision,primary:framePrimary,settings:s,bar:c,span,lastClose:lastCloses[frame]??0,eligible});
+  const maTrend=chartMaTrend629(o);
+    const latestCross=chartCrosses629(rows,o,span,latestMaCrosses(rows,b,span));
+    const priceCrossText=latestCross.filter(e=>Number.isFinite(e.price)&&Number.isFinite(e.value)).map(e=>(e.fresh?'NEW ':'OLD ')+e.pair+' '+e.direction+' '+formatIstTimestamp(e.closedAt)+' PRICE '+fmt(e.price)+' LINE '+fmt(e.value)+' DIFF '+fmt(e.difference)).join(' | ');
     const directionOf=events=>!events.length?"N/A":events.every(e=>e.direction==="ABOVE")?"BULL":events.every(e=>e.direction==="BELOW")?"BEAR":"MIXED";
     const crossDirection=directionOf(latestCross);
     const freshDirection=directionOf(latestCross.filter(e=>e.fresh));
     const historicalDirection=directionOf(latestCross.filter(e=>!e.fresh));
-    if (s.summary) summaryPanels.push({ freshDirection, historicalDirection, crossDirection, freshCount:latestCross.filter(e=>e.fresh).length, plan: frame === s.signalTf ? decision.completedPlan ?? (["BUY","SELL"].includes(decision.action) ? decision.plan : null) : null, eventPrice: frame === s.signalTf ? decision.price : null, tf: frame, closedAt: c.ts + span, close: c.close, above: displayAbove, below: displayBelow, total: displayValues.length, direction: displayDirection, signal: frame === s.signalTf ? decision.action : "WATCH", atr: s.atr ? b.atr14.at(-1) : null, phase: s.levels ? state?.phase : null, maValues:lineValues.map(({indicator,price})=>({name:indicator,source:indicator.endsWith('H')?'high':indicator.endsWith('L')?'low':'close',price})),maSupport:nearestSupports[0]?{name:nearestSupports[0].indicator,value:nearestSupports[0].price}:null,maResistance:nearestResistances[0]?{name:nearestResistances[0].indicator,value:nearestResistances[0].price}:null,maStates:[...keys,'AVWAP1H','AVWAP4H'].map(k=>{const v=displayPrice(k);return !Number.isFinite(v)?'MISSING':c.close>v?'ABOVE':c.close<v?'BELOW':'EQUAL'}) });
+    if (s.summary) summaryPanels.push({ freshDirection, historicalDirection, crossDirection, freshCount:latestCross.filter(e=>e.fresh).length, plan: frame === s.signalTf ? decision.completedPlan ?? (["BUY","SELL"].includes(decision.action) ? decision.plan : null) : null, eventPrice: frame === s.signalTf ? decision.price : null, tf: frame, closedAt: c.ts + span, close: c.close, above: displayAbove, below: displayBelow, total: displayValues.length, direction: displayDirection, ...display, maTrend, atr: s.atr ? b.atr14.at(-1) : null, phase: s.levels ? state?.phase : null, maValues:lineValues.map(({indicator,price})=>({name:indicator,source:indicator.endsWith('H')?'high':indicator.endsWith('L')?'low':'close',price})),maSupport:nearestSupports[0]?{name:nearestSupports[0].indicator,value:nearestSupports[0].price}:null,maResistance:nearestResistances[0]?{name:nearestResistances[0].indicator,value:nearestResistances[0].price}:null,maStates:[...keys,'AVWAP1H','AVWAP4H'].map(k=>{const v=displayPrice(k);return !Number.isFinite(v)?'MISSING':c.close>v?'ABOVE':c.close<v?'BELOW':'EQUAL'}) });
     if (!visible && !(automatic&&s.charts)) continue;
     const volume = volumeStrength(rows, { tf: frame, nowMs });
     const baseline = (s.volumeMA === "SMA20" ? b.volSma20 : b.volEma20).at(-2);
     const sourceLabel=name=>name.endsWith('H')?'High source':name.endsWith('L')?'Low source':name==='VWAPC'?'Close-source daily VWAP':'Close source';
     const details = [
       frame + " \u2022 " + formatIstTimestamp(c.ts + RESOLUTION_MS[frame]) + " \u2022 " + marketPrice(c.close),
+      "MA TREND: "+maTrend,
+      "SIGNAL: "+display.signal+" / "+display.statusText,
+      display.levelText,
+      priceCrossText,
       s.master && "Master MA \u2022 price above " + displayAbove + " / below " + displayBelow + " of " + displayValues.length,
       s.indicators.map((k) => k + " ["+sourceLabel(k)+"] " + fmt(displayPrice(k)) + (Number.isFinite(displayPrice(k)) ? c.close > displayPrice(k) ? " \u2191" : c.close < displayPrice(k) ? " \u2193" : " =" : "")).join(" \xB7 "),
       s.volume && "Volume " + fmt(c.volume) + " " + (volume.status === "OK" ? fmt(volume.ratio) + "\xD7 " + volume.strength : ""),
@@ -1767,8 +1780,8 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
     panels.push({
       crosses: latestCross,
       detail: details,
-      direction: displayDirection,
-      signal: frame === s.signalTf ? decision.action : "WATCH",
+      direction: maTrend,
+      ...display,
       tf: frame,
       closedAt: c.ts + RESOLUTION_MS[frame],
       close: c.close,
@@ -1784,10 +1797,10 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
       volumeStrength: volume.status === "OK" ? volume.strength : null,
       volumeRatio: volume.status === "OK" ? volume.ratio : null,
       levels: s.levels ? [support, resistance].filter(Number.isFinite) : [],
-      overlays: Object.fromEntries(s.indicators.map((k) => [k, { enabled: true, color: s.colors?.[k] ?? o[k].color, style: s.styles?.[k] ?? "solid", width: Math.min(5,s.widths[k] ?? 2), values: (displaySeries[k] ?? o[k].values).slice(-60) }]))
+      overlays: Object.fromEntries([...new Set([...s.indicators,'WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC'])].filter(k=>o[k]).map((k) => [k, { enabled: true, color: s.colors?.[k] ?? o[k].color, style: s.styles?.[k] ?? "solid", width: Math.min(5,s.widths[k] ?? 2), values: (displaySeries[k] ?? o[k].values).slice(-60) }]))
     });
   }
-  if (s.charts) for (const group of (automatic ? [groups[0]] : groups)) {
+  if (s.charts) for (const group of [STATUS_TFS]) {
     const selected = group.map((t) => panels.find((p) => p.tf === t)).filter(Boolean);
     if (selected.length) charts.push({ panels: selected, compact: s.layout === "grid", caption: selected.map((p) => p.tf).join(" / ") + " \u2022 Closed candles IST\n" + selected.map((p) => p.missing ? p.tf + " WAIT DATA — "+dataReasons[p.tf] : p.tf + " \u2022 " + formatIstTimestamp(p.closedAt) + " \u2022 " + marketPrice(p.close) + " \u2022 MA " + p.above + "/" + p.below + (s.atr?" \u2022 ATR " + fmt(p.atr):"") + " \u2022 " + (p.phase ?? "MA levels")).join("\n") });
   }
@@ -3042,7 +3055,7 @@ async function workerChartPng(chart) {
     offsetX = compact ? index % 2 * 720 : 0;
     const top = (compact ? Math.floor(index / 2) : index) * (compact ? 660 : 540);
     rect(0, top, 720, 42, [237, 243, 252]);
-    if (p?.missing) return label(18, top + 12, p.tf + " / WAIT DATA");
+    if (p?.missing){label(18, top + 12, p.tf + " / WAIT DATA");if(p.reason)label(18,top+48,String(p.reason).slice(0,110),muted,1);return;}
     const rows = p?.candles?.slice(-60);
     if (!rows?.length || rows.some((c) => !["open", "high", "low", "close"].every((k) => Number.isFinite(c[k])) || c.high < Math.max(c.open, c.close) || c.low > Math.min(c.open, c.close))) throw Error("INVALID_CHART");
     const end = rows.at(-1);
@@ -3058,13 +3071,14 @@ async function workerChartPng(chart) {
       label(10, top + 8, p.tf, ink, 2);
       rect(65, top + 4, 100, 22, direction === "LONG" ? green : direction === "SHORT" ? bear : amber);
       label(72, top + 8, direction, direction === "LONG" || direction === "SHORT" ? white : ink, direction.length>7?1:2);
-      rect(170, top + 4, 100, 22, signal === "BUY" ? green : signal === "SELL" ? bear : amber);
-      label(176, top + 8, signal, signal === "BUY" || signal === "SELL" ? white : ink, 2);
+      rect(170, top + 4, 100, 22, signal === "BUY" ? blue : ["SELL","SL","EXIT"].includes(signal) ? red : ["HOLD","TARGET","RUNNING"].includes(signal)?[0,128,0]:[255,215,0]);
+      label(176, top + 8, signal, ["BUY","SELL","HOLD","SL","EXIT","TARGET","RUNNING"].includes(signal) ? white : ink, 2);
       rect(275, top + 4, 205, 22, [220, 230, 240]);
       label(280, top + 9, phase, ink, 1);
       label(490, top + 7, (chart.market??"") + " " + marketPrice(end.close), ink, 2);
       if (Number.isFinite(p.closedAt)) label(490, top + 29, ist(p.closedAt), muted, 1);
-      if (Number.isFinite(p.atr)) label(10, top + 30, "ATR " + fmt2(p.atr), muted, 1);
+      if(p.statusText)label(10,top+30,p.statusText.slice(0,76),ink,1);
+      else if (Number.isFinite(p.atr)) label(10, top + 30, "ATR " + fmt2(p.atr), muted, 1);
     }
     if (p.plot) {
       const values2 = p.plot.filter(Number.isFinite);
@@ -3125,6 +3139,7 @@ async function workerChartPng(chart) {
       const vol = Math.round((compact ? 110 : 57) * c.volume / peak);
       if (p.volume && vol > 0) rect(x - 3, top + (compact ? 620 : 398) - vol, 7, vol, color);
     });
+    drawChartMarkers629({p,rows,span:RESOLUTION_MS[p.tf],X,Y,rect,label,top:top+58,plotHeight:height,plotWidth});
     if (p.volume) {
       label(compact ? 569 : 604, top + (compact ? 520 : 374), p.volumeMA ?? "VOL", muted);
       if (compact && p.volumeStrength) label(569, top + 540, p.volumeStrength + " " + fmt2(p.volumeRatio) + "X", ink, 1);
@@ -3146,16 +3161,16 @@ async function workerChartPng(chart) {
       label(x + 14, y, k + " " + fmt2(v) + " " + (end.close > v ? "ABOVE" : end.close < v ? "BELOW" : "EQUAL"), ink, 1);
     });
     if (compact) {
-      const ladder = [{ name: "CLOSE", value: end.close, color: blue }, ...Object.entries(p.overlays ?? {}).filter(([, o]) => o.enabled !== false && Array.isArray(o.values)).map(([name, o]) => ({ name, value: o.values.at(-1), color: /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((v) => parseInt(v, 16)) : ink }))].filter((o) => Number.isFinite(o.value)).sort((a, b) => b.value - a.value);
+      const ladder = [{ name: "CLOSE", value: end.close, color: end.close>=end.open?blue:red }, ...Object.entries(p.overlays ?? {}).filter(([, o]) => o.enabled !== false && Array.isArray(o.values)).map(([name, o]) => ({ name, value: o.values.at(-1), color: /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((v) => parseInt(v, 16)) : ink }))].filter((o) => Number.isFinite(o.value)).sort((a, b) => b.value - a.value);
       rect(539, top + 48, 181, 450, [245, 248, 252]);
-      label(546,top+54,chart.mtfEvent?"PRICE / DIFF":"PRICE / VS MA",ink,2);
+      label(546,top+54,"PRICE / DIFF",ink,2);
       const pitch=Math.min(38,Math.floor(420/ladder.length));
       ladder.forEach((o,i)=>{
         const y=top+76+i*pitch,close=o.name==="CLOSE",d=o.value-end.close;
         const name=o.name.replace("VWAP_STANDARD","DAILY VWAP");
-        const price=marketPrice(o.value),diff=close?"":chart.mtfEvent?(d>0?"+":"")+marketPrice(d):d<0?"ABOVE":d>0?"BELOW":"EQUAL";
-        const fg=close?[255,255,255]:ink;
-        rect(540,y,177,pitch-2,close?[23,37,84]:[255,255,255]);
+        const price=marketPrice(o.value),diff=close?"":(d>0?"+":"")+marketPrice(d);
+        const fg=close?o.color:d>0?red:d<0?[0,128,0]:ink;
+        rect(540,y,177,pitch-2,close?[220,235,255]:[255,255,255]);
         if(!close)rect(541,y,5,pitch-2,o.color);
         const big=pitch>=30;
         const size=big?1.45:1;
@@ -3163,7 +3178,7 @@ async function workerChartPng(chart) {
         const priceSize=Math.min(big?1.7:1,157/(6*(price.length+diff.length+1)));
         const baseline=y+(big?16:Math.floor(pitch/2));
         label(550,baseline,price,fg,priceSize);
-        label(712-diff.length*6*priceSize,baseline,diff,d>0?[185,28,28]:d<0?[21,128,61]:ink,priceSize);
+        label(712-diff.length*6*priceSize,baseline,diff,d>0?red:d<0?[0,128,0]:ink,priceSize);
       });
       if(chart.historicalTest){
         rect(539,top+563,178,53,[23,37,84]);
@@ -3179,7 +3194,8 @@ async function workerChartPng(chart) {
       }
 
     }
-    if (levels.length) label(10, top + (compact ? 650 : 510), "LEVELS " + levels.slice(0, 4).map(fmt2).join(" / "), muted, 1);
+    if(compact&&p.levelText)label(10,top+650,p.levelText.slice(0,116),ink,1);
+    else if (levels.length) label(10, top + (compact ? 650 : 510), "LEVELS " + levels.slice(0, 4).map(fmt2).join(" / "), muted, 1);
   });
   const compressed = new Uint8Array(await new Response(new ReadableStream({start(c){c.enqueue(raw);c.close();}}).pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
   return join(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", join(u32(pw), u32(ph), new Uint8Array([8, 2, 0, 0, 0]))), chunk("IDAT", compressed), chunk("IEND", new Uint8Array()));

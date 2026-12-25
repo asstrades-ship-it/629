@@ -1,3 +1,5 @@
+import {drawChartMarkers629} from './chartStatus629.mjs';
+import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {chartLabels} from './chartLabels.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
 import {STATUS_TFS} from '../engine/mtfStatus.mjs';
@@ -96,7 +98,7 @@ export async function workerChartPng(chart){
  }else panels.forEach((p,index)=>{
   offsetX=compact?(index%2)*720:0; const top=(compact?Math.floor(index/2):index)*540;
   rect(0,top,720,42,[237,243,252]);
-  if(p?.missing)return label(18,top+12,p.tf+' / WAIT DATA');
+  if(p?.missing){label(18,top+12,p.tf+' / WAIT DATA');if(p.reason)label(18,top+48,String(p.reason).slice(0,110),muted,1);return;}
   const rows=p?.candles?.slice(-60);
   if(!rows?.length||rows.some(c=>!['open','high','low','close'].every(k=>Number.isFinite(c[k]))||c.high<Math.max(c.open,c.close)||c.low>Math.min(c.open,c.close)))throw Error('INVALID_CHART');
   const end=rows.at(-1);
@@ -112,18 +114,19 @@ export async function workerChartPng(chart){
    label(10,top+8,p.tf,ink,2);
    rect(65,top+4,100,22,direction==='LONG'?(chart.pageNumber===1?ink:green):direction==='SHORT'?bear:amber);
    label(72,top+8,direction,direction==='MIXED'?ink:white,2);
-   rect(170,top+4,100,22,signal==='BUY'?blue:signal==='SELL'?red:signal==='HOLD'||signal==='RUNNING'?[0,128,0]:[255,215,0]);
-   label(176,top+8,signal,['BUY','SELL','HOLD','RUNNING'].includes(signal)?white:ink,2);
+   rect(170,top+4,100,22,signal==='BUY'?blue:signal==='SELL'?red:signal==='HOLD'||signal==='RUNNING'||signal==='TARGET'?[0,128,0]:signal==='SL'||signal==='EXIT'?red:[255,215,0]);
+   label(176,top+8,signal,['BUY','SELL','HOLD','RUNNING','SL','EXIT','TARGET'].includes(signal)?white:ink,2);
    rect(275,top+4,205,22,[220,230,240]);label(280,top+9,phase,ink,1);
    label(490,top+7,'C '+marketPrice(end.close),end.close>=end.open?blue:red,2);
    if(Number.isFinite(p.closedAt))label(490,top+29,ist(p.closedAt),muted,1);
+   if(p.statusText)label(10,top+30,p.statusText.slice(0,76),ink,1);
    if(hd){
     const crosses=(p.crosses??[]).slice(0,3).map(e=>(e.fresh?'NEW ':'HIST ')+e.pair.replace('dailyVwap','VWAP')+' '+e.direction).join(' | ')||'NO CROSS HISTORY';
     label(10,top+44,'CROSS '+crosses,muted,1);
     const range=['BO '+(p.breakout|| (p.phase==='BREAKOUT'?'ACTIVE':'NONE')),'BD '+(p.breakdown|| (p.phase==='BREAKDOWN'?'ACTIVE':'NONE')),'RT '+(p.retest|| (/^RETEST_/.test(p.phase??'')?p.phase:'NONE'))].join(' | ');
-    label(10,top+59,range.slice(0,112),ink,1);
+    label(10,top+59,(p.levelText||range).slice(0,112),ink,1);
    }else{
-    if(Number.isFinite(p.atr))label(10,top+30,'ATR '+fmt(p.atr),muted,1);
+    if(!p.statusText&&Number.isFinite(p.atr))label(10,top+30,'ATR '+fmt(p.atr),muted,1);
     if(p.breakout)label(10,top+48,p.breakout,ink,1);
     if(p.retest)label(10,top+62,p.retest,ink,1);
    }
@@ -181,6 +184,7 @@ export async function workerChartPng(chart){
    const vol=Math.round(57*c.volume/peak);
    if(p.volume&&vol>0)rect(x-3,top+398-vol,7,vol,color);
   });
+  drawChartMarkers629({p,rows,span:RESOLUTION_MS[p.tf],X,Y,rect,label,top:top+plotTop,plotHeight:height,plotWidth});
   if(p.volume){
    label(compact?494:604,top+374,p.volumeMA??'VOL',muted);
    if(compact&&p.volumeStrength)label(494,top+392,p.volumeStrength+' '+fmt(p.volumeRatio)+'X',ink,1);
@@ -217,13 +221,14 @@ export async function workerChartPng(chart){
   if(compact&&!hd){
    for(const i of [0,Math.floor((rows.length-1)/2),rows.length-1]){const ts=rows[i].ts;if(Number.isFinite(ts))label(Math.min(plotWidth-32,Math.max(10,X(i)-15)),top+400,formatIstTimestamp(ts).slice(11,16),muted,1);}
    rect(0,top+420,720,120,[250,252,254]);
-   label(10,top+424,'LATEST MA CROSSES - COMPLETED CANDLES',ink,1);
+   if(p.levelText)label(10,top+424,p.levelText.slice(0,112),ink,1);
+   if(!p.levelText)label(10,top+424,'LATEST MA CROSSES - COMPLETED CANDLES',ink,1);
    const crosses=p.crosses??[];
    if(!crosses.length)label(10,top+440,'NO CROSS IN AVAILABLE HISTORY',muted,1);
    crosses.slice(0,8).forEach((e,i)=>{
     const x=10+(i%2)*355,y=top+438+Math.floor(i/2)*23;
-    const color=e.direction==='ABOVE'?[20,120,65]:[180,35,45];
-    label(x,y,e.pair.replace('dailyVwap','VWAP')+' '+e.direction,color,2);
+    const color=[126,34,206];
+    label(x,y,(e.pair.replace('dailyVwap','VWAP')+' '+e.direction).slice(0,28),color,2);
     label(x+220,y+14,(e.fresh?'NEW ':'OLD '),e.fresh?[20,120,65]:muted,1);
     label(x,y+14,ist(e.closedAt),muted,1);
    });
