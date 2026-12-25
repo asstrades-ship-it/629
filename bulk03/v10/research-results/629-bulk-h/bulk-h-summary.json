@@ -1,0 +1,325 @@
+{
+  "generatedAt": "2026-12-21T13:01:45.757Z",
+  "researchOnly": true,
+  "automaticOrders": false,
+  "realTelegram": false,
+  "range": {
+    "start": "2026-12-14T05:30:00 IST",
+    "end": "2026-12-21T05:30:00 IST"
+  },
+  "coverage": {
+    "BTCUSD": {
+      "1m": {
+        "expected": 10080,
+        "actual": 10080,
+        "missing": 0
+      },
+      "3m": {
+        "expected": 3360,
+        "actual": 3360,
+        "missing": 0
+      },
+      "5m": {
+        "expected": 2016,
+        "actual": 2016,
+        "missing": 0
+      },
+      "15m": {
+        "expected": 672,
+        "actual": 672,
+        "missing": 0
+      },
+      "30m": {
+        "expected": 336,
+        "actual": 336,
+        "missing": 0
+      },
+      "1h": {
+        "expected": 168,
+        "actual": 168,
+        "missing": 0
+      },
+      "2h": {
+        "expected": 84,
+        "actual": 84,
+        "missing": 0
+      },
+      "4h": {
+        "expected": 42,
+        "actual": 42,
+        "missing": 0
+      },
+      "6h": {
+        "expected": 28,
+        "actual": 28,
+        "missing": 0
+      },
+      "1d": {
+        "expected": 7,
+        "actual": 7,
+        "missing": 0
+      }
+    },
+    "ETHUSD": {
+      "1m": {
+        "expected": 10080,
+        "actual": 10080,
+        "missing": 0
+      },
+      "3m": {
+        "expected": 3360,
+        "actual": 3360,
+        "missing": 0
+      },
+      "5m": {
+        "expected": 2016,
+        "actual": 2016,
+        "missing": 0
+      },
+      "15m": {
+        "expected": 672,
+        "actual": 672,
+        "missing": 0
+      },
+      "30m": {
+        "expected": 336,
+        "actual": 336,
+        "missing": 0
+      },
+      "1h": {
+        "expected": 168,
+        "actual": 168,
+        "missing": 0
+      },
+      "2h": {
+        "expected": 84,
+        "actual": 84,
+        "missing": 0
+      },
+      "4h": {
+        "expected": 42,
+        "actual": 42,
+        "missing": 0
+      },
+      "6h": {
+        "expected": 28,
+        "actual": 28,
+        "missing": 0
+      },
+      "1d": {
+        "expected": 7,
+        "actual": 7,
+        "missing": 0
+      }
+    }
+  },
+  "summary": [
+    {
+      "market": "BTCUSD",
+      "timeframe": "5m",
+      "rr": 3,
+      "rawCross": 1987,
+      "breakout": 431,
+      "breakdown": 450,
+      "retest": 256,
+      "buy": 25,
+      "sell": 49,
+      "wait": 1942,
+      "strongBuy": 10,
+      "strongSell": 21,
+      "sl": 52,
+      "target": 21,
+      "exit": 1,
+      "waitReasons": {
+        "NO_PRIMARY_ENTRY": 441,
+        "WAIT_DATA": 1344,
+        "WAIT_MASTER_TREND_CONFIRMATION": 43,
+        "NO_FRESH_CROSSOVER": 0,
+        "WAIT_TREND_CONFIRMATION": 0,
+        "WAIT_OBSTACLE": 0
+      }
+    },
+    {
+      "market": "BTCUSD",
+      "timeframe": "5m",
+      "rr": 5,
+      "rawCross": 1987,
+      "breakout": 431,
+      "breakdown": 450,
+      "retest": 256,
+      "buy": 20,
+      "sell": 37,
+      "wait": 1959,
+      "strongBuy": 8,
+      "strongSell": 14,
+      "sl": 45,
+      "target": 11,
+      "exit": 1,
+      "waitReasons": {
+        "NO_PRIMARY_ENTRY": 441,
+        "WAIT_DATA": 1344,
+        "WAIT_MASTER_TREND_CONFIRMATION": 43,
+        "NO_FRESH_CROSSOVER": 0,
+        "WAIT_TREND_CONFIRMATION": 0,
+        "WAIT_OBSTACLE": 0
+      }
+    },
+    {
+      "market": "BTCUSD",
+      "timeframe": "15m",
+      "rr": 3,
+      "rawCross": 659,
+      "breakout": 128,
+      "breakdown": 169,
+      "retest": 87,
+      "buy": 19,
+      "sell": 29,
+      "wait": 624,
+      "strongBuy": 12,
+      "strongSell": 18,
+      "sl": 30,
+      "target": 12,
+      "exit": 5,
+      "waitReasons": {
+        "NO_PRIMARY_ENTRY": 334,
+        "WAIT_DATA": 0,
+        "WAIT_MASTER_TREND_CONFIRMATION": 43,
+        "NO_FRESH_CROSSOVER": 0,
+        "WAIT_TREND_CONFIRMATION": 0,
+        "WAIT_OBSTACLE": 0
+      }
+    },
+    {
+      "market": "BTCUSD",
+      "timeframe": "15m",
+      "rr": 5,
+      "rawCross": 659,
+      "breakout": 128,
+      "breakdown": 169,
+      "retest": 87,
+      "buy": 15,
+      "sell": 19,
+      "wait": 638,
+      "strongBuy": 10,
+      "strongSell": 11,
+      "sl": 22,
+      "target": 6,
+      "exit": 5,
+      "waitReasons": {
+        "NO_PRIMARY_ENTRY": 334,
+        "WAIT_DATA": 0,
+        "WAIT_MASTER_TREND_CONFIRMATION": 43,
+        "NO_FRESH_CROSSOVER": 0,
+        "WAIT_TREND_CONFIRMATION": 0,
+        "WAIT_OBSTACLE": 0
+      }
+    },
+    {
+      "market": "ETHUSD",
+      "timeframe": "5m",
+      "rr": 3,
+      "rawCross": 1973,
+      "breakout": 439,
+      "breakdown": 395,
+      "retest": 240,
+      "buy": 32,
+      "sell": 39,
+      "wait": 1945,
+      "strongBuy": 13,
+      "strongSell": 21,
+      "sl": 47,
+      "target": 22,
+      "exit": 2,
+      "waitReasons": {
+        "NO_PRIMARY_ENTRY": 415,
+        "WAIT_DATA": 1344,
+        "WAIT_MASTER_TREND_CONFIRMATION": 58,
+        "NO_FRESH_CROSSOVER": 0,
+        "WAIT_TREND_CONFIRMATION": 0,
+        "WAIT_OBSTACLE": 0
+      }
+    },
+    {
+      "market": "ETHUSD",
+      "timeframe": "5m",
+      "rr": 5,
+      "rawCross": 1973,
+      "breakout": 439,
+      "breakdown": 395,
+      "retest": 240,
+      "buy": 30,
+      "sell": 31,
+      "wait": 1955,
+      "strongBuy": 12,
+      "strongSell": 16,
+      "sl": 46,
+      "target": 12,
+      "exit": 3,
+      "waitReasons": {
+        "NO_PRIMARY_ENTRY": 415,
+        "WAIT_DATA": 1344,
+        "WAIT_MASTER_TREND_CONFIRMATION": 58,
+        "NO_FRESH_CROSSOVER": 0,
+        "WAIT_TREND_CONFIRMATION": 0,
+        "WAIT_OBSTACLE": 0
+      }
+    },
+    {
+      "market": "ETHUSD",
+      "timeframe": "15m",
+      "rr": 3,
+      "rawCross": 654,
+      "breakout": 154,
+      "breakdown": 136,
+      "retest": 72,
+      "buy": 23,
+      "sell": 29,
+      "wait": 620,
+      "strongBuy": 13,
+      "strongSell": 17,
+      "sl": 30,
+      "target": 12,
+      "exit": 9,
+      "waitReasons": {
+        "NO_PRIMARY_ENTRY": 349,
+        "WAIT_DATA": 0,
+        "WAIT_MASTER_TREND_CONFIRMATION": 58,
+        "NO_FRESH_CROSSOVER": 0,
+        "WAIT_TREND_CONFIRMATION": 0,
+        "WAIT_OBSTACLE": 0
+      }
+    },
+    {
+      "market": "ETHUSD",
+      "timeframe": "15m",
+      "rr": 5,
+      "rawCross": 654,
+      "breakout": 154,
+      "breakdown": 136,
+      "retest": 72,
+      "buy": 18,
+      "sell": 21,
+      "wait": 633,
+      "strongBuy": 8,
+      "strongSell": 12,
+      "sl": 20,
+      "target": 6,
+      "exit": 12,
+      "waitReasons": {
+        "NO_PRIMARY_ENTRY": 349,
+        "WAIT_DATA": 0,
+        "WAIT_MASTER_TREND_CONFIRMATION": 58,
+        "NO_FRESH_CROSSOVER": 0,
+        "WAIT_TREND_CONFIRMATION": 0,
+        "WAIT_OBSTACLE": 0
+      }
+    }
+  ],
+  "totals": {
+    "candidateRows": 10752,
+    "tradeRows": 868,
+    "buys": 364,
+    "sells": 504,
+    "telegramMocks": 436
+  }
+}

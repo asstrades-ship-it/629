@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {aggregateEntryCandles} from '../src/engine/backtester.mjs';
+import {handleWorkerRequest,runScanner} from '../src/worker/index.mjs';
+import {executeGitHubScannerGuard} from '../src/github/githubScannerCli.mjs';
+test('duplicate and reversed candles rejected',()=>{assert.throws(()=>aggregateEntryCandles([{ts:300000},{ts:300000}],'5m'));assert.throws(()=>aggregateEntryCandles([{ts:600000},{ts:300000}],'5m'));});
+test('settings unauthorized and missing DB fail closed',async()=>{const url='https://example.com/api/settings';assert.equal((await handleWorkerRequest(new Request(url),{})).status,401);assert.equal((await handleWorkerRequest(new Request(url,{headers:{'X-Settings-Token':'test'}}),{SETTINGS_TOKEN:'test'})).status,503);});
+test('scanner refuses missing DB and live flags',async()=>{assert.equal((await runScanner('CLOUD',{})).executed,false);assert.equal((await runScanner('CLOUD',{DB:{},TELEGRAM_LIVE:'true'})).executed,false);});
+test('github dry run never contacts worker',async()=>{let called=false;const r=await executeGitHubScannerGuard({env:{REQUESTED_MODE:'GITHUB_ACTIVE',SETTINGS_TOKEN:'test',DRY_RUN:'true'},fetchFn:async()=>{called=true;}});assert.equal(r.scanned,false);assert.equal(called,false);});
+test('network error and invalid limit are explicit',async()=>{const url='https://example.com/api/candles';assert.equal((await handleWorkerRequest(new Request(url+'?limit=0'))).status,400);const r=await handleWorkerRequest(new Request(url),{},null,async()=>{throw Error('offline')});assert.equal(r.status,503);assert.equal((await r.json()).reason,'UPSTREAM_NETWORK_ERROR');});

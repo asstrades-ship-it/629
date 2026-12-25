@@ -1,0 +1,9 @@
+CREATE TABLE IF NOT EXISTS v16_telegram_outbox (
+ account TEXT NOT NULL CHECK(account='ASSTRADES'),
+ id TEXT PRIMARY KEY, tf TEXT NOT NULL CHECK(tf IN ('5m','15m')),
+ created INTEGER NOT NULL, due INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+ part INTEGER NOT NULL DEFAULT 0, fallback INTEGER NOT NULL DEFAULT 0,
+ state TEXT NOT NULL CHECK(state IN ('READY','SENDING','UNCERTAIN','FAILED','DONE')),
+ payload TEXT NOT NULL CHECK(length(payload)<=1200000)
+);
+CREATE INDEX IF NOT EXISTS v16_pending ON v16_telegram_outbox(state,due);

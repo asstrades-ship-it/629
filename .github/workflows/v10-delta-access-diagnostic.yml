@@ -1,0 +1,24 @@
+name: V10 Delta Access Diagnostic
+on:
+  push:
+    branches: [bulk03-research-test]
+    paths: ['.github/workflows/v10-delta-access-diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - working-directory: bulk03/v10
+        run: |
+          node --input-type=module <<'JS'
+          import {executePortableScanner} from './src/github/portableScanner.mjs';
+          const r=await executePortableScanner({env:{REQUESTED_MODE:'GITHUB_ACTIVE',DRY_RUN:'false',INDEPENDENT_RESEARCH:'true',ACCOUNT_ISOLATION_ID:'ASSTRADES',TELEGRAM_LIVE:'false',AUTO_ORDERS:'false',SCAN_MARKETS:'BTCUSD',SCAN_TIMEFRAMES:'15m',SCAN_STRATEGIES:'S01'}});
+          console.log(JSON.stringify(r));
+          if(!r.ok||!r.scanned)process.exitCode=1;
+          JS

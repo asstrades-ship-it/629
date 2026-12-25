@@ -1,0 +1,1 @@
+V8: full report rows, comparison endpoint and mobile-layout product/comparison controls. Older reports without rows require rerun. Local HTTP only; no remote deployment or live API verification. Updated V5 title assertion for V8. Browser execution not tested.

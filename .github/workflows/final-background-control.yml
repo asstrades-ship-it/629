@@ -1,0 +1,43 @@
+name: Final Background Research Control
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Research scan or stop (one run only)
+        type: choice
+        options: [STOP_ALL, GITHUB_ACTIVE]
+        default: STOP_ALL
+  push:
+    branches: [bulk03-research-test]
+    paths: ['.github/workflows/final-background-control.yml']
+permissions:
+  contents: read
+concurrency:
+  group: asstrades-final-research
+  cancel-in-progress: false
+jobs:
+  research:
+    if: github.ref == 'refs/heads/bulk03-research-test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify control and scanner
+        working-directory: bulk03/v10
+        env:
+          MODE: ${{ inputs.mode || 'STOP_ALL' }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {executeGitHubScannerGuard} from './src/github/githubScannerCli.mjs';
+          import {MARKETS,STRATEGIES_26} from './src/core/constants.mjs';
+          const env={REQUESTED_MODE:process.env.MODE,DRY_RUN:'false',INDEPENDENT_RESEARCH:'true',ACCOUNT_ISOLATION_ID:'ASSTRADES',TELEGRAM_LIVE:'false',AUTO_ORDERS:'false',SCAN_MARKETS:MARKETS.join(','),SCAN_TIMEFRAMES:'15m',SCAN_STRATEGIES:STRATEGIES_26.map(x=>x.id).join(',')};
+          const r=await executeGitHubScannerGuard({env,fetchFn:env.REQUESTED_MODE==='STOP_ALL'?()=>assert.fail('STOP attempted network'):fetch});
+          console.log(JSON.stringify(r,null,2));
+          assert.equal(r.liveTelegramDispatched,false);
+          assert.equal(r.ok,true);
+          assert.equal(r.scanned,env.REQUESTED_MODE==='GITHUB_ACTIVE');
+          JS

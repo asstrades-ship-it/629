@@ -1,0 +1,22 @@
+name: BTC Release Validation
+on:
+  push:
+    branches: [feature/delta-monitor]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: bulk03/v10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: find src -name '*.mjs' -print0 | xargs -0 -n1 node --check
+      - run: npm test
+      - run: node --test src/github/*.test.mjs

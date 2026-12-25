@@ -1,0 +1,2 @@
+# V10 — GitHub CI staging
+Research only. Copy the package contents into bulk03/ on bulk03-research-test. Copy ci/bulk03-research-tests.yml to repository root .github/workflows/bulk03-research-tests.yml. Do not replace root application files. The template runs tests only, with read-only permissions, no schedule, no deployment or credentials. The archive itself has no active workflow. Remote upload, actual CI execution, mobile hosting, live market connectivity and live handoff remain unverified. Do not apply D1 migrations or deploy. Local dashboard remains loopback only.

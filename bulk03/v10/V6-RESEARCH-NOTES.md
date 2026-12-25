@@ -1,0 +1,1 @@
+V6 adds batch progress polling and JSON report export/import with coverage comparison. Reports are saved by the browser, not D1. No profitability comparison between different periods is implied. Server remains localhost only. Contract inputs still require independent verification. No remote deployment or GitHub upload performed. Existing scheduled workflow remains disabled.

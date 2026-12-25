@@ -17,7 +17,7 @@ on:
         description: Must equal the frozen verified alert commit
         type: string
         required: true
-        default: 95c4ec5de74599f28a6e74ea353d158d824e2f5e
+        default: 047fc56da2175fee80bd620a6d421409f61ac462
       rollback_version_id:
         description: Prior Worker version UUID (rollback only)
         type: string
@@ -33,13 +33,15 @@ concurrency:
   group: asstrades-629-production
   cancel-in-progress: false
 env:
-  CANDIDATE_SHA: 95c4ec5de74599f28a6e74ea353d158d824e2f5e
+  WORKER_SHA256: ab96f1efcf4469567321757eb48b8452e4bf6d33e54c6298cfa3485f927ad7df
+  FRONTEND_SHA256: b8e45064ce39f8550e0dade00da3cd0108f2f0a0e6ab0573b9c05810619af1c2
+  CANDIDATE_SHA: 047fc56da2175fee80bd620a6d421409f61ac462
   CF_BASE: https://api.cloudflare.com/client/v4/accounts/0be91e3375cc677d3efbb96d8f97d4a5/workers/scripts/629
   EXPECTED_D1: f7b694c5-eeac-43d2-87d9-1a0a31e9c7b9
   EXPECTED_CRON: '2-59/5 * * * *'
 jobs:
   validate-and-package:
-    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit' && (github.event_name == 'push' || inputs.candidate_sha == '95c4ec5de74599f28a6e74ea353d158d824e2f5e')
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit' && (github.event_name == 'push' || inputs.candidate_sha == '047fc56da2175fee80bd620a6d421409f61ac462')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -49,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 95c4ec5de74599f28a6e74ea353d158d824e2f5e
+          ref: 047fc56da2175fee80bd620a6d421409f61ac462
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -64,6 +66,7 @@ jobs:
         run: |
           npm run build:worker
           npm run check:worker
+          echo "$WORKER_SHA256  src/worker/production-entry.mjs" | sha256sum -c -
           sha256sum src/worker/production-entry.mjs | tee "$RUNNER_TEMP/worker.sha256"
       - name: Run complete offline regression and Worker integrations
         run: |
@@ -76,15 +79,27 @@ jobs:
           cp src/worker/production-entry.mjs "$RUNNER_TEMP/629-release/production-entry.mjs"
           cp "$RUNNER_TEMP/worker.sha256" "$RUNNER_TEMP/629-release/worker.sha256"
           printf '%s\n' "$CANDIDATE_SHA" > "$RUNNER_TEMP/629-release/candidate.sha"
+      - name: Verify and stage all 29 Pages files from the same commit without publishing
+        working-directory: .
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/629-release"
+          git ls-files index.html sw.js manifest.json icon-629.svg icon-192.png icon-512.png push-setup.html push-setup-v10.html v10-public-push-key.json v10-assets v12-*.js bulk03/v10/src/github/{pushSubscription,cronControls,cronClient}.mjs > "$out/frontend.files"
+          mapfile -t files < "$out/frontend.files"
+          test "${#files[@]}" = 29
+          git archive --format=zip -o "$out/629-frontend.zip" "$CANDIDATE_SHA" -- "${files[@]}"
+          echo "$FRONTEND_SHA256  $out/629-frontend.zip" | sha256sum -c -
+          unzip -tq "$out/629-frontend.zip"
+          sha256sum "${files[@]}" > "$out/frontend.sha256"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: 629-worker-95c4ec5de74599f28a6e74ea353d158d824e2f5e
+          name: 629-worker-047fc56da2175fee80bd620a6d421409f61ac462
           path: ${{ runner.temp }}/629-release/
           if-no-files-found: error
           retention-days: 30
 
   production-preflight:
-    if: github.event_name == 'workflow_dispatch' && (inputs.operation == 'preflight' || (inputs.operation == 'deploy' && vars.ALLOW_629_RELEASE == 'true')) && github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit' && inputs.candidate_sha == '95c4ec5de74599f28a6e74ea353d158d824e2f5e'
+    if: github.event_name == 'workflow_dispatch' && (inputs.operation == 'preflight' || (inputs.operation == 'deploy' && vars.ALLOW_629_RELEASE == 'true')) && github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit' && inputs.candidate_sha == '047fc56da2175fee80bd620a6d421409f61ac462'
     needs: validate-and-package
     environment: production
     runs-on: ubuntu-24.04
@@ -142,7 +157,7 @@ jobs:
           NODE
 
   deploy:
-    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy' && github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit' && inputs.candidate_sha == '95c4ec5de74599f28a6e74ea353d158d824e2f5e' && vars.ALLOW_629_RELEASE == 'true'
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy' && github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit' && inputs.candidate_sha == '047fc56da2175fee80bd620a6d421409f61ac462' && vars.ALLOW_629_RELEASE == 'true'
     needs: [validate-and-package, production-preflight]
     environment: production
     runs-on: ubuntu-24.04
@@ -150,7 +165,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
         with:
-          name: 629-worker-95c4ec5de74599f28a6e74ea353d158d824e2f5e
+          name: 629-worker-047fc56da2175fee80bd620a6d421409f61ac462
           path: release
       - name: Publish immutable version and verify preserved production configuration
         env:
@@ -167,6 +182,8 @@ jobs:
           assert.ok(token&&previous);
           const file=readFileSync('release/production-entry.mjs');
           const expected=readFileSync('release/worker.sha256','utf8').trim().split(/\s+/)[0];
+          assert.equal(expected,process.env.WORKER_SHA256,'Unapproved Worker hash');
+          assert.equal(createHash('sha256').update(readFileSync('release/629-frontend.zip')).digest('hex'),process.env.FRONTEND_SHA256,'Unapproved Pages hash');
           assert.equal(readFileSync('release/candidate.sha','utf8').trim(),process.env.CANDIDATE_SHA);
           assert.equal(createHash('sha256').update(file).digest('hex'),expected,'Artifact SHA-256 mismatch');
           async function api(path,body){
@@ -223,7 +240,7 @@ jobs:
           NODE
 
   manual-rollback:
-    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'rollback' && github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit' && vars.ALLOW_629_RELEASE == 'true'
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'rollback' && inputs.candidate_sha == '047fc56da2175fee80bd620a6d421409f61ac462' && github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-bulk06-entry-exit' && vars.ALLOW_629_RELEASE == 'true'
     environment: production
     runs-on: ubuntu-24.04
     timeout-minutes: 5

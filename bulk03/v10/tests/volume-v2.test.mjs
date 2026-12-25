@@ -1,0 +1,18 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {evaluateVolumeFilter as v} from '../src/engine/volumeFilter.mjs';
+import {computeIndicatorBundle,calcRsi,evaluateMaZone} from '../src/engine/indicators.mjs';
+import {runSmaVsEmaBacktestComparison} from '../src/engine/backtester.mjs';
+const cfg={enabled:true,volume:150,volSma20:100,volEma20:120};
+test('default off',()=>assert.equal(v({}).pass,true));
+test('SMA threshold',()=>assert.equal(v({...cfg,multiplier:1.5}).pass,true));
+test('EMA threshold',()=>assert.equal(v({...cfg,maType:'EMA20',multiplier:1.5}).passed,false));
+test('2x threshold',()=>assert.equal(v({...cfg,multiplier:2}).pass,false));
+test('missing baseline',()=>assert.equal(v({enabled:true,volume:100}).state,'WAIT_DATA'));
+test('zero and negative volume data',()=>{assert.equal(v({...cfg,volSma20:0}).pass,false);assert.equal(v({...cfg,volume:-1}).pass,false)});
+test('invalid settings',()=>assert.throws(()=>v({...cfg,multiplier:3})));
+const start=Date.UTC(2026,11,1);const candles=Array.from({length:3200},(_,i)=>{const close=100+Math.sin(i/8)*5;return {ts:start+i*300000,open:close,high:close+1,low:close-1,close,volume:i%20===0?200:100}});
+test('prior baseline and legacy EMA',()=>{const b=computeIndicatorBundle(candles);assert.equal(b.volSma20[19],105);assert.equal(b.volSma20[18],null);assert.deepEqual(b.volMa20,b.volEma20)});
+test('flat RSI and disabled trend guard',()=>{assert.equal(calcRsi(Array(30).fill(10)).at(-1),50);assert.equal(evaluateMaZone(10,9,11,{trendFilterEnabled:false}).allowedSide,'BOTH')});
+test('ORB session reset',()=>{const b=computeIndicatorBundle(candles);assert.equal(b.orbByIndex[0],null);assert.equal(b.orbByIndex[12].high,Math.max(...candles.slice(0,12).map(c=>c.high)));assert.equal(b.orbByIndex[288],null)});
+test('comparison matrix synthetic smoke: 26 strategies x 4 TF x 2 RR',()=>{for(let i=1;i<=26;i++)for(const timeframe of ['5m','15m','30m','1h'])for(const netRr of [3,5]){const r=runSmaVsEmaBacktestComparison({strategyId:`S${String(i).padStart(2,'0')}`,timeframe,netRr,candles5m:candles,referenceMs:start+3200*300000});assert.equal(r.off.volumeFilter.enabled,false);assert.equal(r.sma20.volumeFilter.maType,'SMA20');assert.equal(r.ema20.volumeFilter.maType,'EMA20')}});

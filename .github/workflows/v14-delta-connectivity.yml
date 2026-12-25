@@ -1,26 +1,140 @@
-name: V14 Delta Connectivity
-on: workflow_dispatch
+name: 629 release checks
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        required: true
+        type: string
 permissions:
   contents: read
+concurrency:
+  group: asstrades-production-deploy
+  cancel-in-progress: false
 jobs:
-  probe:
-    runs-on: ubuntu-latest
+  check:
+    if: github.repository == 'asstrades-ship-it/629' && vars.ALLOW_629_RELEASE == 'true'
+    environment: production
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          node-version: '22'
-      - name: Public candle API compatibility
+          ref: b9fe2e3f8736fc3995c4440bb97cc1f7410808dd
+          persist-credentials: false
+      - env:
+          CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CONTROL: ${{ secrets.CONTROL_TOKEN }}
+          MODE: ${{ inputs.mode }}
+        working-directory: bulk03/v10
         run: |
-          node --input-type=module <<'JS'
-          const end=Math.floor(Date.now()/300000)*300;
-          const u=new URL('https://api.india.delta.exchange/v2/history/candles');
-          for(const [k,v] of Object.entries({symbol:'BTCUSD',resolution:'5m',start:end-260*300,end:end-1}))u.searchParams.set(k,v);
-          const r=await fetch(u,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(20000)});
-          console.log('DELTA_HTTP',r.status,'CONTENT_TYPE',r.headers.get('content-type'));
-          if(!r.ok)throw Error('DELTA_HTTP_'+r.status);
-          const d=await r.json();
-          const rows=Array.isArray(d.result)?d.result:[];
-          console.log('CANDLE_COUNT',rows.length,'LATEST',Math.max(...rows.map(c=>Number(c.time))));
-          if(rows.length<200||Math.max(...rows.map(c=>Number(c.time)))!==end-300)throw Error('STALE_OR_INCOMPLETE');
-          console.log('DELTA_PUBLIC_DATA_PASS');
-          JS
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          import {createHash} from 'node:crypto';
+          const {CF,CONTROL,MODE}=process.env;
+          const notice=s=>console.log('::notice::'+s);
+          const account='0be91e3375cc677d3efbb96d8f97d4a5',root='https://api.cloudflare.com/client/v4',base=root+'/accounts/'+account,script=base+'/workers/scripts/629',db='f7b694c5-eeac-43d2-87d9-1a0a31e9c7b9',host='https://629.asstrades.workers.dev';
+          async function call(url,body,key=CF){
+           const r=await fetch(url,{method:body?'POST':'GET',redirect:'error',headers:{Authorization:'Bearer '+key,'content-type':'application/json'},body:body&&JSON.stringify(body),signal:AbortSignal.timeout(20000)});
+           const d=await r.json();
+           if(!r.ok||d.success===false||d.ok===false)throw Error('HTTP '+r.status+' code '+Number(d.errors?.[0]?.code)+' '+String(d.errors?.[0]?.message??'').slice(0,110));
+           return d;
+          }
+          const cf=async path=>(await call(script+path)).result;
+          const ctl=(path,body)=>call(host+path,body,CONTROL);
+          async function sql(q,params=[]){
+           const res=(await call(base+'/d1/database/'+db+'/query',{sql:q,params})).result;
+           assert.ok(res.every(r=>r.success));return res.at(-1).results;
+          }
+          let stage='baseline';
+          try{
+           const v=(await cf('/deployments')).deployments[0].versions;
+           assert.equal(v.length,1);assert.equal(v[0].percentage,100);
+           const id=v[0].version_id;
+           assert.deepEqual((await cf('/schedules')).schedules.map(s=>s.cron),['2-59/5 * * * *']);
+           const bindings=(await cf('/settings')).bindings;
+           assert.ok(bindings.some(b=>b.type==='d1'&&b.name==='CONTROL_DB'&&(b.id??b.database_id)===db));
+           const health=await ctl('/health');assert.ok(health.autoOrders===false&&health.researchOnly&&health.app==='629');
+           const [n]=await sql("SELECT automatic,mobile,telegram FROM v12_notification_settings WHERE account='ASSTRADES'");
+           notice('active='+id+' channels='+JSON.stringify(n)+' scan='+health.cloudReady+' delivery='+health.deliveryReady+' ordersOff=true');
+           stage='settings';
+           const [m]=await sql("SELECT payload FROM v15_monitor_settings WHERE account='ASSTRADES'");
+           const prefs=JSON.parse(m?.payload??'{}');
+           const tables=await sql("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('v16_telegram_outbox','v10_latest_snapshot','v10_background_events','v10_background_claims','d1_migrations')");
+           stage='snapshot';
+           const snapshots=await sql("SELECT market,generated_at,json_extract(payload,'$.price') price,json_extract(payload,'$.candleTs') ts,json_extract(payload,'$.market') label FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market IN ('BTCUSD','ETHUSD') AND tf='5m'");
+           stage='verify release';
+           assert.equal(id,'f4242640-f5b6-4893-9815-22b0b5d44a96');
+           const markets=['BTCUSD','ETHUSD'];
+           assert.deepEqual(prefs.markets,markets);
+           assert.ok(prefs.indicators.length===14&&prefs.indicators.every(k=>prefs.styles[k]==='solid'&&prefs.widths[k]===2));
+           assert.ok(health.scanner==='CLOUD_ACTIVE'&&health.cloudReady&&health.deliveryReady&&n.automatic===1);
+           const deployed=Date.parse((await cf('/deployments')).deployments[0].created_on);
+           const outbox=await sql("SELECT substr(id,15,6) market,id,state,created,part,attempts FROM v16_telegram_outbox WHERE account='ASSTRADES' AND created>? ORDER BY created DESC LIMIT 6",[deployed]);
+           notice('receipts '+JSON.stringify(outbox));
+           if(MODE==='verify'){
+            stage='live monitor';
+            const config=await ctl('/background/monitor');
+            assert.deepEqual(config.settings.markets,markets);
+            assert.equal(config.interval,'5m');
+            assert.deepEqual(config.settings.indicators,prefs.indicators);
+            assert.ok(config.settings.every5mStatus&&config.settings.charts);
+            for(const market of markets){
+             const snap=snapshots.find(x=>x.market===market);
+             for(const tf of ['5m','15m']){
+              stage=market+' '+tf+' identity';
+              const span=tf==='5m'?300:900,end=Math.floor(Date.now()/1000/span)*span;
+              const d=await ctl('/background/connectivity?market='+market+'&tf='+tf,{});
+              assert.ok(d.ok&&d.account==='ASSTRADES'&&d.diagnosticOnly&&d.market===market&&d.tf===tf&&d.count>=260&&d.lastOpen===(end-span)*1000);
+              const get=async path=>{
+                const r=await fetch('https://api.india.delta.exchange/v2/'+path,{redirect:'error'});
+                assert.ok(r.ok);
+                return (await r.json()).result;
+              };
+              const bars=await get('history/candles?'+new URLSearchParams({symbol:market,resolution:tf,start:end-10*span,end:end-1}));
+              const c=bars.find(x=>Number(x.time)===(end-span));
+              const ticker=await get('tickers/'+market);
+              assert.ok(c&&(!c.symbol||c.symbol===market)&&ticker.symbol===market&&Math.abs(Number(c.close)/Number(ticker.mark_price)-1)<0.05);
+              notice('matched '+market+' '+tf+' open='+d.lastOpen+' close='+Number(c.close));
+              if(tf==='5m'){
+               stage=market+' scheduled snapshot';
+               assert.ok(snap?.generated_at>deployed&&snap.label===market&&snap.generated_at>Date.now()-360000);
+               const prior=bars.find(x=>Number(x.time)*1000===snap.ts);
+               assert.ok(prior&&+prior.close===+snap.price&&snap.ts===Math.floor(snap.generated_at/300000)*300000-300000);
+              }
+             }
+            }
+            const h=await ctl('/health');
+            assert.ok(h.telegram===true&&h.autoOrders===false&&h.scanner==='CLOUD_ACTIVE');
+            notice('629 Telegram active orders off '+new Date().toISOString());
+           }
+           stage='analytics';
+           const query=async query=>{
+             const res=await call(root+'/graphql',{query});
+             if(res.errors?.length)throw Error(res.errors[0].message);
+             return res.data;
+           };
+           const t=new Date(deployed).toISOString();
+           const sample=async(dim='')=>(await query('{viewer{accounts(filter:{accountTag:"'+account+'"}){workersInvocationsAdaptive(limit:80,filter:{scriptName:"629",datetime_geq:"'+t+'"}){dimensions{status datetimeMinute '+dim+'} sum{requests errors} quantiles{cpuTimeP50 cpuTimeP99}}}}}')).viewer.accounts[0].workersInvocationsAdaptive;
+           let stats;
+           stats=await sample('eventType usageModel scriptVersion');
+           notice('scheduled minutes '+JSON.stringify(stats.filter(x=>x.dimensions.eventType!=="fetch"&&new Date(x.dimensions.datetimeMinute).getUTCMinutes()%5===2).sort((a,b)=>b.dimensions.datetimeMinute.localeCompare(a.dimensions.datetimeMinute)).slice(0,4)));
+           if(MODE==='receipts'){
+            stage='outbox readback';
+            const [r]=await sql("SELECT COUNT(*) total, SUM(CASE WHEN state='DONE' THEN 1 ELSE 0 END) delivered,COUNT(DISTINCT substr(id,15,6)) markets FROM v16_telegram_outbox WHERE account='ASSTRADES' AND created>?",[deployed]);
+            const summary=await sql("SELECT market,generated_at, json_extract(payload,'$.signal.action') signal, json_extract(payload,'$.price') price,json_extract(payload,'$.candleTs') candle,json_extract(payload,'$.autoOrders') orders FROM v10_latest_snapshot WHERE account='ASSTRADES' AND market IN ('BTCUSD','ETHUSD') AND tf='5m'");
+            notice('snapshots '+JSON.stringify(summary)+' counts '+JSON.stringify(r));
+            const settings=await cf('/settings');
+            notice('Worker CPU configuration '+JSON.stringify(settings.limits??'default')+' usage_model='+String(settings.usage_model));
+            for(const market of markets){
+             const row=summary.find(s=>s.market===market);
+             const deliveries=outbox.filter(o=>o.market===market&&o.created===row.generated_at);
+             const end=row.candle/1000+300;
+             const candles=await (await fetch('https://api.india.delta.exchange/v2/history/candles?'+new URLSearchParams({symbol:market,resolution:'5m',start:end-900,end:end-1}),{redirect:'error'})).json();
+             const bar=candles.result.find(c=>Number(c.time)===end-300);
+             assert.ok(row.orders===0&&bar&&+bar.close===row.price);
+             notice(market+' verified close '+row.price+' IST '+new Date((end+19800)*1000).toISOString().slice(0,16)+' complete='+deliveries.filter(o=>o.state==='DONE'&&o.part>0).length);
+             if(deliveries.length!==1||deliveries[0].state!=='DONE'||deliveries[0].part<1)process.exitCode=1;
+            }
+           }
+          }catch(e){console.log('::error::'+stage+' '+e.message.slice(0,145));process.exitCode=1}
+          NODE

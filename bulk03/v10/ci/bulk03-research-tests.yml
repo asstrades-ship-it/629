@@ -1,0 +1,24 @@
+name: BULK03 research tests
+on:
+  push:
+    branches: [bulk03-research-test]
+    paths: ['bulk03/**', '.github/workflows/bulk03-research-tests.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    if: github.ref == 'refs/heads/bulk03-research-test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: bulk03
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm test

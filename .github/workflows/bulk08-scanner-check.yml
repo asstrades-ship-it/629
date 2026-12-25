@@ -1,0 +1,30 @@
+name: BULK08 scanner research check
+on:
+  push:
+    branches: [bulk03-research-test]
+    paths: ['.github/workflows/bulk08-scanner-check.yml']
+permissions:
+  contents: read
+jobs:
+  scanner:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - working-directory: bulk03/v10
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {executeGitHubScannerGuard} from './src/github/githubScannerCli.mjs';
+          const env={REQUESTED_MODE:'GITHUB_ACTIVE',DRY_RUN:'false',INDEPENDENT_RESEARCH:'true',ACCOUNT_ISOLATION_ID:'ASSTRADES',TELEGRAM_LIVE:'false',AUTO_ORDERS:'false',SCAN_MARKETS:'BTCUSD',SCAN_TIMEFRAMES:'15m'};
+          const blocked=await executeGitHubScannerGuard({env:{...env,TELEGRAM_LIVE:'true'},fetchFn:()=>{throw Error('Unexpected network')}});
+          assert.equal(blocked.scanned,false);
+          const r=await executeGitHubScannerGuard({env});
+          console.log(JSON.stringify(r));
+          assert.equal(r.liveTelegramDispatched,false);
+          assert.equal(r.researchOnly,true);
+          assert.equal(r.ok,true);
+          assert.equal(r.scanned,true);
+          JS

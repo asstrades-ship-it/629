@@ -1,0 +1,2 @@
+# Scanner delivery research wiring
+Both scanner paths now call the delivery adapter for research events. The adapter is hard-disabled, even if live environment flags are set. A separate telegram-prefixed ledger identity is prepared but not exercised by scanner delivery. No actual Telegram delivery or automatic handoff is implemented by this change. Production source comparison, real shared ledger verification, historical tests and browser checks remain pending.

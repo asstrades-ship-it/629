@@ -1,0 +1,3 @@
+/RUN_629_*.cmd text eol=crlf
+/bulk03/v10/**/*.mjs text eol=lf
+/v10-assets/**/*.mjs text eol=lf

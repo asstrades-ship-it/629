@@ -1,0 +1,16 @@
+name: V13 Cron Regression
+on:
+  push:
+    branches: [v11-unified-alert-test]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test bulk03/v10/src/github/cloudCronControl.test.mjs bulk03/v10/src/github/cronClient.test.mjs bulk03/v10/src/github/workerWebPush.test.mjs bulk03/v10/src/github/workerChartPng.test.mjs bulk03/v10/src/worker/v13ControlAdapter.test.mjs bulk03/v10/src/worker/production-entry.test.mjs

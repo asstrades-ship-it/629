@@ -1,0 +1,39 @@
+name: V10 Background Research
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_research:
+        description: Run research scanner only
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: asstrades-v10-background-research
+  cancel-in-progress: false
+jobs:
+  scan:
+    if: inputs.confirm_research == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+      CONTROL_URL: https://629.asstrades.workers.dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          mkdir -p snapshots
+          node --input-type=module <<'JS'
+          import {runBackground} from './bulk03/v10/src/github/backgroundRunner.mjs';
+          const result=await runBackground({baseUrl:process.env.CONTROL_URL,token:process.env.CONTROL_TOKEN});
+          console.log(JSON.stringify({scanned:result.scanned,reason:result.reason??null,liveDelivery:false,autoOrders:false}));
+          JS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asstrades-research-snapshot
+          path: snapshots/*.json
+          if-no-files-found: ignore
+          retention-days: 1

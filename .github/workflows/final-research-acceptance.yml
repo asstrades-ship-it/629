@@ -1,0 +1,54 @@
+name: FINAL Research Acceptance
+on:
+  push:
+    branches: [bulk03-research-test]
+    paths: ['.github/workflows/final-research-acceptance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    if: github.ref == 'refs/heads/bulk03-research-test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: bulk03/v10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Complete regression suite
+        run: npm test
+      - name: All markets and strategies public scanner
+        run: |
+          node --input-type=module <<'JS'
+          import {executeGitHubScannerGuard} from './src/github/githubScannerCli.mjs';
+          import {MARKETS,STRATEGIES_26} from './src/core/constants.mjs';
+          import assert from 'node:assert/strict';
+          import {writeFileSync} from 'node:fs';
+          const env={REQUESTED_MODE:'GITHUB_ACTIVE',DRY_RUN:'false',INDEPENDENT_RESEARCH:'true',ACCOUNT_ISOLATION_ID:'ASSTRADES',TELEGRAM_LIVE:'false',AUTO_ORDERS:'false',SCAN_MARKETS:MARKETS.join(','),SCAN_TIMEFRAMES:'15m',SCAN_STRATEGIES:STRATEGIES_26.map(x=>x.id).join(',')};
+          const stop=await executeGitHubScannerGuard({env:{...env,REQUESTED_MODE:'STOP_ALL'},fetchFn:()=>assert.fail('STOP must not fetch')});
+          assert.equal(stop.scanned,false);
+          const r=await executeGitHubScannerGuard({env});
+          writeFileSync('final-research-report.json',JSON.stringify(r,null,2));
+          console.log(JSON.stringify(r,null,2));
+          assert.equal(r.liveTelegramDispatched,false);
+          assert.equal(r.results?.length,MARKETS.length);
+          assert.equal(r.ok,true);
+          assert.equal(r.scanned,true);
+          JS
+      - name: Dashboard smoke
+        run: |
+          node src/research/server.mjs > /tmp/final-dashboard.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8767/ > /tmp/final-dashboard.html
+          curl -fsS http://127.0.0.1:8767/research/progress
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: final-research-report
+          path: bulk03/v10/final-research-report.json
+          if-no-files-found: warn

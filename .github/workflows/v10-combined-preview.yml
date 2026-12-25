@@ -1,0 +1,46 @@
+name: V10 Combined Preview Test
+on:
+  push:
+    branches: [bulk03-research-test]
+    paths: ['.github/workflows/v10-combined-preview.yml']
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install matplotlib==3.10.8
+      - run: |
+          node --input-type=module <<'JS'
+          import {combinedPreview} from './bulk03/v10/src/github/combinedPreview.mjs';
+          import {writeFileSync} from 'node:fs';
+          const nowMs=Date.now();
+          for(const chartType of ['candle','ha']){
+            const d=await combinedPreview({chartType,nowMs,preferences:{WMA12H:{enabled:true,width:5},WMA12L:{enabled:false}}});
+            const summary=d.text.split('ENABLED HLC OVERLAYS\n')[1];
+            if(!summary||!summary.includes('WMA12H '+d.chart.overlays.WMA12H.values.at(-1).toFixed(2))||summary.includes('WMA12L ')||d.chart.overlays.WMA12H.width!==5)throw Error('HLC_SYNC_FAILED');
+            if(d.liveDelivery!==false)throw Error('SAFETY_LOCK');
+            writeFileSync(chartType+'.json',JSON.stringify(d));
+            writeFileSync(chartType+'.txt',d.text);
+          }
+          JS
+          python bulk03/v10/src/github/renderCombined.py candle.json candle.png
+          python bulk03/v10/src/github/renderCombined.py ha.json ha.png
+          test -s candle.png && test -s ha.png
+          echo COMBINED_RENDER_PASS_NO_DELIVERY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: combined-research-preview
+          path: |
+            candle.png
+            ha.png
+            candle.txt
+            ha.txt

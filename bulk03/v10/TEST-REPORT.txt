@@ -1,0 +1,458 @@
+
+> delta-monitor-bulk-03-fixed@3.0.0-fixed test
+> node --test tests/*.test.mjs
+
+TAP version 13
+# Subtest: auto research preference and exclusive slot
+ok 1 - auto research preference and exclusive slot
+  ---
+  duration_ms: 11.704492
+  type: 'test'
+  ...
+# Subtest: auto research fails closed
+ok 2 - auto research fails closed
+  ---
+  duration_ms: 36.49634
+  type: 'test'
+  ...
+# Subtest: 4368 unique configurations
+ok 3 - 4368 unique configurations
+  ---
+  duration_ms: 77.845114
+  type: 'test'
+  ...
+# Subtest: missing contract specs block every configuration
+ok 4 - missing contract specs block every configuration
+  ---
+  duration_ms: 447.547056
+  type: 'test'
+  ...
+# Subtest: history exact pagination
+ok 5 - history exact pagination
+  ---
+  duration_ms: 12.478013
+  type: 'test'
+  ...
+# Subtest: history rejects missing candles
+ok 6 - history rejects missing candles
+  ---
+  duration_ms: 1.858872
+  type: 'test'
+  ...
+# Subtest: ranking excludes incomplete and zero trade rows
+ok 7 - ranking excludes incomplete and zero trade rows
+  ---
+  duration_ms: 4.456113
+  type: 'test'
+  ...
+# Subtest: 1. Infrastructure & ASSTRADES isolation
+ok 8 - 1. Infrastructure & ASSTRADES isolation
+  ---
+  duration_ms: 3.914669
+  type: 'test'
+  ...
+# Subtest: 2 & 3. 26 strategies & indicator palette without EMA20/WMA200
+ok 9 - 2 & 3. 26 strategies & indicator palette without EMA20/WMA200
+  ---
+  duration_ms: 0.312349
+  type: 'test'
+  ...
+# Subtest: 4 & 5. MA Zone, retest, 05:30 IST VWAP/AVWAP anchors & reset suppression
+ok 10 - 4 & 5. MA Zone, retest, 05:30 IST VWAP/AVWAP anchors & reset suppression
+  ---
+  duration_ms: 10.755937
+  type: 'test'
+  ...
+# Subtest: 6. Backtester rules: ₹10,000, 5% risk, Net RR 1:3 & 1:5, D/W/M/Y, CSV
+ok 11 - 6. Backtester rules: ₹10,000, 5% risk, Net RR 1:3 & 1:5, D/W/M/Y, CSV
+  ---
+  duration_ms: 274.896886
+  type: 'test'
+  ...
+# Subtest: 7, 8, 10, 12 & 13. Real data only, markets/TFs, fail-closed execution & safety locks
+ok 12 - 7, 8, 10, 12 & 13. Real data only, markets/TFs, fail-closed execution & safety locks
+  ---
+  duration_ms: 65.018894
+  type: 'test'
+  ...
+# Subtest: delivery simulation claims before transport and never retries uncertain outcome
+ok 13 - delivery simulation claims before transport and never retries uncertain outcome
+  ---
+  duration_ms: 7.565143
+  type: 'test'
+  ...
+# Subtest: dashboard sends and restores selected scanner lists
+ok 14 - dashboard sends and restores selected scanner lists
+  ---
+  duration_ms: 18.80048
+  type: 'test'
+  ...
+# Subtest: manual handoff defaults denied and isolates account
+ok 15 - manual handoff defaults denied and isolates account
+  ---
+  duration_ms: 3.145595
+  type: 'test'
+  ...
+# Subtest: local ledger persists duplicate suppression across invocations
+ok 16 - local ledger persists duplicate suppression across invocations
+  ---
+  duration_ms: 30.470729
+  type: 'test'
+  ...
+# Subtest: independent scan uses only Delta, no Worker or D1
+ok 17 - independent scan uses only Delta, no Worker or D1
+  ---
+  duration_ms: 57.170093
+  type: 'test'
+  ...
+# Subtest: wrong account and live delivery blocked before network
+ok 18 - wrong account and live delivery blocked before network
+  ---
+  duration_ms: 0.246501
+  type: 'test'
+  ...
+# Subtest: upstream failure explicit
+ok 19 - upstream failure explicit
+  ---
+  duration_ms: 0.951729
+  type: 'test'
+  ...
+# Subtest: four entry timeframes and OHLCV
+ok 20 - four entry timeframes and OHLCV
+  ---
+  duration_ms: 1.603118
+  type: 'test'
+  ...
+# Subtest: partial and gapped groups excluded
+ok 21 - partial and gapped groups excluded
+  ---
+  duration_ms: 0.234642
+  type: 'test'
+  ...
+# Subtest: risk rejects unaffordable minimum lot; cost-adjusted targets both sides
+ok 22 - risk rejects unaffordable minimum lot; cost-adjusted targets both sides
+  ---
+  duration_ms: 0.675054
+  type: 'test'
+  ...
+# Subtest: persistent claim survives fresh invocation
+ok 23 - persistent claim survives fresh invocation
+  ---
+  duration_ms: 92.01229
+  type: 'test'
+  ...
+# Subtest: persistent ledger fails closed on errors and wrong account
+ok 24 - persistent ledger fails closed on errors and wrong account
+  ---
+  duration_ms: 16.897943
+  type: 'test'
+  ...
+# Subtest: sending claim cannot be reclaimed
+ok 25 - sending claim cannot be reclaimed
+  ---
+  duration_ms: 1.160833
+  type: 'test'
+  ...
+# Subtest: duplicate and reversed candles rejected
+ok 26 - duplicate and reversed candles rejected
+  ---
+  duration_ms: 1.780244
+  type: 'test'
+  ...
+# Subtest: settings unauthorized and missing DB fail closed
+ok 27 - settings unauthorized and missing DB fail closed
+  ---
+  duration_ms: 68.675356
+  type: 'test'
+  ...
+# Subtest: scanner refuses missing DB and live flags
+ok 28 - scanner refuses missing DB and live flags
+  ---
+  duration_ms: 0.510137
+  type: 'test'
+  ...
+# Subtest: github dry run never contacts worker
+ok 29 - github dry run never contacts worker
+  ---
+  duration_ms: 0.510046
+  type: 'test'
+  ...
+# Subtest: network error and invalid limit are explicit
+ok 30 - network error and invalid limit are explicit
+  ---
+  duration_ms: 4.306579
+  type: 'test'
+  ...
+# Subtest: scanner delivery remains locked even with live flags and credentials
+ok 31 - scanner delivery remains locked even with live flags and credentials
+  ---
+  duration_ms: 1.264709
+  type: 'test'
+  ...
+# Subtest: shared claim across two independent callers
+ok 32 - shared claim across two independent callers
+  ---
+  duration_ms: 103.971753
+  type: 'test'
+  ...
+# Subtest: Telegram simulated outcomes fail closed
+ok 33 - Telegram simulated outcomes fail closed
+  ---
+  duration_ms: 0.750377
+  type: 'test'
+  ...
+# Subtest: shared run lock blocks overlapping runs until owner releases
+ok 34 - shared run lock blocks overlapping runs until owner releases
+  ---
+  duration_ms: 7.618008
+  type: 'test'
+  ...
+# Subtest: uncertain shared lock fails closed
+ok 35 - uncertain shared lock fails closed
+  ---
+  duration_ms: 0.873593
+  type: 'test'
+  ...
+# Subtest: recovery requires explicit stop confirmation and matching owner and SHA
+ok 36 - recovery requires explicit stop confirmation and matching owner and SHA
+  ---
+  duration_ms: 8.669913
+  type: 'test'
+  ...
+# Subtest: recovery fails closed on concurrent SHA change or delete failure
+ok 37 - recovery fails closed on concurrent SHA change or delete failure
+  ---
+  duration_ms: 0.689095
+  type: 'test'
+  ...
+# Subtest: disabled transport never contacts network
+ok 38 - disabled transport never contacts network
+  ---
+  duration_ms: 2.120385
+  type: 'test'
+  ...
+# Subtest: wrong bot blocks delivery
+ok 39 - wrong bot blocks delivery
+  ---
+  duration_ms: 5.660542
+  type: 'test'
+  ...
+# Subtest: verified transport sends once and blocks duplicate
+ok 40 - verified transport sends once and blocks duplicate
+  ---
+  duration_ms: 0.981244
+  type: 'test'
+  ...
+# Subtest: uncertain send is not retried
+ok 41 - uncertain send is not retried
+  ---
+  duration_ms: 0.968174
+  type: 'test'
+  ...
+# Subtest: CI template is branch restricted and read only
+ok 42 - CI template is branch restricted and read only
+  ---
+  duration_ms: 17.036085
+  type: 'test'
+  ...
+# Subtest: package contains no enabled workflow or default wrangler configuration
+ok 43 - package contains no enabled workflow or default wrangler configuration
+  ---
+  duration_ms: 5.910348
+  type: 'test'
+  ...
+# Subtest: report excludes blocked and open positions from ranking
+ok 44 - report excludes blocked and open positions from ranking
+  ---
+  duration_ms: 12.375118
+  type: 'test'
+  ...
+# Subtest: invalid report rejected
+ok 45 - invalid report rejected
+  ---
+  duration_ms: 0.467041
+  type: 'test'
+  ...
+# Subtest: research HTTP UI and batch only
+ok 46 - research HTTP UI and batch only
+  ---
+  duration_ms: 128.698897
+  type: 'test'
+  ...
+# Subtest: blocked batch reports full progress without inventing results
+ok 47 - blocked batch reports full progress without inventing results
+  ---
+  duration_ms: 72.573296
+  type: 'test'
+  ...
+# Subtest: research progress endpoint is read only
+ok 48 - research progress endpoint is read only
+  ---
+  duration_ms: 87.762966
+  type: 'test'
+  ...
+# Subtest: product metadata does not authorize backtest assumptions
+ok 49 - product metadata does not authorize backtest assumptions
+  ---
+  duration_ms: 4.367029
+  type: 'test'
+  ...
+# Subtest: product mismatch and network failure fail closed
+ok 50 - product mismatch and network failure fail closed
+  ---
+  duration_ms: 1.846944
+  type: 'test'
+  ...
+# Subtest: matched report delta
+ok 51 - matched report delta
+  ---
+  duration_ms: 0.451989
+  type: 'test'
+  ...
+# Subtest: unmatched and open positions not compared
+ok 52 - unmatched and open positions not compared
+  ---
+  duration_ms: 1.303458
+  type: 'test'
+  ...
+# Subtest: duplicate report rows rejected
+ok 53 - duplicate report rows rejected
+  ---
+  duration_ms: 2.269318
+  type: 'test'
+  ...
+# Subtest: full report retains blocked rows
+ok 54 - full report retains blocked rows
+  ---
+  duration_ms: 1.270479
+  type: 'test'
+  ...
+# Subtest: comparison HTTP endpoint and origin guard
+ok 55 - comparison HTTP endpoint and origin guard
+  ---
+  duration_ms: 55.265423
+  type: 'test'
+  ...
+# Subtest: readiness remains research only even when all products respond
+ok 56 - readiness remains research only even when all products respond
+  ---
+  duration_ms: 2.314397
+  type: 'test'
+  ...
+# Subtest: offline readiness never claims product verification
+ok 57 - offline readiness never claims product verification
+  ---
+  duration_ms: 1.393804
+  type: 'test'
+  ...
+# Subtest: handoff rejects unsafe settings before network access
+ok 58 - handoff rejects unsafe settings before network access
+  ---
+  duration_ms: 0.491178
+  type: 'test'
+  ...
+# Subtest: scanner default OFF
+ok 59 - scanner default OFF
+  ---
+  duration_ms: 1.618792
+  type: 'test'
+  ...
+# Subtest: scanner uses previous SMA and EMA
+ok 60 - scanner uses previous SMA and EMA
+  ---
+  duration_ms: 0.259039
+  type: 'test'
+  ...
+# Subtest: scanner missing baseline fails closed
+ok 61 - scanner missing baseline fails closed
+  ---
+  duration_ms: 0.208182
+  type: 'test'
+  ...
+# Subtest: config exposes default volume
+ok 62 - config exposes default volume
+  ---
+  duration_ms: 50.699636
+  type: 'test'
+  ...
+# Subtest: settings legacy read and validated write
+ok 63 - settings legacy read and validated write
+  ---
+  duration_ms: 3.772807
+  type: 'test'
+  ...
+# Subtest: default off
+ok 64 - default off
+  ---
+  duration_ms: 1.087233
+  type: 'test'
+  ...
+# Subtest: SMA threshold
+ok 65 - SMA threshold
+  ---
+  duration_ms: 0.189215
+  type: 'test'
+  ...
+# Subtest: EMA threshold
+ok 66 - EMA threshold
+  ---
+  duration_ms: 0.165028
+  type: 'test'
+  ...
+# Subtest: 2x threshold
+ok 67 - 2x threshold
+  ---
+  duration_ms: 0.578589
+  type: 'test'
+  ...
+# Subtest: missing baseline
+ok 68 - missing baseline
+  ---
+  duration_ms: 0.133851
+  type: 'test'
+  ...
+# Subtest: zero and negative volume data
+ok 69 - zero and negative volume data
+  ---
+  duration_ms: 0.097807
+  type: 'test'
+  ...
+# Subtest: invalid settings
+ok 70 - invalid settings
+  ---
+  duration_ms: 0.302895
+  type: 'test'
+  ...
+# Subtest: prior baseline and legacy EMA
+ok 71 - prior baseline and legacy EMA
+  ---
+  duration_ms: 69.936365
+  type: 'test'
+  ...
+# Subtest: flat RSI and disabled trend guard
+ok 72 - flat RSI and disabled trend guard
+  ---
+  duration_ms: 6.781445
+  type: 'test'
+  ...
+# Subtest: ORB session reset
+ok 73 - ORB session reset
+  ---
+  duration_ms: 44.745242
+  type: 'test'
+  ...
+# Subtest: comparison matrix synthetic smoke: 26 strategies x 4 TF x 2 RR
+ok 74 - comparison matrix synthetic smoke: 26 strategies x 4 TF x 2 RR
+  ---
+  duration_ms: 8617.877388
+  type: 'test'
+  ...
+1..74
+# tests 74
+# suites 0
+# pass 74
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 10935.992899

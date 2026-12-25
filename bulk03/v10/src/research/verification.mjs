@@ -1,0 +1,10 @@
+import {MARKETS} from '../core/constants.mjs';
+export async function verifyProducts(markets=MARKETS,fetchFn=fetch){
+ if(!Array.isArray(markets)||markets.some(m=>!MARKETS.includes(m)))throw Error('INVALID_MARKETS');
+ return Promise.all(markets.map(async market=>{try{const r=await fetchFn('https://api.india.delta.exchange/v2/products/'+encodeURIComponent(market),{signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('HTTP_'+r.status);const j=await r.json(),p=j.result;if(j.success!==true||p?.symbol!==market)throw Error('PRODUCT_MISMATCH');const tickSize=Number(p.tick_size),contractValue=Number(p.contract_value);if(!Number.isFinite(tickSize)||tickSize<=0||!Number.isFinite(contractValue)||contractValue<=0)throw Error('INVALID_PRODUCT_VALUES');return {market,status:'PRODUCT_FOUND',tickSize,contractValue,contractType:p.contract_type??null,contractUnit:p.contract_unit_currency??null,settlement:p.settling_asset?.symbol??null,state:p.state??null,verifiedAt:new Date().toISOString(),backtestReady:false,reason:'MANUAL_CONTRACT_UNIT_FEE_MARGIN_REVIEW_REQUIRED'};}catch(e){return {market,status:'WAIT_DATA',backtestReady:false,reason:e.message};}}));
+}
+export function compareReports(before,after){
+ const key=r=>JSON.stringify([r.market,r.strategyId,r.timeframe,r.netRr,r.mode,r.multiplier,r.period]);
+ const index=rows=>{if(!Array.isArray(rows))throw Error('INVALID_REPORT');const m=new Map();for(const r of rows){const k=key(r);if(m.has(k))throw Error('DUPLICATE_REPORT_ROW');m.set(k,r);}return m;};
+ const a=index(before),b=index(after);return [...new Set([...a.keys(),...b.keys()])].map(k=>{const x=a.get(k),y=b.get(k);const valid=r=>r?.status==='OK'&&Number.isFinite(r.netPnlInr)&&Number.isFinite(r.totalTrades)&&r.openPositions===0;return {configuration:JSON.parse(k),status:valid(x)&&valid(y)?'COMPARABLE':'WAIT_DATA',previousNetPnlInr:valid(x)?x.netPnlInr:null,currentNetPnlInr:valid(y)?y.netPnlInr:null,deltaNetPnlInr:valid(x)&&valid(y)?Number((y.netPnlInr-x.netPnlInr).toFixed(2)):null,previousRange:x?[x.startMs,x.endMs]:null,currentRange:y?[y.startMs,y.endMs]:null};});
+}

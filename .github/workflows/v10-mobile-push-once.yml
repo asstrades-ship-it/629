@@ -1,0 +1,41 @@
+name: V10 Mobile Push One-shot
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_push:
+        type: boolean
+        description: Send one ASSTRADES research test notification
+        default: false
+permissions:
+  contents: read
+jobs:
+  push:
+    if: inputs.confirm_push == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+      VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+      PUSH_SUBSCRIPTION: ${{ secrets.ASSTRADES_PUSH_SUBSCRIPTION }}
+      VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - name: One-shot research push
+        run: |
+          node --input-type=module <<'JS'
+          import webpush from 'web-push';
+          import {combinedPreview} from './bulk03/v10/src/github/combinedPreview.mjs';
+          import {sharedAlertSnapshot} from './bulk03/v10/src/github/sharedAlertSnapshot.mjs';
+          import {sendMobilePushTest} from './bulk03/v10/src/github/mobilePush.mjs';
+          for(const k of ['VAPID_PUBLIC_KEY','VAPID_PRIVATE_KEY','PUSH_SUBSCRIPTION','VAPID_SUBJECT'])if(!process.env[k])throw Error('MISSING_'+k);
+          try{
+            webpush.setVapidDetails(process.env.VAPID_SUBJECT,process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY);
+            const snapshot=sharedAlertSnapshot(await combinedPreview({market:'BTCUSD',tf:'15m'}));
+            const result=await sendMobilePushTest({snapshot,subscription:JSON.parse(process.env.PUSH_SUBSCRIPTION),sendNotification:webpush.sendNotification.bind(webpush),approved:true});
+            console.log(JSON.stringify(result));
+          }catch(e){console.error('PUSH_TEST_FAILED',Number.isInteger(e.statusCode)?e.statusCode:'CONFIG_OR_SCAN');process.exitCode=1;}
+          JS

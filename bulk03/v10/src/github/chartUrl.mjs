@@ -1,0 +1,1 @@
+export function chartUrl(s){const u=new URL('https://asstrades-ship-it.github.io/629/');for(const [k,v] of Object.entries({symbol:s.market,tf:s.tf,view:'chart',account:'ASSTRADES'}))u.searchParams.set(k,v);return u.href;}

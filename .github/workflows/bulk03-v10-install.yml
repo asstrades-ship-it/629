@@ -1,0 +1,34 @@
+name: Install V10 research source
+on:
+  push:
+    branches: [bulk03-research-test]
+    paths: ['.github/workflows/bulk03-v10-install.yml']
+permissions:
+  contents: write
+jobs:
+  install:
+    if: github.ref == 'refs/heads/bulk03-research-test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract and commit source only
+        run: |
+          python - <<'PY'
+          import zipfile, pathlib, stat
+          dest = pathlib.Path('bulk03/v10')
+          assert not dest.exists(), 'Destination already exists'
+          with zipfile.ZipFile('bulk03/DELTA-MONITOR-BULK-03-V10-CI-RESEARCH.zip') as z:
+              for item in z.infolist():
+                  p = pathlib.PurePosixPath(item.filename)
+                  assert not p.is_absolute() and '..' not in p.parts
+                  assert not stat.S_ISLNK(item.external_attr >> 16)
+                  if any(x in ('.git','.github','node_modules') or x.startswith('.env') or x.endswith(('.pem','.key')) for x in p.parts):
+                      continue
+                  z.extract(item, dest)
+          assert (dest/'package.json').is_file()
+          PY
+          git add -- bulk03/v10
+          git diff --cached --stat
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Install V10 isolated research source"
+          git push origin HEAD:refs/heads/bulk03-research-test

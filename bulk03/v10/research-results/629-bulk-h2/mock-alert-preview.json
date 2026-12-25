@@ -1,0 +1,76 @@
+{
+  "researchOnly": true,
+  "realTelegram": false,
+  "automaticOrders": false,
+  "alerts": [
+    {
+      "type": "READY",
+      "text": "READY LONG — WMA12 CLOSE crossover awaiting 5m entry confirmation",
+      "image": "mock-ready.png",
+      "delivery": "text_and_enabled_images",
+      "live": false
+    },
+    {
+      "type": "BUY",
+      "text": "AUTOMATIC RESEARCH — NOT A LIVE SIGNAL | 629 BTCUSD | BUY / LONG",
+      "image": "mock-buy.png",
+      "delivery": "text_and_enabled_images",
+      "live": false
+    },
+    {
+      "type": "SELL",
+      "text": "AUTOMATIC RESEARCH — NOT A LIVE SIGNAL | 629 BTCUSD | SELL / SHORT",
+      "image": "mock-sell.png",
+      "delivery": "text_and_enabled_images",
+      "live": false
+    },
+    {
+      "type": "RETEST",
+      "text": "CONFIRMED RETEST — valid without another fresh crossover",
+      "image": "mock-retest.png",
+      "delivery": "text_and_enabled_images",
+      "live": false
+    },
+    {
+      "type": "STRONG_MOVEMENT",
+      "text": "STRONG MOVEMENT — ATR body and range confirmation",
+      "image": "mock-strong-movement.png",
+      "delivery": "text_and_enabled_images",
+      "live": false
+    },
+    {
+      "type": "EXIT_WARNING",
+      "text": "EXIT WARNING — advisory 15m or higher channel state",
+      "image": "mock-exit-warning.png",
+      "delivery": "advisory_text_no_primary_entry_change",
+      "live": false
+    },
+    {
+      "type": "EXIT",
+      "text": "STRATEGY EXIT",
+      "image": "mock-exit.png",
+      "delivery": "text_and_enabled_images",
+      "live": false
+    },
+    {
+      "type": "SL",
+      "text": "STOP LOSS HIT | Original SL | Exit price | Final points",
+      "image": "mock-sl.png",
+      "delivery": "text_and_enabled_images",
+      "live": false
+    },
+    {
+      "type": "TARGET",
+      "text": "TARGET HIT",
+      "image": "mock-target.png",
+      "delivery": "text_and_enabled_images",
+      "live": false
+    }
+  ],
+  "imageControls": {
+    "image1": "ON",
+    "image2": "OFF",
+    "image3": "OFF",
+    "image3EventOnly": true
+  }
+}

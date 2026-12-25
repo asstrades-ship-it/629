@@ -1,0 +1,18 @@
+# Reference only. Do not deploy until existing production entrypoint is merged.
+name = "629"
+main = "src/worker/production-entry.mjs"
+compatibility_date = "2026-12-13"
+account_id = "0be91e3375cc677d3efbb96d8f97d4a5"
+
+[triggers]
+crons = []
+
+[vars]
+CLOUD_SCAN_READY = "false"
+CLOUD_DELIVERY_READY = "false"
+CLOUD_CRON_READY = "false"
+
+[[d1_databases]]
+binding = "CONTROL_DB"
+database_name = "delta-monitor-v10-research-control"
+database_id = "f7b694c5-eeac-43d2-87d9-1a0a31e9c7b9"

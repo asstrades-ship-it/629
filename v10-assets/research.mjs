@@ -75,6 +75,25 @@ export function mountBacktest(symbol,preferences){
 }
 
 // The chart is a new-entry preview. Only the scheduled monitor tracks open scenarios.
+// Live estimates only. Delta India GST applies to both commissions, not notional or funding.
+function sizeAlertTrade(input){
+ const {entry,stop,side,rr,spec}=input;
+ const d=side==='LONG'?1:-1, tick=spec.tickSize, feeRate=spec.feeRate*1.18;
+ if(!(d*(entry-stop)>0&&stop>0&&entry>0&&rr>0))return null;
+ const result=sizeNetTrade({...input,spec:{...spec,feeRate}});
+ if(!result)return null;
+ const net=trigger=>{
+  const fill=Math.round(trigger*(1-d*spec.slippagePct)/tick)*tick;
+  return d*(fill-entry)-feeRate*(entry+fill)-entry*spec.fundingRatePer8h*3;
+ };
+ // Rounding a slipped fill to a tick can undershoot the requested net multiple.
+ const loss=-net(stop);
+ if(!(loss>0))return null;
+ let target=result.target;
+ if(net(target)<rr*loss)target=Math.round(target/tick+d)*tick;
+ if(!(target>0&&net(target)>=rr*loss))return null;
+ return {...result,target};
+}
 export function chartPlan(closed,market,settings,reference,span,now=Date.now()){
  const rows=closed.filter(c=>!span||c.t+span<=now).slice(-500).map(({t,o,h,l,c,v})=>({ts:t,open:o,high:h,low:l,close:c,volume:v}));
  if(rows.length<200)return {action:'WAIT',reason:'WAIT DATA'};
@@ -86,7 +105,7 @@ export function chartPlan(closed,market,settings,reference,span,now=Date.now()){
  const entry=rows.at(-1).close,long=signal.action==='BUY',atr=b.atr14.at(-1);
  const stop=Math.round((entry+(long?-1:1)*1.5*atr)/tickSize)*tickSize;
  const spec={contractSizeUsd,tickSize,feeRate,marginRate,lotSize:1,slippagePct:.0002,fundingRatePer8h:.0001};
- const targets=[3,5].map(rr=>sizeNetTrade({side:long?'LONG':'SHORT',entry,stop,budget:500,capital:10000,spec,fx:85,rr})?.target);
+ const targets=[3,5].map(rr=>sizeAlertTrade({side:long?'LONG':'SHORT',entry,stop,budget:500,capital:10000,spec,fx:85,rr})?.target);
  if(!(atr>0&&stop>0&&targets[settings.rr===5?1:0]))return {action:'WAIT',reason:'Risk limit'};
  return {...signal,entry,stop,targets};
 }
