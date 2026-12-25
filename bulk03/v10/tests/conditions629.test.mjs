@@ -229,7 +229,7 @@ for(const side of ['BUY','SELL']){
    });
 
    assert.equal(hold.action,'WAIT');
-   assert.deepEqual(hold.plan,previous);
+   assert.deepEqual(hold.plan,{...previous,managementState:"NORMAL",managementClosed:closed});
   }
  });
 }

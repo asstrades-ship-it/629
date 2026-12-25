@@ -94,9 +94,9 @@ for(const [action,fixture] of Object.entries(examples)){
   }
  });
 }
-test('indicator set stays fixed while explicit line widths remain available',async()=>{
- const names=['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC'];
- const m=await replay(examples.WAIT,JSON.stringify({indicators:['EMA21H','WMA144C'],widths:{EMA50H:5}}));
+test('indicator selection is respected while explicit line widths remain available',async()=>{
+ const names=['EMA21H','WMA144C','EMA50H'];
+ const m=await replay(examples.WAIT,JSON.stringify({indicators:names,widths:{EMA50H:5}}));
  for(const p of m.report.charts.flatMap(c=>c.panels??[])){
   assert.deepEqual(Object.keys(p.overlays),names);
   assert.equal(p.overlays.EMA50H.width,5);
@@ -130,4 +130,11 @@ test('all ten native histories keep independent timestamps and OHLC, missing 4h 
  const partial=await summary({...fixture,data:{...fixture.data,'4h':[]}});
  assert.equal(partial.find(p=>p.tf==='4h').missing,true);
  assert.deepEqual(partial.find(p=>p.tf==='1h'),all.find(p=>p.tf==='1h'));
+});
+
+test('disabled overlays cannot change candle scaling, pixels or legends',async()=>{
+ const candles=Array.from({length:60},(_,i)=>({ts:i*300000,open:100,close:101,high:102,low:99}));
+ const render=overlays=>workerChartPng({tf:'5m',candles,overlays});
+ const hidden={enabled:false,color:'#DEADBE',values:candles.map(()=>99999)};
+ assert.deepEqual(await render({WMA12H:hidden}),await render({}));
 });

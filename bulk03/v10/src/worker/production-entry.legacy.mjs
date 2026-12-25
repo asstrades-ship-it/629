@@ -1797,7 +1797,7 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
       volumeStrength: volume.status === "OK" ? volume.strength : null,
       volumeRatio: volume.status === "OK" ? volume.ratio : null,
       levels: s.levels ? [support, resistance].filter(Number.isFinite) : [],
-      overlays: Object.fromEntries([...new Set([...s.indicators,'WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC'])].filter(k=>o[k]).map((k) => [k, { enabled: true, color: s.colors?.[k] ?? o[k].color, style: s.styles?.[k] ?? "solid", width: Math.min(5,s.widths[k] ?? 2), values: (displaySeries[k] ?? o[k].values).slice(-60) }]))
+      overlays: Object.fromEntries(s.indicators.filter(k=>o[k]&&o[k].enabled!==false).map((k) => [k, { enabled: true, color: s.colors?.[k] ?? o[k].color, style: s.styles?.[k] ?? "solid", width: Math.min(5,s.widths[k] ?? 2), values: (displaySeries[k] ?? o[k].values).slice(-60) }]))
     });
   }
   if (s.charts) for (const group of [STATUS_TFS]) {
@@ -3015,7 +3015,7 @@ async function workerChartPng(chart) {
   const panels = chart?.panels ?? [chart], summary = chart?.summary;
   if (!panels.length || panels.length > 10 || summary?.length > 10) throw Error("INVALID_CHART");
   const compact = !!chart?.compact && !summary;
-  const w = compact ? 1440 : 720, h = summary ? chart.page ? 880 : (summary.some(p=>p.plan || Number.isFinite(p.eventPrice)) ? 610 : 470) : (compact ? 660 : 540) * (compact ? Math.ceil(panels.length / 2) : panels.length), scale = 2, pw = w * scale, ph = h * scale, stride = pw * 3 + 1;
+  const w = compact ? 1440 : 720, h = summary ? chart.page ? 880 : (summary.some(p=>p.plan || Number.isFinite(p.eventPrice)) ? 610 : 470) : (compact ? 660 : 540) * (compact ? Math.ceil(panels.length / 2) : panels.length), scale = (w+h)*2>10000 ? 1.5 : 2, pw = w * scale, ph = h * scale, stride = pw * 3 + 1;
   let offsetX = 0;
   const raw = new Uint8Array(stride * ph).fill(255);
   for (let i = 0; i < ph; i++) raw[i * stride] = 0;

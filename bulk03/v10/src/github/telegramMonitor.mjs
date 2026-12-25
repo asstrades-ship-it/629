@@ -322,17 +322,18 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
   if(!visible)continue;
   const latestCross=chartCrosses629(rows,o,span,latestMaCrosses(rows,b,span));
   const priceCrossText=latestCross.filter(e=>Number.isFinite(e.price)&&Number.isFinite(e.value)).map(e=>(e.fresh?'NEW ':'OLD ')+e.pair+' '+e.direction+' '+formatIstTimestamp(e.closedAt)+' PRICE '+fmt(e.price)+' LINE '+fmt(e.value)+' DIFF '+fmt(e.difference)).join(' | ');
-  const indicatorDetails=HD_INDICATORS.map(name=>{
+  const visibleIndicators=s.indicators.filter(k=>o[k]?.enabled!==false);
+  const indicatorDetails=visibleIndicators.map(name=>{
    const source=name.endsWith('H')?'high':name.endsWith('L')?'low':name==='VWAPC'?'close':'close';
    const value=price(name);
    return name+' source '+source+' '+fmt(value)+' Δ '+fmt(value-c.close);
   }).join(' · ');
-  const levelDetails=HD_INDICATORS.map(name=>({name,value:price(name)})).filter(x=>Number.isFinite(x.value));
+  const levelDetails=visibleIndicators.map(name=>({name,value:price(name)})).filter(x=>Number.isFinite(x.value));
   const nearestSupports=levelDetails.filter(x=>x.value<c.close).sort((a,b)=>b.value-a.value).slice(0,3);
   const nearestResistances=levelDetails.filter(x=>x.value>c.close).sort((a,b)=>a.value-b.value).slice(0,3);
   const indicatorAbove=levelDetails.filter(x=>x.value<c.close).length;
   const indicatorBelow=levelDetails.filter(x=>x.value>c.close).length;
-  const indicatorAlignment=indicatorAbove===HD_INDICATORS.length?'LONG':indicatorBelow===HD_INDICATORS.length?'SHORT':'MIXED';
+  const indicatorAlignment=!visibleIndicators.length?'WAIT DATA':indicatorAbove===visibleIndicators.length?'LONG':indicatorBelow===visibleIndicators.length?'SHORT':'MIXED';
   const frameEvents=events.filter(e=>e.frame===frame);
   const eventText=(pattern)=>frameEvents.filter(e=>pattern.test(e.message)).map(e=>e.message).join(' | ');
   const breakout=eventText(/\bBREAKOUT\b/);
@@ -346,7 +347,7 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
    display.levelText,
    priceCrossText,
    frame+' • '+formatIstTimestamp(c.ts+RESOLUTION_MS[frame])+' • '+marketPrice(market,c.close)+' • OHLC '+fmt(c.open)+' / '+fmt(c.high)+' / '+fmt(c.low)+' / '+fmt(c.close),
-   'MA ALIGNMENT '+indicatorAlignment+' • price above '+indicatorAbove+' / below '+indicatorBelow+' of '+HD_INDICATORS.length,
+   'MA ALIGNMENT '+indicatorAlignment+' • price above '+indicatorAbove+' / below '+indicatorBelow+' of '+visibleIndicators.length,
    'INDICATORS: '+indicatorDetails,
    'NEAREST SUPPORTS '+nearestSupports.map(x=>x.name+' '+fmt(x.value)+' Δ '+fmt(x.value-c.close)).join(' / '),
    'NEAREST RESISTANCES '+nearestResistances.map(x=>x.name+' '+fmt(x.value)+' Δ +'+fmt(x.value-c.close)).join(' / '),
@@ -354,8 +355,8 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
    'BREAKOUT '+(breakout|| (activePhase==='BREAKOUT'?'ACTIVE':'NONE'))+' • BREAKDOWN '+(breakdown|| (activePhase==='BREAKDOWN'?'ACTIVE':'NONE'))+' • RETEST '+(retest|| (/^RETEST_/.test(activePhase)?activePhase:'NONE'))
   ].filter(Boolean).join('\n');
   lines.push(details);
-  const reportOverlays=Object.fromEntries(HD_INDICATORS.map(k=>[k,{enabled:true,color:s.colors?.[k]??o[k].color,style:s.styles?.[k]??o[k].style??'solid',width:Math.min(5,s.widths[k]??2),values:o[k].values.slice(-60)}]));
-  panels.push({channel,crosses:latestCross,detail:details,direction:maTrend,...display,tf:frame,closedAt:c.ts+RESOLUTION_MS[frame],close:c.close,above:indicatorAbove,below:indicatorBelow,total:HD_INDICATORS.length,atr:s.atr?b.atr14.at(-1):null,phase:activePhase,
+  const reportOverlays=Object.fromEntries(visibleIndicators.map(k=>[k,{enabled:true,color:s.colors?.[k]??o[k].color,style:s.styles?.[k]??o[k].style??'solid',width:Math.min(5,s.widths[k]??2),values:o[k].values.slice(-60)}]));
+  panels.push({channel,crosses:latestCross,detail:details,direction:maTrend,...display,tf:frame,closedAt:c.ts+RESOLUTION_MS[frame],close:c.close,above:indicatorAbove,below:indicatorBelow,total:visibleIndicators.length,atr:s.atr?b.atr14.at(-1):null,phase:activePhase,
    candles:rows.slice(-60),volume:false,
    levels:[support,resistance].filter(Number.isFinite),nearestSupports,nearestResistances,
    overlays:reportOverlays,breakout,breakdown,retest,alignment:indicatorAlignment});

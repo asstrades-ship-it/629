@@ -1965,7 +1965,7 @@ function telegramMonitor({ dataReasons = {}, market = "BTCUSD", product, automat
       volumeStrength: volume.status === "OK" ? volume.strength : null,
       volumeRatio: volume.status === "OK" ? volume.ratio : null,
       levels: s.levels ? [support, resistance].filter(Number.isFinite) : [],
-      overlays: Object.fromEntries([.../* @__PURE__ */ new Set([...s.indicators, "WMA12H", "WMA12C", "WMA12L", "EMA21C", "EMA50H", "EMA50C", "EMA50L", "WMA144H", "WMA144C", "WMA144L", "EMA200H", "EMA200C", "EMA200L", "VWAPC"])].filter((k) => o[k]).map((k) => [k, { enabled: true, color: s.colors?.[k] ?? o[k].color, style: s.styles?.[k] ?? "solid", width: Math.min(5, s.widths[k] ?? 2), values: (displaySeries[k] ?? o[k].values).slice(-60) }]))
+      overlays: Object.fromEntries(s.indicators.filter((k) => o[k] && o[k].enabled !== false).map((k) => [k, { enabled: true, color: s.colors?.[k] ?? o[k].color, style: s.styles?.[k] ?? "solid", width: Math.min(5, s.widths[k] ?? 2), values: (displaySeries[k] ?? o[k].values).slice(-60) }]))
     });
   }
   if (s.charts) for (const group of [STATUS_TFS]) {
@@ -3118,7 +3118,7 @@ async function workerChartPng(chart) {
   const panels = chart?.panels ?? [chart], summary = chart?.summary;
   if (!panels.length || panels.length > 10 || summary?.length > 10) throw Error("INVALID_CHART");
   const compact = !!chart?.compact && !summary;
-  const w = compact ? 1440 : 720, h = summary ? chart.page ? 880 : summary.some((p) => p.plan || Number.isFinite(p.eventPrice)) ? 610 : 470 : (compact ? 660 : 540) * (compact ? Math.ceil(panels.length / 2) : panels.length), scale = 2, pw = w * scale, ph = h * scale, stride = pw * 3 + 1;
+  const w = compact ? 1440 : 720, h = summary ? chart.page ? 880 : summary.some((p) => p.plan || Number.isFinite(p.eventPrice)) ? 610 : 470 : (compact ? 660 : 540) * (compact ? Math.ceil(panels.length / 2) : panels.length), scale = (w + h) * 2 > 1e4 ? 1.5 : 2, pw = w * scale, ph = h * scale, stride = pw * 3 + 1;
   let offsetX = 0;
   const raw = new Uint8Array(stride * ph).fill(255);
   for (let i = 0; i < ph; i++) raw[i * stride] = 0;
@@ -5841,17 +5841,18 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
     if (!visible) continue;
     const latestCross = chartCrosses629(rows, o, span, latestMaCrosses2(rows, b, span));
     const priceCrossText = latestCross.filter((e) => Number.isFinite(e.price) && Number.isFinite(e.value)).map((e) => (e.fresh ? "NEW " : "OLD ") + e.pair + " " + e.direction + " " + formatIstTimestamp2(e.closedAt) + " PRICE " + fmt3(e.price) + " LINE " + fmt3(e.value) + " DIFF " + fmt3(e.difference)).join(" | ");
-    const indicatorDetails = HD_INDICATORS.map((name) => {
+    const visibleIndicators = s.indicators.filter((k) => o[k]?.enabled !== false);
+    const indicatorDetails = visibleIndicators.map((name) => {
       const source2 = name.endsWith("H") ? "high" : name.endsWith("L") ? "low" : name === "VWAPC" ? "close" : "close";
       const value = price(name);
       return name + " source " + source2 + " " + fmt3(value) + " \u0394 " + fmt3(value - c.close);
     }).join(" \xB7 ");
-    const levelDetails = HD_INDICATORS.map((name) => ({ name, value: price(name) })).filter((x) => Number.isFinite(x.value));
+    const levelDetails = visibleIndicators.map((name) => ({ name, value: price(name) })).filter((x) => Number.isFinite(x.value));
     const nearestSupports = levelDetails.filter((x) => x.value < c.close).sort((a, b2) => b2.value - a.value).slice(0, 3);
     const nearestResistances = levelDetails.filter((x) => x.value > c.close).sort((a, b2) => a.value - b2.value).slice(0, 3);
     const indicatorAbove = levelDetails.filter((x) => x.value < c.close).length;
     const indicatorBelow = levelDetails.filter((x) => x.value > c.close).length;
-    const indicatorAlignment = indicatorAbove === HD_INDICATORS.length ? "LONG" : indicatorBelow === HD_INDICATORS.length ? "SHORT" : "MIXED";
+    const indicatorAlignment = !visibleIndicators.length ? "WAIT DATA" : indicatorAbove === visibleIndicators.length ? "LONG" : indicatorBelow === visibleIndicators.length ? "SHORT" : "MIXED";
     const frameEvents = events.filter((e) => e.frame === frame);
     const eventText = (pattern) => frameEvents.filter((e) => pattern.test(e.message)).map((e) => e.message).join(" | ");
     const breakout = eventText(/\bBREAKOUT\b/);
@@ -5865,7 +5866,7 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
       display.levelText,
       priceCrossText,
       frame + " \u2022 " + formatIstTimestamp2(c.ts + RESOLUTION_MS2[frame]) + " \u2022 " + marketPrice(market, c.close) + " \u2022 OHLC " + fmt3(c.open) + " / " + fmt3(c.high) + " / " + fmt3(c.low) + " / " + fmt3(c.close),
-      "MA ALIGNMENT " + indicatorAlignment + " \u2022 price above " + indicatorAbove + " / below " + indicatorBelow + " of " + HD_INDICATORS.length,
+      "MA ALIGNMENT " + indicatorAlignment + " \u2022 price above " + indicatorAbove + " / below " + indicatorBelow + " of " + visibleIndicators.length,
       "INDICATORS: " + indicatorDetails,
       "NEAREST SUPPORTS " + nearestSupports.map((x) => x.name + " " + fmt3(x.value) + " \u0394 " + fmt3(x.value - c.close)).join(" / "),
       "NEAREST RESISTANCES " + nearestResistances.map((x) => x.name + " " + fmt3(x.value) + " \u0394 +" + fmt3(x.value - c.close)).join(" / "),
@@ -5873,7 +5874,7 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
       "BREAKOUT " + (breakout || (activePhase === "BREAKOUT" ? "ACTIVE" : "NONE")) + " \u2022 BREAKDOWN " + (breakdown || (activePhase === "BREAKDOWN" ? "ACTIVE" : "NONE")) + " \u2022 RETEST " + (retest || (/^RETEST_/.test(activePhase) ? activePhase : "NONE"))
     ].filter(Boolean).join("\n");
     lines.push(details);
-    const reportOverlays = Object.fromEntries(HD_INDICATORS.map((k) => [k, { enabled: true, color: s.colors?.[k] ?? o[k].color, style: s.styles?.[k] ?? o[k].style ?? "solid", width: Math.min(5, s.widths[k] ?? 2), values: o[k].values.slice(-60) }]));
+    const reportOverlays = Object.fromEntries(visibleIndicators.map((k) => [k, { enabled: true, color: s.colors?.[k] ?? o[k].color, style: s.styles?.[k] ?? o[k].style ?? "solid", width: Math.min(5, s.widths[k] ?? 2), values: o[k].values.slice(-60) }]));
     panels.push({
       channel,
       crosses: latestCross,
@@ -5885,7 +5886,7 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
       close: c.close,
       above: indicatorAbove,
       below: indicatorBelow,
-      total: HD_INDICATORS.length,
+      total: visibleIndicators.length,
       atr: s.atr ? b.atr14.at(-1) : null,
       phase: activePhase,
       candles: rows.slice(-60),
@@ -6779,6 +6780,7 @@ async function workerChartPng2(chart) {
         }
       }
     }
+    drawChartMarkers629({ p, rows, span: RESOLUTION_MS2[p.tf], X, Y, rect, label, top: top + plotTop, plotHeight: height, plotWidth });
     rows.forEach((c, i) => {
       const x = X(i), color = c.close >= c.open ? blue2 : red2;
       rect(x, Y(c.high), 1, Y(c.low) - Y(c.high) + 1, color);
@@ -6786,7 +6788,6 @@ async function workerChartPng2(chart) {
       const vol = Math.round(57 * c.volume / peak);
       if (p.volume && vol > 0) rect(x - 3, top + 398 - vol, 7, vol, color);
     });
-    drawChartMarkers629({ p, rows, span: RESOLUTION_MS2[p.tf], X, Y, rect, label, top: top + plotTop, plotHeight: height, plotWidth });
     if (p.volume) {
       label(compact ? 494 : 604, top + 374, p.volumeMA ?? "VOL", muted2);
       if (compact && p.volumeStrength) label(494, top + 392, p.volumeStrength + " " + fmt4(p.volumeRatio) + "X", ink2, 1);

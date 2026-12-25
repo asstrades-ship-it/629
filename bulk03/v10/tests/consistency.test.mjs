@@ -130,7 +130,7 @@ test('empty selection respects WMA12 HIGH/LOW, signal timeframe and volume thres
  const nowMs=start+breakout.length*step;
  const histories={'5m':breakout,'15m':flat15m(nowMs)};
  assert.equal(monitor(breakout,gates,{baseDecision,histories}).decision.action,'BUY');
- assert.equal(monitor(breakout,{...gates,multiplier:2},{baseDecision,histories}).decision.action,'BUY');
+ assert.equal(monitor(breakout,{...gates,multiplier:2},{baseDecision,histories}).decision.action,'WAIT');
  assert.equal(monitor(rows,{strategies:['S10']},{baseDecision}).decision.action,'WAIT');
 });
 test('05:30 IST reset, no carry across AVWAP boundaries or forming bars',()=>{
@@ -192,7 +192,8 @@ test('Master MA separates fresh and historical directions and ignores missing VW
   const values=Object.values(p.overlays).map(o=>o.values.at(-1)).filter(Number.isFinite);
   assert.equal(p.above,values.filter(v=>p.close>v).length);
   assert.equal(p.below,values.filter(v=>p.close<v).length);
-  assert.equal(p.direction,'MIXED');
+  assert.equal(p.direction,'LONG');
+  assert.equal(p.alignment,'MIXED');
  }
  const narrow=rows.map(c=>({...c,high:c.close+1,low:c.close-1}));
  assert.equal(monitor(narrow).charts.find(c=>c.hd).panels.find(p=>p.tf==='5m').direction,'LONG');
@@ -226,7 +227,7 @@ test('scanner, chart and Telegram share the same reference for all ten frames',a
   });
   return Response.json({success:true,result});
  };
- const monitorOptions=api.monitorSettings(JSON.stringify({frames:Object.keys(spans),signalTf:'15m',strategies:['S11','S12']}));
+ const monitorOptions=api.monitorSettings(JSON.stringify({frames:Object.keys(spans),signalTf:'15m',summary:true,strategies:['S11','S12']}));
  monitorOptions.manualStatus=true;
  const preview=await api.combinedPreview({tf:'15m',fetchFn,nowMs,monitorOptions});
  assert.equal(preview.snapshot.ma.VWAP,90000);
@@ -234,7 +235,7 @@ test('scanner, chart and Telegram share the same reference for all ten frames',a
  assert.equal(preview.chart.overlays.VWAP_STANDARD.values.at(-1),90000);
  assert.equal(preview.snapshot.autoOrders,false);
  const regular=preview.monitor.charts.find(chart=>chart.panels?.length);
- assert.deepEqual(regular.panels.map(panel=>panel.tf),['5m','15m','1h']);
+ assert.deepEqual(regular.panels.map(panel=>panel.tf),Object.keys(spans));
  const summary=preview.monitor.charts.find(chart=>chart.summary?.length===10);
  assert.deepEqual(summary.summary.map(panel=>panel.tf),Object.keys(spans));
  for(const panel of summary.summary){

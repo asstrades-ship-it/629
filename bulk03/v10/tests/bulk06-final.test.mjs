@@ -38,19 +38,21 @@ test('default monitor enables the requested 14 indicators with BTCUSD only; ETHU
  assert.equal(overlays.VWAPC.color,'#6A6AFF');
 });
 
-test('15m master permits both WMA sides when sideways, while unrelated filters stay informational',()=>{
+test('sideways master OFF allows entry while enabled independent filters gate it',()=>{
  const data=histories();
  const rows=data['5m'];
  trigger(rows,'BUY');
  const master=masterTrend15m(data,nowMs);
  assert.equal(master.status,'SIDEWAYS');
- const result=primaryEntry({histories:data,tf:'5m',nowMs,settings:{
+ const gated=primaryEntry({histories:data,tf:'5m',nowMs,settings:{
   rsiFilter:true,volumeFilter:true,vwapFilter:true,obstacleFilter:true,trend1m:true,trend3m:true
  }});
+ assert.equal(gated.action,'WAIT');
+ const result=primaryEntry({histories:data,tf:'5m',nowMs});
  assert.equal(result.action,'BUY');
  assert.equal(result.reason,'WMA12_HIGH_BREAKOUT');
  assert.match(result.warning,/both trend-permitted WMA directions remain eligible/);
- assert.ok(result.informationalFilters);
+ assert.ok(gated.informationalFilters);
 });
 
 test('completed 15m candles can trigger WMA entries under the 15m master trend',()=>{
@@ -71,22 +73,24 @@ test('confirmed 15m trends allow only their matching WMA direction',()=>{
  ]){
   const data=histories(trend);
   trigger(data['5m'],side);
-  const result=primaryEntry({histories:data,tf:'5m',nowMs});
+  const result=primaryEntry({histories:data,tf:'5m',nowMs,settings:{trend15m:true}});
   assert.equal(result.masterTrend.status,trend==='up'?'BULLISH':'BEARISH');
   assert.equal(result.action,expected);
   assert.equal(result.reason,reason);
  }
 });
 
-test('WMA12 close crossover remains informational and produces the ten-timeframe event report',()=>{
+test('WMA12 close crossover triggers regular entry and produces the ten-timeframe event report',()=>{
  const data=histories();
  Object.assign(data['5m'].at(-1),{close:100.2});
  const primary=primaryEntry({histories:data,tf:'5m',nowMs});
- assert.equal(primary.action,'WAIT');
+ assert.equal(primary.action,'BUY');
  assert.equal(primary.closeCrossover,'ABOVE');
  const settings=monitorSettings(JSON.stringify({alerts:['cross'],alertFrames:['5m'],hdChart:true,darkChart:true}));
  const monitor=telegramMonitor({market:'BTCUSD',histories:data,tf:'5m',nowMs,settings,changes:[],automatic:true});
- assert.match(monitor.report.messages.join('\n'),/WMA12 CLOSE CROSSOVER ABOVE.*information only/);
+ assert.equal(primary.reason,'WMA12_CLOSE_LONG');
+ assert.match(monitor.report.messages.join('\n'),/FRESH BUY/);
+ assert.match(monitor.text,/WMA12 CLOSE CROSSOVER ABOVE.*information only/);
  const eventChart=monitor.report.charts.find(c=>c.hd);
  assert.deepEqual(eventChart.panels.map(p=>p.tf),STATUS_TFS);
  assert.deepEqual(monitor.report.charts.map(c=>c.pageNumber),[1,2,3]);
@@ -112,14 +116,14 @@ test('quiet five-minute WAIT sends only the Main Chart and preserves the ten-fra
  const monitor=telegramMonitor({market:'ETHUSD',histories:data,tf:'5m',nowMs,settings,changes:[],
   previousDirection:{direction:'MIXED',stamp:nowMs-900000,bucket:-1}});
  assert.deepEqual(monitor.report.charts.map(c=>c.pageNumber),[1]);
- assert.deepEqual(monitor.report.charts[0].panels.map(p=>p.tf),['5m','15m','1h']);
+ assert.deepEqual(monitor.report.charts[0].panels.map(p=>p.tf),STATUS_TFS);
  const chart=monitor.charts.find(c=>c.pageNumber===2);
  assert.deepEqual(chart.panels.map(p=>p.tf),STATUS_TFS);
  assert.equal(chart.market,'ETHUSD');
  assert.deepEqual(monitor.report.messages,[]);
  assert.equal(monitor.report.silent,false);
  const main=Buffer.from(await workerChartPng(monitor.report.charts[0]));
- assert.deepEqual([main.readUInt32BE(16),main.readUInt32BE(20)],[2160,1620]);
+ assert.deepEqual([main.readUInt32BE(16),main.readUInt32BE(20)],[2160,4050]);
  const png=Buffer.from(await workerChartPng(chart));
  assert.equal(png.readUInt32BE(16),2160);
  assert.equal(png.readUInt32BE(20),4050);

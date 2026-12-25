@@ -177,6 +177,7 @@ export async function workerChartPng(chart){
         }
       }
     }
+  drawChartMarkers629({p,rows,span:RESOLUTION_MS[p.tf],X,Y,rect,label,top:top+plotTop,plotHeight:height,plotWidth});
   rows.forEach((c,i)=>{
    const x=X(i),color=c.close>=c.open?blue:red;
    rect(x,Y(c.high),1,Y(c.low)-Y(c.high)+1,color);
@@ -184,7 +185,6 @@ export async function workerChartPng(chart){
    const vol=Math.round(57*c.volume/peak);
    if(p.volume&&vol>0)rect(x-3,top+398-vol,7,vol,color);
   });
-  drawChartMarkers629({p,rows,span:RESOLUTION_MS[p.tf],X,Y,rect,label,top:top+plotTop,plotHeight:height,plotWidth});
   if(p.volume){
    label(compact?494:604,top+374,p.volumeMA??'VOL',muted);
    if(compact&&p.volumeStrength)label(494,top+392,p.volumeStrength+' '+fmt(p.volumeRatio)+'X',ink,1);

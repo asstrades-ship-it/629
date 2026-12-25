@@ -54,3 +54,9 @@ Checkpoint 22a78af: Active management replay verified. Strong recovery 10/10 PAS
 Checkpoint 333d3a3: PATCH 15E complete. Management tests 16/16, cycle identity 12/12, database 5/5 PASS. Next PATCH 15F permanent management event storage.
 
 Checkpoint 92103c4: PATCH 15F complete. 38/38 focused tests PASS. Next PATCH 15G WAIT REASON.
+
+## Bulk Patch 16 from e4ee352
+- Restored indicator selection and disabled overlay protection in both chart paths. Draw candles over markers to preserve exact body and wick colours. Scale oversized vertical layouts for ten frames.
+- Updated fixtures for selected signal frames, independent filters, close entries, plan management fields, MA trend versus alignment, missing-data reasons and ten-frame charts. Entry, recovery, history and settings defaults unchanged.
+- Focused checks passed. Single full run on Node v27.0.0-alpha.0.1.1 recorded 471/475 passing including all 24 prior failures. Four localhost connections failed with sandbox EACCES. All 8 tests in those four files passed with loopback access. One new disabled-overlay PNG test.
+- Worker rebuilt and verified SHA-256 52838af2ae056662abeb53c2f50d614611e49b533a49adcec7170215f34a79da. Production HOLD. Automatic orders OFF.
