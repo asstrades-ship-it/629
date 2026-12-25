@@ -130,7 +130,9 @@ test('empty selection respects WMA12 HIGH/LOW, signal timeframe and volume thres
  const nowMs=start+breakout.length*step;
  const histories={'5m':breakout,'15m':flat15m(nowMs)};
  assert.equal(monitor(breakout,gates,{baseDecision,histories}).decision.action,'BUY');
- assert.equal(monitor(breakout,{...gates,multiplier:2},{baseDecision,histories}).decision.action,'WAIT');
+ const blocked=monitor(breakout,{...gates,multiplier:2},{baseDecision,histories}).decision;
+ assert.equal(blocked.action,'WAIT');
+ assert.equal(blocked.reason,'LOW_VOLUME');
  assert.equal(monitor(rows,{strategies:['S10']},{baseDecision}).decision.action,'WAIT');
 });
 test('05:30 IST reset, no carry across AVWAP boundaries or forming bars',()=>{
@@ -161,7 +163,7 @@ test('chart and standalone monitor use identical volume-weighted completed 5m ob
  const panel=result.charts.find(c=>c.hd).panels.find(p=>p.tf==='15m');
  assert.equal(panel.closedAt,now);
  assert.deepEqual(panel.overlays.VWAPC.values,hlcOverlays(higher,b).VWAPC.values.slice(-60));
- assert.equal(panel.total,14);
+ assert.equal(panel.total,10);
  assert.equal(panel.total,Object.keys(panel.overlays).length);
  const summary=monitor(base,{frames:['15m']},{manualStatus:true,histories:{'5m':base,'15m':higher}})
   .charts.find(c=>c.pageNumber===3).summary.find(p=>p.tf==='15m');

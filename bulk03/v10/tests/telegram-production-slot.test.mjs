@@ -24,7 +24,7 @@ const source=readFileSync(new URL('../src/worker/production-entry.mjs',import.me
 const {telegramMonitor,monitorSettings,matchesTelegramMarket}=await import('data:text/javascript;base64,'+
  Buffer.from(source+'\nexport {telegramMonitor,monitorSettings,matchesTelegramMarket}').toString('base64'));
 function scan(data,{signalTf="5m",trend15m=false,...extra}={}){
- return telegramMonitor({market:'ETHUSD',histories:data,tf:'5m',nowMs,settings:{...monitorSettings(),signalTf,trend15m,hdChart:true,darkChart:true},changes:[],automatic:true,manualStatus:true,...extra});
+ return telegramMonitor({market:'ETHUSD',histories:data,tf:'5m',nowMs,settings:{...monitorSettings(),signalTf,trend15m,summary:true,hdChart:true,darkChart:true},changes:[],automatic:true,manualStatus:true,...extra});
 }
 for(const side of ['BUY','SELL'])for(const frame of ['5m','15m']){
  test('scheduled '+frame+' '+side+' with ten event panels',()=>{
@@ -58,6 +58,7 @@ test('stale master and incomplete 15m spike cannot open trades',()=>{
  const data=histories();
  trigger(data['5m'],'BUY');
  data['15m'].pop();
+ assert.equal(scan(data).decision.action,'BUY');
  assert.equal(scan(data,{trend15m:true}).decision.action,'WAIT');
  const open=histories();
  open['15m'].push({...open['15m'].at(-1),ts:nowMs});
@@ -138,7 +139,7 @@ for(const market of ['BTCUSD','ETHUSD']){
     return {ts:nowMs-(1500-i)*span,open:c+Math.cos(i),high:c+2,low:c-3,close:c,volume:10+i%17};
    });
   }
-  const chart=scan(data,{market,nowMs}).report.charts[0];
+  const chart=scan(data,{market,nowMs,settings:monitorSettings(JSON.stringify({indicators:Object.keys(expectedLines)}))}).report.charts[0];
   assert.equal(chart.market,market);
   assert.deepEqual(chart.panels.map(p=>p.tf),STATUS_TFS);
   for(const p of chart.panels){
@@ -163,7 +164,9 @@ for(const market of ['BTCUSD','ETHUSD']){
 }
 test('line settings apply only to the selected overlay',()=>{
  const settings=monitorSettings(JSON.stringify({indicators:['WMA12H','EMA21C'],colors:{WMA12H:'#AB1234'},styles:{WMA12H:'dotted'},widths:{WMA12H:5}}));
- const p=scan(histories(),{settings}).report.charts[0].panels[0];
+ const data=histories();
+ trigger(data['5m'],'BUY');
+ const p=scan(data,{settings}).report.charts[0].panels[0];
  assert.deepEqual(Object.keys(p.overlays),settings.indicators);
  const {WMA12H:a,EMA21C:b}=p.overlays;
  assert.deepEqual([a.width,a.color,a.style,b.width,b.style],[5,'#AB1234','dotted',2,'solid']);

@@ -1,0 +1,113 @@
+{
+  "synthetic": true,
+  "delivery": false,
+  "manifest": [
+    {
+      "scenario": "WAIT",
+      "market": "BTCUSD",
+      "tf": "5m",
+      "close": "2026-12-25 17:30:00 IST",
+      "action": "WAIT",
+      "status": "ENTRY FRAME / NO FRESH ENTRY SIGNAL",
+      "levels": "",
+      "retest": "VWAP RETEST CONFIRMED LONG • 89999.80",
+      "marker": null,
+      "bytes": 924636
+    },
+    {
+      "scenario": "LONG",
+      "market": "BTCUSD",
+      "tf": "5m",
+      "close": "2026-12-25 17:30:00 IST",
+      "action": "BUY",
+      "status": "ENTRY FRAME / LONG",
+      "levels": "ENTRY 90012.00  SL 89929.12  TARGET 90260.64",
+      "retest": "VWAP RETEST CONFIRMED LONG • 89999.89",
+      "marker": {
+        "side": "BUY",
+        "price": 90012,
+        "closedAt": 1798200000000,
+        "fresh": true,
+        "authorized": true,
+        "completed": true
+      },
+      "bytes": 918259
+    },
+    {
+      "scenario": "SHORT",
+      "market": "BTCUSD",
+      "tf": "5m",
+      "close": "2026-12-25 17:30:00 IST",
+      "action": "SELL",
+      "status": "ENTRY FRAME / SHORT",
+      "levels": "ENTRY 89988.00  SL 90072.17  TARGET 89735.50",
+      "retest": "",
+      "marker": {
+        "side": "SELL",
+        "price": 89988,
+        "closedAt": 1798200000000,
+        "fresh": true,
+        "authorized": true,
+        "completed": true
+      },
+      "bytes": 929171
+    },
+    {
+      "scenario": "STRONG_LONG",
+      "market": "BTCUSD",
+      "tf": "5m",
+      "close": "2026-12-25 17:30:00 IST",
+      "action": "BUY",
+      "status": "ENTRY FRAME / STRONG LONG",
+      "levels": "ENTRY 90095.00  SL 90003.23  TARGET 90370.32",
+      "retest": "VWAP RETEST CONFIRMED LONG • 90000.48",
+      "marker": {
+        "side": "BUY",
+        "price": 90095,
+        "closedAt": 1798200000000,
+        "fresh": true,
+        "authorized": true,
+        "completed": true
+      },
+      "bytes": 915787
+    },
+    {
+      "scenario": "STRONG_SHORT",
+      "market": "BTCUSD",
+      "tf": "5m",
+      "close": "2026-12-25 17:30:00 IST",
+      "action": "SELL",
+      "status": "ENTRY FRAME / STRONG SHORT",
+      "levels": "ENTRY 89905.00  SL 89998.06  TARGET 89625.82",
+      "retest": "",
+      "marker": {
+        "side": "SELL",
+        "price": 89905,
+        "closedAt": 1798200000000,
+        "fresh": true,
+        "authorized": true,
+        "completed": true
+      },
+      "bytes": 931125
+    },
+    {
+      "scenario": "RETEST",
+      "market": "BTCUSD",
+      "tf": "5m",
+      "close": "2026-12-25 17:30:00 IST",
+      "action": "BUY",
+      "status": "ENTRY FRAME / LONG",
+      "levels": "ENTRY 90110.00  SL 90006.67  TARGET 90419.99",
+      "retest": "CONFIRMED",
+      "marker": {
+        "side": "BUY",
+        "price": 90110,
+        "closedAt": 1798200000000,
+        "fresh": true,
+        "authorized": true,
+        "completed": true
+      },
+      "bytes": 915540
+    }
+  ]
+}

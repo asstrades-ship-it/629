@@ -122,9 +122,11 @@ export async function workerChartPng(chart){
    if(p.statusText)label(10,top+30,p.statusText.slice(0,76),ink,1);
    if(hd){
     const crosses=(p.crosses??[]).slice(0,3).map(e=>(e.fresh?'NEW ':'HIST ')+e.pair.replace('dailyVwap','VWAP')+' '+e.direction).join(' | ')||'NO CROSS HISTORY';
+    if(chart.offlinePreview)label(10,top+517,chart.market+' / OFFLINE SYNTHETIC / AUTO ORDERS OFF',ink,2);
     label(10,top+44,'CROSS '+crosses,muted,1);
-    const range=['BO '+(p.breakout|| (p.phase==='BREAKOUT'?'ACTIVE':'NONE')),'BD '+(p.breakdown|| (p.phase==='BREAKDOWN'?'ACTIVE':'NONE')),'RT '+(p.retest|| (/^RETEST_/.test(p.phase??'')?p.phase:'NONE'))].join(' | ');
-    label(10,top+59,(p.levelText||range).slice(0,112),ink,1);
+    const retest=p.retest||(/^RETEST_/.test(p.phase??'')?p.phase:'NONE');
+    const range=['BO '+(p.breakout|| (p.phase==='BREAKOUT'?'ACTIVE':'NONE')),'BD '+(p.breakdown|| (p.phase==='BREAKDOWN'?'ACTIVE':'NONE')),'RETEST '+retest].join(' | ');
+    label(10,top+59,(p.levelText?p.levelText+'  RETEST '+retest:range).slice(0,112),ink,1);
    }else{
     if(!p.statusText&&Number.isFinite(p.atr))label(10,top+30,'ATR '+fmt(p.atr),muted,1);
     if(p.breakout)label(10,top+48,p.breakout,ink,1);
@@ -153,11 +155,11 @@ export async function workerChartPng(chart){
   const levels=(p.levels??[]).filter(Number.isFinite);
   const values=[...rows.flatMap(c=>[c.high,c.low]),...lines.flatMap(([,o])=>o.values.slice(-rows.length).filter(Number.isFinite)),...(p.study?levels:[])];
   const min=Math.min(...values),max=Math.max(...values),pad=(max-min||1)*0.04; const lo=min-pad,hi=max+pad,span=hi-lo;
-  const height=hd?236:p.volume?260:324; const plotWidth=hd?690:compact?475:582,plotTop=hd?82:58;
+  const height=hd?236:p.volume?260:324; const plotWidth=hd?630:compact?475:582,plotTop=hd?82:58;
   const X=i=>Math.round(10+(i+.5)*plotWidth/rows.length),Y=v=>top+plotTop+Math.round((hi-v)*height/span);
   for(let i=0;i<=4;i++){
    const y=top+plotTop+i*height/4;
-   rect(8,y,plotWidth+4,1,grid);if(!compact||hd)label(hd?700:602,y-6,fmt(hi-i*span/4),muted,1);
+   rect(8,y,plotWidth+4,1,grid);if(!compact||hd)label(hd?650:602,y-6,fmt(hi-i*span/4),muted,1);
   }
   for(const level of levels.filter(v=>v>=lo&&v<=hi))for(let x=10;x<plotWidth+8;x+=12)rect(x,Y(level),7,2,muted);
   const peak=Math.max(1,...rows.map(c=>c.volume??0),...(p.volumeLine??[]).filter(Number.isFinite));

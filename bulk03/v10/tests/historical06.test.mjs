@@ -1,3 +1,4 @@
+import {HD_INDICATORS} from '../src/github/telegramMonitor.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -26,7 +27,7 @@ async function replay({nowMs,data},settings){
   const q=new URL(url).searchParams;
   return Response.json({success:true,result:data[q.get('resolution')].filter(c=>c.time>=+q.get('start')&&c.time<+q.get('end'))});
  };
- const prefs={...(settings?JSON.parse(settings):{}),hdChart:true};
+ const prefs={indicators:HD_INDICATORS,...(settings?JSON.parse(settings):{}),hdChart:true};
   const p=await combinedPreview({tf:'5m',nowMs,fetchFn,monitorOptions:monitorSettings(JSON.stringify(prefs))});
  return p.monitor;
 }
@@ -65,7 +66,7 @@ function checkCandles(p,i,image){
  const y=v=>Math.round((540*Math.floor(i/2)+82+Math.round(236*((max-v)/range+.04)/1.08))*1.5);
  const colors=new Set(),wicks=new Set();
  for(const [j,c] of p.candles.entries()){
-  const x=Math.round((720*(i%2)+Math.round(10+(j+.5)*690/60))*1.5);
+  const x=Math.round((720*(i%2)+Math.round(10+(j+.5)*630/60))*1.5);
   const color=c.close>=c.open?0x0000ff:0xff0000;
   const top=Math.min(y(c.open),y(c.close)),bottom=Math.max(y(c.open),y(c.close));
   assert.equal(image.at(x,top),color,p.tf+' body '+j);

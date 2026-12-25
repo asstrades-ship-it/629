@@ -25,9 +25,12 @@ test('all ten approved chart and alert timeframes remain available',()=>{
  for(const tf of expectedFrames)assert.ok(RESOLUTION_MS[tf]>0,tf);
 });
 
-test('fourteen HD indicator defaults remain present and saved visibility is preserved',()=>{
+test('fourteen HD lines remain available with ten default selections and saved visibility is preserved',()=>{
  assert.deepEqual(HD_INDICATORS,expectedIndicators);
- assert.deepEqual(monitorSettings().indicators,expectedIndicators);
+ const enabled=['WMA12H','WMA12C','WMA12L','EMA21C','EMA50C','WMA144H','WMA144C','WMA144L','EMA200C','VWAPC'];
+ assert.deepEqual(monitorSettings().indicators,enabled);
+ const prefs=overlayPreferences(Object.fromEntries(expectedIndicators.map(k=>[k,{}])));
+ assert.deepEqual(expectedIndicators.filter(k=>prefs[k].enabled),enabled);
  assert.equal(Object.keys(DEFAULT_INDICATOR_TOGGLES).length,14);
  assert.deepEqual(monitorSettings(JSON.stringify({indicators:['EMA21C','WMA12H']})).indicators,['EMA21C','WMA12H']);
 });

@@ -16,8 +16,8 @@ const row=(offset,close=90000)=>({ts:nowMs-offset*span,open:close,high:close+10,
 const plan=(side,atr,close)=>({frame,rows:[row(1,close)],signal:{action:side},atr,rr:3,nowMs});
 const parts=decision=>api.reportParts({decision,charts,events:[],frame,nowMs});
 
-test('monitor defaults keep exactly fourteen indicators and WMA12C remains informational',()=>{
- assert.deepEqual(api.monitorSettings().indicators,['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
+test('monitor defaults keep ten overlays and all strategies selectable',()=>{
+ assert.deepEqual(api.monitorSettings().indicators,['WMA12H','WMA12C','WMA12L','EMA21C','EMA50C','WMA144H','WMA144C','WMA144L','EMA200C','VWAPC']);
  assert.deepEqual(api.monitorSettings().strategies,[]);
  assert.equal(api.STRATEGIES_26.length,26);
  for(const {id} of api.STRATEGIES_26)assert.deepEqual(api.monitorSettings(JSON.stringify({strategies:[id]})).strategies,[id]);

@@ -30,10 +30,13 @@ test('Image 1/2/3 and individual market ON/OFF buttons update and save verified 
  globalThis.document={getElementById:id=>elements.get(id)??null,createElement:tag=>new FakeElement(tag)};
  const original={settings:monitorSettings(),telegram:false,mobile:false,interval:'5m'};
  let data=structuredClone(original),saved=null;
+ let mismatch=false;
  const call=async(path,body)=>{
   assert.equal(path,'monitor');
   if(body){saved=structuredClone(body);data={...original,settings:structuredClone(body.settings),interval:body.interval??'5m'};}
-  return structuredClone(data);
+  const result=structuredClone(data);
+  if(mismatch)result.settings.indicators=['INVALID'];
+  return result;
  };
  try{
   const loadHandler=mountMonitor(call,()=>{});
@@ -63,6 +66,9 @@ test('Image 1/2/3 and individual market ON/OFF buttons update and save verified 
   const reloadedBtc=findButton('BTCUSD'),reloadedEth=findButton('ETHUSD');
   assert.match(reloaded.textContent,/OFF$/);assert.match(reloaded2.textContent,/ON$/);assert.match(reloaded3.textContent,/ON$/);
   assert.match(reloadedBtc.textContent,/OFF$/);assert.match(reloadedEth.textContent,/ON$/);
+  mismatch=true;
+  assert.equal(await save.onclick(),false);
+  assert.match(status.textContent,/indicators save could not be verified/);
  }finally{globalThis.document=oldDocument;globalThis.Option=oldOption;}
 });
 

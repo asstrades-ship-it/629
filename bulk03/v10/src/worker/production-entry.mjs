@@ -1372,7 +1372,7 @@ __name(hlcOverlays, "hlcOverlays");
 function overlayPreferences(overlays, saved = {}) {
   return Object.fromEntries(Object.entries(overlays).map(([key, v]) => {
     const p = saved[key] ?? {};
-    return [key, { ...v, enabled: typeof p.enabled === "boolean" ? p.enabled : /^(WMA12[HCL]|EMA21C|EMA50[HCL]|WMA144[HCL]|EMA200[HCL]|VWAPC)$/.test(key), width: Number.isInteger(p.width) && p.width >= 1 && p.width <= 5 ? p.width : 2, style: ["solid", "dashed", "dotted"].includes(p.style) ? p.style : v.style }];
+    return [key, { ...v, enabled: typeof p.enabled === "boolean" ? p.enabled : /^(WMA12[HCL]|EMA21C|EMA50C|WMA144[HCL]|EMA200C|VWAPC)$/.test(key), width: Number.isInteger(p.width) && p.width >= 1 && p.width <= 5 ? p.width : 2, style: ["solid", "dashed", "dotted"].includes(p.style) ? p.style : v.style }];
   }));
 }
 __name(overlayPreferences, "overlayPreferences");
@@ -1418,10 +1418,10 @@ __name(volumeStrength, "volumeStrength");
 var keys = ["WMA12C", "WMA144C", "EMA21C", "EMA50C", "EMA200C", "VWAPC"];
 var groups = [["5m", "15m", "1h"]];
 var allLines = ["VWAP_STANDARD", ...Object.keys(extraLines), ...keys, ...["WMA12", "WMA144", "EMA21", "EMA50", "EMA200", "VWAP"].flatMap((k) => [k + "H", k + "L"]), "VWAPC"];
-var selectedIndicators = ["WMA12H", "WMA12C", "WMA12L", "EMA21C", "EMA50H", "EMA50C", "EMA50L", "WMA144H", "WMA144C", "WMA144L", "EMA200H", "EMA200C", "EMA200L", "VWAPC"];
+var selectedIndicators = ["WMA12H", "WMA12C", "WMA12L", "EMA21C", "EMA50C", "WMA144H", "WMA144C", "WMA144L", "EMA200C", "VWAPC"];
 var fmt2 = /* @__PURE__ */ __name((x) => Number.isFinite(x) ? x.toFixed(2) : "\u2014", "fmt");
 function monitorSettings(raw) {
-  const defaults = { ...entryDefaults, markets: ["BTCUSD", "ETHUSD"], layout: "grid", signalTf: "5m", night: false, nightStart: "22:00", nightEnd: "06:00", rr: 3, volumeFilter: false, volumeMA: "SMA20", multiplier: 1, images: [], strategies: [], details: true, alertFrames: STATUS_TFS, frames: STATUS_TFS, summary: true, widths: {}, colors: {}, styles: {}, every5mStatus: true, buyEntry: true, sellEntry: true, indicators: selectedIndicators, alerts: ["status", "cross", "break", "retest"], charts: true, master: true, volume: false, atr: false, levels: false };
+  const defaults = { ...entryDefaults, markets: ["BTCUSD"], layout: "grid", signalTf: "5m", night: false, nightStart: "22:00", nightEnd: "06:00", rr: 3, volumeFilter: false, volumeMA: "SMA20", multiplier: 1, images: [], strategies: [], details: true, alertFrames: STATUS_TFS, frames: STATUS_TFS, summary: false, widths: {}, colors: {}, styles: {}, every5mStatus: false, buyEntry: true, sellEntry: true, indicators: selectedIndicators, alerts: ["status", "cross", "break", "retest"], charts: true, master: true, volume: false, atr: false, levels: false };
   const input = raw === void 0 ? {} : JSON.parse(raw);
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("INVALID_SETTINGS");
   for (const [key, value] of Object.entries(input)) {
@@ -5236,7 +5236,7 @@ function hlcOverlays2(candles, b = computeIndicatorBundle2(candles), { span, ses
 function overlayPreferences2(overlays, saved = {}) {
   return Object.fromEntries(Object.entries(overlays).map(([key, v]) => {
     const p = saved[key] ?? {};
-    return [key, { ...v, enabled: typeof p.enabled === "boolean" ? p.enabled : /^(WMA12[HCL]|EMA21C|EMA50[HCL]|WMA144[HCL]|EMA200[HCL]|VWAPC)$/.test(key), width: Number.isInteger(p.width) && p.width >= 1 && p.width <= 5 ? p.width : 2, style: ["solid", "dashed", "dotted"].includes(p.style) ? p.style : v.style }];
+    return [key, { ...v, enabled: typeof p.enabled === "boolean" ? p.enabled : /^(WMA12[HCL]|EMA21C|EMA50C|WMA144[HCL]|EMA200C|VWAPC)$/.test(key), width: Number.isInteger(p.width) && p.width >= 1 && p.width <= 5 ? p.width : 2, style: ["solid", "dashed", "dotted"].includes(p.style) ? p.style : v.style }];
   }));
 }
 
@@ -5533,8 +5533,8 @@ function decisionText2(s) {
 // src/github/telegramMonitor.mjs
 var keys2 = ["WMA12C", "WMA144C", "EMA21C", "EMA50C", "EMA200C", "VWAPC"];
 var allLines2 = ["AVWAP30M", "VWAP_STANDARD", ...Object.keys(extraLines2), ...keys2, ...["WMA12", "WMA144", "EMA21", "EMA50", "EMA200", "VWAP"].flatMap((k) => [k + "H", k + "L"]), "VWAPC"];
-var selectedIndicators2 = ["WMA12H", "WMA12C", "WMA12L", "EMA21C", "EMA50H", "EMA50C", "EMA50L", "WMA144H", "WMA144C", "WMA144L", "EMA200H", "EMA200C", "EMA200L", "VWAPC"];
-var HD_INDICATORS = Object.freeze([...selectedIndicators2]);
+var HD_INDICATORS = Object.freeze(["WMA12H", "WMA12C", "WMA12L", "EMA21C", "EMA50H", "EMA50C", "EMA50L", "WMA144H", "WMA144C", "WMA144L", "EMA200H", "EMA200C", "EMA200L", "VWAPC"]);
+var selectedIndicators2 = HD_INDICATORS.filter((k) => !/^EMA(50|200)[HL]$/.test(k));
 var mainFrames = STATUS_TFS2;
 var marketPrice = (market, x) => Number.isFinite(x) ? x.toFixed(["XRPUSD", "SOLUSD"].includes(market) ? 4 : 2) : "WAIT DATA";
 var fmt3 = (x) => Number.isFinite(x) ? x.toFixed(2) : "\u2014";
@@ -5857,7 +5857,7 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
     const eventText = (pattern) => frameEvents.filter((e) => pattern.test(e.message)).map((e) => e.message).join(" | ");
     const breakout = eventText(/\bBREAKOUT\b/);
     const breakdown = eventText(/\bBREAKDOWN\b/);
-    const retest = eventText(/\bRETEST\b|RETEST_/);
+    const retest = (frame === s.signalTf ? decision.completedPlan ?? decision.plan : framePrimary.plan)?.reason === "CONFIRMED_RETEST_NO_FRESH_CROSSOVER" ? "CONFIRMED" : eventText(/\bRETEST\b|RETEST_/);
     const activePhase = state?.phase ?? "NONE";
     const details = [
       "WMA12 CHANNEL: " + channel,
@@ -6722,9 +6722,11 @@ async function workerChartPng2(chart) {
       if (p.statusText) label(10, top + 30, p.statusText.slice(0, 76), ink2, 1);
       if (hd) {
         const crosses = (p.crosses ?? []).slice(0, 3).map((e) => (e.fresh ? "NEW " : "HIST ") + e.pair.replace("dailyVwap", "VWAP") + " " + e.direction).join(" | ") || "NO CROSS HISTORY";
+        if (chart.offlinePreview) label(10, top + 517, chart.market + " / OFFLINE SYNTHETIC / AUTO ORDERS OFF", ink2, 2);
         label(10, top + 44, "CROSS " + crosses, muted2, 1);
-        const range = ["BO " + (p.breakout || (p.phase === "BREAKOUT" ? "ACTIVE" : "NONE")), "BD " + (p.breakdown || (p.phase === "BREAKDOWN" ? "ACTIVE" : "NONE")), "RT " + (p.retest || (/^RETEST_/.test(p.phase ?? "") ? p.phase : "NONE"))].join(" | ");
-        label(10, top + 59, (p.levelText || range).slice(0, 112), ink2, 1);
+        const retest = p.retest || (/^RETEST_/.test(p.phase ?? "") ? p.phase : "NONE");
+        const range = ["BO " + (p.breakout || (p.phase === "BREAKOUT" ? "ACTIVE" : "NONE")), "BD " + (p.breakdown || (p.phase === "BREAKDOWN" ? "ACTIVE" : "NONE")), "RETEST " + retest].join(" | ");
+        label(10, top + 59, (p.levelText ? p.levelText + "  RETEST " + retest : range).slice(0, 112), ink2, 1);
       } else {
         if (!p.statusText && Number.isFinite(p.atr)) label(10, top + 30, "ATR " + fmt4(p.atr), muted2, 1);
         if (p.breakout) label(10, top + 48, p.breakout, ink2, 1);
@@ -6755,12 +6757,12 @@ async function workerChartPng2(chart) {
     const min = Math.min(...values), max = Math.max(...values), pad = (max - min || 1) * 0.04;
     const lo = min - pad, hi = max + pad, span = hi - lo;
     const height = hd ? 236 : p.volume ? 260 : 324;
-    const plotWidth = hd ? 690 : compact ? 475 : 582, plotTop = hd ? 82 : 58;
+    const plotWidth = hd ? 630 : compact ? 475 : 582, plotTop = hd ? 82 : 58;
     const X = (i) => Math.round(10 + (i + 0.5) * plotWidth / rows.length), Y = (v) => top + plotTop + Math.round((hi - v) * height / span);
     for (let i = 0; i <= 4; i++) {
       const y = top + plotTop + i * height / 4;
       rect(8, y, plotWidth + 4, 1, grid2);
-      if (!compact || hd) label(hd ? 700 : 602, y - 6, fmt4(hi - i * span / 4), muted2, 1);
+      if (!compact || hd) label(hd ? 650 : 602, y - 6, fmt4(hi - i * span / 4), muted2, 1);
     }
     for (const level of levels.filter((v) => v >= lo && v <= hi)) for (let x = 10; x < plotWidth + 8; x += 12) rect(x, Y(level), 7, 2, muted2);
     const peak = Math.max(1, ...rows.map((c) => c.volume ?? 0), ...(p.volumeLine ?? []).filter(Number.isFinite));

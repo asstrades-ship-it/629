@@ -60,3 +60,11 @@ Checkpoint 92103c4: PATCH 15F complete. 38/38 focused tests PASS. Next PATCH 15G
 - Updated fixtures for selected signal frames, independent filters, close entries, plan management fields, MA trend versus alignment, missing-data reasons and ten-frame charts. Entry, recovery, history and settings defaults unchanged.
 - Focused checks passed. Single full run on Node v27.0.0-alpha.0.1.1 recorded 471/475 passing including all 24 prior failures. Four localhost connections failed with sandbox EACCES. All 8 tests in those four files passed with loopback access. One new disabled-overlay PNG test.
 - Worker rebuilt and verified SHA-256 52838af2ae056662abeb53c2f50d614611e49b533a49adcec7170215f34a79da. Production HOLD. Automatic orders OFF.
+
+## Bulk Patch 17 from cbe99c8
+- Reviewed Patch 16 assertions. Added paired retest and stale-master checks, exact LOW_VOLUME reason, dashboard save mismatch detection and all eight image selections for BUY and SELL. MA ABOVE and BELOW are informational and deduplicated. Automatic Telegram remains limited to actionable decisions.
+- Ten visible overlays out of fourteen across ten timeframes. BTCUSD and Image 1 only by default. Explicit stored choices preserved. Updated local SQL fallback only. No migration executed outside test fixtures.
+- Six offline 2160 x 4050 synthetic previews and marker manifest in bulk03/v10/previews17. HD retest remains visible alongside levels and the price axis fits the panel.
+- 201 distinct focused and integration tests passed across runs, including targeted reruns of two fixtures that depended on periodic status. Patch 16 combined 475/475 remains the prior baseline. No full regression repeated. Local Node v27.0.0-alpha.0.1.1 only. Node 24 compatibility pending.
+- Worker rebuilt and verified SHA-256 fe1d15c8c8466c4b7e2e6966afc4edd11491b2cf504b80172072f34253382c6c.
+- Local scanner findings and Android UAT plan in bulk03/v10/ANDROID-UAT-17.md. Separate approval required for any delivery. Automatic orders OFF. Production HOLD.

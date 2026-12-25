@@ -153,7 +153,7 @@ export function mountMonitor(call,apply){
    const data=await call('monitor',write?{interval:model.newInterval,telegram:model.telegram,mobile:model.mobile,settings:model.settings}:undefined);
    if(write&&JSON.stringify(model.settings.strategies)!==JSON.stringify(data.settings.strategies))
     throw Error('Strategy save could not be verified. Reload settings.');
-   if(write)for(const key of ['markets','charts','hdChart','darkChart','telegramText','images','alerts','alertFrames','frames','every5mStatus','buyEntry','sellEntry','directionAlerts','candleRecovery']){
+   if(write)for(const key of ['indicators','markets','charts','hdChart','darkChart','telegramText','images','alerts','alertFrames','frames','every5mStatus','buyEntry','sellEntry','directionAlerts','candleRecovery']){
     if(JSON.stringify(model.settings[key])!==JSON.stringify(data.settings[key]))
      throw Error(key+' save could not be verified. Reload settings.');
    }

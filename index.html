@@ -700,8 +700,8 @@
       <button type="button" class="ind-pill active" data-ind="ema21"><span class="swatch" style="background:#00FF00;"></span>21 EMA</button>
       <button type="button" class="ind-pill active" data-ind="ema50"><span class="swatch" style="background:#008000;"></span>50 EMA</button>
       <button type="button" class="ind-pill active" data-ind="ema200"><span class="swatch" style="background:#FF00FF;"></span>200 EMA</button>
-      <button type="button" class="ind-pill active" data-ind="vwap"><span class="swatch" style="background:#6A6AFF;"></span>VWAP</button>
-      <button type="button" class="ind-pill active" data-ind="orb1h"><span class="swatch" style="background:#f97316;"></span>ORB 1h (H/M/L)</button>
+      <button type="button" class="ind-pill" data-ind="vwap"><span class="swatch" style="background:#6A6AFF;"></span>VWAP</button>
+      <button type="button" class="ind-pill" data-ind="orb1h"><span class="swatch" style="background:#f97316;"></span>ORB 1h (H/M/L)</button>
     </div>
 
     <style>
@@ -875,8 +875,8 @@ import {completedIndicators,mountMonitor,MONITOR_MARKETS_CACHE,verifiedMarkets,c
       ema21: true,
       ema50: true,
       ema200: true,
-      vwap: true,
-      orb1h: true
+      vwap: false,
+      orb1h: false
     },
     candlesByKey: {},
     lastCrossState: {},
@@ -944,7 +944,7 @@ import {completedIndicators,mountMonitor,MONITOR_MARKETS_CACHE,verifiedMarkets,c
 
   function lineDefaults(key){
     const base=key.startsWith('avwap')?key:key.replace(/[hcl]$/,'');
-    return {enabled:/^(wma12[hl]?|wma144[hl]?|ema21|ema50[hl]?|ema200[hl]?|vwapc)$/.test(key),
+    return {enabled:/^(wma12[hl]?|wma144[hl]?|ema21|ema50|ema200|vwapc)$/.test(key),
       color:LINE_COLORS[base],width:2,style:'solid'};
   }
   const hlcPrefs=(()=>{try{const p=JSON.parse(localStorage.getItem('ASSTRADES_PRO_HLC')||'{}')||{};for(const s of ['','h','l']){if(p['ema20'+s]&&!p['ema21'+s])p['ema21'+s]=p['ema20'+s];delete p['ema20'+s];}if(p.ema21c){p.ema21=p.ema21c;delete p.ema21c;}return p;}catch{return {}}})();

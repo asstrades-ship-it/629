@@ -121,7 +121,7 @@ test('scheduled Worker publishes '+side+' once, authenticates bot and uploads on
   assert.ok(photos.every(([,png])=>png.length<10_000_000&&png.subarray(0,8).toString('hex')==='89504e470d0a1a0a'));
   assert.ok(photos.every(([caption])=>caption.includes('BTCUSD')));
   assert.deepEqual(result.monitor.charts[1].panels.map(p=>p.tf),['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d']);
-  assert.deepEqual(Object.keys(result.monitor.charts[1].panels[2].overlays),['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
+  assert.deepEqual(Object.keys(result.monitor.charts[1].panels[2].overlays),['WMA12H','WMA12C','WMA12L','EMA21C','EMA50C','WMA144H','WMA144C','WMA144L','EMA200C','VWAPC']);
   assert.equal(result.monitor.charts[2].summary.length,10);
   assert.match(result.monitor.text,/OHLC .*INDICATORS: .*WMA12H.*NEAREST SUPPORTS .*NEAREST RESISTANCES .*CROSSOVERS .*BREAKOUT .*BREAKDOWN .*RETEST/s);
   assert.match(result.monitor.text,/IST/);
@@ -153,6 +153,18 @@ import {completedIndicators,chartKey} from '../../../../v10-assets/dashboard.mjs
 import {createDeliverySenders} from '../github/deliverySenders.mjs';
 import {readMonitor} from '../github/monitorStore.mjs';
 
+test('fresh bulk06 fallback matches approved visibility and image defaults',()=>{
+ const db=database();
+ for(const file of ['0015_monitor','0017_bulk06_monitor_defaults']){
+  db.db.exec(readFileSync(new URL('../../migrations/'+file+'.sql',import.meta.url),'utf8'));
+  if(file==='0015_monitor')db.db.exec("INSERT INTO v15_monitor_settings VALUES('ASSTRADES','{}')");
+ }
+ const saved=JSON.parse(db.db.prepare("SELECT payload FROM v15_monitor_settings WHERE account='ASSTRADES'").get().payload);
+ const defaults=monitorSettings();
+ for(const key of ['indicators','markets','charts','hdChart','darkChart','summary','every5mStatus','levels'])
+  assert.deepEqual(saved[key],defaults[key],key);
+});
+
 test('bulk06 migration changes monitor defaults while preserving execution and notification controls',()=>{
  const db=database();
  db.db.exec(readFileSync(new URL('../../migrations/0015_monitor.sql',import.meta.url),'utf8'));
@@ -172,8 +184,8 @@ test('bulk06 migration changes monitor defaults while preserving execution and n
  assert.equal(settings.retestEntry,true);
  assert.equal(settings.buyEntry,true);
  assert.equal(settings.sellEntry,true);
- assert.equal(settings.every5mStatus,true);
- assert.equal(settings.hdChart,true);
+ assert.equal(settings.every5mStatus,false);
+ assert.equal(settings.hdChart,false);
  assert.equal(settings.darkChart,false);
  assert.equal(settings.telegramText,true);
  assert.equal(db.db.prepare('SELECT tf FROM v10_background_settings').get().tf,'5m');
@@ -231,7 +243,7 @@ test('HD dashboard and Telegram share the exact closed-candle indicator values',
  }
  assert.equal(chart.overlays.EMA21C.width,5);
  assert.equal(chart.overlays.EMA21H,undefined);
- assert.deepEqual(monitorSettings().indicators,['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
+ assert.deepEqual(monitorSettings().indicators,['WMA12H','WMA12C','WMA12L','EMA21C','EMA50C','WMA144H','WMA144C','WMA144L','EMA200C','VWAPC']);
 });
 
 test('photo rejection retains text and attempts remaining panels',async()=>{
@@ -301,7 +313,7 @@ test('manual report verifies photo receipts and rejects incomplete responses '+m
  assert.equal((await call()).status,503);
 });
 
-test('HD chart always has ten timeframes and exactly fourteen default indicator overlays',()=>{
+test('HD chart always has ten timeframes and exactly ten default indicator overlays',()=>{
  const nowMs=Date.UTC(2026,11,15,12);
  const settings=monitorSettings(JSON.stringify({frames:['2h','4h'],charts:false,hdChart:true,strategies:Array.from({length:26},(_,i)=>'S'+String(i+1).padStart(2,'0'))}));
  const histories=Object.fromEntries(settings.frames.map(tf=>[tf,Array.from({length:500},(_,i)=>({
@@ -310,8 +322,8 @@ test('HD chart always has ten timeframes and exactly fourteen default indicator 
  const {charts}=telegramMonitor({histories,changes:[],tf:'5m',nowMs,settings});
  assert.equal(charts.length,1);
  assert.deepEqual(charts[0].panels.map(p=>p.tf),['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d']);
- assert.deepEqual(Object.keys(charts[0].panels[6].overlays),['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
- assert.deepEqual(Object.values(charts[0].panels[6].overlays).map(v=>v.color),['#000000','#000000','#000000','#00FF00','#008000','#008000','#008000','#00FFFF','#00FFFF','#00FFFF','#FF00FF','#FF00FF','#FF00FF','#6A6AFF']);
+ assert.deepEqual(Object.keys(charts[0].panels[6].overlays),['WMA12H','WMA12C','WMA12L','EMA21C','EMA50C','WMA144H','WMA144C','WMA144L','EMA200C','VWAPC']);
+ assert.deepEqual(Object.values(charts[0].panels[6].overlays).map(v=>v.color),['#000000','#000000','#000000','#00FF00','#008000','#00FFFF','#00FFFF','#00FFFF','#FF00FF','#6A6AFF']);
 });
 
 test('published dashboard calculation modules match the Worker source',()=>{

@@ -19,8 +19,8 @@ import {timeframeStatus} from '../engine/mtfStatus.mjs';
 
 const keys=['WMA12C','WMA144C','EMA21C','EMA50C','EMA200C','VWAPC'];
 const allLines=['AVWAP30M','VWAP_STANDARD',...Object.keys(extraLines),...keys,...['WMA12','WMA144','EMA21','EMA50','EMA200','VWAP'].flatMap(k=>[k+'H',k+'L']),'VWAPC'];
-const selectedIndicators=['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC'];
-export const HD_INDICATORS=Object.freeze([...selectedIndicators]);
+export const HD_INDICATORS=Object.freeze(['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
+const selectedIndicators=HD_INDICATORS.filter(k=>!/^EMA(50|200)[HL]$/.test(k));
 const mainFrames=STATUS_TFS;
 const marketPrice=(market,x)=>Number.isFinite(x)?x.toFixed(['XRPUSD','SOLUSD'].includes(market)?4:2):'WAIT DATA';
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'—';
@@ -338,7 +338,7 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
   const eventText=(pattern)=>frameEvents.filter(e=>pattern.test(e.message)).map(e=>e.message).join(' | ');
   const breakout=eventText(/\bBREAKOUT\b/);
   const breakdown=eventText(/\bBREAKDOWN\b/);
-  const retest=eventText(/\bRETEST\b|RETEST_/);
+  const retest=(frame===s.signalTf?(decision.completedPlan??decision.plan):framePrimary.plan)?.reason==='CONFIRMED_RETEST_NO_FRESH_CROSSOVER'?'CONFIRMED':eventText(/\bRETEST\b|RETEST_/);
   const activePhase=state?.phase??'NONE';
   const details=[
    'WMA12 CHANNEL: '+channel,

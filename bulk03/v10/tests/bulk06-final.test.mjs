@@ -26,9 +26,9 @@ function trigger(rows,side){
  else Object.assign(c,{open:91,high:100,low:90,close:90});
 }
 
-test('default monitor enables the requested 14 indicators with BTCUSD only; ETHUSD remains selectable',()=>{
+test('default monitor enables the approved ten indicators with BTCUSD only; ETHUSD remains selectable',()=>{
  const settings=monitorSettings();
- assert.deepEqual(settings.indicators,['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
+ assert.deepEqual(settings.indicators,['WMA12H','WMA12C','WMA12L','EMA21C','EMA50C','WMA144H','WMA144C','WMA144L','EMA200C','VWAPC']);
  assert.deepEqual(settings.markets,['BTCUSD']);
  assert.deepEqual(monitorSettings(JSON.stringify({markets:['ETHUSD']})).markets,['ETHUSD']);
  assert.equal(settings.signalTf,'5m');

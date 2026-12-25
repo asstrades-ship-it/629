@@ -21,7 +21,7 @@ test('scheduled reports include fresh MA crossover, trend and breakout/retest in
  const report=api.scheduledReport629({page,decision,previousAlert:null,
   charts:[{panels:[{tf:'5m'},{tf:'15m'},{tf:'1h'}]},{mtfEvent:true,panels:Array(10).fill({})},
    {page,summary:Array(10).fill({tf:'1m',close:100,closedAt:nowMs})}],
-  events,settings,tf:frame,nowMs});
+  events,settings:{...settings,every5mStatus:true},tf:frame,nowMs});
  assert.equal(report.messages.length,1);
  for(const event of events){
   assert.ok(report.messages[0].includes(event.frame+' • '),event.frame);
@@ -135,8 +135,11 @@ test('scheduled scanner confirms a completed range retest without an entry or pa
  const rows=Array.from({length:240},(_,i)=>({ts:nowMs-(240-i)*step,open:100,high:102,low:98,close:100+(i%2),volume:10}));
  Object.assign(rows.at(-2),{close:105,high:106});
  Object.assign(rows.at(-1),{open:105,low:102,high:107,close:106});
- const scan=alerts=>api.telegramMonitor({automatic:true,histories:{'5m':rows},tf:frame,nowMs,changes:[],
-  settings:{...settings,breakoutEntry:false,retestEntry:false,charts:false,alerts,alertFrames:[frame],images:['VOLUME']}});
+ const scan=(alerts,entries=false)=>api.telegramMonitor({automatic:true,histories:{'5m':rows},tf:frame,nowMs,changes:[],
+  settings:{...settings,breakoutEntry:entries,retestEntry:entries,charts:false,alerts,alertFrames:[frame],images:['VOLUME']}});
+ const enabled=scan(['retest'],true);
+ assert.equal(enabled.decision.action,'BUY');
+ assert.equal(enabled.decision.plan.reason,'CONFIRMED_RETEST_NO_FRESH_CROSSOVER');
  const result=scan(['retest']);
  assert.equal(result.decision.action,'WAIT');
  assert.deepEqual(result.report.messages,[]);
