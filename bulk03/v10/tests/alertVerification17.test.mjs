@@ -33,12 +33,15 @@ for(const direction of ['ABOVE','BELOW'])test('MA '+direction+' routes once as i
  const first=run(options,{changes});
  assert.equal(first.decision.action,'WAIT');
  assert.equal(actionableAlert(first.decision.action),false);
- assert.match(first.report.messages[0],/NOT A LIVE SIGNAL/);
- assert.equal(first.report.messages.join(' ').split('WMA12C / EMA21C crossed '+direction).length,2);
- assert.deepEqual(first.report.charts.map(c=>c.pageNumber),[1]);
- assert.ok(run(options,{changes,lastCloses:{'15m':nowMs}}).report.silent);
- assert.ok(run({...options,alerts:[]},{changes}).report.silent);
- assert.ok(run({...options,alertFrames:['5m']},{changes}).report.silent);
+ assert.ok(first.report.silent);
+ assert.equal(first.eventReports.length,1);
+ const research=first.eventReports[0];
+ assert.match(research.messages[0],/NOT A LIVE SIGNAL/);
+ assert.equal(research.messages.join(' ').split('WMA12C / EMA21C crossed '+direction).length,2);
+ assert.deepEqual(research.charts.map(c=>c.pageNumber),[1]);
+ assert.ok(run(options,{changes,lastCloses:{'15m':nowMs}}).eventReports.length===0);
+ assert.ok(run({...options,alerts:[]},{changes}).eventReports.length===0);
+ assert.ok(run({...options,alertFrames:['5m']},{changes}).eventReports.length===0);
 });
 test('all overlays OFF leaves a real entry and its exact marker intact',()=>{
  const {charts,decision}=run({indicators:[],hdChart:true},{move:10});

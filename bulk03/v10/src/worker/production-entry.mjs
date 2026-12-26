@@ -5808,7 +5808,8 @@ function reportParts2({ market = "BTCUSD", strategies, decision, charts, events 
   const { action } = decision;
   const plan = decision.completedPlan ?? decision.plan;
   const actionable = ["BUY", "SELL", "EXIT", "SL", "TARGET"].includes(action);
-  const stamp = formatIstTimestamp2(decision.closed ?? (actionable ? plan?.closed : delivery?.statusClose) ?? nowMs);
+  if (!actionable) return { messages: [], charts: [], fallback: "", silent: true };
+  const stamp = formatIstTimestamp2(decision.closed ?? plan?.closed ?? nowMs);
   const side = plan?.side === "BUY" ? "\u{1F535} BUY / LONG" : plan?.side === "SELL" ? "\u{1F534} SELL / SHORT" : "";
   const label = action === "BUY" || action === "SELL" ? "FRESH " + action + " \u2022 " + side : action;
   const ids = strategies?.join("+") || "WMA12 HIGH/LOW";
@@ -5830,26 +5831,6 @@ function reportParts2({ market = "BTCUSD", strategies, decision, charts, events 
     }
     return { ...c, caption };
   });
-  if (!actionable) {
-    const infoEvents = [...events].filter((e) => e.message.startsWith("WMA12 CLOSE CROSSOVER") || e.message.startsWith("STRONG LONG") || e.message.startsWith("STRONG SHORT") || e.message.startsWith("VWAP CROSSOVER") || e.message.startsWith("VWAP RETEST") || /crossed (?:ABOVE|BELOW)\b| → |^BREAKOUT\b|^BREAKDOWN\b|^FAILED_|^RETEST_(?:BUY|SELL)\b|^S\d+ .*RETEST/.test(e.message)).sort((a, b) => a.close - b.close);
-    const wmaCross = infoEvents.some((e) => /WMA12 CLOSE CROSSOVER|STRONG (?:LONG|SHORT)/.test(e.message));
-    const periodic = !!delivery && (delivery.directionChanged || delivery.periodicDue);
-    const retest = infoEvents.some((e) => /\bRETEST\b|RETEST_/.test(e.message));
-    const main = photos.find((c) => c.pageNumber === 1);
-    let selectedPhotos = [];
-    if (wmaCross || retest) selectedPhotos = photos;
-    else if (main && (periodic || infoEvents.length)) selectedPhotos = [main];
-    else if (periodic) selectedPhotos = photos;
-    const messages = textEnabled && infoEvents.length ? [[
-      "AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL",
-      sharedDetails || "629 " + market + " \u2022 " + frame + " \u2022 INFORMATION ONLY",
-      ...infoEvents.map((e) => e.frame + " " + formatIstTimestamp2(e.close) + " \u2022 " + e.message)
-    ].join("\n").slice(0, 3900)] : [];
-    const eventClose2 = infoEvents.at(-1)?.close;
-    const eventKey2 = Number.isSafeInteger(eventClose2) ? [frame, eventClose2 - RESOLUTION_MS2[frame], "INFO"].join(":") : Number.isSafeInteger(delivery?.statusClose) ? ["5m", delivery.statusClose - RESOLUTION_MS2["5m"], "PAGE1"].join(":") : void 0;
-    const silent = !messages.length && !selectedPhotos.length;
-    return { messages, charts: selectedPhotos, fallback: "", silent, eventKey: eventKey2, eventClose: eventClose2 };
-  }
   const alertHeading = ["BUY", "SELL"].includes(action) ? "SIGNAL ALERT \u2014 FRESH " + action + " \u2014 AUTO ORDERS OFF" : "TRADE MANAGEMENT ALERT \u2014 " + action + " \u2014 NOT A NEW ENTRY \u2014 AUTO ORDERS OFF";
   const lines = [alertHeading, title, "Candle close: " + stamp].filter(Boolean);
   if (decision.completedPlan) {
@@ -6676,11 +6657,9 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
       alignment: indicatorAlignment
     });
   }
-  const signalAlert = ["BUY", "SELL"].includes(decision.action);
   if (s.charts) {
     const selected = mainFrames.map((frame) => panels.find((p) => p.tf === frame) ?? { tf: frame, missing: true, reason: dataReasons[frame] });
     if (selected.some((p) => !p.missing)) {
-      const stamps = selected.map((p) => p.missing ? p.tf + " \u2022 WAIT DATA \u2014 " + dataReasons[p.tf] : p.tf + " \u2022 " + formatIstTimestamp2(p.closedAt) + " \u2022 " + marketPrice(market, p.close));
       charts.push({
         pageNumber: 1,
         panels: selected,
@@ -6748,8 +6727,6 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
     "BREAKDOWN " + breakdownDetails,
     "RETEST " + retestDetails
   ].join("\n");
-  const retestEvent = events.some((e) => /\bRETEST\b|RETEST_/.test(e.message));
-  const masterEvent = ["BUY", "SELL", "EXIT", "SL", "TARGET"].includes(decision.action) || events.some((e) => /WMA12 CLOSE CROSSOVER/.test(e.message));
   if (s.darkChart && summaryPanels.some((p) => !p.missing)) {
     charts.push({
       pageNumber: 3,

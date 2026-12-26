@@ -110,19 +110,20 @@ test('WMA signal-only plan bypasses product and lot sizing but preserves directi
  }
 });
 
-test('quiet five-minute WAIT sends only the Main Chart and preserves the ten-frame HD preview',async()=>{
+test('quiet five-minute WAIT sends nothing and preserves the ten-frame HD preview',async()=>{
  const data=histories();
  const settings=monitorSettings(JSON.stringify({frames:['5m','15m','1h'],every5mStatus:true,hdChart:true,summary:false}));
  const monitor=telegramMonitor({market:'ETHUSD',histories:data,tf:'5m',nowMs,settings,changes:[],
   previousDirection:{direction:'MIXED',stamp:nowMs-900000,bucket:-1}});
- assert.deepEqual(monitor.report.charts.map(c=>c.pageNumber),[1]);
- assert.deepEqual(monitor.report.charts[0].panels.map(p=>p.tf),STATUS_TFS);
+ assert.deepEqual(monitor.report.charts,[]);
+ const mainChart=monitor.charts.find(c=>c.pageNumber===1);
+ assert.deepEqual(mainChart.panels.map(p=>p.tf),STATUS_TFS);
  const chart=monitor.charts.find(c=>c.pageNumber===2);
  assert.deepEqual(chart.panels.map(p=>p.tf),STATUS_TFS);
  assert.equal(chart.market,'ETHUSD');
  assert.deepEqual(monitor.report.messages,[]);
- assert.equal(monitor.report.silent,false);
- const main=Buffer.from(await workerChartPng(monitor.report.charts[0]));
+ assert.equal(monitor.report.silent,true);
+ const main=Buffer.from(await workerChartPng(mainChart));
  assert.deepEqual([main.readUInt32BE(16),main.readUInt32BE(20)],[2160,4050]);
  const png=Buffer.from(await workerChartPng(chart));
  assert.equal(png.readUInt32BE(16),2160);

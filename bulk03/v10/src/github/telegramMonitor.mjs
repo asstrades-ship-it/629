@@ -389,12 +389,9 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
    levels:[support,resistance].filter(Number.isFinite),nearestSupports,nearestResistances,
    overlays:reportOverlays,breakout,breakdown,retest,alignment:indicatorAlignment});
  }
- const signalAlert=['BUY','SELL'].includes(decision.action);
  if(s.charts){
   const selected=mainFrames.map(frame=>panels.find(p=>p.tf===frame)??{tf:frame,missing:true,reason:dataReasons[frame]});
   if(selected.some(p=>!p.missing)){
-   const stamps=selected.map(p=>p.missing?p.tf+' • WAIT DATA — '+dataReasons[p.tf]:
-    p.tf+' • '+formatIstTimestamp(p.closedAt)+' • '+marketPrice(market,p.close));
    charts.push({pageNumber:1,panels:selected,compact:s.layout==='grid',
     caption:'Image 1 • Main Chart'});
   }
@@ -451,8 +448,6 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
   'BREAKDOWN '+breakdownDetails,
   'RETEST '+retestDetails
  ].join('\n');
- const retestEvent=events.some(e=>/\bRETEST\b|RETEST_/.test(e.message));
- const masterEvent=['BUY','SELL','EXIT','SL','TARGET'].includes(decision.action)||events.some(e=>/WMA12 CLOSE CROSSOVER/.test(e.message));
  if(s.darkChart&&summaryPanels.some(p=>!p.missing)){
   charts.push({pageNumber:3,summary:STATUS_TFS.map(tf=>summaryPanels.find(p=>p.tf===tf)??{tf,missing:true}),
    masterDetails:{scanner,theme:s.masterTheme,frame:s.signalTf,action:decision.action,reason:decision.reason,sharedDetails,

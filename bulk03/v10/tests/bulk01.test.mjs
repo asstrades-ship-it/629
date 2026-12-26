@@ -30,12 +30,12 @@ for(const action of ['BUY','SELL','WAIT','SL','TARGET','EXIT']){
    frame:'5m',closed:nowMs-600000,side:action==='EXIT'?'SELL':'BUY',entry:92980,
    stop:action==='SL'?92970:action==='EXIT'?94000:92000,target:action==='TARGET'?93000:action==='EXIT'?90000:94000,rr:3
   }:undefined;
-  const {decision,report}=scan(previous?'BUY':action,previous);
+  const {decision,report,charts}=scan(previous?'BUY':action,previous);
   assert.equal(decision.action,action);
-  assert.equal(report.charts.length,action==='WAIT'?1:3);
+  assert.equal(report.charts.length,action==='WAIT'?0:3);
   assert.equal(report.messages.length,action==='WAIT'?0:1);
-  if(!file)assert.deepEqual(report.charts.map(c=>c.pageNumber),action==='WAIT'?[1]:[1,2,3]);
-  if(action==='WAIT')assert.equal(report.fallback,'');
+  if(!file)assert.deepEqual(report.charts.map(c=>c.pageNumber),action==='WAIT'?[]:[1,2,3]);
+  if(action==='WAIT'){assert.equal(report.fallback,'');assert.equal(report.silent,true);assert.ok(charts.some(c=>c.pageNumber===1));return;}
   else{
    const body=report.messages[0],plan=previous??decision.plan;
    if(['BUY','SELL'].includes(action))assert.ok(body.startsWith('SIGNAL ALERT — FRESH '+action+' — AUTO ORDERS OFF'));

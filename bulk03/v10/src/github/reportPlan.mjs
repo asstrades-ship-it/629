@@ -170,7 +170,9 @@ export function reportParts({market="BTCUSD",strategies,decision,charts,events=[
  const {action}=decision;
  const plan=decision.completedPlan??decision.plan;
  const actionable=['BUY','SELL','EXIT','SL','TARGET'].includes(action);
- const stamp=formatIstTimestamp(decision.closed??(actionable?plan?.closed:delivery?.statusClose)??nowMs);
+ // Research delivery is owned exclusively by eventReports629.
+ if(!actionable)return {messages:[],charts:[],fallback:'',silent:true};
+ const stamp=formatIstTimestamp(decision.closed??plan?.closed??nowMs);
  const side=plan?.side==='BUY'?'🔵 BUY / LONG':plan?.side==='SELL'?'🔴 SELL / SHORT':'';
  const label=action==='BUY'||action==='SELL'?'FRESH '+action+' • '+side:action;
  const ids=strategies?.join('+')||'WMA12 HIGH/LOW';
@@ -189,28 +191,6 @@ export function reportParts({market="BTCUSD",strategies,decision,charts,events=[
   }
   return {...c,caption};
  });
- if(!actionable){
-  const infoEvents=[...events].filter(e=>e.message.startsWith('WMA12 CLOSE CROSSOVER')||e.message.startsWith('STRONG LONG')||e.message.startsWith('STRONG SHORT')||e.message.startsWith('VWAP CROSSOVER')||e.message.startsWith('VWAP RETEST')||
-   /crossed (?:ABOVE|BELOW)\b| → |^BREAKOUT\b|^BREAKDOWN\b|^FAILED_|^RETEST_(?:BUY|SELL)\b|^S\d+ .*RETEST/.test(e.message))
-   .sort((a,b)=>a.close-b.close);
-  const wmaCross=infoEvents.some(e=>/WMA12 CLOSE CROSSOVER|STRONG (?:LONG|SHORT)/.test(e.message));
-  const periodic=!!delivery&&(delivery.directionChanged||delivery.periodicDue);
-  const retest=infoEvents.some(e=>/\bRETEST\b|RETEST_/.test(e.message));
-  const main=photos.find(c=>c.pageNumber===1);
-  let selectedPhotos=[];
-  if(wmaCross||retest)selectedPhotos=photos;
-  else if(main&&(periodic||infoEvents.length))selectedPhotos=[main];
-  else if(periodic)selectedPhotos=photos;
-  const messages=textEnabled&&infoEvents.length
-   ?[['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL',sharedDetails||('629 '+market+' • '+frame+' • INFORMATION ONLY'),
-     ...infoEvents.map(e=>e.frame+' '+formatIstTimestamp(e.close)+' • '+e.message)].join('\n').slice(0,3900)]
-   :[];
-  const eventClose=infoEvents.at(-1)?.close;
-  const eventKey=Number.isSafeInteger(eventClose)?[frame,eventClose-RESOLUTION_MS[frame],'INFO'].join(':'):
-   Number.isSafeInteger(delivery?.statusClose)?['5m',delivery.statusClose-RESOLUTION_MS['5m'],'PAGE1'].join(':'):undefined;
-  const silent=!messages.length&&!selectedPhotos.length;
-  return {messages,charts:selectedPhotos,fallback:'',silent,eventKey,eventClose};
- }
  const alertHeading=['BUY','SELL'].includes(action)?'SIGNAL ALERT — FRESH '+action+' — AUTO ORDERS OFF':'TRADE MANAGEMENT ALERT — '+action+' — NOT A NEW ENTRY — AUTO ORDERS OFF';
  const lines=[alertHeading,title,'Candle close: '+stamp].filter(Boolean);
  if(decision.completedPlan){
