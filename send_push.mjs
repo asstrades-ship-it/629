@@ -4,7 +4,7 @@ import {loadResearchPushSubscription} from './remotePushSubscription.mjs';
 const env=process.env;
 try {
  const ev=JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH,'utf8'));
- if(env.GITHUB_REPOSITORY!=='asstrades-ship-it/629'||env.GITHUB_REF!=='refs/heads/629-mobile-push-uat-patch28-2026-12-26'||env.GITHUB_RUN_ATTEMPT!=='1'||ev.before!=='eea681c05f1cb4efcfb7b5fb2c08ddee49127e46')throw Error('TEST_GUARD');
+ if(env.GITHUB_REPOSITORY!=='asstrades-ship-it/629'||env.GITHUB_REF!=='refs/heads/629-mobile-push-uat-patch28-2026-12-26'||env.GITHUB_RUN_ATTEMPT!=='1'||ev.before!=='f47702795892a7650146fde5b7d9a0a353f1d5b2')throw Error('TEST_GUARD');
  if(!env.CONTROL_TOKEN||!env.VAPID_PUBLIC_KEY||!env.VAPID_PRIVATE_KEY)throw Error('TEST_SECRET_MISSING');
  const {subscription,reason}=await loadResearchPushSubscription({baseUrl:'https://629.asstrades.workers.dev/',token:env.CONTROL_TOKEN});
  if(!subscription)throw Error(reason==='PUSH_DISABLED'?'PUSH_DISABLED':'PUSH_NOT_REGISTERED');

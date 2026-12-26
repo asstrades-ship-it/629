@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   send-one:
-    if: github.repository == 'asstrades-ship-it/629' && github.run_attempt == 1 && github.event.before == 'eea681c05f1cb4efcfb7b5fb2c08ddee49127e46'
+    if: github.repository == 'asstrades-ship-it/629' && github.run_attempt == 1 && github.event.before == 'f47702795892a7650146fde5b7d9a0a353f1d5b2'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -19,8 +19,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Allow three minutes to turn PC off
-        run: sleep 180
+      - name: PC already OFF - brief delay
+        run: sleep 10
       - name: Verify registered device and send one test
         env:
           CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
