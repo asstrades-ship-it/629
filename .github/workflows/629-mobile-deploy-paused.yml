@@ -1,0 +1,49 @@
+name: 629 Mobile Guarded Paused Deployment
+on:
+  push:
+    branches: [629-mobile-handover-b569b99]
+    paths: ['.github/workflows/629-mobile-deploy-paused.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: asstrades-629-production
+  cancel-in-progress: false
+env:
+  CANDIDATE_SHA: b9f721344b21cb59aeb0dec16d38a986244bcf1a
+jobs:
+  deploy-paused:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-mobile-handover-b569b99' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: production
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Verify candidate and guarded release authorization
+        env:
+          ALLOW_629_RELEASE: ${{ vars.ALLOW_629_RELEASE }}
+        run: |
+          test "$ALLOW_629_RELEASE" = "true" || { echo "629_RELEASE_DISABLED"; exit 1; }
+          test "$(sha256sum bulk03/v10/src/worker/production-entry.mjs | cut -d' ' -f1)" = "efe9fff1b2c5fae5106fcdcdcbdc2ad76f455938b9ab1bd8c8f5f3d4972adba3"
+          mkdir 629-worker
+          cp bulk03/v10/src/worker/production-entry.mjs 629-worker/
+          printf '%s\n' "$CANDIDATE_SHA" > 629-worker/candidate.sha
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: 629-encrypted-production-backup-b9f7213
+          path: 629-backup
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51978714732
+      - name: Verify encrypted backup, pause, deploy new Worker with inherited bindings
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+          DISPATCH_TOKEN_629: ${{ secrets.DISPATCH_TOKEN_629 }}
+          BACKUP_KEY_629: ${{ secrets.BACKUP_KEY_629 }}
+          ALLOW_629_RELEASE: ${{ vars.ALLOW_629_RELEASE }}
+        run: node bulk03/v10/scripts/629-mobile-deploy-paused.mjs deploy
