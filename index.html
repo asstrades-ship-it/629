@@ -418,7 +418,7 @@
   <div class="card">
     <div class="top-bar">
       <div class="title-wrap">
-        <h1>629 — ASSTRADES PRO</h1><small>Build 629-PATCH28-2026.12.26 · ASSTRADES</small>
+        <h1>629 — ASSTRADES PRO</h1><small>Build 629-PATCH29-2026.12.26 · ASSTRADES</small>
         <p>12/144 WMA · 21/50/200 EMA · VWAP · RSI 14 · ADX 14 · 15m Trend · Wilder ATR · Volume SMA 20</p>
       </div>
       <div class="actions-row">
@@ -465,7 +465,68 @@
       </div>
     </div>
 
-    <!-- External alert delivery settings -->
+    <!-- Candlestick / Heikin Ashi Chart -->
+  <div class="card">
+    <div class="chart-header">
+      <div>
+        <strong id="chartTitle">BTCUSD · 5m Chart</strong>
+        <span style="color:var(--muted);font-size:0.8rem;margin-left:8px;">Blue #0000FF Up / Red #FF0000 Down · White Canvas</span>
+      </div>
+      <div class="chart-controls">
+        <button type="button" id="modeCandleBtn" class="active">Candle</button>
+        <button type="button" id="modeHaBtn">Heikin Ashi</button>
+
+
+      </div>
+    </div>
+
+    <div class="ind-toggles" id="indicatorToggles">
+      <button type="button" class="ind-pill active" data-ind="wma12"><span class="swatch" style="background:#000000;border:1px solid #94a3b8;"></span>12 WMA</button>
+      <button type="button" class="ind-pill active" data-ind="wma144"><span class="swatch" style="background:#00FFFF;"></span>144 WMA</button>
+      <button type="button" class="ind-pill active" data-ind="ema21"><span class="swatch" style="background:#00FF00;"></span>21 EMA</button>
+      <button type="button" class="ind-pill active" data-ind="ema50"><span class="swatch" style="background:#008000;"></span>50 EMA</button>
+      <button type="button" class="ind-pill active" data-ind="ema200"><span class="swatch" style="background:#FF00FF;"></span>200 EMA</button>
+      <button type="button" class="ind-pill" data-ind="vwap"><span class="swatch" style="background:#6A6AFF;"></span>VWAP</button>
+      <button type="button" class="ind-pill" data-ind="orb1h"><span class="swatch" style="background:#f97316;"></span>ORB 1h (H/M/L)</button>
+    </div>
+
+    <style>
+.researchPanel{margin:10px 0;border:1px solid #475569;border-radius:12px;padding:14px}
+.researchPanel summary,#monitorSettings summary{font-weight:650;cursor:pointer}
+.researchPanel pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font:13px/1.7 system-ui}
+.researchPanel label{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:center;margin:8px 0}
+.researchPanel :is(input,select){min-width:0;width:100%;height:40px}
+.researchPanel select[multiple]{height:144px}
+#monitorSettings input[type=time]{width:112px;margin-left:auto}
+#monitorSettings{padding:12px;border:1px solid #475569;border-radius:12px;margin:12px 0}
+#monitorSettings fieldset{border:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:6px}
+#monitorSettings label{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 8px;background:#1e293b;color:white;border-radius:8px}
+#monitorSettings select{margin-left:auto;width:auto}
+#monitorSettings input{width:20px;height:20px;accent-color:#38bdf8}
+#hlcPanel{grid-column:1/-1;min-width:0}
+#hlcOptions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:6px}
+#hlcOptions>div{display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-height:42px}
+#hlcOptions input[type=color]{width:36px;height:32px;padding:1px}
+#hlcOptions select{min-width:0;width:auto;margin:0}
+#monitorSettings h4{grid-column:1/-1;margin:12px 0 4px}
+#monitorSettings output{display:block;margin:8px 0}
+</style>
+<div class="chart-box" id="expandedChart"><div style="display:flex;align-items:center;gap:6px;padding:4px 8px;color:#172033"><button type="button" id="zoomInBtn" aria-label="Zoom chart in" style="color:#172033;background:#e2e8f0">+</button><button type="button" id="zoomOutBtn" aria-label="Zoom chart out" style="color:#172033;background:#e2e8f0">−</button><span id="chartZoomCount" style="font-size:11px"></span><button type="button" id="chartFullToggle" style="margin:4px 8px;font-size:12px">⛶ Full Screen Chart</button></div>
+      <div class="chart-readout" id="chartReadout">Hover or touch chart to inspect OHLC, Volume &amp; Indicators</div>
+      <canvas id="priceCanvas"></canvas>
+    </div>
+<details class="researchPanel"><summary>Session levels · 05:30 IST</summary><pre id="sessionStudies"></pre></details>
+<details class="researchPanel" id="research"><summary>Backtest strategies</summary></details>
+<details id="monitorSettings"><summary>Telegram charts and alert settings</summary>
+<p>Viewing a chart does not enable monitoring. Unlock alerts, select the background markets and images, then Save and apply. Automatic WAIT/status messages are disabled.</p>
+<button type="button">Load settings</button><output role="status"></output><fieldset disabled></fieldset>
+<button type="button" id="saveMonitor" disabled>Save and apply</button></details>
+<details id="hlcPanel"><!-- collapsed by default --><summary>MA lines · Colour · Style · Width</summary><div id="hlcOptions"></div></details>
+
+  </div>
+
+
+<!-- External alert delivery settings -->
     <div class="card" id="deliverySettings" style="margin-top:12px;border:1px solid rgba(56,189,248,.35);">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
         <strong>Alert delivery — Phone + Telegram + Email</strong>
@@ -676,64 +737,6 @@
         <div class="value" id="mOrbStatus">—</div>
         <div class="sub" id="mOrbWidthSub">—</div>
       </div>
-    </div>
-  </div>
-
-  <!-- Candlestick / Heikin Ashi Chart -->
-  <div class="card">
-    <div class="chart-header">
-      <div>
-        <strong id="chartTitle">BTCUSD · 5m Chart</strong>
-        <span style="color:var(--muted);font-size:0.8rem;margin-left:8px;">Blue #0000FF Up / Red #FF0000 Down · White Canvas</span>
-      </div>
-      <div class="chart-controls">
-        <button type="button" id="modeCandleBtn" class="active">Candle</button>
-        <button type="button" id="modeHaBtn">Heikin Ashi</button>
-
-
-      </div>
-    </div>
-
-    <div class="ind-toggles" id="indicatorToggles">
-      <button type="button" class="ind-pill active" data-ind="wma12"><span class="swatch" style="background:#000000;border:1px solid #94a3b8;"></span>12 WMA</button>
-      <button type="button" class="ind-pill active" data-ind="wma144"><span class="swatch" style="background:#00FFFF;"></span>144 WMA</button>
-      <button type="button" class="ind-pill active" data-ind="ema21"><span class="swatch" style="background:#00FF00;"></span>21 EMA</button>
-      <button type="button" class="ind-pill active" data-ind="ema50"><span class="swatch" style="background:#008000;"></span>50 EMA</button>
-      <button type="button" class="ind-pill active" data-ind="ema200"><span class="swatch" style="background:#FF00FF;"></span>200 EMA</button>
-      <button type="button" class="ind-pill" data-ind="vwap"><span class="swatch" style="background:#6A6AFF;"></span>VWAP</button>
-      <button type="button" class="ind-pill" data-ind="orb1h"><span class="swatch" style="background:#f97316;"></span>ORB 1h (H/M/L)</button>
-    </div>
-
-    <style>
-.researchPanel{margin:10px 0;border:1px solid #475569;border-radius:12px;padding:14px}
-.researchPanel summary,#monitorSettings summary{font-weight:650;cursor:pointer}
-.researchPanel pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font:13px/1.7 system-ui}
-.researchPanel label{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:center;margin:8px 0}
-.researchPanel :is(input,select){min-width:0;width:100%;height:40px}
-.researchPanel select[multiple]{height:144px}
-#monitorSettings input[type=time]{width:112px;margin-left:auto}
-#monitorSettings{padding:12px;border:1px solid #475569;border-radius:12px;margin:12px 0}
-#monitorSettings fieldset{border:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:6px}
-#monitorSettings label{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 8px;background:#1e293b;color:white;border-radius:8px}
-#monitorSettings select{margin-left:auto;width:auto}
-#monitorSettings input{width:20px;height:20px;accent-color:#38bdf8}
-#hlcPanel{grid-column:1/-1;min-width:0}
-#hlcOptions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:6px}
-#hlcOptions>div{display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-height:42px}
-#hlcOptions input[type=color]{width:36px;height:32px;padding:1px}
-#hlcOptions select{min-width:0;width:auto;margin:0}
-#monitorSettings h4{grid-column:1/-1;margin:12px 0 4px}
-#monitorSettings output{display:block;margin:8px 0}
-</style>
-<details class="researchPanel"><summary>Session levels · 05:30 IST</summary><pre id="sessionStudies"></pre></details>
-<details class="researchPanel" id="research"><summary>Backtest strategies</summary></details>
-<details id="monitorSettings"><summary>Telegram charts and alert settings</summary>
-<p>Viewing a chart does not enable monitoring. Unlock alerts, select the background markets and images, then Save and apply. Automatic WAIT/status messages are disabled.</p>
-<button type="button">Load settings</button><output role="status"></output><fieldset disabled></fieldset>
-<button type="button" id="saveMonitor" disabled>Save and apply</button></details>
-<details id="hlcPanel"><!-- collapsed by default --><summary>MA lines · Colour · Style · Width</summary><div id="hlcOptions"></div></details><div class="chart-box" id="expandedChart"><div style="display:flex;align-items:center;gap:6px;padding:4px 8px;color:#172033"><button type="button" id="zoomInBtn" aria-label="Zoom chart in" style="color:#172033;background:#e2e8f0">+</button><button type="button" id="zoomOutBtn" aria-label="Zoom chart out" style="color:#172033;background:#e2e8f0">−</button><span id="chartZoomCount" style="font-size:11px"></span><button type="button" id="chartFullToggle" style="margin:4px 8px;font-size:12px">⛶ Full Screen Chart</button></div>
-      <div class="chart-readout" id="chartReadout">Hover or touch chart to inspect OHLC, Volume &amp; Indicators</div>
-      <canvas id="priceCanvas"></canvas>
     </div>
   </div>
 
