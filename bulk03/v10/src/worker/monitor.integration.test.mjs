@@ -1,4 +1,3 @@
-import {productFixture} from '../../tests/product09.fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -50,7 +49,7 @@ test('scheduled Worker publishes '+side+' once, authenticates bot and uploads on
  const photos=[],messages=[],calls=[];
  t.mock.method(globalThis,'fetch',async (url,opts)=>{
   const u=new URL(url);
-  if(u.hostname==='api.india.delta.exchange'&&u.pathname.startsWith('/v2/products/'))return Response.json({success:true,result:productFixture(u.pathname.split('/').at(-1))});
+  if(u.hostname==='api.india.delta.exchange'&&u.pathname.startsWith('/v2/products/'))assert.fail('Alert path requested product metadata');
   if(u.hostname==='api.india.delta.exchange'){
    const frame=u.searchParams.get('resolution'),end=Number(u.searchParams.get('end')),step=RESOLUTION_MS[frame]/1000;
    const result=Array.from({length:500},(_,i)=>{
@@ -288,7 +287,7 @@ test('manual production test route requires credentials and uses encoded common 
  }
  t.mock.method(globalThis,'fetch',async(url,options)=>{
   const u=new URL(url);
-  if(u.hostname==='api.india.delta.exchange'&&u.pathname.startsWith('/v2/products/'))return Response.json({success:true,result:productFixture(u.pathname.split('/').at(-1))});
+  if(u.hostname==='api.india.delta.exchange'&&u.pathname.startsWith('/v2/products/'))assert.fail('Alert path requested product metadata');
   if(u.hostname==='api.india.delta.exchange'){
    const end=Number(u.searchParams.get('end')),step=RESOLUTION_MS[u.searchParams.get('resolution')]/1000;
    return Response.json({success:true,result:Array.from({length:500},(_,i)=>({
@@ -313,7 +312,7 @@ test('manual report verifies photo receipts and rejects incomplete responses '+m
  let confirmed=true;
  t.mock.method(globalThis,'fetch',async(url,opts)=>{
   const u=new URL(url);
-  if(u.hostname==='api.india.delta.exchange'&&u.pathname.startsWith('/v2/products/'))return Response.json({success:true,result:productFixture(u.pathname.split('/').at(-1))});
+  if(u.hostname==='api.india.delta.exchange'&&u.pathname.startsWith('/v2/products/'))assert.fail('Alert path requested product metadata');
   if(u.hostname==='api.india.delta.exchange'){
    assert.equal(u.searchParams.get('symbol'),market);
    const end=Number(u.searchParams.get('end'));
@@ -369,7 +368,7 @@ test('offset cron recovers intermediate closes across partial and failed scans w
  t.mock.method(Date,'now',()=>now);
  t.mock.method(globalThis,'fetch',async(url,opts)=>{
   const u=new URL(url);
-  if(u.hostname==='api.india.delta.exchange'&&u.pathname.startsWith('/v2/products/'))return Response.json({success:true,result:productFixture(u.pathname.split('/').at(-1))});
+  if(u.hostname==='api.india.delta.exchange'&&u.pathname.startsWith('/v2/products/'))assert.fail('Alert path requested product metadata');
   if(u.hostname==='api.telegram.org'){
    if(u.pathname.endsWith('/sendMessage'))messages.push(JSON.parse(opts.body).text);
    return Response.json({ok:true,result:{username:'ASSTRADESbot',message_id:1}});
@@ -545,7 +544,7 @@ test(pageOne?'scheduled WAIT stays silent with legacy periodic status enabled':'
  const calls=[];
  t.mock.method(globalThis,'fetch',async(url,opts)=>{
   const u=new URL(url);
-  if(u.hostname==='api.india.delta.exchange'&&u.pathname.startsWith('/v2/products/'))return Response.json({success:true,result:productFixture(u.pathname.split('/').at(-1))});
+  if(u.hostname==='api.india.delta.exchange'&&u.pathname.startsWith('/v2/products/'))assert.fail('Alert path requested product metadata');
   if(u.hostname==='api.india.delta.exchange'){
    const step=RESOLUTION_MS[u.searchParams.get('resolution')]/1000,end=Number(u.searchParams.get('end'));
    return Response.json({success:true,result:Array.from({length:500},(_,i)=>({time:end-(500-i)*step,open:100,high:101,low:99,close:100,volume:5}))});
@@ -629,7 +628,7 @@ test('09 selected markets share one slot, isolate histories, skip disabled marke
  t.mock.method(Date,'now',()=>now);
  t.mock.method(globalThis,'fetch',async url=>{
   const u=new URL(url);
-  if(u.hostname==='api.india.delta.exchange'&&u.pathname.startsWith('/v2/products/'))return Response.json({success:true,result:productFixture(u.pathname.split('/').at(-1))});
+  if(u.hostname==='api.india.delta.exchange'&&u.pathname.startsWith('/v2/products/'))assert.fail('Alert path requested product metadata');
   assert.equal(u.hostname,'api.india.delta.exchange');
   const market=u.searchParams.get('symbol'),tf=u.searchParams.get('resolution');
   if(!tf)return Response.json({success:false});
@@ -687,7 +686,7 @@ test('09 stale lease recovers and disabled market outbox stays unsent',async t=>
  assert.equal(f.db.db.prepare('SELECT count(*) n FROM v10_background_claims').get().n,1);
 });
 
-if(isProduction)test('09 ETH WMA signal survives product-sizing outage and text/photo retain market identity',async t=>{
+if(isProduction)test('09 ETH WMA signal needs no product request and text/photo retain market identity',async t=>{
  const CONTROL_DB=database();
  t.after(()=>CONTROL_DB.db.close());
  CONTROL_DB.db.exec("UPDATE v10_background_settings SET tf='5m'");
@@ -695,14 +694,14 @@ if(isProduction)test('09 ETH WMA signal survives product-sizing outage and text/
  TELEGRAM_BOT_TOKEN:'123:fixture',TELEGRAM_CHAT_ID:'42',ASSTRADES_ALERT_SETTINGS:JSON.stringify({alertControlsVersion:1,markets:['ETHUSD'],summary:true,charts:true,darkChart:false})};
  let now=Date.UTC(2026,11,15,18,27);
  const sent=[];
+ let productRequests=0;
  t.mock.method(Date,'now',()=>now);
  t.mock.method(globalThis,'fetch',async(url,opts)=>{
   const u=new URL(url);
   if(u.hostname==='api.india.delta.exchange'){
-   if(u.pathname==='/v2/products/ETHUSD'){
-    const product=productFixture('ETHUSD');
-    delete product.minimum_order_size;
-    return Response.json({success:true,result:product});
+   if(u.pathname.startsWith('/v2/products/')){
+    productRequests++;
+    throw Error('Product metadata is not part of alerts');
    }
    assert.equal(u.searchParams.get('symbol'),'ETHUSD');
    const frame=u.searchParams.get('resolution'),end=+u.searchParams.get('end'),step=RESOLUTION_MS[frame]/1000;
@@ -723,6 +722,7 @@ if(isProduction)test('09 ETH WMA signal survives product-sizing outage and text/
  assert.equal(result.snapshot.researchPlan.market,'ETHUSD');
  assert.equal(result.snapshot.researchPlan.qty,undefined);
  assert.equal(result.monitor.dataReasons.product, undefined);
+ assert.equal(productRequests,0);
  assert.equal(sent.length,2);
  for(const text of sent){
   assert.match(text,/ETHUSD/);

@@ -936,16 +936,6 @@ function product09(market,p){
   marginRate:Math.max(.05,initial,1/leverage),maximumLeverage:1/initial,feeRate:fee,makerRate:maker,
   slippagePct:.0002,fundingIntervalSeconds:interval,fundingRatePer8h:annual/100/365/3};
 }
-async function loadProduct09(market,fetchFn=fetch){
- try{
-  if(!MARKETS.includes(market))throw Error();
-  const r=await fetchFn('https://api.india.delta.exchange/v2/products/'+market,
-   {redirect:'error',signal:AbortSignal.timeout(8000),headers:{Accept:'application/json'}});
-  if(!r.ok)throw Error();
-  const body=await r.json();
-  return product09(market,body.success===true?body.result:null);
- }catch{return {ok:false,market,reason:'INVALID_PRODUCT_DATA',detail:'PRODUCT_UNAVAILABLE'}}
-}
 function sizeAlertTrade(input){
  const {entry,stop,side,rr,spec}=input;
  const d=side==='LONG'?1:-1, tick=spec.tickSize, feeRate=spec.feeRate*1.18;
@@ -1604,7 +1594,7 @@ function scheduledReport629({market="BTCUSD",page,decision,previousAlert,charts,
  return {eventOnly:true,silent:false,eventKey,eventClose,headline,body,messages,charts:photos,fallback:''};
 }
 
-function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=false, alertLevels=[], previousAlert, histories, changes, nowMs, bundles, overlaysByFrame, vwapReference = commonVwap(histories["5m"] ?? [], nowMs), tf, settings: s, lastCloses = {}, previousPlan, baseDecision }) {
+function telegramMonitor({dataReasons={},market="BTCUSD", automatic=false, alertLevels=[], previousAlert, histories, changes, nowMs, bundles, overlaysByFrame, vwapReference = commonVwap(histories["5m"] ?? [], nowMs), tf, settings: s, lastCloses = {}, previousPlan, baseDecision }) {
   let selectedEntry;
   if(previousPlan && STATUS_TFS.includes(previousPlan.frame)){
     s={...s,signalTf:previousPlan.frame};
@@ -1686,7 +1676,7 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
    framePrimary=primary;
    const permitted=primary.action==='BUY'?s.buyEntry:primary.action==='SELL'?s.sellEntry:true;
    const signal=enabled&&permitted?primary:null;
-   decision = reportPlan({ ...((product!==undefined||market!=="BTCUSD")?{market,product}:{}), rows, frame, nowMs, signal: first < rows.length && c.ts+span>(lastCloses[frame]??0) ? signal : null, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr,signalOnly:true });
+   decision = reportPlan({ market, rows, frame, nowMs, signal: first < rows.length && c.ts+span>(lastCloses[frame]??0) ? signal : null, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr,signalOnly:true });
     decision.masterTrend=primary.masterTrend;
     decision.warning=primary.warning;
     if(primary.closeCrossover&&s.alertFrames.includes(frame)&&s.alerts.includes('cross')&&first<rows.length)
@@ -2687,7 +2677,7 @@ function historyWait09(rows,span,end){
  return null;
 }
 
-async function combinedPreview({ product, automatic=false, market = "BTCUSD", tf = "15m", chartType = "candle", preferences = {}, monitorOptions, lastCloses, previousPlan, previousAlert, fetchFn = fetch, nowMs = Date.now() } = {}) {
+async function combinedPreview({ automatic=false, market = "BTCUSD", tf = "15m", chartType = "candle", preferences = {}, monitorOptions, lastCloses, previousPlan, previousAlert, fetchFn = fetch, nowMs = Date.now() } = {}) {
   if (!["BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD", "XAUTUSD", "SLVONUSD", "OILUSD"].includes(market) || !["5m", "15m", "30m", "1h"].includes(tf) || !["candle", "ha"].includes(chartType)) throw Error("INVALID_SETTINGS");
   const referenceRows=[],dataReasons={};
   const load=t=>loadCompletedCandles(t,{market,fetchFn,nowMs,referenceRows});
@@ -2783,7 +2773,7 @@ async function combinedPreview({ product, automatic=false, market = "BTCUSD", tf
     const entries=independentEntries(rows,frame,nowMs,frameOverlays(frame)).map(e=>({...e,...smartMaPlan({...e,atr,levels,missing})}));
     monitorDecision={...strategyDecision(entries,currentStatus(frame)?.status??'WAIT DATA'),frame,captionPlan:entries.find(x=>x.strategy==='WMA12C')};
   }
-  return { ...monitorOptions ? { monitor: telegramMonitor({ dataReasons,market, product, automatic, bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, lastCloses, previousPlan, previousAlert, alertLevels:levels, baseDecision:monitorDecision, settings: monitorOptions }) } : {}, snapshot, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent)].join("\n"), text: dashboardText(snapshot) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
+  return { ...monitorOptions ? { monitor: telegramMonitor({ dataReasons,market, automatic, bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, lastCloses, previousPlan, previousAlert, alertLevels:levels, baseDecision:monitorDecision, settings: monitorOptions }) } : {}, snapshot, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent)].join("\n"), text: dashboardText(snapshot) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
 }
 __name(combinedPreview, "combinedPreview");
 // Delta may repeat a page boundary. Only identical closed observations can coalesce.
@@ -3442,7 +3432,7 @@ async function sendCurrentStatus(request,env,headers){
     if(saved&&(saved.account!=='ASSTRADES'||saved.market!==market||saved.tf!==tf||
        saved.autoOrders!==false||saved.liveDelivery!==false||saved.researchOnly!==true))throw Error('INVALID_SNAPSHOT');
     // Explicit preview only. Do not claim a slot, enqueue an alert or save trade progress.
-    const {monitor}=await combinedPreview({market,product:await loadProduct09(market),tf,automatic:true,monitorOptions:{...settings,manualStatus:true,charts:false,summary:true},
+    const {monitor}=await combinedPreview({market,tf,automatic:true,monitorOptions:{...settings,manualStatus:true,charts:false,summary:true},
       previousPlan:saved?.researchPlan,previousAlert:saved?.alertState,nowMs:Date.now()});
     const chart=monitor.charts.find(c=>c.page&&c.summary?.length===10);
     if(!chart)throw Error('NO_SUMMARY');
@@ -3506,8 +3496,7 @@ async function scanCloud({ env, nowMs = Date.now(), fetchFn = fetch, previewFn =
      previous.autoOrders!==false||previous.researchOnly!==true||previous.liveDelivery!==false))throw Error("INVALID_SNAPSHOT");
   const saved = previous?.fastCloses;
   const lastCloses = {...Object.fromEntries(["1m", "3m"].map((frame) => [frame, saved?.[frame] ?? prior?.generated_at ?? nowMs - 3e5])),...saved};
-  const product=await loadProduct09(market,fetchFn);
-  const preview = await previewFn({ automatic:true, product, market, tf: s.tf, nowMs, fetchFn, monitorOptions, lastCloses, previousAlert:previous?.alertState, previousPlan: previous?.researchPlan?{...previous.researchPlan,market}:null });
+  const preview = await previewFn({ automatic:true, market, tf: s.tf, nowMs, fetchFn, monitorOptions, lastCloses, previousAlert:previous?.alertState, previousPlan: previous?.researchPlan?{...previous.researchPlan,market}:null });
   const snapshot = sharedAlertSnapshot(preview, nowMs);
   if (preview.monitor) {
     if (invalid) preview.monitor.muted = true;
@@ -3771,5 +3760,5 @@ var production_entry_default = withV13Controls(legacy_production_default);
 export {
   combinedPreview as preview629, sharedAlertSnapshot as snapshot629,
   workerChartPng as chart629, coordinateDelivery as deliver629,
-  production_entry_default as default
+  product09 as offlineProduct09, production_entry_default as default
 };

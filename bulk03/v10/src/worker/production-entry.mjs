@@ -1088,20 +1088,6 @@ function product09(market, p) {
     fundingRatePer8h: annual / 100 / 365 / 3
   };
 }
-async function loadProduct09(market, fetchFn = fetch) {
-  try {
-    if (!MARKETS.includes(market)) throw Error();
-    const r = await fetchFn(
-      "https://api.india.delta.exchange/v2/products/" + market,
-      { redirect: "error", signal: AbortSignal.timeout(8e3), headers: { Accept: "application/json" } }
-    );
-    if (!r.ok) throw Error();
-    const body = await r.json();
-    return product09(market, body.success === true ? body.result : null);
-  } catch {
-    return { ok: false, market, reason: "INVALID_PRODUCT_DATA", detail: "PRODUCT_UNAVAILABLE" };
-  }
-}
 function sizeAlertTrade(input) {
   const { entry, stop, side, rr, spec } = input;
   const d = side === "LONG" ? 1 : -1, tick = spec.tickSize, feeRate = spec.feeRate * 1.18;
@@ -1790,7 +1776,7 @@ function scheduledReport629({ market = "BTCUSD", page, decision, previousAlert, 
   const eventKey = entry || terminal ? [frame, eventClose - RESOLUTION_MS[frame], ...terminal ? [action] : []].join(":") : [tf, slot - span, "UPDATE"].join(":");
   return { eventOnly: true, silent: false, eventKey, eventClose, headline, body, messages, charts: photos, fallback: "" };
 }
-function telegramMonitor({ dataReasons = {}, market = "BTCUSD", product, automatic = false, alertLevels = [], previousAlert, histories, changes, nowMs, bundles, overlaysByFrame, vwapReference = commonVwap(histories["5m"] ?? [], nowMs), tf, settings: s, lastCloses = {}, previousPlan, baseDecision }) {
+function telegramMonitor({ dataReasons = {}, market = "BTCUSD", automatic = false, alertLevels = [], previousAlert, histories, changes, nowMs, bundles, overlaysByFrame, vwapReference = commonVwap(histories["5m"] ?? [], nowMs), tf, settings: s, lastCloses = {}, previousPlan, baseDecision }) {
   let selectedEntry;
   if (previousPlan && STATUS_TFS.includes(previousPlan.frame)) {
     s = { ...s, signalTf: previousPlan.frame };
@@ -1879,7 +1865,7 @@ function telegramMonitor({ dataReasons = {}, market = "BTCUSD", product, automat
       framePrimary = primary;
       const permitted = primary.action === "BUY" ? s.buyEntry : primary.action === "SELL" ? s.sellEntry : true;
       const signal = enabled && permitted ? primary : null;
-      decision = reportPlan({ ...product !== void 0 || market !== "BTCUSD" ? { market, product } : {}, rows, frame, nowMs, signal: first < rows.length && c.ts + span > (lastCloses[frame] ?? 0) ? signal : null, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr, signalOnly: true });
+      decision = reportPlan({ market, rows, frame, nowMs, signal: first < rows.length && c.ts + span > (lastCloses[frame] ?? 0) ? signal : null, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr, signalOnly: true });
       decision.masterTrend = primary.masterTrend;
       decision.warning = primary.warning;
       if (primary.closeCrossover && s.alertFrames.includes(frame) && s.alerts.includes("cross") && first < rows.length)
@@ -2883,7 +2869,7 @@ function historyWait09(rows, span, end) {
   if (rows.length < 200) return "INSUFFICIENT INDICATOR WARM-UP (" + rows.length + "/200)";
   return null;
 }
-async function combinedPreview({ product, automatic = false, market = "BTCUSD", tf = "15m", chartType = "candle", preferences = {}, monitorOptions, lastCloses, previousPlan, previousAlert, fetchFn = fetch, nowMs = Date.now() } = {}) {
+async function combinedPreview({ automatic = false, market = "BTCUSD", tf = "15m", chartType = "candle", preferences = {}, monitorOptions, lastCloses, previousPlan, previousAlert, fetchFn = fetch, nowMs = Date.now() } = {}) {
   if (!["BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD", "XAUTUSD", "SLVONUSD", "OILUSD"].includes(market) || !["5m", "15m", "30m", "1h"].includes(tf) || !["candle", "ha"].includes(chartType)) throw Error("INVALID_SETTINGS");
   const referenceRows = [], dataReasons = {};
   const load = (t) => loadCompletedCandles(t, { market, fetchFn, nowMs, referenceRows });
@@ -2972,7 +2958,7 @@ async function combinedPreview({ product, automatic = false, market = "BTCUSD", 
     const entries = independentEntries(rows, frame, nowMs, frameOverlays(frame)).map((e) => ({ ...e, ...smartMaPlan({ ...e, atr, levels, missing }) }));
     monitorDecision = { ...strategyDecision(entries, currentStatus(frame)?.status ?? "WAIT DATA"), frame, captionPlan: entries.find((x) => x.strategy === "WMA12C") };
   }
-  return { ...monitorOptions ? { monitor: telegramMonitor({ dataReasons, market, product, automatic, bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, lastCloses, previousPlan, previousAlert, alertLevels: levels, baseDecision: monitorDecision, settings: monitorOptions }) } : {}, snapshot, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent)].join("\n"), text: dashboardText(snapshot) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
+  return { ...monitorOptions ? { monitor: telegramMonitor({ dataReasons, market, automatic, bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, lastCloses, previousPlan, previousAlert, alertLevels: levels, baseDecision: monitorDecision, settings: monitorOptions }) } : {}, snapshot, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent)].join("\n"), text: dashboardText(snapshot) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
 }
 __name(combinedPreview, "combinedPreview");
 function addCompletedBar(history, candle, end, span) {
@@ -3616,7 +3602,6 @@ async function sendCurrentStatus(request, env, headers) {
         if (saved && (saved.account !== "ASSTRADES" || saved.market !== market || saved.tf !== tf || saved.autoOrders !== false || saved.liveDelivery !== false || saved.researchOnly !== true)) throw Error("INVALID_SNAPSHOT");
         const { monitor } = await combinedPreview({
           market,
-          product: await loadProduct09(market),
           tf,
           automatic: true,
           monitorOptions: { ...settings, manualStatus: true, charts: false, summary: true },
@@ -3690,8 +3675,7 @@ async function scanCloud({ env, nowMs = Date.now(), fetchFn = fetch, previewFn =
   if (previous && (previous.account !== "ASSTRADES" || previous.market !== market || previous.tf !== s.tf || previous.autoOrders !== false || previous.researchOnly !== true || previous.liveDelivery !== false)) throw Error("INVALID_SNAPSHOT");
   const saved = previous?.fastCloses;
   const lastCloses = { ...Object.fromEntries(["1m", "3m"].map((frame) => [frame, saved?.[frame] ?? prior?.generated_at ?? nowMs - 3e5])), ...saved };
-  const product = await loadProduct09(market, fetchFn);
-  const preview = await previewFn({ automatic: true, product, market, tf: s.tf, nowMs, fetchFn, monitorOptions, lastCloses, previousAlert: previous?.alertState, previousPlan: previous?.researchPlan ? { ...previous.researchPlan, market } : null });
+  const preview = await previewFn({ automatic: true, market, tf: s.tf, nowMs, fetchFn, monitorOptions, lastCloses, previousAlert: previous?.alertState, previousPlan: previous?.researchPlan ? { ...previous.researchPlan, market } : null });
   const snapshot = sharedAlertSnapshot(preview, nowMs);
   if (preview.monitor) {
     if (invalid) preview.monitor.muted = true;
@@ -6386,7 +6370,7 @@ function entryDirection(rows, reference, nowMs) {
   if (!Number.isFinite(p) || !v.every(Number.isFinite)) return "WAIT";
   return v.every((x) => p > x) ? "BUY" : v.every((x) => p < x) ? "SELL" : "MIXED";
 }
-function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, settings: s, lastCloses = {}, previousPlan, baseDecision, previousDirection, previousMissed, manualStatus = false }) {
+function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, settings: s, lastCloses = {}, previousPlan, baseDecision, previousDirection, previousMissed, manualStatus = false }) {
   if (previousPlan && STATUS_TFS2.includes(previousPlan.frame)) {
     s = { ...s, signalTf: previousPlan.frame };
   }
@@ -6524,7 +6508,7 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
       const gated = previousPlan ? candidate : candidate && (candidate.action === "WAIT" || allowed(candidate.action) && !filterBlocked) ? candidate : null;
       const retest2 = !previousPlan && !recovery.gap && recovery.pending.length && first < rows.length ? retestCandidate(rows, b, direction2) : null;
       if (retest2) lines.push(frame + " RESEARCH RETEST " + retest2.action + " " + fmt4(retest2.zoneLow) + " / " + fmt4(retest2.zoneHigh));
-      decision = reportPlan2({ ...product !== void 0 || market !== "BTCUSD" ? { market, product } : {}, rows, frame, nowMs, signal: gated, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr, signalOnly: true });
+      decision = reportPlan2({ market, rows, frame, nowMs, signal: gated, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr, signalOnly: true });
       decision.checks = primary.checks;
       decision.rawCandidate = primary.rawCandidate;
       if (decision.plan || ["EXIT", "SL", "TARGET"].includes(decision.action)) missedEntry = null;
@@ -7092,7 +7076,7 @@ function dashboardText2(d) {
 }
 
 // src/github/combinedPreview.mjs
-async function combinedPreview2({ product, market = "BTCUSD", tf = "15m", chartType = "candle", preferences = {}, monitorOptions, lastCloses, previousPlan, previousDirection, previousMissed, manualStatus = false, fetchFn = fetch, nowMs = Date.now() } = {}) {
+async function combinedPreview2({ market = "BTCUSD", tf = "15m", chartType = "candle", preferences = {}, monitorOptions, lastCloses, previousPlan, previousDirection, previousMissed, manualStatus = false, fetchFn = fetch, nowMs = Date.now() } = {}) {
   if (!["BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD", "XAUTUSD", "SLVONUSD", "OILUSD"].includes(market) || !["5m", "15m", "30m", "1h"].includes(tf) || !["candle", "ha"].includes(chartType)) throw Error("INVALID_SETTINGS");
   const referenceRows = [], dataReasons = {}, vwapHistory = /* @__PURE__ */ new Map();
   const load = (t) => loadCompletedCandles2(t, { market, fetchFn, nowMs, referenceRows, vwapHistory });
@@ -7169,7 +7153,7 @@ async function combinedPreview2({ product, market = "BTCUSD", tf = "15m", chartT
     const entries = independentEntries2(rows, frame, nowMs, frameOverlays(frame)).map((e) => ({ ...e, ...smartMaPlan2({ ...e, atr, levels, missing }) }));
     monitorDecision = { ...strategyDecision2(entries, timeframeStatus2(rows, frame, nowMs)?.status ?? "WAIT DATA"), frame };
   }
-  return { ...monitorOptions ? { monitor: telegramMonitor2({ dataReasons, market, product, bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, lastCloses, previousPlan, previousDirection, previousMissed, manualStatus, baseDecision: monitorDecision, settings: monitorOptions }) } : {}, snapshot, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange2), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent2)].join("\n"), text: dashboardText2(snapshot) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi2(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
+  return { ...monitorOptions ? { monitor: telegramMonitor2({ dataReasons, market, bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, lastCloses, previousPlan, previousDirection, previousMissed, manualStatus, baseDecision: monitorDecision, settings: monitorOptions }) } : {}, snapshot, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange2), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent2)].join("\n"), text: dashboardText2(snapshot) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi2(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
 }
 function addCompletedBar2(history, candle, end, span) {
   const numeric = (v) => (typeof v === "number" || typeof v === "string" && v.trim()) && Number.isFinite(Number(v));
@@ -7634,56 +7618,6 @@ async function backgroundControlApi2(request, env) {
   }
 }
 
-// src/github/product09.mjs
-function product092(market, p) {
-  const n = (x) => typeof x === "number" || typeof x === "string" && /^\d+(\.\d+)?$/.test(x) ? Number(x) : NaN;
-  const reject = (detail) => ({ ok: false, market, reason: "INVALID_PRODUCT_DATA", detail });
-  if (!MARKETS2.includes(market) || p?.symbol !== market || p.contract_type !== "perpetual_futures" || p.state !== "live" || p.trading_status !== "operational" || p.notional_type !== "vanilla" || p.is_quanto !== false || p.product_specs?.only_reduce_only_orders_allowed !== false || p.underlying_asset?.symbol !== market.slice(0, -3) || p.contract_unit_currency !== p.underlying_asset.symbol || p.quoting_asset?.symbol !== "USD" || p.settling_asset?.symbol !== "USD")
-    return reject("UNSUPPORTED_OR_INACTIVE_PRODUCT");
-  const value = n(p.contract_value), tick = n(p.tick_size), fee = n(p.taker_commission_rate), maker = n(p.maker_commission_rate);
-  const initial = n(p.initial_margin) / 100, maintenance = n(p.maintenance_margin) / 100;
-  const leverage = n(p.default_leverage), limit = n(p.position_size_limit), notional = n(p.position_notional_limit);
-  const tier = n(p.max_leverage_notional), interval2 = n(p.product_specs.rate_exchange_interval), annual = n(p.annualized_funding);
-  if (![value, tick, fee, initial, maintenance, leverage, limit, notional, tier, interval2].every((v) => Number.isFinite(v) && v > 0) || !Number.isFinite(maker) || maker < 0 || maker >= 1 || fee >= 1 || !Number.isFinite(annual) || annual < 0 || maintenance >= initial || initial > 1 || leverage < 1 || initial * leverage > 1.000001 || !Number.isSafeInteger(limit) || 86400 % interval2 !== 0) return reject("INVALID_MARGIN_FEE_OR_CONTRACT");
-  const lotSize = n(p.lot_size ?? p.quantity_step), minimum = n(p.minimum_order_size ?? p.min_order_size);
-  const precision = n(p.quantity_precision ?? 0);
-  if (!Number.isSafeInteger(lotSize) || lotSize < 1 || !Number.isSafeInteger(minimum) || minimum < 1 || minimum % lotSize || minimum > limit || precision !== 0) return reject("MISSING_OR_INVALID_LOT_OR_MINIMUM");
-  return {
-    ok: true,
-    market,
-    unit: p.contract_unit_currency,
-    contractSizeUsd: value,
-    tickSize: tick,
-    lotSize,
-    minimum,
-    quantityPrecision: precision,
-    positionLimit: limit,
-    notionalLimit: Math.min(tier, notional),
-    marginRate: Math.max(0.05, initial, 1 / leverage),
-    maximumLeverage: 1 / initial,
-    feeRate: fee,
-    makerRate: maker,
-    slippagePct: 2e-4,
-    fundingIntervalSeconds: interval2,
-    fundingRatePer8h: annual / 100 / 365 / 3
-  };
-}
-async function loadProduct092(market, fetchFn = fetch) {
-  try {
-    if (!MARKETS2.includes(market)) throw Error();
-    const r = await fetchFn(
-      "https://api.india.delta.exchange/v2/products/" + market,
-      // workerd supports manual redirects. The status check rejects redirect responses.
-      { redirect: "manual", signal: AbortSignal.timeout(8e3), headers: { Accept: "application/json" } }
-    );
-    if (!r.ok) throw Error();
-    const body = await r.json();
-    return product092(market, body.success === true ? body.result : null);
-  } catch {
-    return { ok: false, market, reason: "INVALID_PRODUCT_DATA", detail: "PRODUCT_UNAVAILABLE" };
-  }
-}
-
 // src/github/sharedAlertSnapshot.mjs
 function sharedAlertSnapshot2(preview, nowMs = Date.now()) {
   if (preview?.snapshot?.account !== "ASSTRADES" || preview.liveDelivery !== false || preview.snapshot.autoOrders !== false) throw Error("SAFETY_LOCK");
@@ -7723,8 +7657,7 @@ async function scanCloud2({ env, nowMs = Date.now(), fetchFn = fetch, previewFn 
   if (previous && (previous.account !== "ASSTRADES" || previous.market !== market || previous.tf !== s.tf || previous.autoOrders !== false || previous.researchOnly !== true || previous.liveDelivery !== false)) throw Error("INVALID_SNAPSHOT");
   const saved = previous?.fastCloses;
   const lastCloses = { ...Object.fromEntries(["1m", "3m"].map((frame) => [frame, saved?.[frame] ?? prior?.generated_at ?? nowMs - 3e5])), ...saved };
-  const product = await loadProduct092(market, fetchFn);
-  const preview = await previewFn({ market, product, tf: s.tf, nowMs, fetchFn, monitorOptions, lastCloses, previousPlan: previous?.researchPlan, previousDirection: previous?.directionCheckpoint ?? null, previousMissed: previous?.missedEntry ?? null });
+  const preview = await previewFn({ market, tf: s.tf, nowMs, fetchFn, monitorOptions, lastCloses, previousPlan: previous?.researchPlan, previousDirection: previous?.directionCheckpoint ?? null, previousMissed: previous?.missedEntry ?? null });
   const snapshot = sharedAlertSnapshot2(preview, nowMs);
   if (preview.monitor) {
     if (invalid) preview.monitor.muted = true;
@@ -8161,6 +8094,7 @@ export {
   monitorSettings2 as currentSettings629,
   production_entry_source_default as default,
   coordinateDelivery as deliver629,
+  product09 as offlineProduct09,
   combinedPreview as preview629,
   sharedAlertSnapshot as snapshot629
 };

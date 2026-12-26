@@ -1,14 +1,13 @@
 import {splitTelegramReport629} from './telegramText629.mjs';
 import {MARKETS} from '../core/constants.mjs';
 import {combinedPreview} from './combinedPreview.mjs';
-import {loadProduct09} from './product09.mjs';
 import {workerChartPng} from './workerChartPng.mjs';
 import {cloudTransport} from './cloudTransport.mjs';
 import {createDeliverySenders} from './deliverySenders.mjs';
 import {enabledAlertPhoto} from './alertOutputPolicy.mjs';
 
 const base='https://629.asstrades.workers.dev/background/';
-export async function runHybridTest(env,{fetchFn=fetch,previewFn=combinedPreview,productFn=loadProduct09,transportFactory=cloudTransport,senderFactory=createDeliverySenders,clock=Date.now}={}){
+export async function runHybridTest(env,{fetchFn=fetch,previewFn=combinedPreview,transportFactory=cloudTransport,senderFactory=createDeliverySenders,clock=Date.now}={}){
  const token=env.CONTROL_TOKEN,run=env.GITHUB_RUN_ID;
  if(env.ALLOW_629_HYBRID!=='true'||env.APPROVED_TEST!=='true'||env.GITHUB_RUN_ATTEMPT!=='1'||!/^\d{1,20}$/.test(run??'')||typeof token!=='string'||token.length<32)throw Error('TEST_NOT_APPROVED');
  async function call(path,body){
@@ -25,8 +24,8 @@ export async function runHybridTest(env,{fetchFn=fetch,previewFn=combinedPreview
  if(prefs.telegram!==true)throw Error('TELEGRAM_DISABLED');
  const market=MARKETS.find(m=>prefs.settings?.markets?.includes(m));
  if(!market)throw Error('NO_ENABLED_MARKET');
- const nowMs=clock(),product=await productFn(market,fetchFn);
- const preview=await previewFn({market,product,tf:initial.tf,nowMs,fetchFn,monitorOptions:prefs.settings,lastCloses:{},manualStatus:true});
+ const nowMs=clock();
+ const preview=await previewFn({market,tf:initial.tf,nowMs,fetchFn,monitorOptions:prefs.settings,lastCloses:{},manualStatus:true});
  if(preview.liveDelivery!==false||preview.snapshot?.account!=='ASSTRADES'||preview.snapshot.autoOrders!==false||preview.snapshot.market!==market)throw Error('UNSAFE_PREVIEW');
  const latest=await call('monitor'),{settings}=await call('settings');
  if(!safe(settings)||settings.tf!==initial.tf||latest.telegram!==true||JSON.stringify(prefs.settings)!==JSON.stringify(latest.settings))throw Error('SETTINGS_CHANGED');

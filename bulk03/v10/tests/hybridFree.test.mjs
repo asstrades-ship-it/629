@@ -51,8 +51,8 @@ test('hybrid processes independently enabled markets, publishes WAIT silently an
   }
   assert.fail(path);
  };
- const previewFn=async({market,tf})=>{seen.push(market);return {liveDelivery:false,snapshot:{account:'ASSTRADES',market,tf,autoOrders:false,candle:{ts:slot-300000,close:123}},monitor:monitor(market==='SOLUSD'?'WAIT':market==='BTCUSD'?'BUY':'SELL')};};
- const args={fetchFn,previewFn,productFn:async()=>({ok:true}),transportFactory:async()=>({}),deliver:async({monitor,snapshot,settings:control})=>{assert.equal(control.autoOrders,false);assert.deepEqual(monitor.report.charts.map(x=>x.pageNumber),[1]);sent.push(snapshot.market);return {sent:true,results:[]};},clock:()=>now};
+ const previewFn=async({market,tf,...rest})=>{assert.equal('product' in rest,false);seen.push(market);return {liveDelivery:false,snapshot:{account:'ASSTRADES',market,tf,autoOrders:false,candle:{ts:slot-300000,close:123}},monitor:monitor(market==='SOLUSD'?'WAIT':market==='BTCUSD'?'BUY':'SELL')};};
+ const args={fetchFn,previewFn,transportFactory:async()=>({}),deliver:async({monitor,snapshot,settings:control})=>{assert.equal(control.autoOrders,false);assert.deepEqual(monitor.report.charts.map(x=>x.pageNumber),[1]);sent.push(snapshot.market);return {sent:true,results:[]};},clock:()=>now};
  const env={ALLOW_629_HYBRID:'true',CONTROL_TOKEN:token,HYBRID_SLOT:String(slot)};
  const first=await runHybrid(env,args);
  assert.equal(first.scanned,true);assert.deepEqual(seen,chosen.markets);assert.deepEqual(published.map(s=>s.market),chosen.markets);assert.deepEqual(sent,chosen.markets.filter(m=>m!=='SOLUSD'));
@@ -83,7 +83,7 @@ test('explicit test sends clearly labelled text and only enabled images once, wi
   if(path.endsWith('/monitor'))return Response.json({ok:true,telegram:true,settings:selected});
   assert.fail(path);
  };
- const args={fetchFn,previewFn:async({market})=>({liveDelivery:false,snapshot:{account:'ASSTRADES',market,autoOrders:false},monitor:{text:'closed candle fixture',charts:[1,2,3].map(pageNumber=>({pageNumber,market}))}}),productFn:async()=>({ok:true}),transportFactory:async()=>({}),senderFactory:x=>({telegram:async event=>{delivered++;assert.equal(x.testMode,true);assert.deepEqual(x.charts.map(p=>p.pageNumber),[1]);assert.match(event.messages[0],/^RESEARCH TEST — NOT A LIVE SIGNAL/);event.receipts.push(123);}}),clock:()=>now};
+ const args={fetchFn,previewFn:async({market,...rest})=>{assert.equal('product' in rest,false);return ({liveDelivery:false,snapshot:{account:'ASSTRADES',market,autoOrders:false},monitor:{text:'closed candle fixture',charts:[1,2,3].map(pageNumber=>({pageNumber,market}))}});},transportFactory:async()=>({}),senderFactory:x=>({telegram:async event=>{delivered++;assert.equal(x.testMode,true);assert.deepEqual(x.charts.map(p=>p.pageNumber),[1]);assert.match(event.messages[0],/^RESEARCH TEST — NOT A LIVE SIGNAL/);event.receipts.push(123);}}),clock:()=>now};
  const env={ALLOW_629_HYBRID:'true',APPROVED_TEST:'true',CONTROL_TOKEN:token,GITHUB_RUN_ID:'123',GITHUB_RUN_ATTEMPT:'1'};
  assert.deepEqual(await runHybridTest(env,args),{ok:true,market:'ETHUSD',photoReceipts:1,autoOrders:false});
  await assert.rejects(runHybridTest(env,args),/ALREADY_CLAIMED/);

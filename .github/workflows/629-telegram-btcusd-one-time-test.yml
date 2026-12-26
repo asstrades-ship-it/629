@@ -35,7 +35,6 @@ jobs:
           import assert from 'node:assert/strict';
           import {combinedPreview} from './src/github/combinedPreview.mjs';
           import {monitorSettings,HD_INDICATORS} from './src/github/telegramMonitor.mjs';
-          import {loadProduct09} from './src/github/product09.mjs';
           import {workerChartPng} from './src/github/workerChartPng.mjs';
           assert.equal(process.env.AUTO_ORDERS,'false');
           assert.equal(process.env.TELEGRAM_LIVE,'false');
@@ -43,10 +42,8 @@ jobs:
           assert.deepEqual(settings.markets,['BTCUSD']);
           assert.equal(settings.indicators.length,14);
           assert.equal(settings.frames.length,10);
-          const product=await loadProduct09('BTCUSD');
-          console.log('BTCUSD_PRODUCT_METADATA',product.ok?'VALID':'UNAVAILABLE_RESEARCH_ONLY');
           const result=await combinedPreview({
-            market:'BTCUSD',tf:'5m',product,monitorOptions:settings,
+            market:'BTCUSD',tf:'5m',monitorOptions:settings,
             manualStatus:true,nowMs:Date.now()
           });
           assert.equal(result.liveDelivery,false);

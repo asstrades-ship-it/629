@@ -2,7 +2,6 @@ import {MARKETS} from '../core/constants.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {combinedPreview} from './combinedPreview.mjs';
 import {sharedAlertSnapshot,validateSharedSnapshot} from './sharedAlertSnapshot.mjs';
-import {loadProduct09} from './product09.mjs';
 import {workerChartPng} from './workerChartPng.mjs';
 import {notificationChannels} from './backgroundSettings.mjs';
 import {remoteDeliveryLedger} from './remoteDeliveryLedger.mjs';
@@ -58,7 +57,7 @@ export function freshEntry(monitor,now){
 
  return {action,frame,closed};
 }
-export async function runHybrid(env,{fetchFn=fetch,previewFn=combinedPreview,productFn=loadProduct09,transportFactory=cloudTransport,deliver=coordinateDelivery,clock=Date.now}={}){
+export async function runHybrid(env,{fetchFn=fetch,previewFn=combinedPreview,transportFactory=cloudTransport,deliver=coordinateDelivery,clock=Date.now}={}){
  const token=env.CONTROL_TOKEN;
  const skip=reason=>({scanned:false,reason,autoOrders:false});
  if(env.CONTROL_URL&&env.CONTROL_URL!==base)throw Error('INVALID_CONTROL_URL');
@@ -85,10 +84,9 @@ export async function runHybrid(env,{fetchFn=fetch,previewFn=combinedPreview,pro
    const tf=initial.tf;
    const previous=await call('snapshot?tf='+tf+'&market='+market+'&checkpoint=1');
    if(previous&&(previous.account!=='ASSTRADES'||previous.market!==market||previous.tf!==tf||previous.autoOrders!==false||previous.researchOnly!==true||previous.liveDelivery!==false))throw Error('INVALID_PRIOR');
-   const product=await productFn(market,fetchFn);
    const saved=previous?.fastCloses;
    const lastCloses={...Object.fromEntries(['1m','3m'].map(frame=>[frame,saved?.[frame]??previous?.generatedAt??begin-300000])),...saved};
-   const preview=await previewFn({market,product,tf,nowMs:begin,fetchFn,monitorOptions:selected,lastCloses,previousPlan:previous?.researchPlan,previousDirection:previous?.directionCheckpoint??null,previousMissed:previous?.missedEntry??null});
+   const preview=await previewFn({market,tf,nowMs:begin,fetchFn,monitorOptions:selected,lastCloses,previousPlan:previous?.researchPlan,previousDirection:previous?.directionCheckpoint??null,previousMissed:previous?.missedEntry??null});
    const monitor=preview.monitor;
    const snapshot=sharedAlertSnapshot(preview,begin);
    const {action,reason,plan,checks}=monitor.decision;

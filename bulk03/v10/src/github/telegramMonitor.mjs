@@ -173,7 +173,7 @@ export function entryDirection(rows,reference,nowMs){
  if(!Number.isFinite(p)||!v.every(Number.isFinite))return 'WAIT';
  return v.every(x=>p>x)?'BUY':v.every(x=>p<x)?'SELL':'MIXED';
 }
-export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,overlaysByFrame,vwapReference,histories,changes,nowMs,tf,settings:s,lastCloses={},previousPlan,baseDecision,previousDirection,previousMissed,manualStatus=false}){
+export function telegramMonitor({dataReasons={},market="BTCUSD",bundles,overlaysByFrame,vwapReference,histories,changes,nowMs,tf,settings:s,lastCloses={},previousPlan,baseDecision,previousDirection,previousMissed,manualStatus=false}){
 
  if(previousPlan && STATUS_TFS.includes(previousPlan.frame)){
   s={...s,signalTf:previousPlan.frame};
@@ -304,7 +304,7 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
    const gated=previousPlan?candidate:candidate&&(candidate.action==='WAIT'||allowed(candidate.action)&&!filterBlocked)?candidate:null;
    const retest=!previousPlan&&!recovery.gap&&recovery.pending.length&&first<rows.length?retestCandidate(rows,b,direction):null;
    if(retest)lines.push(frame+' RESEARCH RETEST '+retest.action+' '+fmt(retest.zoneLow)+' / '+fmt(retest.zoneHigh));
-   decision=reportPlan({...((product!==undefined||market!=="BTCUSD")?{market,product}:{}),rows,frame,nowMs,signal:gated,previous:previousPlan,atr:b.atr14.at(-1),rr:s.rr,signalOnly:true});
+   decision=reportPlan({market,rows,frame,nowMs,signal:gated,previous:previousPlan,atr:b.atr14.at(-1),rr:s.rr,signalOnly:true});
    decision.checks=primary.checks;
    decision.rawCandidate=primary.rawCandidate;
    if(decision.plan||['EXIT','SL','TARGET'].includes(decision.action))missedEntry=null;

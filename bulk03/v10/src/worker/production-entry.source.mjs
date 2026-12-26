@@ -12,5 +12,7 @@ import {withV13Controls} from './v13ControlAdapter.mjs';
 const worker=withV13Controls(legacyWorker);
 
 export {preview629,snapshot629,chart629,deliver629};
+// Offline compatibility only; scheduled and manual alerts never request product metadata.
+export {offlineProduct09} from './production-entry.legacy.mjs';
 export {telegramMonitor as currentMonitor629, monitorSettings as currentSettings629} from '../github/telegramMonitor.mjs';
 export default worker;

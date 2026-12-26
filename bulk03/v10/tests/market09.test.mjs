@@ -6,7 +6,7 @@ import {product09,loadProduct09} from '../src/github/product09.mjs';
 import {reportPlan} from '../src/github/reportPlan.mjs';
 import {productFixture} from './product09.fixture.mjs';
 const source=readFileSync(new URL('../src/worker/production-entry.mjs',import.meta.url),'utf8');
-const worker=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {reportPlan,product09,progress629,monitorSettings,planSharedDelivery}').toString('base64'));
+const worker=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {reportPlan,progress629,monitorSettings,planSharedDelivery}').toString('base64'));
 const nowMs=Date.UTC(2026,11,22),frame='5m';
 for(const [i,market] of MARKETS.entries()){
  test(market+' public product identity, tick, lot, margin, two-sided GST and net 3R/5R',async()=>{
@@ -16,7 +16,7 @@ for(const [i,market] of MARKETS.entries()){
    return Response.json({success:true,result:raw});
   });
   assert.ok(product.ok);
-  assert.deepEqual(worker.product09(market,raw),product);
+  assert.deepEqual(worker.offlineProduct09(market,raw),product);
   const entry=[44688.5,1470.4,57.018,.7475,3607.59,38.01,136.82][i];
   for(const side of ['BUY','SELL'])for(const rr of [3,5]){
    const d=side==='BUY'?1:-1,tick=raw.tick_size;
@@ -42,7 +42,7 @@ for(const [i,market] of MARKETS.entries()){
   }
  });
 }
-test('invalid or incomplete public product cannot grant entry',async()=>{
+test('offline sizing rejects invalid or incomplete public product',async()=>{
  const p=productFixture('ETHUSD');
  for(const k of ['minimum_order_size','lot_size','contract_value','initial_margin','tick_size','default_leverage','taker_commission_rate','contract_unit_currency','annualized_funding']){
   assert.equal(product09('ETHUSD',{...p,[k]:undefined}).ok,false,k);
