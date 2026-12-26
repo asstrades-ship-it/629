@@ -1,0 +1,29 @@
+name: 629 PATCH28 isolated Mobile Push UAT
+on:
+  push:
+    branches: [629-mobile-push-uat-patch28-2026-12-26]
+permissions:
+  contents: read
+concurrency:
+  group: 629-patch28-mobile-uat-once
+  cancel-in-progress: false
+jobs:
+  send-one:
+    if: github.repository == 'asstrades-ship-it/629' && github.run_attempt == 1 && github.event.before == 'e2facc2f690ef08881db644416fef94f1285e87a'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Allow three minutes to turn PC off
+        run: sleep 180
+      - name: Verify registered device and send one test
+        env:
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+          VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+        run: node send_push.mjs
