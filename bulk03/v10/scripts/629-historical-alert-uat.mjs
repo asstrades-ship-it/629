@@ -89,7 +89,22 @@ async function send(){
   return d.result;
  }
  assert.equal((await telegram('getMe',{})).username?.toLowerCase(),'asstradesbot');
- assert.equal(String((await telegram('getChat',{chat_id:chat})).id),String(chat));
+ // Only the read-only identity request may retry; no send is ever replayed.
+ let destination;
+ for(let attempt=1;attempt<=3&&!destination;attempt++){
+  try{
+   const query=new URLSearchParams({chat_id:chat});
+   const r=attempt===2
+    ?await fetch(api+'getChat?'+query,{method:'GET',redirect:'error',signal:AbortSignal.timeout(15000)})
+    :await fetch(api+'getChat',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chat}),signal:AbortSignal.timeout(15000)});
+   console.log('629_TELEGRAM_CHAT_READ',JSON.stringify({attempt,status:r.status}));
+   const d=await r.json();
+   if(r.ok&&d.ok===true)destination=d.result;
+  }catch(error){console.log('629_TELEGRAM_CHAT_READ',JSON.stringify({attempt,error:error.name}));}
+  if(!destination&&attempt<3)await new Promise(resolve=>setTimeout(resolve,2000));
+ }
+ assert.ok(destination,'TELEGRAM_DESTINATION_READ_UNAVAILABLE');
+ assert.equal(String(destination.id),String(chat));
  // Claim before any delivery. Ambiguous failures are never automatically retried.
  const headers={Authorization:'Bearer '+env.GITHUB_TOKEN,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'};
  const url='https://api.github.com/repos/asstrades-ship-it/629/contents/.github/test-ledger/629-mobile-historical-buy-sell-once.json';

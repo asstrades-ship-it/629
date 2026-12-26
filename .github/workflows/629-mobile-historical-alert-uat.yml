@@ -27,7 +27,7 @@ jobs:
           cache-dependency-path: bulk03/v10/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm run check:worker
-      - name: Verify both historical alerts and event-time HD charts
+      - name: Verify both historical alerts and event-time HD charts (guarded retry)
         run: node scripts/629-historical-alert-uat.mjs prepare
       - name: Deliver exactly two labelled TEST alerts once
         env:
