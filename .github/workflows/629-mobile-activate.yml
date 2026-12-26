@@ -1,0 +1,32 @@
+name: 629 Mobile Guarded Production Alert Activation
+on:
+  push:
+    branches: [629-mobile-handover-b569b99]
+    paths: ['.github/workflows/629-mobile-activate.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: asstrades-629-production
+  cancel-in-progress: false
+jobs:
+  guarded-activate:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-mobile-handover-b569b99' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Verify app, pin one scheduler, observe a real scan, enable automatic alerts
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+          DISPATCH_TOKEN_629: ${{ secrets.DISPATCH_TOKEN_629 }}
+          ALLOW_629_RELEASE: ${{ vars.ALLOW_629_RELEASE }}
+          EXPECTED_WORKER: dbf1dbd7-87fd-4767-9aa8-751876c3e6fd
+        run: node bulk03/v10/scripts/629-mobile-activate.mjs
