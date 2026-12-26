@@ -5113,7 +5113,7 @@ function cleanTelegramText629(message) {
   if (typeof message !== "string") return message;
   if (/^\s*(?:RESEARCH TEST|TEST\b)/i.test(message))
     return message;
-  return message.replace(/^AUTOMATIC RESEARCH[^\r\n]*\r?\n/i, "").replace(/^\s*Type:\s*Research only\s*$/gim, "").replace(/\s*\|\s*CLOSE (?:BUY|SELL)(?=\s*\|)/gi, "").replace(/\n{3,}/g, "\n\n").trim();
+  return message.replace(/^\s*Type:\s*Research only\s*$/gim, "").replace(/\s*\|\s*CLOSE (?:BUY|SELL)(?=\s*\|)/gi, "").replace(/\n{3,}/g, "\n\n").trim();
 }
 function splitTelegramReport629(heading, market, body, limit = 3900) {
   const prefix = heading + "\n629 " + market;
