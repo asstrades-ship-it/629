@@ -1,17 +1,21 @@
-name: 629 PATCH28 read-only preflight
+name: 629 PATCH28 guarded Worker release
 on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Read-only preflight; deployment and production export unavailable
+        description: Read-only preflight or pinned code-only deploy after private local backup
         type: choice
-        options: [preflight]
+        options: [preflight, deploy]
         default: preflight
         required: true
       candidate_sha:
         description: Exact approved PATCH28 source SHA
         required: true
         default: 70073f7aecfca1f1de06b0e43ce96ef1f0005663
+        type: string
+      backup_sha256:
+        description: SHA-256 of verified encrypted backup on owner's PC; deploy only
+        required: false
         type: string
 permissions:
   contents: read
@@ -25,7 +29,7 @@ env:
   BASELINE_MAIN_SHA: f0697ef7136af5e2cb6b3618bbe8d9184e40fdc3
 jobs:
   package:
-    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-patch28-release-control-2026-12-26' && github.event_name == 'workflow_dispatch' && inputs.candidate_sha == '70073f7aecfca1f1de06b0e43ce96ef1f0005663' && inputs.operation == 'preflight'
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-patch28-release-control-2026-12-26' && github.event_name == 'workflow_dispatch' && inputs.candidate_sha == '70073f7aecfca1f1de06b0e43ce96ef1f0005663' && (inputs.operation == 'preflight' || (inputs.operation == 'deploy' && inputs.backup_sha256 == '3da80b4502ef44f017b782d5a1e173909437ac2400891483ea071bd144a01329'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -52,6 +56,7 @@ jobs:
           test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE_SHA"
           test "$(git -C baseline-main rev-parse HEAD)" = "$BASELINE_MAIN_SHA"
           node --check release-control/bulk03/v10/scripts/guarded-hybrid-release.mjs
+          node --check release-control/bulk03/v10/scripts/guarded-patch28-deploy.mjs
           node release-control/bulk03/v10/scripts/guarded-hybrid-release.mjs selftest
           mkdir -p "$RUNNER_TEMP/629-source" "$RUNNER_TEMP/629-worker"
           git -C candidate archive --format=zip --prefix=629-candidate/ --output="$RUNNER_TEMP/629-source/629-source-70073f7.zip" "$CANDIDATE_SHA"
@@ -84,7 +89,7 @@ jobs:
           retention-days: 7
 
   preflight:
-    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-patch28-release-control-2026-12-26' && github.event_name == 'workflow_dispatch' && inputs.candidate_sha == '70073f7aecfca1f1de06b0e43ce96ef1f0005663' && inputs.operation == 'preflight'
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-patch28-release-control-2026-12-26' && github.event_name == 'workflow_dispatch' && inputs.candidate_sha == '70073f7aecfca1f1de06b0e43ce96ef1f0005663' && (inputs.operation == 'preflight' || (inputs.operation == 'deploy' && inputs.backup_sha256 == '3da80b4502ef44f017b782d5a1e173909437ac2400891483ea071bd144a01329'))
     needs: package
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -107,3 +112,31 @@ jobs:
           DISPATCH_TOKEN_629: ${{ secrets.DISPATCH_TOKEN_629 }}
           BACKUP_KEY_629: ${{ secrets.BACKUP_KEY_629 }}
         run: node bulk03/v10/scripts/guarded-hybrid-release.mjs preflight
+
+  deploy-paused:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-patch28-release-control-2026-12-26' && github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy' && inputs.candidate_sha == '70073f7aecfca1f1de06b0e43ce96ef1f0005663' && inputs.backup_sha256 == '3da80b4502ef44f017b782d5a1e173909437ac2400891483ea071bd144a01329' && vars.ALLOW_629_RELEASE == 'true'
+    needs: [package, preflight]
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: 629-worker-70073f7
+          path: 629-worker
+      - name: Pause alerts, drain old scan and deploy exact Worker; preserve D1, bindings and cron
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+          ALLOW_629_RELEASE: ${{ vars.ALLOW_629_RELEASE }}
+          PRIVATE_BACKUP_SHA: ${{ inputs.backup_sha256 }}
+          PREFLIGHT_VERSION: ${{ needs.preflight.outputs.previous_version }}
+          PREFLIGHT_SETTINGS_HASH: ${{ needs.preflight.outputs.settings_hash }}
+        run: node bulk03/v10/scripts/guarded-patch28-deploy.mjs
