@@ -1,0 +1,37 @@
+name: 629 Mobile Production Read-only Preflight
+on:
+  push:
+    branches: [629-mobile-handover-b569b99]
+    paths: ['.github/workflows/629-mobile-production-preflight.yml']
+permissions:
+  contents: read
+concurrency:
+  group: asstrades-629-production
+  cancel-in-progress: false
+env:
+  CANDIDATE_SHA: b9f721344b21cb59aeb0dec16d38a986244bcf1a
+jobs:
+  readonly-preflight:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-mobile-handover-b569b99'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Verify pinned Worker and backup encryption
+        run: |
+          test "$(sha256sum bulk03/v10/src/worker/production-entry.mjs | cut -d' ' -f1)" = "efe9fff1b2c5fae5106fcdcdcbdc2ad76f455938b9ab1bd8c8f5f3d4972adba3"
+          node bulk03/v10/scripts/629-mobile-production-preflight.mjs selftest
+      - name: Verify current production identity and backup credentials
+        id: preflight
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+          DISPATCH_TOKEN_629: ${{ secrets.DISPATCH_TOKEN_629 }}
+          BACKUP_KEY_629: ${{ secrets.BACKUP_KEY_629 }}
+          REQUIRE_ACTIVATION_KEYS: 'true'
+        run: node bulk03/v10/scripts/629-mobile-production-preflight.mjs preflight
