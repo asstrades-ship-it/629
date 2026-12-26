@@ -1,3 +1,4 @@
+import {splitTelegramReport629} from './telegramText629.mjs';
 import {MARKETS} from '../core/constants.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
 import {timeframeStatus,STATUS_TFS} from '../engine/mtfStatus.mjs';
@@ -101,9 +102,17 @@ export async function sendCurrentStatus(request,env,headers){
      ...(unavailable.length?[market+' • WAIT DATA • Image '+unavailable.join(', ')+' unavailable for '+settings.signalTf+' closed candles.']:[]),
      monitor?.text??(market+' • WAIT DATA • Chart data unavailable for '+settings.signalTf+' closed candles.')].join('\n');
     if(settings.telegramText===true){
-      const msg=await client.text(message.slice(0,4096));
+      const newline=message.indexOf('\n');
+      const parts=splitTelegramReport629(
+       message.slice(0,newline),
+       market,
+       message.slice(newline+1)
+      );
+      for(const part of parts){
+       const msg=await client.text(part);
       if(!confirmed(msg))throw Error('NO_RECEIPT');
       receipts.push(msg.message_id);
+      }
     }
     for(const chart of charts){
      const photo=await client.photo({...chart,caption:[caption,chart.caption,

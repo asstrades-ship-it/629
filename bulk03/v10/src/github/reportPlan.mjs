@@ -1,3 +1,4 @@
+import {splitTelegramReport629} from './telegramText629.mjs';
 import {sizeNetTrade} from '../engine/backtester.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
@@ -229,10 +230,18 @@ export function reportParts({market="BTCUSD",strategies,decision,charts,events=[
  }
  // A recovered event belongs to the hit candle, even when this scan ran later.
  const context=updates.join('\n');
+ const fullBody=[
+  ...lines.slice(1),
+  ...(plan?.reason||decision.reason
+   ?['Signal reason: '+(plan?.reason??decision.reason)]:[]),
+  context,
+  ...(sharedDetails
+   ?['SCAN CONTEXT - NOT NECESSARILY EVENT CANDLE',sharedDetails]:[])
+ ].filter(Boolean).join('\n');
  const eventClose=decision.closed??plan?.closed;
  const eventKey=Number.isSafeInteger(eventClose)
   ? [frame,eventClose-RESOLUTION_MS[frame],...(decision.completedPlan?[action]:[])].join(':')
   : undefined;
- return {eventKey,messages:textEnabled?[lines.join('\n').slice(0,3900)]:[],charts:charts.map((c,i)=>({...c,
+ return {eventKey,messages:textEnabled?splitTelegramReport629(alertHeading,market,fullBody):[],charts:charts.map((c,i)=>({...c,
   caption:[title,'Event close: '+stamp,...(!textEnabled?eventNotes:[]),c.caption].filter(Boolean).join('\n').slice(0,1000)})),fallback:'',silent:!textEnabled&&!charts.length};
 }

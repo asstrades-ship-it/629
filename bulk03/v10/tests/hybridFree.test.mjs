@@ -70,7 +70,7 @@ test('explicit hybrid HD test queues separately from the automatic scan and cann
  assert.deepEqual(bodies,[{ref:'main',inputs:{confirm_telegram_test:'true'}},{ref:'main',inputs:{hybrid_slot:String(slot)}}]);
 });
 test('explicit test sends clearly labelled text and only enabled images once, without running auto scanner',async()=>{
- const selected={markets:['ETHUSD'],charts:true,hdChart:false,darkChart:false};
+ const selected={markets:['ETHUSD'],charts:true,hdChart:false,darkChart:false,telegramText:true};
  let claims=0,delivered=0;
  const fetchFn=async(url,init)=>{
   const path=new URL(url).pathname;

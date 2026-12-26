@@ -5115,6 +5115,27 @@ function cleanTelegramText629(message) {
     return message;
   return message.replace(/^AUTOMATIC RESEARCH[^\r\n]*\r?\n/i, "").replace(/^\s*Type:\s*Research only\s*$/gim, "").replace(/\s*\|\s*CLOSE (?:BUY|SELL)(?=\s*\|)/gi, "").replace(/\n{3,}/g, "\n\n").trim();
 }
+function splitTelegramReport629(heading, market, body, limit = 3900) {
+  const prefix = heading + "\n629 " + market;
+  const text = String(body ?? "");
+  const capacity = limit - prefix.length - 64;
+  if (capacity < 100) throw Error("INVALID_REPORT_LIMIT");
+  const chunks = [];
+  let rest = text;
+  while (rest.length > capacity) {
+    let cut = rest.lastIndexOf("\n", capacity);
+    if (cut < capacity / 2) cut = capacity;
+    const last = rest.charCodeAt(cut - 1);
+    if (last >= 55296 && last <= 56319) cut--;
+    chunks.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  if (rest.length || !chunks.length) chunks.push(rest);
+  return chunks.map((chunk3, i) => {
+    const label = chunks.length > 1 ? " | PART " + (i + 1) + "/" + chunks.length : "";
+    return prefix + label + "\n" + chunk3;
+  });
+}
 
 // src/github/telegramClient.mjs
 function telegramClient2({ botToken, chatId, fetchFn = fetch, renderChart }) {
@@ -5339,6 +5360,8 @@ function eventReports629({
 }) {
   const groups2 = /* @__PURE__ */ new Map();
   for (const event of approved629Events(events, nowMs)) {
+    const span = RESOLUTION_MS2[event.frame];
+    if (event.close !== Math.floor(nowMs / span) * span) continue;
     if (primary?.frame === event.frame && primary.close === event.close) continue;
     const key = [event.frame, event.close - RESOLUTION_MS2[event.frame], "EVENTS"].join(":");
     if (!groups2.has(key)) groups2.set(key, []);
@@ -5379,7 +5402,15 @@ function eventReports629({
       ...c,
       caption: (heading + "\n" + formatIstTimestamp2(e.close) + "\n" + (settings.telegramText !== true ? items.map((x) => x.message).join("\n") + "\n" : "") + c.caption).slice(0, 1e3)
     }));
-    const messages = settings.telegramText === true ? ["AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL\n" + detail.slice(0, 3800)] : [];
+    const rawMessages = settings.telegramText === true ? ["AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL\n" + detail] : [];
+    const messages = rawMessages.flatMap((message) => {
+      const newline = message.indexOf("\n");
+      return splitTelegramReport629(
+        message.slice(0, newline),
+        market,
+        message.slice(newline + 1)
+      );
+    });
     if (!messages.length && !photos.length) continue;
     reports.push({
       action: actions.length === 1 ? actions[0] : "EVENTS",
@@ -5839,9 +5870,15 @@ function reportParts2({ market = "BTCUSD", strategies, decision, charts, events 
     target.push(event.frame + " " + formatIstTimestamp2(event.close) + " " + event.message);
   }
   const context = updates.join("\n");
+  const fullBody = [
+    ...lines.slice(1),
+    ...plan?.reason || decision.reason ? ["Signal reason: " + (plan?.reason ?? decision.reason)] : [],
+    context,
+    ...sharedDetails ? ["SCAN CONTEXT - NOT NECESSARILY EVENT CANDLE", sharedDetails] : []
+  ].filter(Boolean).join("\n");
   const eventClose = decision.closed ?? plan?.closed;
   const eventKey = Number.isSafeInteger(eventClose) ? [frame, eventClose - RESOLUTION_MS2[frame], ...decision.completedPlan ? [action] : []].join(":") : void 0;
-  return { eventKey, messages: textEnabled ? [lines.join("\n").slice(0, 3900)] : [], charts: charts.map((c, i) => ({
+  return { eventKey, messages: textEnabled ? splitTelegramReport629(alertHeading, market, fullBody) : [], charts: charts.map((c, i) => ({
     ...c,
     caption: [title, "Event close: " + stamp, ...!textEnabled ? eventNotes : [], c.caption].filter(Boolean).join("\n").slice(0, 1e3)
   })), fallback: "", silent: !textEnabled && !charts.length };
@@ -7448,9 +7485,17 @@ async function sendCurrentStatus2(request, env, headers) {
           monitor?.text ?? market + " \u2022 WAIT DATA \u2022 Chart data unavailable for " + settings.signalTf + " closed candles."
         ].join("\n");
         if (settings.telegramText === true) {
-          const msg = await client.text(message.slice(0, 4096));
-          if (!confirmed2(msg)) throw Error("NO_RECEIPT");
-          receipts.push(msg.message_id);
+          const newline = message.indexOf("\n");
+          const parts = splitTelegramReport629(
+            message.slice(0, newline),
+            market,
+            message.slice(newline + 1)
+          );
+          for (const part of parts) {
+            const msg = await client.text(part);
+            if (!confirmed2(msg)) throw Error("NO_RECEIPT");
+            receipts.push(msg.message_id);
+          }
         }
         for (const chart of charts) {
           const photo = await client.photo({ ...chart, caption: [

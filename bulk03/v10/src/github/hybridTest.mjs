@@ -1,3 +1,4 @@
+import {splitTelegramReport629} from './telegramText629.mjs';
 import {MARKETS} from '../core/constants.mjs';
 import {combinedPreview} from './combinedPreview.mjs';
 import {loadProduct09} from './product09.mjs';
@@ -36,8 +37,15 @@ export async function runHybridTest(env,{fetchFn=fetch,previewFn=combinedPreview
  const sender=senderFactory({...transport,charts,testMode:true,renderChart:workerChartPng}).telegram;
  if(!sender)throw Error('TELEGRAM_NOT_CONFIGURED');
  const receipts=[];
- const message=('RESEARCH TEST — NOT A LIVE SIGNAL\n629 ASSTRADES PRO • '+market+' • HD delivery verification only\nAuto orders OFF. No entry recommendation.\n'+(preview.monitor?.text??'')).slice(0,3900);
- await sender({channel:'telegram',id:'ASSTRADES-V10:'+market+':TEST:'+run,messages:[message],receipts});
+ const message=('RESEARCH TEST — NOT A LIVE SIGNAL\n629 ASSTRADES PRO • '+market+' • HD delivery verification only\nAuto orders OFF. No entry recommendation.\n'+(preview.monitor?.text??''));
+ if(latest.settings.telegramText!==true&&!charts.length)
+  return {ok:true,market,photoReceipts:0,autoOrders:false,silent:true};
+ await sender({channel:'telegram',id:'ASSTRADES-V10:'+market+':TEST:'+run,messages:latest.settings.telegramText===true
+  ?splitTelegramReport629(
+    message.slice(0,message.indexOf('\n')),
+    market,
+    message.slice(message.indexOf('\n')+1)
+   ):[],receipts});
  if(new Set(receipts).size!==charts.length)throw Error('TEST_PHOTOS_UNCONFIRMED');
  return {ok:true,market,photoReceipts:receipts.length,autoOrders:false};
 }

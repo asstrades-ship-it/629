@@ -191,19 +191,20 @@ test('dashboard current-status route requires master auth and marks every manual
  assert.equal(reply.results[0].ok,true);
  assert.equal(reply.autoOrders,false);
  assert.deepEqual(reply.results.map(r=>r.market),['BTCUSD']);
- assert.deepEqual(reply.results.map(r=>r.receipts),[[1,2]]);
- assert.equal(sent.length,2);
- assert.equal(sent.filter(part=>part.includes('AUTOMATIC RESEARCH')).length,1);
- assert.equal(types.filter(x=>x==='TEXT').length,1);
+ assert.deepEqual(reply.results.map(r=>r.receipts),[sent.map((_,i)=>i+1)]);
+ assert.ok(sent.length>=2);
+ assert.equal(sent.filter(part=>part.includes('AUTOMATIC RESEARCH')).length,types.filter(x=>x==='TEXT').length);
+ assert.ok(types.filter(x=>x==='TEXT').length>=1);
+ assert.ok(sent.filter((_,i)=>types[i]==='TEXT').every(t=>t.length<=3900));
  assert.equal(types.filter(x=>x==='PHOTO').length,1);
  const photos=sent.filter((_,i)=>types[i]==='PHOTO');
  assert.ok(photos.every(p=>p.includes('CURRENT STATUS')||/Image [123]/.test(p)));
  console.log('MANUAL TEST PARTS:',types);
  console.log('MANUAL TEST CAPTIONS:',photos);
- assert.match(sent[1],/Image 1 • Main Chart/);
- assert.equal(sent.filter(part=>/Image 1/.test(part)).length,1);
- assert.equal(sent.filter(part=>/Image 2/.test(part)).length,0);
- assert.equal(sent.filter(part=>/Image 3/.test(part)).length,0);
+ assert.match(photos[0],/Image 1 • Main Chart/);
+ assert.equal(photos.filter(part=>/Image 1/.test(part)).length,1);
+ assert.equal(photos.filter(part=>/Image 2/.test(part)).length,0);
+ assert.equal(photos.filter(part=>/Image 3/.test(part)).length,0);
  assert.ok(sent.every(part=>part.includes('BTCUSD')));
  assert.ok(sent.every(part=>part.startsWith('TEST •')));
 });
@@ -239,13 +240,13 @@ test('manual TEST falls back to confirmed market-labelled text when Image 3 is u
   {method:'POST',headers:{Authorization:'Bearer '+token}}),env);
  assert.equal(response.status,200);
  assert.deepEqual((await response.json()).results,[
-  {market:'BTCUSD',ok:true,receipts:[1,2]},
-  {market:'ETHUSD',ok:true,receipts:[3],reason:'SUMMARY_UNAVAILABLE'}
+  {market:'BTCUSD',ok:true,receipts:sent.slice(0,-1).map((_,i)=>i+1)},
+  {market:'ETHUSD',ok:true,receipts:[sent.length],reason:'SUMMARY_UNAVAILABLE'}
  ]);
- assert.equal(sent.length,3);
+ assert.ok(sent.length>=3);
  assert.ok(sent.every(part=>part.text.startsWith('TEST •')));
  assert.equal(sent.filter(part=>part.photo).length,1);
- assert.match(sent[1].text,/BTCUSD.*\nImage 3/);
- assert.match(sent[2].text,/ETHUSD • WAIT DATA • Image 3 unavailable/);
- assert.doesNotMatch(sent[2].text,/BTCUSD/);
+ assert.match(sent.find(p=>p.photo).text,/BTCUSD.*\nImage 3/);
+ assert.match(sent.at(-1).text,/ETHUSD • WAIT DATA • Image 3 unavailable/);
+ assert.doesNotMatch(sent.at(-1).text,/BTCUSD/);
 });

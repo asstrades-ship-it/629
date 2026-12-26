@@ -1,3 +1,4 @@
+import {splitTelegramReport629} from './telegramText629.mjs';
 import {approved629Events} from './approvedEvents629.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
@@ -18,6 +19,9 @@ export function eventReports629({
  const groups=new Map();
 
  for(const event of approved629Events(events,nowMs)){
+  // Recovery remains available for analysis, not historical Telegram delivery.
+  const span=RESOLUTION_MS[event.frame];
+  if(event.close!==Math.floor(nowMs/span)*span)continue;
   if(primary?.frame===event.frame&&primary.close===event.close)continue;
   const key=[event.frame,event.close-RESOLUTION_MS[event.frame],'EVENTS'].join(':');
   if(!groups.has(key))groups.set(key,[]);
@@ -70,12 +74,20 @@ export function eventReports629({
     c.caption).slice(0,1000)
   }));
 
-  const messages=settings.telegramText===true
+  const rawMessages=settings.telegramText===true
    ?['AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL\n'+
-     detail.slice(0,3800)]
+     detail]
    :[];
 
-  if(!messages.length&&!photos.length)continue;
+  const messages=rawMessages.flatMap(message=>{
+  const newline=message.indexOf('\n');
+  return splitTelegramReport629(
+   message.slice(0,newline),
+   market,
+   message.slice(newline+1)
+  );
+ });
+ if(!messages.length&&!photos.length)continue;
 
   reports.push({
    action:actions.length===1?actions[0]:'EVENTS',

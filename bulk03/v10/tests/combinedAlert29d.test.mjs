@@ -44,9 +44,10 @@ test('same candle: one text one Image 1 and all actions',()=>{
  assert.equal(standaloneReports629({eventReports:reports},market,settings,close).length,1);
 });
 
-test('distinct timeframe or close stays distinct',()=>{
+test('distinct current timeframe stays distinct; recovered candle is not delivered',()=>{
  const r=make({events:[...events,{...events[0],frame:'3m'},{...events[0],close:close-300000}]});
- assert.equal(r.length,3);
+ assert.equal(r.length,2);
+ assert.ok(r.every(x=>x.eventClose===close));
 });
 
 test('WAIT and HOLD alone produce no event report',()=>{
