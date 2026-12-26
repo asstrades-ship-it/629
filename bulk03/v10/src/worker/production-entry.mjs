@@ -2018,10 +2018,6 @@ function telegramMonitor({ dataReasons = {}, market = "BTCUSD", product, automat
     const eventPanels = STATUS_TFS.map((frame) => panels.find((p) => p.tf === frame) ?? { tf: frame, missing: true });
     charts.push({ panels: eventPanels, compact: true, mtfEvent: true, caption: "629 " + market + " \u2022 MTF event \u2022 " + eventPanels.map((p) => p.tf).join(" / ") });
   }
-  if (product?.ok === false) {
-    dataReasons.product = product.detail;
-    lines.push(market + " WAIT \u2014 INVALID PRODUCT DATA \u2022 " + product.detail.replaceAll("_", " "));
-  }
   for (const grid3 of charts.filter((x) => x.panels)) {
     const notes = grid3.panels.filter((x) => !x.missing && dataReasons[x.tf]).map((x) => x.tf + " WAIT DATA \u2014 " + dataReasons[x.tf]);
     if (decision.reason === "INVALID_PRODUCT_DATA") notes.unshift("WAIT \u2014 INVALID PRODUCT DATA");
@@ -6680,14 +6676,6 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
   const reference = summaryPanels.find((p) => p.tf === s.signalTf);
   const hourly = summaryPanels.find((p) => p.tf === "1h");
   const range = s.rangeMode === "AUTO_ATR" ? Number.isFinite(hourly?.atr) && hourly.atr > 0 ? hourly.atr * s.rangeAtr : null : s.rangeMode === "PERCENTAGE" ? Number.isFinite(reference?.close) ? reference.close * s.rangePercent / 100 : null : s.rangePoints;
-  if (product?.ok === false) {
-    dataReasons.product = product.detail;
-    if (["BUY", "SELL", "HOLD", "EXIT", "SL", "TARGET"].includes(decision.action)) {
-      lines.push(market + " ORDER SIZING UNAVAILABLE | " + String(product.detail).replaceAll("_", " ") + " | SIGNAL ONLY | AUTOMATIC ORDERS OFF");
-    } else {
-      lines.push(market + " WAIT - INVALID PRODUCT DATA | " + String(product.detail).replaceAll("_", " "));
-    }
-  }
   for (const grid3 of charts.filter((x) => x.panels)) {
     const notes = grid3.panels.filter((x) => dataReasons[x.tf] && (grid3.pageNumber !== 1 || !x.missing)).map((x) => x.tf + " WAIT DATA \u2014 " + dataReasons[x.tf]);
     if (decision.reason === "INVALID_PRODUCT_DATA") notes.unshift("WAIT \u2014 INVALID PRODUCT DATA");

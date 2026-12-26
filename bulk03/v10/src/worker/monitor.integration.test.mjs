@@ -722,7 +722,7 @@ if(isProduction)test('09 ETH WMA signal survives product-sizing outage and text/
  assert.equal(result.snapshot.signal.action,'SELL');
  assert.equal(result.snapshot.researchPlan.market,'ETHUSD');
  assert.equal(result.snapshot.researchPlan.qty,undefined);
- assert.ok(result.monitor.dataReasons.product);
+ assert.equal(result.monitor.dataReasons.product, undefined);
  assert.equal(sent.length,2);
  for(const text of sent){
   assert.match(text,/ETHUSD/);

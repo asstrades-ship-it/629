@@ -1813,10 +1813,7 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
    const eventPanels=STATUS_TFS.map(frame=>panels.find(p=>p.tf===frame)??{tf:frame,missing:true});
    charts.push({panels:eventPanels,compact:true,mtfEvent:true,caption:'629 '+market+' • MTF event • '+eventPanels.map(p=>p.tf).join(' / ')});
   }
- if(product?.ok===false){
-  dataReasons.product=product.detail;
-  lines.push(market+' WAIT — INVALID PRODUCT DATA • '+product.detail.replaceAll('_',' '));
- }
+
  for(const grid of charts.filter(x=>x.panels)){
   const notes=grid.panels.filter(x=>!x.missing&&dataReasons[x.tf]).map(x=>x.tf+' WAIT DATA — '+dataReasons[x.tf]);
   if(decision.reason==='INVALID_PRODUCT_DATA')notes.unshift('WAIT — INVALID PRODUCT DATA');

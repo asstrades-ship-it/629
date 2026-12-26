@@ -404,14 +404,7 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
  const reference=summaryPanels.find(p=>p.tf===s.signalTf);
  const hourly=summaryPanels.find(p=>p.tf==='1h');
  const range=s.rangeMode==='AUTO_ATR'?(Number.isFinite(hourly?.atr)&&hourly.atr>0?hourly.atr*s.rangeAtr:null):s.rangeMode==='PERCENTAGE'?(Number.isFinite(reference?.close)?reference.close*s.rangePercent/100:null):s.rangePoints;
- if(product?.ok===false){
-  dataReasons.product=product.detail;
-  if (['BUY','SELL','HOLD','EXIT','SL','TARGET'].includes(decision.action)) {
-    lines.push(market+' ORDER SIZING UNAVAILABLE | '+String(product.detail).replaceAll('_',' ')+' | SIGNAL ONLY | AUTOMATIC ORDERS OFF');
-  } else {
-    lines.push(market+' WAIT - INVALID PRODUCT DATA | '+String(product.detail).replaceAll('_',' '));
-  }
- }
+
  for(const grid of charts.filter(x=>x.panels)){
   const notes=grid.panels.filter(x=>dataReasons[x.tf]&&(grid.pageNumber!==1||!x.missing))
    .map(x=>x.tf+' WAIT DATA — '+dataReasons[x.tf]);
