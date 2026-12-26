@@ -88,7 +88,16 @@ export async function deliverStandalone629({
   const reports=claimed.map(x=>x.report);
   const first=reports[0];
   const body=reports.flatMap(r=>r.messages.map(m=>m.split('\n').slice(2).join('\n'))).join('\n\n');
-  const charts=[...new Map(reports.flatMap(r=>r.charts).map(c=>[c.pageNumber,c])).values()].map(c=>({...c,caption:('629 '+snapshot.market+' | RESEARCH ONLY | SCAN CONTEXT\n'+reports.map(r=>r.charts.find(x=>x.pageNumber===c.pageNumber)?.caption??'').filter(Boolean).join('\n')).slice(0,1000)}));
+  // Keep one image per page. The first claimed event owns its actual snapshot;
+  // other event timestamps are listed in the consolidated text, not presented as the same chart.
+  const chartByPage=new Map();
+  for(const r of reports)for(const c of r.charts)if(!chartByPage.has(c.pageNumber))chartByPage.set(c.pageNumber,c);
+  const charts=[...chartByPage.values()].map(c=>{
+   const others=reports.flatMap(r=>r.charts.filter(x=>x.pageNumber===c.pageNumber&&x!==c));
+   const otherNotes=c.eventSnapshotClose?others.map(x=>String(x.caption??'').split('\n').filter(l=>!l.startsWith('Chart snapshot:')&&!l.startsWith('Image ')&&!l.startsWith('629 '+snapshot.market+'\u0020Image')&&!l.includes('WAIT DATA')).join('\n')).filter(Boolean):others.map(x=>x.caption);
+   const caption=['629 '+snapshot.market+' | RESEARCH ONLY | '+(c.eventSnapshotClose?'EVENT-TIME SNAPSHOT':'SCAN CONTEXT'),c.caption,...(prefs.telegramText===true&&c.eventSnapshotClose?[]:otherNotes.length?['Other event details (not shown in this image)',...otherNotes]:[])].join('\n').slice(0,1000);
+   return {...c,caption};
+  });
   const report={...first,messages:body?splitTelegramReport629('AUTOMATIC RESEARCH — NOT A LIVE SIGNAL',snapshot.market,body):[],charts};
   const batchLedger={claim:async e=>e.id===claimed[0].event.id&&e.channel==='telegram',finish:async(e,ok)=>finish(ok)};
   const delivery=await deliver({monitor:{...monitor,report},snapshot,previous:null,ledger:batchLedger,settings,transport,channels:{telegram:true,mobile:false},approved:true,automatic:true,provider,nowMs:clock()});

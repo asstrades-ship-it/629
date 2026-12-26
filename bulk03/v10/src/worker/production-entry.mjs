@@ -6370,7 +6370,7 @@ function entryDirection(rows, reference, nowMs) {
   if (!Number.isFinite(p) || !v.every(Number.isFinite)) return "WAIT";
   return v.every((x) => p > x) ? "BUY" : v.every((x) => p < x) ? "SELL" : "MIXED";
 }
-function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, settings: s, lastCloses = {}, previousPlan, baseDecision, previousDirection, previousMissed, manualStatus = false }) {
+function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, settings: s, lastCloses = {}, previousPlan, baseDecision, previousDirection, previousMissed, manualStatus = false, chartOnly = false, chartDecision = null }) {
   if (previousPlan && STATUS_TFS2.includes(previousPlan.frame)) {
     s = { ...s, signalTf: previousPlan.frame };
   }
@@ -6514,6 +6514,7 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", bundles, overla
       if (decision.plan || ["EXIT", "SL", "TARGET"].includes(decision.action)) missedEntry = null;
       if (missedEntry) lines.push("PENDING MISSED " + missedEntry.side + " WAIT FOR RETEST");
     }
+    if (chartOnly && chartDecision && frame === s.signalTf) decision = chartDecision;
     framePrimary ??= primaryEntry2({ histories, tf: frame, nowMs: c.ts + span, rr: s.rr, settings: s, bundle: b, overlays: o });
     const eligible = enabled && (framePrimary.action === "BUY" ? s.buyEntry : framePrimary.action === "SELL" ? s.sellEntry : true);
     const display = chartStatus629({ frame, selected: frame === s.signalTf, decision, primary: framePrimary, settings: s, bar: c, span, lastClose: lastCloses[frame] ?? 0, eligible });
@@ -6722,6 +6723,7 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", bundles, overla
       chart.caption = prefix + "\n" + (chart.caption ?? "");
     }
   }
+  if (chartOnly) return { charts };
   const close = histories[s.signalTf]?.findLast((c) => c.ts + RESOLUTION_MS2[s.signalTf] <= nowMs)?.ts + RESOLUTION_MS2[s.signalTf];
   const delivery = directionDelivery({ vwapReference, rows: histories["15m"], nowMs, settings: s, previous: previousDirection ?? null }) ?? {};
   const waitMuted = decision.action === "WAIT" && !s.every5mStatus;
@@ -7076,7 +7078,7 @@ function dashboardText2(d) {
 }
 
 // src/github/combinedPreview.mjs
-async function combinedPreview2({ market = "BTCUSD", tf = "15m", chartType = "candle", preferences = {}, monitorOptions, lastCloses, previousPlan, previousDirection, previousMissed, manualStatus = false, fetchFn = fetch, nowMs = Date.now() } = {}) {
+async function combinedPreview2({ market = "BTCUSD", tf = "15m", chartType = "candle", preferences = {}, monitorOptions, lastCloses, previousPlan, previousDirection, previousMissed, manualStatus = false, eventTimeCharts = false, fetchFn = fetch, nowMs = Date.now() } = {}) {
   if (!["BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD", "XAUTUSD", "SLVONUSD", "OILUSD"].includes(market) || !["5m", "15m", "30m", "1h"].includes(tf) || !["candle", "ha"].includes(chartType)) throw Error("INVALID_SETTINGS");
   const referenceRows = [], dataReasons = {}, vwapHistory = /* @__PURE__ */ new Map();
   const load = (t) => loadCompletedCandles2(t, { market, fetchFn, nowMs, referenceRows, vwapHistory });
@@ -7153,7 +7155,52 @@ async function combinedPreview2({ market = "BTCUSD", tf = "15m", chartType = "ca
     const entries = independentEntries2(rows, frame, nowMs, frameOverlays(frame)).map((e) => ({ ...e, ...smartMaPlan2({ ...e, atr, levels, missing }) }));
     monitorDecision = { ...strategyDecision2(entries, timeframeStatus2(rows, frame, nowMs)?.status ?? "WAIT DATA"), frame };
   }
-  return { ...monitorOptions ? { monitor: telegramMonitor2({ dataReasons, market, bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, lastCloses, previousPlan, previousDirection, previousMissed, manualStatus, baseDecision: monitorDecision, settings: monitorOptions }) } : {}, snapshot, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange2), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent2)].join("\n"), text: dashboardText2(snapshot) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi2(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
+  const monitor = monitorOptions ? telegramMonitor2({ dataReasons, market, bundles, overlaysByFrame, vwapReference, histories, changes, nowMs, tf, lastCloses, previousPlan, previousDirection, previousMissed, manualStatus, baseDecision: monitorDecision, settings: monitorOptions }) : null;
+  if (eventTimeCharts && monitor) {
+    const cache = /* @__PURE__ */ new Map();
+    const chartAt = (close, decision = null) => {
+      if (!Number.isSafeInteger(close) || close > nowMs) return [];
+      const key = close + ":" + (decision?.action ?? "research");
+      if (cache.has(key)) return cache.get(key);
+      const sliced = Object.fromEntries(Object.entries(histories).filter(([frame2, rows]) => Array.isArray(rows)).map(([frame2, rows]) => [frame2, rows.filter((r) => r.ts + RESOLUTION_MS2[frame2] <= close)]));
+      const ref = commonVwap2(referenceRows, close), eventBundles = /* @__PURE__ */ new Map(), eventOverlays = /* @__PURE__ */ new Map();
+      for (const [frame2, rows] of Object.entries(sliced)) {
+        if (rows.length < 200) continue;
+        const span = RESOLUTION_MS2[frame2], bundle = applyCommonVwap2(computeIndicatorBundle2(rows, { projectAnchors: true }), ref, rows, span, close);
+        eventBundles.set(frame2, bundle);
+        eventOverlays.set(frame2, hlcOverlays2(rows, bundle, { span, sessionRows: vwapHistory.get(frame2)?.filter((r) => r.ts + span <= close) }));
+      }
+      const prior = previousPlan?.closed <= close ? previousPlan : null;
+      const checkpoints = Object.fromEntries(Object.entries(lastCloses ?? {}).map(([f, t]) => [f, Math.min(t, close - (RESOLUTION_MS2[f] ?? 0))]));
+      const result = telegramMonitor2({ market, nowMs: close, tf, settings: monitorOptions, histories: sliced, changes: [], lastCloses: checkpoints, previousPlan: prior, bundles: eventBundles, overlaysByFrame: eventOverlays, vwapReference: ref, chartOnly: true, chartDecision: decision });
+      const pages = result.charts.filter((p) => [...p.panels ?? [], ...p.summary ?? []].every((panel) => panel.missing === true || Number.isSafeInteger(panel.closedAt) && panel.closedAt <= close && (panel.candles ?? []).every((c) => c.ts + RESOLUTION_MS2[panel.tf] <= close)));
+      cache.set(key, pages);
+      return pages;
+    };
+    const reframe = (report, close, decision = null) => {
+      if (!report?.charts?.length) return;
+      let pages;
+      try {
+        pages = chartAt(close, decision);
+      } catch {
+        console.warn("629_EVENT_TIME_CHART_UNAVAILABLE");
+        pages = [];
+      }
+      report.charts = report.charts.flatMap((old) => {
+        const page = pages.find((p) => p.pageNumber === old.pageNumber);
+        if (!page) return [];
+        const lines = String(old.caption ?? "").split("\n");
+        const heading = lines.slice(0, 2);
+        const eventNotes = lines.slice(2).filter((x) => !x.startsWith("Chart:") && !x.startsWith("629 " + market) && !x.startsWith("Image ") && !x.includes("WAIT DATA"));
+        return [{ ...page, eventSnapshotClose: close, caption: [...heading, "Chart snapshot: " + formatIstTimestamp2(close) + " (event-time)", ...eventNotes, page.caption].filter(Boolean).join("\n").slice(0, 1e3) }];
+      });
+      if (!report.charts.length && !report.messages?.length) report.silent = true;
+    };
+    const d = monitor.decision;
+    reframe(monitor.report, d.closed ?? d.completedPlan?.closed ?? d.plan?.closed, d);
+    for (const report of monitor.eventReports ?? []) reframe(report, report.eventClose);
+  }
+  return { ...monitor ? { monitor } : {}, snapshot, plans, changes, ranges, finalDecision: baseDecision, mtfText: ["MTF STATUS", ...statusLines, "WAIT RANGE DETAILS", ...ranges.map(formatWaitRange2), "INDEPENDENT ENTRY PLANS", ...planLines, "LATEST CANDLE CHANGES", ...changes.map(formatMtfEvent2)].join("\n"), text: dashboardText2(snapshot) + "\nENABLED HLC OVERLAYS\n" + hlcText, chart: { overlays: Object.fromEntries(Object.entries(overlays).map(([k, v]) => [k, { ...v, values: v.values.slice(-60) }])), type: chartType, candles: (chartType === "ha" ? heikinAshi2(candles) : candles).slice(-60), series: Object.fromEntries(Object.entries(snapshot.series).map(([k, v]) => [k, v.slice(-60)])) }, liveDelivery: false };
 }
 function addCompletedBar2(history, candle, end, span) {
   const numeric = (v) => (typeof v === "number" || typeof v === "string" && v.trim()) && Number.isFinite(Number(v));
@@ -7846,7 +7893,14 @@ async function deliverStandalone629({
     const reports = claimed.map((x) => x.report);
     const first = reports[0];
     const body = reports.flatMap((r) => r.messages.map((m) => m.split("\n").slice(2).join("\n"))).join("\n\n");
-    const charts = [...new Map(reports.flatMap((r) => r.charts).map((c) => [c.pageNumber, c])).values()].map((c) => ({ ...c, caption: ("629 " + snapshot.market + " | RESEARCH ONLY | SCAN CONTEXT\n" + reports.map((r) => r.charts.find((x) => x.pageNumber === c.pageNumber)?.caption ?? "").filter(Boolean).join("\n")).slice(0, 1e3) }));
+    const chartByPage = /* @__PURE__ */ new Map();
+    for (const r of reports) for (const c of r.charts) if (!chartByPage.has(c.pageNumber)) chartByPage.set(c.pageNumber, c);
+    const charts = [...chartByPage.values()].map((c) => {
+      const others = reports.flatMap((r) => r.charts.filter((x) => x.pageNumber === c.pageNumber && x !== c));
+      const otherNotes = c.eventSnapshotClose ? others.map((x) => String(x.caption ?? "").split("\n").filter((l) => !l.startsWith("Chart snapshot:") && !l.startsWith("Image ") && !l.startsWith("629 " + snapshot.market + " Image") && !l.includes("WAIT DATA")).join("\n")).filter(Boolean) : others.map((x) => x.caption);
+      const caption = ["629 " + snapshot.market + " | RESEARCH ONLY | " + (c.eventSnapshotClose ? "EVENT-TIME SNAPSHOT" : "SCAN CONTEXT"), c.caption, ...prefs.telegramText === true && c.eventSnapshotClose ? [] : otherNotes.length ? ["Other event details (not shown in this image)", ...otherNotes] : []].join("\n").slice(0, 1e3);
+      return { ...c, caption };
+    });
     const report = { ...first, messages: body ? splitTelegramReport629("AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL", snapshot.market, body) : [], charts };
     const batchLedger = { claim: async (e) => e.id === claimed[0].event.id && e.channel === "telegram", finish: async (e, ok) => finish(ok) };
     const delivery = await deliver({ monitor: { ...monitor, report }, snapshot, previous: null, ledger: batchLedger, settings, transport, channels: { telegram: true, mobile: false }, approved: true, automatic: true, provider, nowMs: clock() });

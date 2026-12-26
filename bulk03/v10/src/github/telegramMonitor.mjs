@@ -173,7 +173,7 @@ export function entryDirection(rows,reference,nowMs){
  if(!Number.isFinite(p)||!v.every(Number.isFinite))return 'WAIT';
  return v.every(x=>p>x)?'BUY':v.every(x=>p<x)?'SELL':'MIXED';
 }
-export function telegramMonitor({dataReasons={},market="BTCUSD",bundles,overlaysByFrame,vwapReference,histories,changes,nowMs,tf,settings:s,lastCloses={},previousPlan,baseDecision,previousDirection,previousMissed,manualStatus=false}){
+export function telegramMonitor({dataReasons={},market="BTCUSD",bundles,overlaysByFrame,vwapReference,histories,changes,nowMs,tf,settings:s,lastCloses={},previousPlan,baseDecision,previousDirection,previousMissed,manualStatus=false,chartOnly=false,chartDecision=null}){
 
  if(previousPlan && STATUS_TFS.includes(previousPlan.frame)){
   s={...s,signalTf:previousPlan.frame};
@@ -310,6 +310,7 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",bundles,overlays
    if(decision.plan||['EXIT','SL','TARGET'].includes(decision.action))missedEntry=null;
    if(missedEntry)lines.push('PENDING MISSED '+missedEntry.side+' WAIT FOR RETEST');
   }
+  if(chartOnly&&chartDecision&&frame===s.signalTf)decision=chartDecision;
   framePrimary??=primaryEntry({histories,tf:frame,nowMs:c.ts+span,rr:s.rr,settings:s,bundle:b,overlays:o});
   const eligible=enabled&&(framePrimary.action==='BUY'?s.buyEntry:framePrimary.action==='SELL'?s.sellEntry:true);
   const display=chartStatus629({frame,selected:frame===s.signalTf,decision,primary:framePrimary,settings:s,bar:c,span,lastClose:lastCloses[frame]??0,eligible});
@@ -455,6 +456,7 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",bundles,overlays
    chart.caption=prefix+'\n'+(chart.caption??'');
   }
  }
+ if(chartOnly)return {charts};
  const close=histories[s.signalTf]?.findLast(c=>c.ts+RESOLUTION_MS[s.signalTf]<=nowMs)?.ts+RESOLUTION_MS[s.signalTf];
  const delivery=directionDelivery({vwapReference,rows:histories['15m'],nowMs,settings:s,previous:previousDirection??null})??{};
  const waitMuted=decision.action==='WAIT'&&!s.every5mStatus;

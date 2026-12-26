@@ -86,7 +86,7 @@ export async function runHybrid(env,{fetchFn=fetch,previewFn=combinedPreview,tra
    if(previous&&(previous.account!=='ASSTRADES'||previous.market!==market||previous.tf!==tf||previous.autoOrders!==false||previous.researchOnly!==true||previous.liveDelivery!==false))throw Error('INVALID_PRIOR');
    const saved=previous?.fastCloses;
    const lastCloses={...Object.fromEntries(['1m','3m'].map(frame=>[frame,saved?.[frame]??previous?.generatedAt??begin-300000])),...saved};
-   const preview=await previewFn({market,tf,nowMs:begin,fetchFn,monitorOptions:selected,lastCloses,previousPlan:previous?.researchPlan,previousDirection:previous?.directionCheckpoint??null,previousMissed:previous?.missedEntry??null});
+   const preview=await previewFn({market,tf,nowMs:begin,fetchFn,monitorOptions:selected,lastCloses,previousPlan:previous?.researchPlan,previousDirection:previous?.directionCheckpoint??null,previousMissed:previous?.missedEntry??null,eventTimeCharts:true});
    const monitor=preview.monitor;
    const snapshot=sharedAlertSnapshot(preview,begin);
    const {action,reason,plan,checks}=monitor.decision;

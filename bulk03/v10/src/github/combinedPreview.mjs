@@ -1,6 +1,6 @@
 import {historyWait09} from './wait09.mjs';
 import {commonVwap,applyCommonVwap} from '../engine/commonVwap.mjs';
-import {getDailySessionStartMs} from '../core/istTime.mjs';
+import {getDailySessionStartMs,formatIstTimestamp} from '../core/istTime.mjs';
 import {telegramMonitor} from './telegramMonitor.mjs';
 import {strategyDecision} from './strategyDecision.mjs';
 import {waitRange,formatWaitRange} from '../engine/waitRange.mjs';
@@ -13,7 +13,7 @@ import {dashboardSnapshot,heikinAshi} from '../engine/dashboardSnapshot.mjs';
 import {dashboardText} from './dashboardText.mjs';
 import {validateCandles,RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {calcAtr,computeIndicatorBundle} from '../engine/indicators.mjs';
-export async function combinedPreview({market='BTCUSD',tf='15m',chartType='candle',preferences={},monitorOptions,lastCloses,previousPlan,previousDirection,previousMissed,manualStatus=false,fetchFn=fetch,nowMs=Date.now()}={}){
+export async function combinedPreview({market='BTCUSD',tf='15m',chartType='candle',preferences={},monitorOptions,lastCloses,previousPlan,previousDirection,previousMissed,manualStatus=false,eventTimeCharts=false,fetchFn=fetch,nowMs=Date.now()}={}){
  if(!['BTCUSD','ETHUSD','SOLUSD','XRPUSD','XAUTUSD','SLVONUSD','OILUSD'].includes(market)||!['5m','15m','30m','1h'].includes(tf)||!['candle','ha'].includes(chartType))throw Error('INVALID_SETTINGS');
  const referenceRows=[],dataReasons={},vwapHistory=new Map();
  const load=t=>loadCompletedCandles(t,{market,fetchFn,nowMs,referenceRows,vwapHistory});
@@ -71,7 +71,47 @@ export async function combinedPreview({market='BTCUSD',tf='15m',chartType='candl
     const entries=independentEntries(rows,frame,nowMs,frameOverlays(frame)).map(e=>({...e,...smartMaPlan({...e,atr,levels,missing})}));
     monitorDecision={...strategyDecision(entries,timeframeStatus(rows,frame,nowMs)?.status??'WAIT DATA'),frame};
   }
- return {...(monitorOptions?{monitor:telegramMonitor({dataReasons,market,bundles,overlaysByFrame,vwapReference,histories,changes,nowMs,tf,lastCloses,previousPlan,previousDirection,previousMissed,manualStatus,baseDecision:monitorDecision,settings:monitorOptions})}:{}),snapshot,plans,changes,ranges,finalDecision:baseDecision,mtfText:['MTF STATUS',...statusLines,'WAIT RANGE DETAILS',...ranges.map(formatWaitRange),'INDEPENDENT ENTRY PLANS',...planLines,'LATEST CANDLE CHANGES',...changes.map(formatMtfEvent)].join('\n'),text:dashboardText(snapshot)+'\nENABLED HLC OVERLAYS\n'+hlcText,chart:{overlays:Object.fromEntries(Object.entries(overlays).map(([k,v])=>[k,{...v,values:v.values.slice(-60)}])),type:chartType,candles:(chartType==='ha'?heikinAshi(candles):candles).slice(-60),series:Object.fromEntries(Object.entries(snapshot.series).map(([k,v])=>[k,v.slice(-60)]))},liveDelivery:false};
+ const monitor=monitorOptions?telegramMonitor({dataReasons,market,bundles,overlaysByFrame,vwapReference,histories,changes,nowMs,tf,lastCloses,previousPlan,previousDirection,previousMissed,manualStatus,baseDecision:monitorDecision,settings:monitorOptions}):null;
+ if(eventTimeCharts&&monitor){
+  const cache=new Map();
+  const chartAt=(close,decision=null)=>{
+   if(!Number.isSafeInteger(close)||close>nowMs)return [];
+   const key=close+':'+(decision?.action??'research');
+   if(cache.has(key))return cache.get(key);
+   const sliced=Object.fromEntries(Object.entries(histories).filter(([frame,rows])=>Array.isArray(rows)).map(([frame,rows])=>[frame,rows.filter(r=>r.ts+RESOLUTION_MS[frame]<=close)]));
+   const ref=commonVwap(referenceRows,close),eventBundles=new Map(),eventOverlays=new Map();
+   for(const [frame,rows] of Object.entries(sliced)){
+    if(rows.length<200)continue;
+    const span=RESOLUTION_MS[frame],bundle=applyCommonVwap(computeIndicatorBundle(rows,{projectAnchors:true}),ref,rows,span,close);
+    eventBundles.set(frame,bundle);
+    eventOverlays.set(frame,hlcOverlays(rows,bundle,{span,sessionRows:vwapHistory.get(frame)?.filter(r=>r.ts+span<=close)}));
+   }
+   const prior=previousPlan?.closed<=close?previousPlan:null;
+   const checkpoints=Object.fromEntries(Object.entries(lastCloses??{}).map(([f,t])=>[f,Math.min(t,close-(RESOLUTION_MS[f]??0))]));
+   const result=telegramMonitor({market,nowMs:close,tf,settings:monitorOptions,histories:sliced,changes:[],lastCloses:checkpoints,previousPlan:prior,bundles:eventBundles,overlaysByFrame:eventOverlays,vwapReference:ref,chartOnly:true,chartDecision:decision});
+   const pages=result.charts.filter(p=>[...(p.panels??[]),...(p.summary??[])].every(panel=>panel.missing===true||(Number.isSafeInteger(panel.closedAt)&&panel.closedAt<=close&&(panel.candles??[]).every(c=>c.ts+RESOLUTION_MS[panel.tf]<=close))));
+   cache.set(key,pages);return pages;
+  };
+  const reframe=(report,close,decision=null)=>{
+   if(!report?.charts?.length)return;
+   let pages;
+   try{pages=chartAt(close,decision);}catch{console.warn("629_EVENT_TIME_CHART_UNAVAILABLE");pages=[];}
+   report.charts=report.charts.flatMap(old=>{
+    const page=pages.find(p=>p.pageNumber===old.pageNumber);
+    if(!page)return [];
+    // Retain event heading and image-only notes, but replace the scan-time chart description.
+    const lines=String(old.caption??'').split('\n');
+    const heading=lines.slice(0,2);
+    const eventNotes=lines.slice(2).filter(x=>!x.startsWith('Chart:')&&!x.startsWith('629 '+market)&&!x.startsWith('Image ')&&!x.includes('WAIT DATA'));
+    return [{...page,eventSnapshotClose:close,caption:[...heading,'Chart snapshot: '+formatIstTimestamp(close)+' (event-time)',...eventNotes,page.caption].filter(Boolean).join('\n').slice(0,1000)}];
+   });
+   if(!report.charts.length&&!report.messages?.length)report.silent=true;
+  };
+  const d=monitor.decision;
+  reframe(monitor.report,d.closed??d.completedPlan?.closed??d.plan?.closed,d);
+  for(const report of monitor.eventReports??[])reframe(report,report.eventClose);
+ }
+ return {...(monitor?{monitor}:{}),snapshot,plans,changes,ranges,finalDecision:baseDecision,mtfText:['MTF STATUS',...statusLines,'WAIT RANGE DETAILS',...ranges.map(formatWaitRange),'INDEPENDENT ENTRY PLANS',...planLines,'LATEST CANDLE CHANGES',...changes.map(formatMtfEvent)].join('\n'),text:dashboardText(snapshot)+'\nENABLED HLC OVERLAYS\n'+hlcText,chart:{overlays:Object.fromEntries(Object.entries(overlays).map(([k,v])=>[k,{...v,values:v.values.slice(-60)}])),type:chartType,candles:(chartType==='ha'?heikinAshi(candles):candles).slice(-60),series:Object.fromEntries(Object.entries(snapshot.series).map(([k,v])=>[k,v.slice(-60)]))},liveDelivery:false};
 }
 
 // Delta may repeat a page boundary. Only identical closed observations can coalesce.
