@@ -1,0 +1,37 @@
+name: 629 Mobile Historical BUY SELL UAT
+on:
+  push:
+    branches: [629-mobile-handover-b569b99]
+    paths: ['.github/workflows/629-mobile-historical-alert-uat.yml']
+permissions:
+  contents: write
+concurrency:
+  group: 629-mobile-historical-alert-uat-once
+  cancel-in-progress: false
+jobs:
+  historical-test:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-mobile-handover-b569b99' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: bulk03/v10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: bulk03/v10/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check:worker
+      - name: Verify both historical alerts and event-time HD charts
+        run: node scripts/629-historical-alert-uat.mjs prepare
+      - name: Deliver exactly two labelled TEST alerts once
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/629-historical-alert-uat.mjs send
