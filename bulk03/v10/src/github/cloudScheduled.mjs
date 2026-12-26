@@ -8,6 +8,7 @@ import {backgroundStore} from './backgroundStore.mjs';
 import {notificationChannels} from './backgroundSettings.mjs';
 import {deliveryLedger} from './deliveryLedger.mjs';
 import {coordinateDelivery} from './deliveryCoordinator.mjs';
+import {standaloneReports629,deliverStandalone629} from './standaloneDelivery629.mjs';
 
 // Explicit readiness lock: no transport is enabled merely by deploying this module.
 // The normal slot claim deduplicates retries. This separate expiring lease
@@ -83,6 +84,46 @@ export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=cons
      delivery={...delivery,sent:delivery.sent||sent.status==='SENT',results:[...(delivery.results??[]),sent],reason:sent.status};
     }
    }
+   if(!expired()&&latestMonitor&&
+    env.CLOUD_DELIVERY_READY==='true'&&
+    channels.telegram&&
+    standaloneReports629(result.monitor,market,latestMonitor,Date.now()).length){
+
+    const final=await store.read();
+    const prefs=notificationChannels(
+     final,await store.readNotifications(),'CLOUD'
+    );
+    const finalMonitor=await readMonitor(env);
+
+    if(prefs.telegram){
+     const transport=await transportFactory(
+      env,{telegram:true,mobile:false}
+     );
+
+     const standalone=await deliverStandalone629({
+      monitor:result.monitor,
+      snapshot:result.snapshot,
+      prefs:finalMonitor,
+      settings:final,
+      transport,
+      ledger:deliveryLedger(env.CONTROL_DB,'CLOUD'),
+      channels:prefs,
+      provider:'CLOUD',
+      deliver:coordinateDelivery,
+      deadline:nowMs+300000
+     });
+
+     delivery={
+      ...delivery,
+      sent:delivery.sent||standalone.sent,
+      results:[
+       ...(delivery.results??[]),
+       ...standalone.results
+      ]
+     };
+    }
+   }
+
    if(recovery)log.log(JSON.stringify({component:'ASSTRADES_RECOVERY',status:recovery.status}));
    log.log(JSON.stringify({component:'ASSTRADES_CLOUD_CRON',scanned:true,published:true,sent:delivery.sent===true,reason:delivery.reason??null,results:(delivery.results??[]).map(r=>({channel:r.channel,status:r.status,errorCode:r.errorCode??null})),autoOrders:false}));
         const diagnostics={market,scanMs,elapsedMs:Date.now()-start,plannedImages:result.monitor?.report?.charts?.length??0,

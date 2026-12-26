@@ -31,9 +31,36 @@ async function workerKey(){
  if(data.ok!==true||data.account!=='ASSTRADES'||!/^[A-Za-z0-9_-]{87}$/.test(data.publicKey))throw Error('WORKER_PUBLIC_KEY_REQUIRED');
  return data.publicKey;
 }
-async function save(body){const token=$('token').value;if(token.length<32)throw Error('CONTROL_TOKEN_REQUIRED');const r=await fetch(api,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw Error('REGISTRATION_HTTP_'+r.status);if(!(await r.json()).ok)throw Error('REGISTRATION_FAILED');}
+async function readVerified(expected){
+  const token=$('token').value;
+  if(token.length<32)throw Error('CONTROL_TOKEN_REQUIRED');
+
+  const r=await fetch(api,{
+   headers:{Authorization:'Bearer '+token},
+   redirect:'error',
+   cache:'no-store'
+  });
+
+  if(!r.ok)throw Error('STATUS_HTTP_'+r.status);
+
+  const b=await r.json();
+
+  if(b.ok!==true||b.account!=='ASSTRADES'||
+     typeof b.enabled!=='boolean'||
+     typeof b.registered!=='boolean')
+   throw Error('STATUS_INVALID');
+
+  if(expected!==undefined&&b.enabled!==expected)
+   throw Error('PUSH_STATE_NOT_VERIFIED');
+
+  return b;
+ }
+
+ async function save(body){const token=$('token').value;if(token.length<32)throw Error('CONTROL_TOKEN_REQUIRED');const r=await fetch(api,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw Error('REGISTRATION_HTTP_'+r.status);if(!(await r.json()).ok)throw Error('REGISTRATION_FAILED');}
 async function run(fn){$('repair').disabled=$('enable').disabled=$('start').disabled=$('read').disabled=$('stop').disabled=true;try{await fn();}catch(e){$('status').textContent='Setup failed: '+e.message;}finally{$('repair').disabled=$('enable').disabled=$('start').disabled=$('read').disabled=$('stop').disabled=false;$('token').value='';}}
-$('enable').onclick=()=>run(async()=>{if($('token').value.length<32)throw Error('CONTROL_TOKEN_REQUIRED');await navigator.serviceWorker.register('./sw.js');await registerMobilePush({publicKey:await workerKey(),save});$('status').textContent='Registered, delivery OFF. Choose START research push, then check automatic and mobile settings.';});
+$('enable').onclick=()=>run(async()=>{if($('token').value.length<32)throw Error('CONTROL_TOKEN_REQUIRED');await navigator.serviceWorker.register('./sw.js');await registerMobilePush({publicKey:await workerKey(),save});const state=await readVerified();
+ if(!state.registered)throw Error('REGISTRATION_NOT_VERIFIED');
+ $('status').textContent='Device registered. Research push '+(state.enabled?'ON':'OFF')+'. Check main app mobile and automatic settings. Receipt not verified.';});
 $('repair').onclick=()=>run(async()=>{
  if($('token').value.length<32)throw Error('CONTROL_TOKEN_REQUIRED');
  const b={publicKey:await workerKey()};
@@ -47,9 +74,12 @@ $('repair').onclick=()=>run(async()=>{
  $('key').value=b.publicKey;
  await registerMobilePush({publicKey:b.publicKey,save});
  await save({account:'ASSTRADES',enabled:true});
- $('status').textContent='Fresh subscription registered. Research push ON. Background delivery test pending.';
+ await readVerified(true);
+ $('status').textContent='Device registration and research push ON verified. Background delivery test pending.';
 });
-$('start').onclick=()=>run(async()=>{await save({account:'ASSTRADES',enabled:true});$('status').textContent='Device enabled. Automatic delivery also requires mobile and automatic settings. Receipt not verified.';});
+$('start').onclick=()=>run(async()=>{await save({account:'ASSTRADES',enabled:true});await readVerified(true);
+ $('status').textContent='Device ON verified. Automatic delivery also requires mobile and automatic settings. Receipt not verified.';});
 $('read').onclick=()=>run(async()=>{const token=$('token').value;if(token.length<32)throw Error('CONTROL_TOKEN_REQUIRED');const r=await fetch(api,{headers:{Authorization:'Bearer '+token},redirect:'error',cache:'no-store'});if(!r.ok)throw Error('STATUS_HTTP_'+r.status);const b=await r.json();if(!b.ok||b.account!=='ASSTRADES')throw Error('STATUS_INVALID');$('status').textContent='Device registered: '+(b.registered?'YES':'NO')+'\nResearch push: '+(b.enabled?'ON':'OFF');});
-$('stop').onclick=()=>run(async()=>{await save({account:'ASSTRADES',enabled:false});$('status').textContent='Push delivery OFF.';});
+$('stop').onclick=()=>run(async()=>{await save({account:'ASSTRADES',enabled:false});await readVerified(false);
+ $('status').textContent='Device push OFF verified.';});
 </script></html>

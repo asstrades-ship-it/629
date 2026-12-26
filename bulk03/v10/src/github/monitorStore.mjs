@@ -19,7 +19,7 @@ export async function readMonitor(env){
  // Normalize only alert-market/output preferences, without writing to D1 on
  // a read or touching any credentials, strategies, indicators or trade data.
  if(raw!==undefined&&alertControlsVersion!==1){
-  Object.assign(settings,{markets:['BTCUSD'],charts:true,hdChart:false,darkChart:false,summary:false,images:[]});
+  Object.assign(settings,{markets:['BTCUSD'],charts:true,hdChart:false,darkChart:false,telegramText:true,summary:false,images:[]});
  }
  settings.every5mStatus=false;
  return settings;

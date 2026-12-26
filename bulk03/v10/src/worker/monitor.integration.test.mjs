@@ -80,14 +80,33 @@ test('scheduled Worker publishes '+side+' once, authenticates bot and uploads on
  assert.equal(result.published,true);
  assert.equal(result.delivery.sent,true);
  assert.equal(calls[0],'getMe');
- assert.equal(messages.length,result.monitor.decision.action==='WAIT'?0:1);
+ assert.equal(messages.length,isProduction?2:(result.monitor.decision.action==='WAIT'?0:1));
  assert.ok(messages.every(m=>m.length<=4096));
  if(isProduction){
-  assert.deepEqual(calls,['getMe','sendMessage',...pages.map(()=>'sendPhoto')]);
+  const event=side==='BUY'?'MA CROSSOVER':'MA CROSSUNDER';
+  const expectedCalls=['getMe','sendMessage',...pages.map(()=>'sendPhoto')];
+  assert.deepEqual(calls,[...expectedCalls,...expectedCalls]);
+  assert.equal(photos.length,pages.length*2);
+  assert.match(messages[1],/AUTOMATIC RESEARCH/);
+  assert.match(messages[1],/NOT A LIVE SIGNAL/);
+  assert.ok(messages[1].includes('BTCUSD | 5M | '+event));
+  assert.match(messages[1],/Auto orders OFF/);
+  assert.match(messages[1],/2026-12-22 22:20:00 IST/);
+  for(const [i,[caption,png]] of photos.slice(pages.length).entries()){
+   assert.ok(caption.startsWith('629 BTCUSD | 5M | '+event));
+   assert.ok(caption.includes('Image '+pages[i]));
+   assert.match(caption,/2026-12-22 22:20:00 IST/);
+   assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+   assert.ok(png.length<10_000_000);
+   assert.deepEqual(
+    [png.readUInt32BE(16),png.readUInt32BE(20)],
+    [photos[i][1].readUInt32BE(16),photos[i][1].readUInt32BE(20)]
+   );
+  }
   assert.match(messages[0],new RegExp(side==='BUY'?'BUY \\/ LONG':'SELL \\/ SHORT'));
   assert.ok(messages[0].startsWith('SIGNAL ALERT — FRESH '+side+' — AUTO ORDERS OFF'));
   assert.deepEqual(result.monitor.charts.map(c=>c.pageNumber),pages);
-  for(const [i,[caption,png]] of photos.entries()){
+  for(const [i,[caption,png]] of photos.slice(0,pages.length).entries()){
    const page=pages[i],chart=result.monitor.charts[i];
    assert.match(caption,new RegExp(side==='BUY'?'BUY \\/ LONG':'SELL \\/ SHORT'));
    assert.match(caption,new RegExp('FRESH '+side));
@@ -105,7 +124,7 @@ test('scheduled Worker publishes '+side+' once, authenticates bot and uploads on
     assert.deepEqual(chart.panels.map(p=>p.tf),['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d']);
     assert.match(caption,/1m \/ 3m \/ 5m/);
    }else{
-    assert.equal(width,720);
+    assert.equal(width,1440);
     assert.ok(height>1760);
     assert.equal(chart.summary.length,10);
    }
@@ -116,18 +135,20 @@ test('scheduled Worker publishes '+side+' once, authenticates bot and uploads on
   const sizes=photos.map(([,png])=>[png.readUInt32BE(16),png.readUInt32BE(20)]);
   assert.deepEqual(sizes[0],[2160,4050]);
   assert.deepEqual(sizes[1],[2160,4050]);
-  assert.equal(sizes[2][0],720);
+  assert.equal(sizes[2][0],1440);
   assert.ok(sizes[2][1]>1760);
   assert.ok(photos.every(([,png])=>png.length<10_000_000&&png.subarray(0,8).toString('hex')==='89504e470d0a1a0a'));
   assert.ok(photos.every(([caption])=>caption.includes('BTCUSD')));
   assert.deepEqual(result.monitor.charts[1].panels.map(p=>p.tf),['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d']);
-  assert.deepEqual(Object.keys(result.monitor.charts[1].panels[2].overlays),['WMA12H','WMA12C','WMA12L','EMA21C','EMA50C','WMA144H','WMA144C','WMA144L','EMA200C','VWAPC']);
+  assert.deepEqual(Object.keys(result.monitor.charts[1].panels[2].overlays),['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
   assert.equal(result.monitor.charts[2].summary.length,10);
   assert.match(result.monitor.text,/OHLC .*INDICATORS: .*WMA12H.*NEAREST SUPPORTS .*NEAREST RESISTANCES .*CROSSOVERS .*BREAKOUT .*BREAKDOWN .*RETEST/s);
   assert.match(result.monitor.text,/IST/);
  }
+ const beforeRepeat={photos:photos.length,messages:messages.length,calls:calls.length};
  assert.equal((await worker.scheduled({},env)).scanned,false);
- assert.equal(photos.length,pages.length);
+ assert.deepEqual({photos:photos.length,messages:messages.length,calls:calls.length},beforeRepeat);
+ assert.equal(photos.length,isProduction?pages.length*2:pages.length);
  if(pages.length===3){
   const outbox=CONTROL_DB.db.prepare('SELECT state,part FROM v16_telegram_outbox').get();
   assert.equal(outbox.state,'DONE');
@@ -243,7 +264,7 @@ test('HD dashboard and Telegram share the exact closed-candle indicator values',
  }
  assert.equal(chart.overlays.EMA21C.width,5);
  assert.equal(chart.overlays.EMA21H,undefined);
- assert.deepEqual(monitorSettings().indicators,['WMA12H','WMA12C','WMA12L','EMA21C','EMA50C','WMA144H','WMA144C','WMA144L','EMA200C','VWAPC']);
+ assert.deepEqual(monitorSettings().indicators,['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
 });
 
 test('photo rejection retains text and attempts remaining panels',async()=>{
@@ -313,7 +334,7 @@ test('manual report verifies photo receipts and rejects incomplete responses '+m
  assert.equal((await call()).status,503);
 });
 
-test('HD chart always has ten timeframes and exactly ten default indicator overlays',()=>{
+test('HD chart always has ten timeframes and exactly fourteen default indicator overlays',()=>{
  const nowMs=Date.UTC(2026,11,15,12);
  const settings=monitorSettings(JSON.stringify({frames:['2h','4h'],charts:false,hdChart:true,strategies:Array.from({length:26},(_,i)=>'S'+String(i+1).padStart(2,'0'))}));
  const histories=Object.fromEntries(settings.frames.map(tf=>[tf,Array.from({length:500},(_,i)=>({
@@ -322,8 +343,8 @@ test('HD chart always has ten timeframes and exactly ten default indicator overl
  const {charts}=telegramMonitor({histories,changes:[],tf:'5m',nowMs,settings});
  assert.equal(charts.length,1);
  assert.deepEqual(charts[0].panels.map(p=>p.tf),['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d']);
- assert.deepEqual(Object.keys(charts[0].panels[6].overlays),['WMA12H','WMA12C','WMA12L','EMA21C','EMA50C','WMA144H','WMA144C','WMA144L','EMA200C','VWAPC']);
- assert.deepEqual(Object.values(charts[0].panels[6].overlays).map(v=>v.color),['#000000','#000000','#000000','#00FF00','#008000','#00FFFF','#00FFFF','#00FFFF','#FF00FF','#6A6AFF']);
+ assert.deepEqual(Object.keys(charts[0].panels[6].overlays),['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
+ assert.deepEqual(Object.values(charts[0].panels[6].overlays).map(v=>v.color),['#000000','#000000','#000000','#00FF00','#008000','#008000','#008000','#00FFFF','#00FFFF','#00FFFF','#FF00FF','#FF00FF','#FF00FF','#6A6AFF']);
 });
 
 test('published dashboard calculation modules match the Worker source',()=>{
@@ -702,10 +723,24 @@ if(isProduction)test('09 ETH WMA signal survives product-sizing outage and text/
  assert.equal(result.snapshot.researchPlan.market,'ETHUSD');
  assert.equal(result.snapshot.researchPlan.qty,undefined);
  assert.ok(result.monitor.dataReasons.product);
- assert.equal(sent.length,2);
- for(const text of sent){assert.match(text,/ETHUSD/);assert.match(text,/SELL \/ SHORT/);assert.doesNotMatch(text,/BTCUSD/)}
+ assert.equal(sent.length,4);
+ for(const text of sent){
+  assert.match(text,/ETHUSD/);
+  assert.doesNotMatch(text,/BTCUSD/);
+ }
+ assert.match(sent[0],/^SIGNAL ALERT .*FRESH SELL/);
+ assert.match(sent[0],/SELL \/ SHORT/);
+ assert.match(sent[1],/SELL \/ SHORT/);
+ assert.match(sent[1],/Image 1/);
+ assert.match(sent[2],/AUTOMATIC RESEARCH/);
+ assert.match(sent[2],/NOT A LIVE SIGNAL/);
+ assert.match(sent[2],/ETHUSD \| 5M \| MA CROSSUNDER/);
+ assert.match(sent[3],/^629 ETHUSD \| 5M \| MA CROSSUNDER/);
+ assert.match(sent[3],/Image 1/);
+ assert.ok(sent.every(s=>!/Image [23]/.test(s)));
+ const beforeRepeat=sent.slice();
  assert.equal((await run()).scanned,false);
- assert.equal(sent.length,2);
+ assert.deepEqual(sent,beforeRepeat);
 });
 
 

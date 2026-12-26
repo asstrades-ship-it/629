@@ -1,4 +1,4 @@
-import {drawChartMarkers629} from './chartStatus629.mjs';
+import {drawChartMarkers629,chartNoteLines629} from './chartStatus629.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {chartLabels} from './chartLabels.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
@@ -34,8 +34,8 @@ export async function workerChartPng(chart){
  const detailRows=master?[...wrap('SIGNAL '+master.action),...String(master.sharedDetails??'').split('\n').flatMap(wrap),...master.events.flatMap(wrap),...String(master.studies??'').split('\n').flatMap(wrap)]:[];
  const compact=!!chart?.compact&&!summary,hd=!!chart?.hd&&compact,scale=(hd||compact&&chart.pageNumber===1)?1.5:1;
  if(chart?.hd&&(!hd||panels.length!==STATUS_TFS.length||panels.some((p,i)=>p.tf!==STATUS_TFS[i])))throw Error('INVALID_HD_LAYOUT');
- const logicalWidth=compact?1440:720,logicalHeight=hd?2700:540*(compact?Math.ceil(panels.length/2):panels.length);
- const w=logicalWidth*scale,h=master?250+summary.length*108+detailRows.length*22:summary?120+summary.length*74:logicalHeight*scale,stride=w*3+1; let offsetX=0;
+ const logicalWidth=master?1440:compact?1440:720,logicalHeight=hd?2700:540*(compact?Math.ceil(panels.length/2):panels.length);
+ const w=logicalWidth*scale,h=master?430+Math.ceil(summary.length/2)*280+summary.length*76+detailRows.length*22:summary?120+summary.length*74:logicalHeight*scale,stride=w*3+1; let offsetX=0;
  const raw=new Uint8Array(stride*h).fill(255);
  for(let i=0;i<h;i++)raw[i*stride]=0;
  function rect(x,y,width,height,color){
@@ -64,10 +64,87 @@ export async function workerChartPng(chart){
  const label=chartLabels(raw,stride,w,h,scale,()=>offsetX,ink);
  if(master){
   const bg=[15,23,36],fg=[230,238,248],green=[74,222,128],bear=[248,113,113],yellow=[250,204,21];
-  rect(0,0,w,h,bg);label(12,12,'ASSTRADES / '+(chart.market??'BTCUSD')+' MASTER',fg,3);label(12,46,'TF',fg,2);['W12','W144','E21','E50','E200','VW','A1H','A4H'].forEach((n,j)=>label(95+j*61-n.length*6,46,n,fg,2));label(590,46,'TREND',fg,2);
-  summary.forEach((p,i)=>{const y=72+i*32;rect(0,y,w,30,i%2?[24,37,53]:[31,47,65]);label(12,y+7,p.tf,fg,2);if(p.missing){label(90,y+7,'WAIT DATA',yellow,2);return;} if(p.candleColor)rect(66,y+8,12,13,p.candleColor==="BLUE"?blue:p.candleColor==="RED"?red:yellow); (p.maStates??[]).forEach((v,j)=>rect(89+j*61,y+8,13,13,v==='ABOVE'?green:v==='BELOW'?bear:yellow));label(590,y+7,p.direction??'-',p.direction==='LONG'?green:p.direction==='SHORT'?bear:yellow,2);});
-  let y=78+summary.length*32;
-  label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
+
+  rect(0,0,w,h,bg);
+  label(20,18,'629 / '+(chart.market??'BTCUSD')+' - MTF TREND',fg,3);
+  label(20,54,'CLOSED CANDLES / IST / AUTO ORDERS OFF',fg,2);
+
+  summary.forEach((p,i)=>{
+    const x=12+(i%2)*714;
+    const y=90+Math.floor(i/2)*280;
+
+    rect(x,y,702,268,[24,37,53]);
+    rect(x,y,702,36,[31,47,65]);
+
+    label(x+12,y+8,String(p.tf).toUpperCase(),fg,3);
+
+    if(p.missing){
+      label(x+180,y+10,'WAIT DATA',yellow,2);
+      label(x+12,y+65,String(p.reason??'MISSING DATA').slice(0,90),fg,1);
+      return;
+    }
+
+    const signal=p.signal??'WAIT';
+    const sc=signal==='BUY'?blue:signal==='SELL'?red:signal==='HOLD'?green:yellow;
+
+    label(x+180,y+10,signal,sc,3);
+    label(x+420,y+10,p.direction??'MIXED',fg,2);
+
+    const c=p.candle;
+    const valid=c&&['open','high','low','close'].every(
+      k=>Number.isFinite(c[k])
+    )&&c.high>=Math.max(c.open,c.close)
+     &&c.low<=Math.min(c.open,c.close);
+
+    if(valid){
+      const color=c.close>c.open?blue:c.close<c.open?red:yellow;
+      const range=c.high-c.low;
+      const Y=v=>range>0?y+60+(c.high-v)*132/range:y+126;
+
+      rect(x+74,Y(c.high),4,
+        Math.max(2,Y(c.low)-Y(c.high)),color);
+
+      rect(x+48,Y(Math.max(c.open,c.close)),56,
+        Math.max(3,Math.abs(Y(c.open)-Y(c.close))),color);
+
+      label(x+12,y+207,p.candleColor??'DOJI',color,2);
+      label(x+155,y+48,'CLOSE PRICE',fg,2);
+
+      label(x+155,y+72,marketPrice(c.close),color,3);
+      label(x+155,y+110,'VOLUME '+fmt(c.volume),fg,2);
+    }else{
+      label(x+12,y+90,'WAIT DATA',yellow,2);
+    }
+
+    const v=p.volumeInfo;
+
+    label(x+155,y+136,'VOL '+(
+      v?.status==='OK'?v.strength+' '+fmt(v.ratio)+'X':'WAIT DATA'
+    ),fg,2);
+
+    label(x+155,y+162,'RSI '+fmt(p.rsi)+' / ADX '+fmt(p.adx),fg,2);
+
+    label(x+155,y+188,'MA ABOVE '+(p.above??'-')+
+      ' BELOW '+(p.below??'-')+' / '+(p.total??'-'),fg,2);
+
+    label(x+155,y+212,'TREND '+(p.direction??'MIXED'),fg,2);
+
+    label(x+12,y+234,
+      Number.isFinite(p.closedAt)?ist(p.closedAt):'WAIT DATA',fg,1);
+
+    const cross=(p.crosses??[])[0];
+
+    label(x+12,y+250,cross?
+      ('CROSS '+(cross.pair??'MA')+' '+(cross.direction??'')).slice(0,100):
+      'NO CROSS IN AVAILABLE HISTORY',fg,1);
+
+    label(x+360,y+234,
+      String(p.statusText??signal).slice(0,50),yellow,1);
+  });
+
+  let y=100+Math.ceil(summary.length/2)*280;
+
+label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
   label(12,y,'TF',fg,2);label(90,y,'SUPPORT',green,2);label(300,y,'CLOSE',yellow,2);label(490,y,'RESISTANCE',bear,2);y+=22;
   const shortName=n=>String(n??'-').replace('VWAP_STANDARD','VWAP').replace(/^(WMA12|WMA144|EMA21|EMA50|EMA200)C$/,'$1');
   summary.forEach((p,i)=>{rect(0,y,w,42,i%2?[24,37,53]:[31,47,65]);label(12,y+10,p.tf,fg,2);if(p.missing)label(90,y+10,'WAIT DATA',yellow,2);else{label(90,y+3,fmt(p.maSupport?.value),green,2);label(90,y+20,shortName(p.maSupport?.name),green,1);label(300,y+10,marketPrice(p.close),yellow,2);label(490,y+3,fmt(p.maResistance?.value),bear,2);label(490,y+20,shortName(p.maResistance?.name),bear,1);}y+=44;});
@@ -112,6 +189,7 @@ export async function workerChartPng(chart){
    const green=[20,120,65],bear=[180,35,45],amber=[250,210,75],white=[255,255,255];
    rect(0,top,720,42,[237,243,252]);
    label(10,top+8,p.tf,ink,2);
+    if(chart.pageNumber===1)label(10,top+20,chart.market??'BTCUSD',ink,1);
    rect(65,top+4,100,22,direction==='LONG'?(chart.pageNumber===1?ink:green):direction==='SHORT'?bear:amber);
    label(72,top+8,direction,direction==='MIXED'?ink:white,2);
    rect(170,top+4,100,22,signal==='BUY'?blue:signal==='SELL'?red:signal==='HOLD'||signal==='RUNNING'||signal==='TARGET'?[0,128,0]:signal==='SL'||signal==='EXIT'?red:[255,215,0]);
@@ -129,8 +207,8 @@ export async function workerChartPng(chart){
     label(10,top+59,(p.levelText?p.levelText+'  RETEST '+retest:range).slice(0,112),ink,1);
    }else{
     if(!p.statusText&&Number.isFinite(p.atr))label(10,top+30,'ATR '+fmt(p.atr),muted,1);
-    if(p.breakout)label(10,top+48,p.breakout,ink,1);
-    if(p.retest)label(10,top+62,p.retest,ink,1);
+    // Compact main chart: keep notes above plotTop=58; retest first.
+    chartNoteLines629(p.retest,p.breakout).forEach((note,i)=>label(10,top+43+i*8,note,ink,1));
    }
   }
   if(p.plot){
@@ -162,6 +240,12 @@ export async function workerChartPng(chart){
    rect(8,y,plotWidth+4,1,grid);if(!compact||hd)label(hd?650:602,y-6,fmt(hi-i*span/4),muted,1);
   }
   for(const level of levels.filter(v=>v>=lo&&v<=hi))for(let x=10;x<plotWidth+8;x+=12)rect(x,Y(level),7,2,muted);
+  for(const [name,value] of p.tradeLevels??[]){
+   if(!Number.isFinite(value)||value<lo||value>hi)continue;
+   const color=name==='SL'?[220,38,38]:['T1','TARGET'].includes(name)?[0,128,0]:[0,0,255];
+   for(let x=10;x<plotWidth+8;x+=12)rect(x,Y(value),7,1,color);
+   label(12,Math.max(top+plotTop, Y(value)-9),name+' '+fmt(value),color,1);
+  }
   const peak=Math.max(1,...rows.map(c=>c.volume??0),...(p.volumeLine??[]).filter(Number.isFinite));
     for (const [name,o] of lines) {
       const a = o.values.slice(-rows.length), offset = rows.length - a.length;
@@ -179,6 +263,7 @@ export async function workerChartPng(chart){
         }
       }
     }
+
   drawChartMarkers629({p,rows,span:RESOLUTION_MS[p.tf],X,Y,rect,label,top:top+plotTop,plotHeight:height,plotWidth});
   rows.forEach((c,i)=>{
    const x=X(i),color=c.close>=c.open?blue:red;
@@ -187,7 +272,8 @@ export async function workerChartPng(chart){
    const vol=Math.round(57*c.volume/peak);
    if(p.volume&&vol>0)rect(x-3,top+398-vol,7,vol,color);
   });
-  if(p.volume){
+
+   if(p.volume){
    label(compact?494:604,top+374,p.volumeMA??'VOL',muted);
    if(compact&&p.volumeStrength)label(494,top+392,p.volumeStrength+' '+fmt(p.volumeRatio)+'X',ink,1);
    for(let i=1;i<(p.volumeLine?.length??0);i++){
@@ -223,6 +309,7 @@ export async function workerChartPng(chart){
   if(compact&&!hd){
    for(const i of [0,Math.floor((rows.length-1)/2),rows.length-1]){const ts=rows[i].ts;if(Number.isFinite(ts))label(Math.min(plotWidth-32,Math.max(10,X(i)-15)),top+400,formatIstTimestamp(ts).slice(11,16),muted,1);}
    rect(0,top+420,720,120,[250,252,254]);
+   if(chart.historicalTest&&index===0)label(10,top+532,'629 HISTORICAL TEST - NOT A LIVE SIGNAL',muted,1);
    if(p.levelText)label(10,top+424,p.levelText.slice(0,112),ink,1);
    if(!p.levelText)label(10,top+424,'LATEST MA CROSSES - COMPLETED CANDLES',ink,1);
    const crosses=p.crosses??[];
@@ -230,12 +317,12 @@ export async function workerChartPng(chart){
    crosses.slice(0,8).forEach((e,i)=>{
     const x=10+(i%2)*355,y=top+438+Math.floor(i/2)*23;
     const color=[126,34,206];
-    label(x,y,(e.pair.replace('dailyVwap','VWAP')+' '+e.direction).slice(0,28),color,2);
-    label(x+220,y+14,(e.fresh?'NEW ':'OLD '),e.fresh?[20,120,65]:muted,1);
-    label(x,y+14,ist(e.closedAt),muted,1);
+    label(x,y,(e.pair.replace('dailyVwap','VWAP')+' '+e.direction).slice(0,48),color,1);
+    label(x+190,y+10,e.fresh?'NEW':'OLD',e.fresh?[20,120,65]:muted,1);
+    label(x,y+10,ist(e.closedAt),muted,1);
    });
   }
-  if(levels.length&&!hd)label(10,top+(compact?532:510),'LEVELS '+levels.slice(0,4).map(fmt).join(' / '),muted,1);
+  if(levels.length&&!hd&&!compact)label(10,top+510,'LEVELS '+levels.slice(0,4).map(fmt).join(' / '),muted,1);
  });
  const compressed=new Uint8Array(await new Response(new ReadableStream({start(c){c.enqueue(raw);c.close();}}).pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
  const png=join(new Uint8Array([137,80,78,71,13,10,26,10]),chunk('IHDR',join(u32(w),u32(h),new Uint8Array([8,2,0,0,0]))),chunk('IDAT',compressed),chunk('IEND',new Uint8Array()));

@@ -79,8 +79,15 @@ function chartStatus629({ frame, selected, decision, primary, settings, bar, spa
   const marker = plan && ["BUY", "SELL"].includes(plan.side) && Number.isFinite(plan.entry) && Number.isSafeInteger(plan.closed) ? { side: plan.side, price: plan.entry, closedAt: plan.closed, fresh: plan.closed > lastClose, authorized: selected, completed: true } : null;
   const terminal = selected && ["SL", "TARGET", "EXIT"].includes(signal) && Number.isSafeInteger(decision.closed) ? { side: signal, price: decision.price, closedAt: decision.closed, fresh: decision.closed > lastClose } : null;
   const statusText = [selected ? "ENTRY FRAME" : "CHART ONLY", type, reason ?? (signal === "HOLD" ? "ACTIVE CYCLE" : null)].filter(Boolean).join(" / ");
-  const levelText = plan ? "ENTRY " + fmt(plan.entry) + "  SL " + fmt(plan.stop) + "  TARGET " + fmt(plan.target) : "";
-  return { signal, entryType: type, waitReason: reason, statusText, signalMarker: marker, terminalMarker: terminal, levelText, entryAuthorized: selected && ["BUY", "SELL"].includes(signal), signalScope: selected ? "ENTRY" : "CHART_ONLY", signalFresh: !!marker?.fresh };
+  const terminalAction = ["SL", "TARGET", "EXIT"].includes(signal);
+  const tradePrice = terminalAction ? decision?.price : bar.close;
+  const points = selected && plan && ["BUY", "SELL"].includes(plan.side) && Number.isFinite(plan.entry) && Number.isFinite(tradePrice) ? (tradePrice - plan.entry) * (plan.side === "BUY" ? 1 : -1) : null;
+  const sign = plan?.side === "BUY" ? 1 : plan?.side === "SELL" ? -1 : 0;
+  const risk = plan?.risk;
+  const t1 = sign && Number.isFinite(plan?.entry) && Number.isFinite(plan?.target) && Number.isFinite(risk) && risk > 0 && (plan.target - plan.entry) * sign > risk ? plan.entry + sign * risk : null;
+  const tradeLevels = selected && plan && !terminalAction ? [["ENTRY", plan.entry], ["T1", t1], ["TARGET", plan.target], ["SL", plan.stop]].filter(([, value]) => Number.isFinite(value)) : [];
+  const levelText = plan ? "ENTRY " + fmt(plan.entry) + "  SL " + fmt(plan.stop) + (Number.isFinite(t1) ? "  T1 " + fmt(t1) : "") + "  TARGET " + fmt(plan.target) + (points === null ? "" : "  PTS " + (points >= 0 ? "+" : "") + fmt(points)) : "";
+  return { signal, entryType: type, waitReason: reason, statusText, signalMarker: marker, terminalMarker: terminal, levelText, tradeLevels, points, entryAuthorized: selected && ["BUY", "SELL"].includes(signal), signalScope: selected ? "ENTRY" : "CHART_ONLY", signalFresh: !!marker?.fresh };
 }
 function chartMaTrend629(overlays) {
   const values = ["WMA12C", "WMA144C", "EMA21C", "EMA50C", "EMA200C"].map((k) => overlays[k]?.values?.at(-1));
@@ -110,6 +117,19 @@ function exactMarkerIndex629(rows, span, closedAt) {
   if (!Number.isFinite(span) || !Number.isSafeInteger(closedAt)) return -1;
   return rows.findIndex((c) => Number.isSafeInteger(c.ts) && c.ts + span === closedAt);
 }
+function chartNoteLines629(retest, breakout) {
+  const words = [retest, breakout].filter(Boolean).join(" | ").trim().split(/\s+/).filter(Boolean);
+  const rows = [];
+  for (const word of words) {
+    const last = rows.at(-1);
+    if (last && last.length + 1 + word.length <= 74) rows[rows.length - 1] = last + " " + word;
+    else {
+      for (let i = 0; i < word.length; i += 74) rows.push(word.slice(i, i + 74));
+    }
+  }
+  if (rows.length > 2) rows[1] = rows[1].slice(0, 71) + "...";
+  return rows.slice(0, 2);
+}
 function drawChartMarkers629({ p, rows, span, X, Y, rect, label, top, plotHeight, plotWidth }) {
   const purple = [126, 34, 206], white = [255, 255, 255];
   const crosses = /* @__PURE__ */ new Set();
@@ -131,7 +151,7 @@ function drawChartMarkers629({ p, rows, span, X, Y, rect, label, top, plotHeight
     rect(x - 6, y + 5, 13, 2, color);
     rect(x - 6, y - 4, 2, 9, color);
     rect(x + 5, y - 4, 2, 9, color);
-    const tag = marker.side + (marker.fresh ? " NEW" : " OLD"), tx = Math.max(8, Math.min(plotWidth - tag.length * 6 - 6, x - 10)), ty = Math.max(top, y - 17);
+    const tag = (marker.authorized === false ? "C" : "") + ({ BUY: "B", SELL: "S", TARGET: "TG", EXIT: "EX", SL: "SL" }[marker.side] ?? marker.side), tx = Math.max(8, Math.min(plotWidth - tag.length * 6 - 6, x - 10)), ty = Math.max(top, y - 17);
     rect(tx, ty, tag.length * 6 + 4, 10, color);
     label(tx + 2, ty + 1, tag, white, 1);
   }
@@ -155,8 +175,8 @@ function deliveryLedger(db, provider = "GITHUB") {
   };
 }
 __name(deliveryLedger, "deliveryLedger");
-async function deliverResearchEvents({ events, tf, ledger, senders, approved = false }) {
-  if (approved !== true) throw Error("DELIVERY_NOT_APPROVED");
+async function deliverResearchEvents({ events, tf, ledger, senders, approved: approved2 = false }) {
+  if (approved2 !== true) throw Error("DELIVERY_NOT_APPROVED");
   const results = [];
   for (const event of events) {
     const send = senders[event.channel];
@@ -1701,7 +1721,7 @@ function scheduledReport629({ market = "BTCUSD", page, decision, previousAlert, 
   const wmaCrossEvent = information.some((e) => /WMA12 CLOSE CROSSOVER/.test(e.message));
   const messages = [], photos = [];
   const grid3 = settings.charts && charts.find((c) => !c.mtfEvent && c.panels?.some((p) => groups[0].includes(p.tf)));
-  if (grid3 && (settings.every5mStatus !== false || entry || terminal || targetHit || wmaCrossEvent)) {
+  if (grid3 && (settings.every5mStatus !== false || entry || terminal || targetHit || wmaCrossEvent || retests.size > 0)) {
     const heading = ["629 " + market, headline ?? action, formatIstTimestamp(slot)].join(" \u2022 ");
     photos.push({ ...grid3, caption: (heading + "\n" + grid3.caption).slice(0, 1024) });
   }
@@ -1991,7 +2011,13 @@ function telegramMonitor({ dataReasons = {}, market = "BTCUSD", product, automat
   const page = alertPage629(decision, pageContext, previousAlert, s);
   const retestEvent = events.some((e) => /\bRETEST\b|RETEST_/.test(e.message));
   if (s.summary && (s.manualStatus || ["BUY", "SELL", "EXIT", "SL", "TARGET"].includes(decision.action) || retestEvent || wmaCrossEvent)) charts.push({ page, summary: STATUS_TFS.map((tf2) => summaryPanels.find((p) => p.tf === tf2) ?? { tf: tf2, missing: true }), caption: "Master Summary\n" + studies });
-  for (const chart of charts) chart.market = market;
+  for (const chart of charts) {
+    chart.market = market;
+    const prefix = "629 " + market;
+    if (!(chart.caption ?? "").startsWith(prefix)) {
+      chart.caption = prefix + "\n" + (chart.caption ?? "");
+    }
+  }
   const close = histories[s.signalTf]?.findLast((c) => c.ts + RESOLUTION_MS[s.signalTf] <= nowMs)?.ts + RESOLUTION_MS[s.signalTf];
   const report = automatic ? scheduledReport629({ market, page, decision, previousAlert, charts, events, settings: s, tf, nowMs }) : reportParts({ market, page, strategies: s.strategies, decision, charts, events, frame: s.signalTf, nowMs: Number.isFinite(close) ? close : nowMs, details: lines.join("\n") });
   const triggers = events.sort((a, b) => a.close - b.close).map((e) => e.frame + " " + formatIstTimestamp(e.close) + " \u2022 " + e.message);
@@ -3747,8 +3773,8 @@ function planSharedDelivery(snapshot, previous, { monitor, nowMs = Date.now() } 
   return deliveries.filter((e) => e.channel === "telegram" ? telegramTriggered : pushTriggered);
 }
 __name(planSharedDelivery, "planSharedDelivery");
-async function coordinateDelivery({ monitor, snapshot, previous, ledger, settings, transport, approved = false, channels, automatic = false, provider = "GITHUB", nowMs = Date.now() } = {}) {
-  if (approved !== true) return { sent: false, reason: "NOT_APPROVED" };
+async function coordinateDelivery({ monitor, snapshot, previous, ledger, settings, transport, approved: approved2 = false, channels, automatic = false, provider = "GITHUB", nowMs = Date.now() } = {}) {
+  if (approved2 !== true) return { sent: false, reason: "NOT_APPROVED" };
   if (!["GITHUB", "CLOUD"].includes(provider)) return { sent: false, reason: "INVALID_PROVIDER" };
   if (settings?.account !== "ASSTRADES" || settings.mode !== provider + "_ACTIVE" || settings.tf !== snapshot?.tf || settings.researchOnly !== true || settings.autoOrders !== false || settings.liveDelivery !== false) return { sent: false, reason: "INACTIVE_OR_UNSAFE" };
   const events = planSharedDelivery(snapshot, previous, { nowMs, monitor }).filter((e) => !channels || (e.channel === "push" ? channels.mobile === true : channels.telegram === true)).map((e) => automatic ? e.channel === "push" ? { ...e, payload: { ...e.payload, title: e.payload.title.replace(/629 V\d+ TEST/, "629 V12 AUTO RESEARCH") } } : { ...e, messages: e.messages.map((m) => m.replace("RESEARCH TEST \u2014 NOT A LIVE SIGNAL", "AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL").replace(/629 V\d+ TEST/g, "629 V12 AUTO RESEARCH")) } : e);
@@ -3923,316 +3949,121 @@ function withV13Controls(existing) {
 __name(withV13Controls, "withV13Controls");
 var production_entry_default = withV13Controls(legacy_production_default);
 
-// src/github/backgroundSettings.mjs
-function normalizeBackgroundSettings2(input = {}) {
-  const mode = input.mode ?? "STOP";
-  if (!["STOP", "GITHUB_ACTIVE", "CLOUD_ACTIVE"].includes(mode)) throw Error("INVALID_MODE");
-  const tf = input.tf ?? "15m";
-  if (!["5m", "15m"].includes(tf)) throw Error("INVALID_TF");
-  return { account: "ASSTRADES", mode, tf, researchOnly: true, autoOrders: false, liveDelivery: false };
-}
-function backgroundSlot2(settings, provider, nowMs = Date.now()) {
-  const s = normalizeBackgroundSettings2(settings);
-  if (!Number.isSafeInteger(nowMs) || nowMs < 0) throw Error("INVALID_TIME");
-  if (s.mode === "STOP" || s.mode !== provider + "_ACTIVE") return null;
-  const interval2 = s.tf === "5m" ? 3e5 : 9e5;
-  return { account: s.account, tf: s.tf, slot: Math.floor(nowMs / interval2) * interval2 };
-}
-function normalizeNotificationSettings2(input = {}) {
-  for (const k of ["automatic", "mobile", "telegram"]) if (input[k] !== void 0 && typeof input[k] !== "boolean") throw Error("INVALID_NOTIFICATION_SETTING");
-  return { account: "ASSTRADES", automatic: input.automatic === true, mobile: input.mobile === true, telegram: input.telegram === true };
-}
-function notificationChannels2(settings, preferences, provider = "GITHUB") {
-  if (!["GITHUB", "CLOUD"].includes(provider)) return { mobile: false, telegram: false };
-  const p = normalizeNotificationSettings2(preferences);
-  const active3 = settings?.account === "ASSTRADES" && settings.mode === provider + "_ACTIVE" && settings.autoOrders === false && settings.researchOnly === true && settings.liveDelivery === false && p.automatic;
-  return { mobile: !!(active3 && p.mobile), telegram: !!(active3 && p.telegram) };
+// src/core/dataValidator.mjs
+var RESOLUTION_MS2 = Object.freeze({
+  "1m": 60 * 1e3,
+  "3m": 3 * 60 * 1e3,
+  "5m": 5 * 60 * 1e3,
+  "15m": 15 * 60 * 1e3,
+  "30m": 30 * 60 * 1e3,
+  "1h": 60 * 60 * 1e3,
+  "2h": 2 * 60 * 60 * 1e3,
+  "3h": 3 * 60 * 60 * 1e3,
+  "4h": 4 * 60 * 60 * 1e3,
+  "6h": 6 * 60 * 60 * 1e3,
+  "1d": 24 * 60 * 60 * 1e3,
+  "D": 24 * 60 * 60 * 1e3,
+  "1w": 7 * 24 * 60 * 60 * 1e3,
+  "W": 7 * 24 * 60 * 60 * 1e3,
+  "1M": 30 * 24 * 60 * 60 * 1e3,
+  "M": 30 * 24 * 60 * 60 * 1e3
+});
+function validateCandles2(candles, {
+  timeframe = "5m",
+  nowMs = Date.now(),
+  maxStaleMs = null,
+  requireClosed = true,
+  allowSynthetic = false
+} = {}) {
+  const tfMs = RESOLUTION_MS2[timeframe];
+  if (!tfMs) return { ok: false, state: "WAIT DATA", reason: `UNSUPPORTED_TIMEFRAME:${timeframe}`, candles: [] };
+  if (!Array.isArray(candles) || candles.length === 0) return { ok: false, state: "WAIT DATA", reason: "EMPTY_CANDLES", candles: [] };
+  const seenTs = /* @__PURE__ */ new Set();
+  const normalized = [];
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    if (!c || typeof c !== "object") return { ok: false, state: "WAIT DATA", reason: `MALFORMED_CANDLE_AT_${i}`, candles: [] };
+    if (!allowSynthetic && (c.synthetic === true || c.mock === true || c.random === true || c.source === "synthetic" || c.source === "mock")) {
+      return { ok: false, state: "WAIT DATA", reason: "SYNTHETIC_OR_MOCK_REJECTED_IN_PROD", candles: [] };
+    }
+    const ts = Number(c.ts ?? c.time ?? c.timestamp);
+    const open = Number(c.open);
+    const high = Number(c.high);
+    const low = Number(c.low);
+    const close = Number(c.close);
+    const volume = Number(c.volume);
+    if (!Number.isFinite(ts) || ts <= 0) return { ok: false, state: "WAIT DATA", reason: `INVALID_TIMESTAMP_AT_${i}`, candles: [] };
+    if (![open, high, low, close, volume].every(Number.isFinite) || open <= 0 || high <= 0 || low <= 0 || close <= 0 || volume < 0) {
+      return { ok: false, state: "WAIT DATA", reason: `MALFORMED_OHLCV_AT_${i}`, candles: [] };
+    }
+    if (high < Math.max(open, close) || low > Math.min(open, close) || high < low) {
+      return { ok: false, state: "WAIT DATA", reason: `INVALID_OHLC_BOUNDS_AT_${i}`, candles: [] };
+    }
+    if (ts % tfMs !== 0) return { ok: false, state: "WAIT DATA", reason: `MISALIGNED_TIMESTAMP_AT_${i}`, candles: [] };
+    if (requireClosed && ts + tfMs > nowMs) return { ok: false, state: "WAIT DATA", reason: `UNCLOSED_OR_FUTURE_CANDLE_AT_${i}`, candles: [] };
+    if (seenTs.has(ts)) return { ok: false, state: "WAIT DATA", reason: `DUPLICATE_CANDLE_TS_${ts}`, candles: [] };
+    seenTs.add(ts);
+    if (i > 0) {
+      const prevTs = normalized[i - 1].ts;
+      if (ts < prevTs) return { ok: false, state: "WAIT DATA", reason: `UNSORTED_CANDLES_AT_${i}`, candles: [] };
+      if (ts - prevTs !== tfMs) return { ok: false, state: "WAIT DATA", reason: `MISSING_GAP_CANDLE_BETWEEN_${prevTs}_AND_${ts}`, candles: [] };
+    }
+    normalized.push({ ts, open, high, low, close, volume });
+  }
+  const lastCandle = normalized[normalized.length - 1];
+  const staleThreshold = maxStaleMs ?? tfMs * 3;
+  if (nowMs - (lastCandle.ts + tfMs) > staleThreshold) {
+    return { ok: false, state: "WAIT DATA", reason: "STALE_CANDLE_FEED", candles: [] };
+  }
+  return { ok: true, state: "OK", reason: "VERIFIED", candles: normalized };
 }
 
-// src/github/backgroundStore.mjs
-function backgroundStore2(db) {
-  if (!db || typeof db.prepare !== "function") throw Error("DB_REQUIRED");
-  return {
-    async readNotifications() {
-      const r = await db.prepare("SELECT automatic,mobile,telegram FROM v12_notification_settings WHERE account='ASSTRADES'").first();
-      return normalizeNotificationSettings2({ automatic: r?.automatic === 1, mobile: r?.mobile === 1, telegram: r?.telegram === 1 });
-    },
-    async saveNotifications(input) {
-      const s = normalizeNotificationSettings2(input);
-      await db.prepare("INSERT INTO v12_notification_settings(account,automatic,mobile,telegram) VALUES('ASSTRADES',?,?,?) ON CONFLICT(account) DO UPDATE SET automatic=excluded.automatic,mobile=excluded.mobile,telegram=excluded.telegram").bind(+s.automatic, +s.mobile, +s.telegram).run();
-      return s;
-    },
-    async read() {
-      const r = await db.prepare("SELECT mode,tf FROM v10_background_settings WHERE account='ASSTRADES'").first();
-      return normalizeBackgroundSettings2(r ?? {});
-    },
-    async save(input, now = Date.now()) {
-      const s = normalizeBackgroundSettings2(input);
-      await db.prepare("UPDATE v10_background_settings SET mode=?,tf=?,updated_at=? WHERE account='ASSTRADES'").bind(s.mode, s.tf, now).run();
-      return s;
-    },
-    async claim(provider, now = Date.now()) {
-      const s = await this.read(), slot = backgroundSlot2(s, provider, now);
-      if (!slot) return false;
-      const r = await db.prepare("INSERT OR IGNORE INTO v10_background_claims(account,tf,slot,provider) SELECT account,tf,?,? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?").bind(slot.slot, provider, s.mode, s.tf).run();
-      return r.success === true && r.meta?.changes === 1;
-    },
-    async claimEvent(id, now = Date.now()) {
-      if (typeof id !== "string" || !id.length || id.length > 512) throw Error("INVALID_EVENT");
-      const r = await db.prepare("INSERT OR IGNORE INTO v10_background_events(account,event_id,created_at) VALUES ('ASSTRADES',?,?)").bind(id, now).run();
-      return r.success === true && r.meta?.changes === 1;
+// src/github/chartLabels.mjs
+var glyphMasks2 = /* @__PURE__ */ new Map();
+var chartAlphabet2 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.-/: +";
+var coverage2 = Uint8Array.from(atob("AAAAAAIAN6Tg+vviqT4AAgAAAAAAAAADAHP4///8/P//+38AAwAAAAAAAwBh///8//////z+/3AAAwAAAAEBFu79/P/2npzz//z89h8AAgAABABz//v9+kYAADr2/vr/hAAEAAABAMP++f+zAAYHAKX/+f7RAgEBAQAT7//6/2wCBQUCXf/7//ceAAIDADP//v3/RAIBAAI2//79/0EAAwMATP/8/v8vAAoMACT5//v/WwAEBABb//v//RpD3+NQD/T/+v9qAAQEAGL/+//5Gcr//9oV7//6/3EABAQAYP/7//sWmv//qQ/x//r/bwAEBABV//v//iQJdXkOGfb/+v9lAAQDAEH//f7/NwAAAAAr/f/8/1AABAIAJfv/+/9UAQgHAkX//f7+MgADAQAH3v/5/4gABgYBef/5/+kOAAEAAwCj/vn/3AQAAADR//n+sgADAAADAET/+/3/pSMgm//9+/9TAAQAAAACAbr/+f7/+vj//vn/yAQCAQAAAAIBHd7///r+/vr//+cmAAIAAAAAAAIAG6n3//////mxIwACAAAAAAAAAAIAAC5piotsMgAAAgAAAAAAAAAAAAYoVoeQjpB4AAABAAAAAAABABGn2Pb//////+EAAAEAAAAAAAIAH////Pv9/Pr80gAAAQAAAAAAAgAc9P////z//f/VAAABAAAAAAACAB/sy49GhP/6/9UAAAEAAAAAAAAACBwAAABu//n/1QAAAQAAAAAAAAAAAAEIA3P/+f/VAAABAAAAAAAAAAACAAQAcv/5/9UAAAEAAAAAAAAAAAAABABy//n/1QAAAQAAAAAAAAAAAAAEAHL/+f/VAAABAAAAAAAAAAAAAAQAcv/5/9UAAAEAAAAAAAAAAAAABABy//n/1QAAAQAAAAAAAAAAAAAEAHL/+f/VAAABAAAAAAAAAAAAAAQAcv/5/9UAAAEAAAAAAAAAAAAABABy//n/1QAAAQAAAAAAAAACBAQIBHT/+f/WBAQFBAMAAAAAAAAAAAAAZ//5/9IAAAAAAAAAAAIAM358gH64//z/6n5+fn5lAAAABABv///////+//7//////9sAAAAEAGj++v7+///////+/vz+ywAAAAQAY/Lu8vLy8vLy8vLy8PLCAAAAAAALGxsbGxsbGxsbGxsbGxYAAAAAABRVmMzr/P3v0JEyAAAAAAAAAQAS2f/////8/P7///eMBAIBAAABABjx/P////////78//+gAAIAAAEAF/z/3aFuUmCg/P79+v9DAAMAAQAYqE0IAAAAAABb/v37/pYABAAAAAIAAAADBAMEAwDV//n/sgADAAAAAAIDAQAAAAABAMf/+f6oAAQAAAAAAAAAAAAAAgIY8f/6/3EABAAAAAAAAAAAAAAFAJf/+v3xGQACAAAAAAAAAAAABQBe//z5/2oAAwAAAAAAAAAAAAUAUPv8+f+eAAMAAAAAAAAAAAAEAFD6/vn/pgICAQAAAAAAAAAABQBS+/75/58AAgEAAAAAAAAAAAQAVf39+v+TAAIBAAAAAAAAAAAFAFn+/fr/hQADAQAAAAAAAAAAAwBe//3//3kACAUEBAQDAAAAAAIAY//8/O5TAAAAAAAAAAAAAAADAFP//Pz/yXSCfn5+fn1+XAABAAQAiP75//7////////////HAAIABACB///////+/v7+/v77/rkAAgAEAHry7vLy8vLy8vLy8u/ysQACAAAADhsbGxsbGxsbGxsbGxsUAAAAAAEBIWafz+v7/vTapk0AAAEAAAAAAwCp//////z7/v///7MYAAIAAAADAKr5+/////////z8/84LAQEAAAMAt//wzKeQkrn8//75/2sABAAAAQBqXxsAAAAAADvs/vr9sQADAAAAAAAAAAADBAQGAJH/+P+/AAIAAAAAAgQCAQMDAgIAl//3/aYABAAAAAAAAAAAAAAABVbz+vv/SAADAAAAAAADAEG3tLva/////4EAAgAAAAAAAAQAX//////9758yAAIAAAAAAAAABABe//////vxslcCAAEAAAAAAAADAErPzNPt/////7QLAgEAAAAAAAAAAAAAABVn8vv4/5IAAwAAAAAAAAAAAQEAAABg//v99BcAAgAAAQEAAAAAAAADAxHu//z/QQADAAAAAAQEAwIBAQMDC+v/+/5NAAMBABAJAAAAAAAAAABh//z+/zgAAwQAXN2WXjgiFhgyhPj+/P3qDgABBABZ//////nz8/////35/3wAAwAEAGH//Pv8/v///Pn///+nBAIBAAMAOMXt//////////vMYwABAQAAAAAAABtCZoCNjoFhMwIAAQEAAAAAAAAAAAAAAAIANZCOjpBAAAIAAAAAAAAAAAABAgzY/////3gABAAAAAAAAAAAAAQAnP/5/Pj8cQAEAAAAAAAAAAADAFL/+v7/+/9yAAQAAAAAAAAAAgEZ6v3////7/3IABAAAAAAAAAAEALL//8TK//n/cgAEAAAAAAAABABp//v1JLz/+P9yAAQAAAAAAAIAKPX7/2oAzP/4/3IABAAAAAABAwPI//+xAAHH//j/cgAEAAAAAAQAgf/86BgBAMf/+P9yAAQAAAADADv9+/9QAAUBx//4/3MBBQAAAQEO2f7/kwAAAADG//j/cAABAAAEAI///dkZERAQD8r/+P96DxEAAAMAuP788+vt7e3t+//+//Pt0AYAAwCu+/j+/////////////f/gBgADAL///////////////////+8GAAIAZI+Nj4+Pj4+P5v/8/8CPfwMAAAAAAAAAAAAAAADD//f/aAAAAAAAAAMEBAQEBAQFBMf+9/50BAgAAAAAAAAAAAAAAAEAyv/8/3QABAAAAAAAAAAAAAAAAQC98uzybAAEAAAAAAAAAAAAAAAAABUbGxsMAAAAAAACADCQjpCQkJCQkJCPkHcAAAAAAAMAW///////////////3gAAAAAAAwBV/Pn8/v///////f/TAAAAAAADAFb//P/18vLy8vLw8sgAAAAAAAMAVv/6/1QUFxQUFBQUEQAAAAAAAwBW//r/RAABAAAAAAAAAAAAAAADAFb/+v85AAAAAAABBAEAAAAAAAMAVv/7/pGQqqF/QwIAAwAAAAAAAwBW//z9////////y0EAAwAAAAADAFX7/f//////+Pz//VcAAgAAAAMAW//40rCluOr//vv/+CoBAgAAAgBCgCYAAAAAE4f//fr/pwADAAAAAAAAAAADBAIAAJn/+v7rDwABAAAAAQQCAAAAAAQCM//9/v4uAAMAAAABAAAAAAAAAgEm/f/9/zcAAwAAAAAEAwIBAQIHAEf//P/9KgACAAAJDQAAAAAAAAAJxf76/uMKAAECACTdl1QtGBYrX87//vr/kAADAAIAIPv///7z8v3///z6/+MWAQIAAgAk///7/f///fn8///dLgACAAABABOx5//////////ijBQAAgAAAAAAAAATPWKAjYtzRxAAAAIAAAAAAAAAAAEAADaS0fD9+N2rWwoBAQAAAAABAAqX+f///vz9////QAADAAAAAQIJvv/++v////////tCAAMAAAADAJD/+P3/yHdTW4vS/0cAAwAAAgAn+/z8/4QAAAAAAAJbLgACAAAEAIT/+P+7AAYIBwcHAAAAAAAAAAEAyf76/1AAAAAAAAAABgEAAAABABPu///0DSV1n6iSXRIAAgAAAAIALP7+/9x69f//////5VUAAgAAAwA9//3//P//////+vv//0oAAwADAEX//f///f/FpM7//vv/3QkBAQMAQ//9//3+ZgAAAIP//fz/SQADAwA6//78/8QAAgUAANv/+f6AAAQCACr9//r/iAIFAAQApP/3/5sABAEAFO7/+v96AQQABAGW//f/ngAEAAABzv/5/4wBBQAFAKj/9/6MAAQABACT/vn/zwAABAAH4//6/2IABAADADr//P3/gwoAEZ3//P34HgACAAACALP/+P3/4MXn//34/5UAAwAAAAIBGdf///v////7///FDAIBAAAAAAEAFZvv///////sjgwAAQAAAAAAAAIAACFcgo6DWx4AAAEAAAACACCQj5CQkJCQkJCQkI+QgwgAAQMAO//////////////////1EAABAwA4//7//////////fz7/OgQAAEDADXy8fLy8vLy8u/7//3+2wcBAQAABBQUFBQUFBYVLfL/+v99AAQAAAAAAAAAAAAAAAB0//v+8xsAAgAAAAABAQEBAQICCd//+f+gAAMAAAAAAAAAAAAABABV//z+/jYBAwAAAAAAAAAAAAACAMH++f/CAAIAAAAAAAAAAAAAAwE0/f78/1cABAAAAAAAAAAAAAADAJ7/+f/eCQEBAAAAAAAAAAAAAgAa8v76/3oABAAAAAAAAAAAAAAEAHr/+v7zGgACAAAAAAAAAAAAAAEI3v/5/58AAwAAAAAAAAAAAAAEAFX//P7+NAADAAAAAAAAAAAAAAIAwf74/sEAAgAAAAAAAAAAAAADATT+/vz/VQAEAAAAAAAAAAAAAAMAnv/5/94IAQEAAAAAAAAAAAACABnx/vn/eQAEAAAAAAAAAAAAAAQAff/+//UZAAEAAAAAAAAAAAABAQrS8u3ylAADAAAAAAAAAAAAAAAABR4bGxsHAQEAAAAAAAAAAAAAAAEAAmC55/z86L1mBgACAAAAAAACABq9/////Pz////GIgACAAAAAQEIzP/7/P/////9+//XDQEBAAAEAF7/+f7/q1xZo//++f9uAAQAAAQApf34/5oAAAAAif/4/bMAAwAAAgC3//r/OgMHBgMs//z/xQABAAAEAKb9+P9DAAcHADT/+v20AAMAAAMAWP/2/rQEAAABp/71/2gABAAAAAIDsP///8+HhMr///++BwIBAAAAAQEFdeT8//////zrgQkBAQAAAAABAABd2vz8///8++RqBQABAAAAAQIKtf////7W1fz////CDwIBAAADAJD/9//IMQMCLL7/9/+gAAMAAgAX9Pz98BsAAQEAEej+/PshAAIDAEL/+v+7AAQAAAUArP/5/1EABAMATP75/7oABAAABQCs//j+WwAEAwA3//3+7xcAAgIAEOf+/P9FAAMBAA3p/fv/wSkAACW7//z98hYAAQADAIH/+f3/+c3M9//9+P+SAAMAAAECCLf///z+///++///wg0CAQAAAAEABX3h////////5IUJAAEAAAAAAAEAAA9JdoyNeEwTAAABAAAAAAAAAwAfitLz/fXYlzAAAgAAAAAAAAIAUuj/////////9XUAAwAAAAADAD7+//v///n///v//2oAAwAAAAIDzv/5/9pOIDm1//v98xoAAQADADf//P34LQAAAAfd//n/dgAEAAQAb/74/8UABAEGAI7/+P7BAAEABACK//f/pwEEAAQBb//5/+sPAAEEAI7/9/+rAQMABAJz//r//SsAAgQAff74/9UABAQHAKH/+/3/QAADAwBR//z9/1oAAAAo8P7+/P9OAAQBABHt/fz++ZFce+T//f/8/1QABAADAHH/+/v+//////////z/UQAEAAADAI//////////xt3//P9EAAMAAAABAESi0ubgwHEO3f/9/i0AAwAAAAACAAABCgcAACX8/v/qDwABAAAAAAMGBAAAAAgAdf/4/rsAAgAAAAACAAAAAQIAAB7o/vn/ZgAEAAACADCoRhEAAApK2v/7/uQOAQEAAAIANP//6czG4P//+v7/TgADAAAAAgA1//z//////P///WgAAwAAAAACACjn////////8rA4AAMAAAAAAAAAABNCbIiOf1olAAADAAAAAAAAAAAAAAEAapCOjpByAAAAAAAAAAAAAAABAA/y//////wZAAIAAAAAAAAAAAMASf/6+/v5/1gABAAAAAAAAAAABACR/vv///v/oQADAAAAAAAAAAABBNb//ujl///iCQABAAAAAAAAAgAu/fz/n5b/+v88AAMAAAAAAAAEAHT/9/9gUv/3/4QABAAAAAAAAAIAvP/8/y0f/f3/ywABAAAAAAABABjz///lCQLb//75IwACAAAAAAQAVv/5/68AAKL/9/9mAQQAAAAAAwCg//f/dgUEZ//4/68AAwAAAAEACeH//PwkAAAX+P7/6xAAAQAAAwA7//3/9n92dnrw//z/SgADAAAEAIP/+//+////////+/+SAAQAAAEAyf/8///////////9/9cEAAACACP5/v7+2NPT09PW/f/+/TAAAwQBZv/6/9kDAAAAAADS//n/dQAEAwCv//j/ngAEAAAEAJP/+P++AAIAD+v++v9dAQQAAAQBUf/7/vMYAABJ/////SMAAgAAAgAZ9////1kAAIny7PLFAgEAAAAAAQC48uzylwAAFRsaGxEAAAAAAAAAABAbGhsXAAIAM5COkJCQkJCMfFoqAAACAAAABABg//////////////a8QQACAAAEAFr8+fz9///////7////VgACAAQAW//8//nHxcbL6//++v/sEQEBBABb//r/4gAAAAAUmv/9/P9LAAQEAFv/+v/jCQIDAwAa9v/6/WQABAQAW//6/+MKAwQEABb0//v/UgAEBABb//r/4gAAAAAJh//4//MXAAEEAFv/+//3ube3vN7/////XwADAAQAW//8//////////zmmCcAAwAABABb//z//////////++9bQoAAQAEAFv/+//0mpeXnL76////xA8CAQQAW//6/+EAAAAAADXn/Pf/kQADBABb//r/4wsEBQQGAH3/+f3pDAAEAFv/+v/jBwABAAQDU//8//0qAAQAW//6/+MKAwQDCAFb//v+/zIABABb//r/4QAAAAAAALP/+//6IQAEAFv/+//qSENESGa4//77/dUDAQQAW/77/v/////////7+///XAADBABc////////////////+HcAAgAEAFby7/Ly8vLy8OnXtXkmAAIAAAAAChsbGxsbGxsaFAUAAAADAAAAAAAAAAADAAhgsuD4/fPXoEgDAQAAAAAAAwBB0P////37/v//8hQAAQAAAAIAU/3//fr///////rsFgABAAADASf1/vz9/+mpjaPb//MTAAEAAAMAsP/7/f+qFQAAAAhk3BoAAQACACf7/vz+zQMABAQDAAAZDQAAAAQAcf/7/P9TAAUAAAABAwAAAAAAAwCp//r/7xIBAQAAAAAAAQAAAAAAAMr/+v/KAAEAAAAAAAAAAAAAAQAD3f/6/7MAAwAAAAAAAAAAAAABAAjk//r/qgADAAAAAAAAAAAAAAEABuL/+v+tAAMAAAAAAAAAAAAAAQAB1v/6/7wAAgAAAAAAAAAAAAAAAgC9//r/2wQAAQAAAAAAAAAAAAAEAJL++v77KQICAAAAAAEDAAAAAAMAT//8+/+KAAcCAQIEAAAAAAAAAQEM5f38/fY9AAAAAAAFdRkAAQAABABu//n+//R4LBYnYc/+FQABAAABAgO4//r8///+8vv//+gVAAEAAAABAQ62///++f3//fn/+hcAAQAAAAABAABo0P3///////a0DAEBAAAAAAABAAAEOWiHjYBdKQAAAAACAByQj5CQj4l4WC0BAAACAAAAAAMANP//////////+MxzDAACAAAAAwAw/Pv8/P7//vr////WLwACAAADADH//v//9fL6///7+v/nHAECAAMAMf/+/f9UFCda0f/++v+nAAMAAwAx//79/0EAAAAO0v78/folAAIDADH//v3/RgEFBwBR//z7/24ABAMAMf/+/f9FAAMBARPv//r/pQAEAwAx//79/0UAAwAAAM7/+v/FAAEDADH//v3/RQADAAIAuf/6/9cCAAMAMf/+/f9FAAMAAwCy//r/3gUAAwAx//79/0UAAwADALT/+v/bBAADADH//v3/RQADAAEAwv/6/88AAAMAMf/+/f9FAAMBAAXd//r/uAADAwAx//79/0UAAwMDKPv++v6MAAQDADH//v3/SAQHAwCM//v9/0oAAwMAMf/+/f83AAAAYfr9/P3gCQEBAwAx//7+/6F+k8v///36/14AAwADADH+/f7+//////r7//+TAAMAAAMAMv/////////////mbQACAAAAAwAv8vHy8vLu486jXxIAAgAAAAAAAAUbGxsbGxgPAAAAAAMAAAAAAAACAGWQjpCQkJCQkJCQkI+QKAACAAMAvf////////////////9LAAMAAwCx/Pn8/f/////////9/0cAAwADALP//P/78vLy8vLy8vDyQwADAAMAs//4/70UFxQUFBQUFBQGAAAAAwCz//j/tgAAAAAAAAAAAAAAAAADALP/+P+5BgkGBgYGBgYDAAAAAAMAs//4/7IAAAAAAAAAAAAAAAAAAwCz//r/2nt9e3t7e3l7LQACAAADALP//P////////////9lAAQAAAMAs//8//79/f39/f35/V0ABAAAAwCz//z//fj4+Pj4+PT4WwAEAAADALP/+P+/Gx4bGxsbGxsKAAAAAAMAs//4/7UAAAAAAAAAAAAAAAAAAwCz//j/twIFAgICAgICAQAAAAADALP/+P+4BAcEBAQEBAQEAQAAAAMAs//4/7IAAAAAAAAAAAAAAAAAAwCz//r/236Afn5+fn59fiMAAQADALL+/P7/////////////TAADAAMAtv/////+/v7+/v7+/P5HAAMAAwCq8u/y8vLy8vLy8vLw8kMAAwAAABMbGxsbGxsbGxsbGxsbCAAAAAIAR5COkJCQkJCQkJCQjpBFAAIABACF/////////////////4AABAAEAHz8+Pz8//////////v/egAEAAQAfv/7//7y8vLy8vLy7vJ0AAQABAB+//n/5hsUFRQUFBQUFAoAAAAEAH7/+f/jAwAAAAAAAAAAAAAAAAQAfv/5/+UNBgcGBgYGBgQBAAAABAB+//n/4gAAAAAAAAAAAAAAAAAEAH7/+v/xf3t8e3t7eXtMAAIAAAQAfv/7/////////////6kABAAABAB+//v///39/f39/fn9nQAEAAAEAH7/+//++Pj4+Pj49PiZAAQAAAQAfv/5/+cjGxwbGxsbGxEAAAAABAB+//n/4wEAAAAAAAAAAAAAAAAEAH7/+f/kCgIDAgICAgIBAAAAAAQAfv/5/+QIAAEAAAAAAAAAAAAABAB+//n/5AgAAQAAAAAAAAAAAAAEAH7/+f/kCAABAAAAAAAAAAAAAAQAfv74/uMIAAEAAAAAAAAAAAAABACA//3/5wgAAQAAAAAAAAAAAAAEAHjy7PLZCAABAAAAAAAAAAAAAAAADRsbGxgBAAAAAAAAAAAAAAAAAAAAAQAAMI3O7/3536tTAwABAAAAAAEACZH2////+/z///+3BgEBAAABAgq+///7/P//////++4LAAEAAAMAnf/5/v//yJePsev/4gkAAQADADn/+/397k4AAAAAGJXwCwABAAMApf77/f9QAAMEBAMAAFkTAAEBAA3o//v/xgAEAQAAAAECAAAAAAMANf/++/95AQQAAAAAAAECAAAABABZ//z8/0sAAwABAQEBAQEBAAAEAG7/+v7/MwACAAAAAAAAAAAAAAQAd//6//8sAAAnz8/Pz8zPmQACBAB0//r//y4AADH////////FAAIEAGb/+/7/PQAAMv////36/bsAAgMASf/9/P9eAQEit7fC//z/vQACAgAh+f/7/5sABAAAAB7//P+9AAIAAQHN/vv+6hABBQYELv/8/70AAgAEAHL/+/z/nwAAAAAe//z/vQACAAEBD+T//P3/rj8ZHGX/+/+7AAIAAAMASf//+/3///P2///5/cUAAgAAAAMAXfj///r7///7////lQADAAAAAAMAL6rw///////6w1gBAQAAAAAAAAMAACNagI6GZDEAAAAAAAIAHJCPj5AnAAICAB6Qj4+QJAACAwA0/////0kAAwMAOf////9DAAMDADD8+/r8RAADAwA1/Pv6/D4AAwMAMf/+/f9FAAMDADb//v3/PwADAwAx//79/0UAAwMANv/+/f8/AAMDADH//v3/RQADAwA2//79/z8AAwMAMf/+/f9HAwYGAzj//v3/PwADAwAx//79/zsAAAAALP/+/f8/AAMDADH//v7/yre4uLfG///9/z8AAwMAMf/+//////////////3/PwADAwAx//7//////////////f8/AAMDADH//v//3M/Pz8/Z///9/z8AAwMAMf/+/f9BAAAAADL//v3/PwADAwAx//79/0YBBAQBN//+/f8/AAMDADH//v3/RQADAwA2//79/z8AAwMAMf/+/f9FAAMDADb//v3/PwADAwAx//79/0UAAwMANv/+/f8/AAMDADH//v3/RQADAwA2//79/z8AAwMAMf79/P5FAAMDADb+/fz+PwADAwAy/////0YAAwMAN/////9AAAMDAC/y8fDyQgADAwAz8vHw8jwAAwAABRsbGxsHAAAAAAYbGxsbBwAAAAIAXZCOkJCQkJCQkJCOkGUAAgAABACu////////////////vAADAAAEAKX/+////Pz8/P7//P+zAAMAAAQAnPLu8vT/////9fLv8qoAAwAAAAANFBYURf/+/f9RFBcUDgAAAAAAAAAAAAAx//79/z4AAAAAAAAAAAAAAQEEATb//v3/QwEEAQEAAAAAAAAAAAMANf/+/f9CAAMAAAAAAAAAAAAAAwA1//79/0IAAwAAAAAAAAAAAAADADX//v3/QgADAAAAAAAAAAAAAAMANf/+/f9CAAMAAAAAAAAAAAAAAwA1//79/0IAAwAAAAAAAAAAAAADADX//v3/QgADAAAAAAAAAAAAAAMANf/+/f9CAAMAAAAAAAAAAAAAAwA1//79/0IAAwAAAAAAAAAAAwQHBDj//v3/RQQHBAMAAAAAAAAAAAAAJv/+/f80AAAAAAAAAAACAFJ+fn6Z//7+/59+fn5ZAAEAAAQAsf/////+/v7+/////8AAAwAABACl/vr+/////////vv+swADAAAEAJ3y7vLy8vLy8vLy7/KqAAMAAAAAEhsbGxsbGxsbGxsbGxMAAAAAAAABAAZ/kI+QkJCQj5B+AwABAAAAAAEADO7//////////+wFAAEAAAAAAQAL4v/9///+/Pr83AUAAQAAAAABAArW8vDy8vn//f/fBQABAAAAAAAAARIUFBgUjv/5/98FAAEAAAAAAAAAAAAAAACC//n/3wUAAQAAAAAAAAABAQEFAYX/+f/fBQABAAAAAAAAAAAAAAQAhP/5/98FAAEAAAAAAAAAAAAABACE//n/3wUAAQAAAAAAAAAAAAAEAIT/+f/fBQABAAAAAAAAAAAAAAQAhP/5/98FAAEAAAAAAAAAAAAABACE//n/3wUAAQAAAAAAAAAAAAAEAIT/+f/fBQABAAAAAgEAAAAAAAQAhP/5/98FAAEAAAAAAAIAAAAABAGE//n/3wQAAQABADYCAAQDAgEGAJb/+f/XAQABAAQApLodAAAAAAAF3P/6/78AAgAABACU/+uNQRwZPbb//fv/jAAEAAAEAJb5/f//9fP///79+/8xAAIAAAQAnP///fv///v6////hgADAAAAAQEmidT7////////2GkAAgAAAAAAAAAABTJgg4+IbD8IAAEAAAAAAAIARJCMkIIHAAEAAwAukI6NlGEABACA////9A0AAQIAGNz////1MQEEAHf89vzkDAACAgjH//j78TEAAgQAef/5/+cMAAQAqf/6/P9OAAQABAB5//n/5wwCAIj/+vv/agAEAAAEAHn/+f/nEQBn//v6/4YABAAAAAQAef/5/+sARP38+/+jAAQBAAAABAB5//n/3TXt/vv/vQUCAQAAAAAEAHn/+v/t5P/8/+8UAAIAAAAAAAQAef/7/////f/8/V4AAwAAAAAABAB5//v///3///3/6BECAQAAAAAEAHn/+//+/v7+/vz/jwADAAAAAAQAef/7/v7/UJ//+/35LAADAAAABAB5//v9/XgAJfX9+/+6AAMAAAAEAHn/+f/oBQMAhP/7/P9SAAMAAAQAef/5/+cOAAIO4v77/t0KAgEABAB5//n/5wwABABe//z8/38AAwAEAHn/+f/nDAABAgLI//v99CEBAgQAef74/uYMAAEDADv+/Pr/rAADBAB7//3/6gwAAQADAKb/////RQAEAHPy7PLbCwABAAIBHuPx7/LDCgAADRsbGxkBAAAAAAAAExsbGx8GAAAAAHaQjJBTAAIAAAAAAAAAAAAAAAAA3v///5wABAAAAAAAAAAAAAAAAADP/Pb8kgAEAAAAAAAAAAAAAAAAANL/+f+UAAQAAAAAAAAAAAAAAAAA0v/5/5QABAAAAAAAAAAAAAAAAADS//n/lAAEAAAAAAAAAAAAAAAAANL/+f+UAAQAAAAAAAAAAAAAAAAA0v/5/5QABAAAAAAAAAAAAAAAAADS//n/lAAEAAAAAAAAAAAAAAAAANL/+f+UAAQAAAAAAAAAAAAAAAAA0v/5/5QABAAAAAAAAAAAAAAAAADS//n/lAAEAAAAAAAAAAAAAAAAANL/+f+UAAQAAAAAAAAAAAAAAAAA0v/5/5QABAAAAAAAAAAAAAAAAADS//n/lAAEAAAAAAAAAAAAAAAAANL/+f+WBAgEBAQEBAQEAAAAAAAA0v/5/4wAAAAAAAAAAAAAAAAAAADS//v/yX6Afn5+fn5+eg4AAAAAANH+/f7/////////////HwAAAAAA1f/////+/v7+/v79/vUdAAAAAADH8vDy8vLy8vLy8vHy6hwAAAAAABYbGxsbGxsbGxsbGxsaAwAABYGQj42QPAACAgA3kI6PkIYKAAAI8v////+pAAMEAKD/////+xMAAAji/Pr6/OYMAAAI4Pz6+/zrEgAACOX//f/9/0MAADr//v/+/+4SAAAI5f/++/j/jAAAgv/5+v7/7hIAAAjl///a1P/RAgDJ/9vT///uEgAACOX//8eY//skGfj/pLv//+4SAAAI5f//yVb//2BU//9iuf//7hIAAAjl///SHPL/r6j/+yXB///uEgAACOX//9oAxP/29f/WAsn//+4SAAAI5f//3QCE//z8/5oAzv//7hIAAAjl///cAEL9+Pf9WADO///uEgAACOX//9oAD/j///8eAMz//+4SAAAI5f//2AIAX3t7ZwEAyv//7hIAAAjl///YAQAAAAAAAQDK///uEgAACOX//9gBAAQEBAQBAMr//+4SAAAI5f//2AEAAQAAAAEAyv//7hIAAAjl///YAQABAAAAAQDK///uEgAACOT+/tcBAAEAAAABAMn+/u0SAAAI6P//2wEAAQAAAAEAzf//8RIAAAjZ8vLNAQABAAAAAQDA8vLiEQAAARgbGxcAAAAAAAAAABYbGxkCAAIAQJCOjpA7AAIAAgA+kIuQRQACBAB4/////74AAgAEAHT///+BAAQEAHH8+Pz7/C8AAwQAbfz0/HgABAQAcv/7//v/lQADBABu//f/egAEBABy//v//f7tEwAFAG7/9/96AAQEAHL/+////P9rAAgAbv/3/3oABAQAcv/6/9b6/tEDBABu//f/egAEBABy//j/gNP//0MAAG7/9/96AAQEAHL/9/9jdf//rAAAbv/3/3oABAQAcv/3/20U+v/2JQBv//f/egAEBABy//f/eQCz/v+GAHL/9/96AAQEAHL/9/95AUr//uUBa//3/3oABAQAcv/3/3YABtP+/0Vd//f/egAEBABy//f/dgAAbf/+rmT/9/96AAQEAHL/9/92AAIU7f/wo//5/3oABAQAcv/3/3YACACW//z3//v/egAEBABy//f/dgAHADD8/f//+/96AAQEAHL/9/92AAQCAL7/+//7/3oABAQAcv72/nYABAQAVP/7/vr+egAEBAB0//v/eAAEAQEI4P////98AAQEAGzy6/JwAAQABAB28u/u8nQABAAADBsaGw0AAAAAAQQbGxsbDQAAAAAAAQAASq7j+vvkslAAAAEAAAAAAAECBpv////8/P///6UKAQEAAAAAAgCl//37//////v8/7MCAgEAAAMAVv/6/v/tm5jp//75/2UABAAAAQPP/vv+5yYAAB7e/vv93AcBAAMAMv7++/9zAAgIAGP//P3/QQADBABx//r//CsCAgICHvf/+v6AAAQEAJ//+v/nDAABAQAE2//6/64AAwIAu//6/9EAAAEAAQDE//r/yQABAADK//r/xAABAAACALf/+v/YAgAAANH/+v+/AAIAAAMAsv/6/94FAAAAz//6/8EAAQAAAwCz//r/3AQAAQDF//r/yQAAAAACALv/+v/SAQADALD/+v/aAwABAAAAzv/6/74AAgQAi/76//IYAAEBAA3p//r/mwAEBABV//z9/0QCBQUDNv7++/9lAAQCABby/vr/rAAAAACd//v++CEAAgADAJz/+v7/iCAefv7++/+tAAMAAAIBHvD/+/7/+Pf///v/9ykBAwAAAAIASvj///r+/vn+//1XAAIAAAAAAAMANr38//////3DPgADAAAAAAAAAAMAADZsi4tuOQAAAwAAAAAAAQBwkI6QkJCPh3JQIwAAAgAAAAABANH////////////yu0sAAgAAAAEAxPz5/P3///77+////3wAAgAAAQDG//z/+vLy9////fz8/z4AAwABAMb/+f+pFBgfRLP//fv+qAADAAEAxv/5/6AAAAAAAtn/+//aAwAAAQDG//n/ogEEAgcBof/6/+wPAAABAMb/+f+jAgUCBwCi//r/6w8AAAEAxv/5/6AAAAAABdz/+//ZAwAAAQDG//n/rBsfJ027//37/qUAAwABAMb//P/8+Pj8///9+/3/OQADAAEAxv/8//79/fz5+v///3MAAgAAAQDG//z/////////8LVEAAIAAAABAMb/+v/Pe3x0YUIZAAACAAAAAAEAxv/5/5sAAAAAAAACAwAAAAAAAQDG//n/pAQHBAQDAQAAAAAAAAABAMb/+f+iAAMAAAAAAAAAAAAAAAEAxv/5/6IAAwAAAAAAAAAAAAAAAQDF/vj+oQADAAAAAAAAAAAAAAABAMn//f+kAAMAAAAAAAAAAAAAAAEAvPLs8poAAwAAAAAAAAAAAAAAAAAVGxsbEQAAAAAAAAAAAAAAAAAAAAEAAEqu4/r75LJQAAABAAAAAAABAgab/////Pz///+kCgEBAAAAAAIApf/9+//////7/P+yAgIBAAADAFb/+v7/7ZuY6f/++v9kAAQAAAEDz/77/ucmAAAe3v77/dsGAQADADL+/vv/cwAICABj//v9/0AAAwQAcf/6//wrAgICAh73//r+gAAEBACf//r/5wwAAQEABNv/+v+tAAMCALv/+v/RAAABAAEAxP/6/8gAAQAAyv/6/8QAAQAAAgC3//r/1wIAAADR//r/vwACAAADALL/+v/eBQAAAM//+v/BAAEAAAMAs//6/90EAAEAxf/6/8kAAAAAAgC7//r/0wEAAwCw//r/2gMAAQAAAM7/+v/AAAIEAIv++v/yGAABAQAN6f/6/50ABAQAVf/8/f9EAgUFAzb+/vv/aAAEAgAW8v76/6wAAAAAnf/7/vokAAIAAwCc//r+/4ggHn7+/vv/tgACAAACAR7w//v+//j3///+//4zAQMAAAACAEr4///6/v/8/v32aAADAAAAAAADADe9/P/////8/5AABAAAAAAAAAADAAA2bouY+v798mAAAgAAAgAkkI+QkJCQjoVsRRQAAAIAAAADAEP/////////////5pkaAAEAAAMAPvz6/Pz////9+f7//+AgAQIAAwA///3///Xy8vz///74/6sAAwADAD///f7/RxQYKHH3/v3+9BcAAgMAP//9/v8zAAAAAIr/+/7/OgADAwA///3+/zgBBAYFU//8/f5GAAMDAD///f7/OgQHBwBj//v+/zUAAwMAP//9/v8oAAAAE8r++f3mCwEBAwA///3//6OJjKPk/////2YAAwADAD///f/////////9+ORrAAIAAAMAP//9//////r6/P6rDQACAAAAAwA///3///Pw///+/P51AAMAAAADAD///f7/RhJD2v/8//okAQIAAAMAP//9/v8zAAAm8v36/6kAAwAAAwA///3+/zgBCQCA//v9/joAAwADAD///f7/NwAEAhDn/vv/wgADAAMAP//9/v83AAMEAHH//Pz/UwADAwA//vz9/jcAAwECCt/++v3YBgIDAED/////OAADAAQAZP////9vAAMAPPLw8fI0AAMAAQIGyfLu8doWAAAHGxsbGwYAAAAAAQAMGxsbHgsAAAADABJzwer8/fDWqGcgAAAAAAAAAgBE3P////z7/v///+8qAAIAAAMAN/r//Pz////////4/zYAAgAAAgHF//r+/9KbjZ7F8v//MwACAAIAJvz+/P+MAgAAAAAcaNE3AAIAAwBI//z/+BYDBwQDAQAABQoAAAADAEn//f39RAAAAwMBAgQAAAAAAAIAKf79/f/oZRAAAAAEAQEBAAAAAAICxf/5////5JtHBwAAAwAAAAAAAgAu6f/9+vv////ZfRMAAwAAAAAAAgAksv////r4/f//4EUAAgAAAAAAAgAAP6Tt/////Pv/+j4AAwAAAAAAAgIAABliuP///vv/1QYBAQAAAAAAAAMDAAAAO97+/f3/PQADAAAAAAMAAAABBAUARv79+/5pAAQAAAgAAAEEAwIBBAYX9//6/3EABAMAOr1BAAAAAAAAAFP//Pv/XAAEAwA3///IeT4gFidq7f79/P0nAAIDADj5+v////jy+////fn/rQACAAMAOf////r7/v/9+f3//9IYAgIAAQELZLjs/////////+CIEAABAAAAAAAAABpIb4iPhmtBDgAAAQAAAAABepCPkJCQkJCQkJCQkI+QggUAAALj///////////////////yCAAAAtj//f////z8/Pz+///9/+YIAAACzfLw8vL0//////Xy8vDy2ggAAAARFBQXFEX//v3/URQXFBQSAQAAAAAAAAAAMf/+/f8+AAAAAAAAAAAAAQEBBAE2//79/0MBBAEBAQAAAAAAAAADADX//v3/QgADAAAAAAAAAAAAAAMANf/+/f9CAAMAAAAAAAAAAAAAAwA1//79/0IAAwAAAAAAAAAAAAADADX//v3/QgADAAAAAAAAAAAAAAMANf/+/f9CAAMAAAAAAAAAAAAAAwA1//79/0IAAwAAAAAAAAAAAAADADX//v3/QgADAAAAAAAAAAAAAAMANf/+/f9CAAMAAAAAAAAAAAAAAwA1//79/0IAAwAAAAAAAAAAAAADADX//v3/QgADAAAAAAAAAAAAAAMANf/+/f9CAAMAAAAAAAAAAAAAAwA1/v38/kIAAwAAAAAAAAAAAAADADb/////QwADAAAAAAAAAAAAAAMAMvLx8PI/AAMAAAAAAAAAAAAAAAAGGxsbGwcAAAAAAAAAAgBckIyQcAABAAABAGmQjJBjAAIEAKz////RAAEAAAIAxv///7oABAQAofz2/MQAAQAAAgC5/PX8rgAEBACj//n/xgABAAACALv/+P+wAAQEAKP/+f/GAAEAAAIAu//4/7AABAQAo//5/8YAAQAAAgC7//j/sAAEBACj//n/xgABAAACALv/+P+wAAQEAKP/+f/GAAEAAAIAu//4/7AABAQAo//5/8YAAQAAAgC7//j/sAAEBACj//n/xgABAAACALv/+P+wAAQEAKP/+f/GAAEAAAIAu//4/7AABAQAo//5/8YAAQAAAgC7//j/sAAEBACj//n/xgABAAACALv/+P+wAAQEAKL/+f/GAAEAAAIAu//4/7AABAQAnP/5/8UAAQAAAgG6//j/qQAEBACG/vn/2QADAgIEAND/+f+TAAQEAFz/+/39QwAAAAA5+/77/2kABAIAHvj9/f/nXB4dV+P//f38JwACAAMAn//4/v//9vX///75/6wAAgAAAQIU0////Pr+//r8///bGwICAAAAAQASlOn////////smxcAAQAAAAAAAQAAGVB5jI17UxwAAAIAAAAALZCOkI8YAAEAAAEAEoyQjZA2AAAr/////1QABAAAAwBF/////zkAAQDQ/PX8jQAEAAAEAH789vzcBAAEAJf/+P/EAAEAAAIAtv/4/6YAAwQAVv/7/+8TAAEBAAvl//r/ZQAEAgAe9v/9/0EAAwIANP7+/vwqAAIAAQDK//j/dwAEBABp//n/2AQAAQAEAI3/+P+wAAMEAKP/+P+dAAQAAAMATf/7/+EIAAAD1v/6/1wABAAAAQAX8v/+/S4AACP5/v75IwACAAAAAQDC//n/YgAAVf/6/9ABAQAAAAAEAIT/9/+cAACP//f/lAAEAAAAAAMARf/7/9EBAMb/+f9TAAQAAAAAAQAR7f//9xgO8v//9RwAAQAAAAAAAgC6//n/QTT/+//IAAEAAAAAAAAEAHv/9/90aP/3/4oABAAAAAAAAAMAPP/7/7Kq//r/SwADAAAAAAAAAQAM6P/+8vD///EVAAEAAAAAAAAAAwCx/vv///v+wAACAAAAAAAAAAAEAHL//////v+DAAQAAAAAAAAAAAMAMfHx8vLw8j4AAwAAAAAAAAAAAAABGhsbGxsbAgAAAAAAACGQjpBgAAIAAAAAAAACAFqQjZAqKv///8YAAgAAAAAAAAMAuP///zkL3/z80wEAAAAAAAAAAQDB/PzrGQDJ///nDgABAQICAQAAANb//9sGAKz//vcfAAIAAAAAAQAL5P//wQAAi//6/zMAARgfHxkBABjw//+mAABq//n/TAAL2/v76RUAJv38/4YAAEr/+P9mACz+//7/QwA6//r/aAAALf77/4IAWP/7+f58AE//+v9KAAAV8f//ngCK//3+/7YAYP/7/y8AAAPa//+2ALj/7u7/5gBv//7zGAACAL3//8kG3v+xp//+H33//98FAAQAnf//1y73/3dj//9WjP//xQABBAB7///ga///Riz//5Sg//+pAAQEAFr//+2v//geCOv/zcT//4gABAMAOv///PH/1gQAu//29f3/aQAEAgAg+P///f+lAACB//z//P9KAAMBAAnk//36/20AAEf//P7//i4AAwABAMn++/3/OQAAFvH+/P7wGAABAAMArf/+/+4PAAIAyP/+/+AEAAEABACC8uzytAACBACF8uzyuAABAAAAAAwbGhsQAAEAAAobGhsSAAAAAEWTjZCLEAEBAAABAQqIkI2STwABI/n///+RAAMAAAMAgv////8uAAMAWv/4+v44AAMCACz6+/f/bAADAAMAuf/5/80EAwMBwf/6/8kCAwEAAgEl9f36/3MAAGX/+/z7MwADAAAAAwB4//r98xkP7f36/4wABAAAAAABAwXP//r/p57/+v7eDAIBAAAAAAADADn9/P3///78/0wAAwAAAAAAAAADAJP//P7+/P+pAAMAAAAAAAAAAAECD93//f7+6hsBAgAAAAAAAAAAAAQAZP/7+/99AAQAAAAAAAAAAAABAwTB//z9/9ILAgEAAAAAAAAAAAMAcP/8/f38/4cABAAAAAAAAAACAR/y/f3///78+i8AAwAAAAAAAAMAsf/6/8/J//r/xAEDAAAAAAADAFT/+/z/NCj8/Pv/aAADAAAAAgIQ5P76/5wAAI//+v3uGgECAAADAJb/+v7nEwICDOD++v+oAAMAAwA7/fv7/1sAAwMATv/7+/9LAAMCB9X//f+6AAMAAAMAq//9/+ENAQBx9+7x5SUAAgAAAgEb3/Hu9oAAABsaGhsUAAAAAAAAAAARGxsaHAAIg4+NkHIAAQAAAAABAGmQjo+JDQGY/////zcBAwAAAgEr/////6gCAA7n+vf+vAACAAADAK3/9/ruFgAEAG7//P3/RAADAwA3/f37/34ABAECB9f++v/HAQICALr/+v7iDQIBAAMAUf/8/P9QAABD//38/2EABAAAAAMAwf/5/tIDAMf/+f/OAwIBAAAAAwA4/vz8/05B//z8/0YAAwAAAAAAAwCn//r+2NP++v+2AAMAAAAAAAACASP2/f7///79+y4AAwAAAAAAAAADAIv/+/7+/P+bAAMAAAAAAAAAAAECEun//f7+8RwBAgAAAAAAAAAAAAQAbv/8+/99AAMAAAAAAAAAAAAAAwEw//79/z0BAwAAAAAAAAAAAAADADb//v3/QwADAAAAAAAAAAAAAAMANf/+/f9CAAMAAAAAAAAAAAAAAwA1//79/0IAAwAAAAAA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"), (c) => c.charCodeAt(0));
+function chartLabels2(raw, stride, pw, ph, scale, offset, ink3) {
+  function mask(index, w, h) {
+    const id = index + ":" + w + ":" + h;
+    if (glyphMasks2.has(id)) return glyphMasks2.get(id);
+    const a = new Uint8Array(w * h);
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      const x = Math.max(0, Math.min(19, (i + 0.5) * 20 / w - 0.5));
+      const y = Math.max(0, Math.min(21, (j + 0.5) * 22 / h - 0.5));
+      const dx = x - Math.floor(x), dy = y - Math.floor(y);
+      const k = index * 440 + Math.floor(y) * 20 + Math.floor(x);
+      const r = x >= 19 ? 0 : 1, b = y >= 21 ? 0 : 20;
+      a[j * w + i] = Math.round((1 - dy) * ((1 - dx) * coverage2[k] + dx * coverage2[k + r]) + dy * ((1 - dx) * coverage2[k + b] + dx * coverage2[k + b + r]));
+    }
+    if (a.length <= 2048) {
+      if (glyphMasks2.size >= 384) glyphMasks2.delete(glyphMasks2.keys().next().value);
+      glyphMasks2.set(id, a);
+    }
+    return a;
+  }
+  return function label(x, y, value, color = ink3, size = 2) {
+    const w = Math.round(5 * size * scale), h = Math.round(7 * size * scale), top = Math.round(y * scale);
+    for (const ch of String(value).toUpperCase()) {
+      const left = Math.round((offset() + x) * scale), index = chartAlphabet2.indexOf(ch);
+      x += size * 6;
+      if (index < 0 || ch === " ") continue;
+      const a = mask(index, w, h);
+      for (let j = Math.max(0, -top); j < Math.min(h, ph - top); j++) {
+        let pos = (top + j) * stride + 1 + 3 * Math.max(0, left);
+        for (let i = Math.max(0, -left); i < Math.min(w, pw - left); i++, pos += 3) {
+          const alpha = a[j * w + i];
+          if (!alpha) continue;
+          if (alpha === 255) {
+            raw[pos] = color[0];
+            raw[pos + 1] = color[1];
+            raw[pos + 2] = color[2];
+            continue;
+          }
+          for (let k = 0; k < 3; k++) raw[pos + k] = Math.round((raw[pos + k] * (255 - alpha) + color[k] * alpha) / 255);
+        }
+      }
     }
   };
-}
-
-// src/github/hybridDispatch.mjs
-var interval = 3e5;
-var repository = "asstrades-ship-it/629";
-var hybridSlot = (now) => Math.floor(now / interval) * interval;
-var hybridEnabled = (env) => env.HYBRID_FREE_MODE === "true";
-var configured = (env) => hybridEnabled(env) && typeof env.GITHUB_DISPATCH_TOKEN === "string" && env.GITHUB_DISPATCH_TOKEN.length >= 32 && typeof env.CONTROL_TOKEN === "string" && env.CONTROL_TOKEN.length >= 32 && !!env.CONTROL_DB;
-var safe = (s) => s?.account === "ASSTRADES" && s.mode === "GITHUB_ACTIVE" && s.researchOnly === true && s.autoOrders === false && s.liveDelivery === false && ["5m", "15m"].includes(s.tf);
-async function dispatchHybrid(event, env, ctx, { fetchFn = fetch, now = Date.now(), manualTest = false } = {}) {
-  const task = (async () => {
-    if (!configured(env)) return { dispatched: false, reason: "HYBRID_NOT_CONFIGURED" };
-    const store = backgroundStore2(env.CONTROL_DB);
-    if (!safe(await store.read())) return { dispatched: false, reason: "INACTIVE" };
-    const slot = hybridSlot(event?.scheduledTime ?? now);
-    if (slot !== hybridSlot(now)) return { dispatched: false, reason: "STALE_SLOT" };
-    if (!await store.claimEvent("629:hybrid:" + (manualTest ? "test-dispatch:" : "dispatch:") + slot, now)) return { dispatched: false, reason: "DUPLICATE" };
-    try {
-      const r = await fetchFn("https://api.github.com/repos/" + repository + "/actions/workflows/v10-background-scheduler.yml/dispatches", {
-        method: "POST",
-        redirect: "error",
-        signal: AbortSignal.timeout(8e3),
-        headers: { Authorization: "Bearer " + env.GITHUB_DISPATCH_TOKEN, Accept: "application/vnd.github+json", "Content-Type": "application/json", "User-Agent": "ASSTRADES-629", "X-GitHub-Api-Version": "2022-11-28" },
-        body: JSON.stringify({ ref: "main", inputs: manualTest ? { confirm_telegram_test: "true" } : { hybrid_slot: String(slot) } })
-      });
-      return { dispatched: r.ok, status: r.status, reason: r.ok ? "ACCEPTED" : "DISPATCH_REJECTED" };
-    } catch {
-      return { dispatched: false, reason: "DISPATCH_NETWORK_FAILURE" };
-    }
-  })();
-  ctx?.waitUntil?.(task);
-  return task;
-}
-async function hybridApi(request, env, { now = Date.now() } = {}) {
-  const reply = (data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
-  if (typeof env.CONTROL_TOKEN !== "string" || env.CONTROL_TOKEN.length < 32 || request.headers.get("Authorization") !== "Bearer " + env.CONTROL_TOKEN) return reply({ ok: false }, 401);
-  if (!configured(env)) return reply({ ok: true, ready: false, autoOrders: false });
-  const store = backgroundStore2(env.CONTROL_DB);
-  const settings = await store.read();
-  if (request.method === "GET") return reply({ ok: true, ready: true, settings, autoOrders: false });
-  if (request.method !== "POST") return reply({ ok: false }, 405);
-  let slot, testRun;
-  try {
-    const raw = await request.text();
-    if (raw.length > 256) return reply({ ok: false }, 413);
-    ({ slot, testRun } = JSON.parse(raw));
-  } catch {
-    return reply({ ok: false }, 400);
-  }
-  if (testRun !== void 0) {
-    if (typeof testRun !== "string" || !/^\d{1,20}$/.test(testRun) || !safe(settings)) return reply({ ok: true, claimed: false, autoOrders: false });
-    const claimed2 = await store.claimEvent("629:hybrid:manual-test:" + testRun, now);
-    return reply({ ok: true, claimed: claimed2, settings, autoOrders: false });
-  }
-  if (!Number.isSafeInteger(slot) || slot !== hybridSlot(now) || !safe(settings)) return reply({ ok: true, claimed: false, autoOrders: false });
-  const claimed = await store.claimEvent("629:hybrid:scan:" + slot, now);
-  return reply({ ok: true, claimed, settings, autoOrders: false });
-}
-
-// src/core/constants.mjs
-var INFRASTRUCTURE2 = Object.freeze({
-  account: "ASSTRADES",
-  cloudflareAccountId: "0be91e3375cc677d3efbb96d8f97d4a5",
-  workerName: "629",
-  d1Database: "delta-monitor-db",
-  d1Id: "229b4a83-0449-4966-acb0-151f47cd6483",
-  d1Binding: "DB",
-  githubRepo: "asstrades-ship-it/629",
-  workerUrl: "https://629.asstrades.workers.dev",
-  appUrl: "https://asstrades-ship-it.github.io/629/",
-  telegramHandle: "@asstradesbot",
-  deltaIndiaApiBase: "https://api.india.delta.exchange",
-  forbiddenAccount: "SRI MATSYA TRADES"
-});
-var EXECUTION_MODES2 = Object.freeze({
-  CLOUD_ACTIVE: "CLOUD_ACTIVE",
-  GITHUB_ACTIVE: "GITHUB_ACTIVE",
-  STOP_ALL: "STOP_ALL"
-});
-var DELIVERY_STATES2 = Object.freeze({
-  PENDING: "PENDING",
-  SENDING: "SENDING",
-  SENT: "SENT",
-  FAILED: "FAILED",
-  UNCERTAIN: "UNCERTAIN"
-});
-var LEGACY_ALERT_STATUSES2 = Object.freeze([
-  "pending",
-  "sent",
-  "failed",
-  "uncertain"
-]);
-var MARKETS2 = Object.freeze([
-  "BTCUSD",
-  "ETHUSD",
-  "SOLUSD",
-  "XRPUSD",
-  "XAUTUSD",
-  "SLVONUSD",
-  "OILUSD"
-]);
-var BACKGROUND_TIMEFRAMES2 = Object.freeze(["5m", "15m", "30m", "1h"]);
-var CHART_TIMEFRAMES2 = Object.freeze([
-  "1m",
-  "3m",
-  "5m",
-  "15m",
-  "30m",
-  "1h",
-  "2h",
-  "3h",
-  "4h",
-  "6h",
-  "D",
-  "W",
-  "M"
-]);
-var BACKTEST_ENTRY_TIMEFRAMES2 = Object.freeze(["5m", "15m", "30m", "1h"]);
-var CALENDAR_PERIODS2 = Object.freeze(["D", "W", "M", "Y"]);
-var INDICATOR_COLORS2 = Object.freeze({
-  WMA12: "#000000",
-  WMA144: "#00FFFF",
-  EMA21: "#00FF00",
-  EMA50: "#008000",
-  EMA200: "#FF00FF",
-  DAILY_VWAP: "#6A6AFF",
-  AVWAP15m: "Yellow",
-  AVWAP1H: "Orange",
-  AVWAP4H: "Purple",
-  RSI14: "#334155",
-  ADX14: "#0F766E",
-  ATR14: "#B45309",
-  VOLUME_MA20: "#64748B",
-  ORB: "#1D4ED8"
-});
-var DEFAULT_INDICATOR_TOGGLES2 = Object.freeze({
-  WMA12: true,
-  WMA144: true,
-  EMA21: true,
-  EMA50: true,
-  EMA200: true,
-  DAILY_VWAP: true,
-  AVWAP15m: true,
-  AVWAP1H: true,
-  AVWAP4H: true,
-  RSI14: true,
-  ADX14: true,
-  ATR14: true,
-  VOLUME_MA20: true,
-  ORB: true
-});
-var STRATEGIES_262 = Object.freeze([
-  { id: "S01", name: "WMA12 Pure Close Crossover", pure: true },
-  { id: "S02", name: "EMA21 Pure Close Crossover", pure: true },
-  { id: "S03", name: "WMA12 Support and Resistance", pure: true },
-  { id: "S04", name: "EMA21 Support and Resistance", pure: true },
-  { id: "S05", name: "WMA12 Breakout and Retest", pure: true },
-  { id: "S06", name: "EMA21 Breakout and Retest", pure: true },
-  { id: "S07", name: "Combined WMA12 + EMA21 MA Zone", pure: true },
-  { id: "S08", name: "MA Zone Breakout / Breakdown", pure: true },
-  { id: "S09", name: "MA Zone Retest", pure: true },
-  { id: "S10", name: "Previous Candle High / Low Close Break", pure: true },
-  { id: "S11", name: "Daily VWAP Crossover", pure: true },
-  { id: "S12", name: "AVWAP 15m Crossover", pure: true },
-  { id: "S13", name: "AVWAP 1H Crossover", pure: true },
-  { id: "S14", name: "AVWAP 4H Crossover", pure: true },
-  { id: "S15", name: "AVWAP 15m vs 1H Crossover", pure: true },
-  { id: "S16", name: "AVWAP 15m vs 4H Crossover", pure: true },
-  { id: "S17", name: "AVWAP 1H vs 4H Crossover", pure: true },
-  { id: "S18", name: "Combined AVWAP Alignment", pure: true },
-  { id: "S19", name: "WMA12 / WMA144 Crossover", pure: true },
-  { id: "S20", name: "EMA50 / EMA200 Crossover", pure: true },
-  { id: "S21", name: "ORB Breakout", pure: true },
-  { id: "S22", name: "ORB Retest", pure: true },
-  { id: "S23", name: "MA Zone + Previous Candle Break", pure: false },
-  { id: "S24", name: "MA Zone + Retest + Previous Candle Break", pure: false },
-  { id: "S25", name: "MA Zone + VWAP Confirmation", pure: false },
-  { id: "S26", name: "All Combined Strategy", pure: false }
-]);
-var SAFETY_LOCKS2 = Object.freeze({
-  productionScanner: false,
-  liveTelegram: false,
-  autoOrders: false,
-  executionMode: EXECUTION_MODES2.STOP_ALL,
-  liveStrategyDeliveryEnabled: false,
-  backtestAllStrategiesEnabled: true,
-  initialCapitalInr: 1e4,
-  riskPercent: 5,
-  initialRiskBudgetInr: 500,
-  defaultUsdInr: 85,
-  allowedNetRr: Object.freeze([3, 5])
-});
-var DEFAULT_VOLUME_FILTER2 = Object.freeze({ enabled: false, maType: "SMA20", multiplier: 1 });
-var VOLUME_MA_TYPES2 = Object.freeze(["SMA20", "EMA20"]);
-var VOLUME_MULTIPLIERS2 = Object.freeze([1, 1.5, 2]);
-
-// src/github/telegramClient.mjs
-function telegramClient2({ botToken, chatId, fetchFn = fetch, renderChart }) {
-  const api = "https://api.telegram.org/bot" + encodeURIComponent(String(botToken).trim()) + "/";
-  async function call(method, body) {
-    const multipart = body instanceof FormData;
-    let response, data;
-    try {
-      response = await fetchFn(api + method, {
-        method: "POST",
-        redirect: "manual",
-        signal: AbortSignal.timeout(15e3),
-        ...multipart ? { body } : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-      });
-      data = await response.json();
-    } catch {
-      throw Object.assign(Error("TELEGRAM_HTTP_FAILURE"), { uncertain: method !== "getMe", retry: method === "getMe" });
-    }
-    if (!response.ok || data?.ok !== true) {
-      const code = Number(data?.error_code ?? response.status);
-      const rateLimited = code === 429, serverFailure = code >= 500;
-      throw Object.assign(Error(response.ok ? "TELEGRAM_REJECTED" : "TELEGRAM_HTTP_FAILURE"), {
-        // Only an explicit 429 rejection is safe to retry. Network loss and 5xx
-        // responses may follow acceptance, so quarantine the current part.
-        uncertain: method !== "getMe" && (!data || data?.ok !== false || serverFailure),
-        retry: rateLimited || method === "getMe" && serverFailure,
-        delay: Math.max(0, Number(data?.parameters?.retry_after) || 0) * 1e3
-      });
-    }
-    if (method !== "getMe" && data.result?.chat?.id != null) {
-      const chat = data.result.chat;
-      const matches = String(chatId).startsWith("@") ? ("@" + chat.username).toLowerCase() === String(chatId).toLowerCase() : String(chat.id) === String(chatId);
-      if (!matches) throw Object.assign(Error("TELEGRAM_DESTINATION_MISMATCH"), { uncertain: true });
-    }
-    return data.result;
-  }
-  return {
-    async verify() {
-      if (!botToken?.trim() || !chatId) throw Object.assign(Error("NOT_CONFIGURED"), { retry: true });
-      const bot = await call("getMe", {});
-      if (bot?.username?.toLowerCase() !== "asstradesbot") throw Error("BOT_ISOLATION");
-    },
-    text: (message) => call("sendMessage", { chat_id: chatId, text: message }),
-    async photo(frame) {
-      const png = await renderChart(frame);
-      const form = new FormData();
-      form.set("chat_id", String(chatId));
-      form.set("caption", frame.caption ?? "ASSTRADES " + (frame.market ?? "BTCUSD") + " | Research candle chart");
-      form.set("photo", new Blob([png], { type: "image/png" }), "btc-chart.png");
-      return call("sendPhoto", form);
-    }
-  };
-}
-function confirmed2(msg, photo = false) {
-  return Number.isSafeInteger(msg?.message_id) && msg.message_id > 0 && (!photo || msg.photo?.some((p) => p.file_id && p.width > 0 && p.height > 0));
 }
 
 // src/core/istTime.mjs
@@ -4553,6 +4384,764 @@ function calcSma2(values, period) {
   return out;
 }
 
+// src/engine/mtfStatus.mjs
+var STATUS_TFS2 = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "1d"];
+function timeframeStatus2(candles, tf, nowMs = Date.now()) {
+  const span = RESOLUTION_MS2[tf];
+  if (!STATUS_TFS2.includes(tf)) return null;
+  const v = validateCandles2(candles, { timeframe: tf, nowMs });
+  if (!v.ok || v.candles.length < 200 || v.candles.at(-1).ts !== Math.floor(nowMs / span) * span - span) return null;
+  return statusAt2(v.candles, tf, computeIndicatorBundle2(v.candles), v.candles.length - 1);
+}
+function statusAt2(rows, tf, b, i) {
+  if (i < 199) return null;
+  const c = rows[i], adx = b.adx14[i], wma = b.wma12[i], ema = b.ema21[i];
+  if (![adx, wma, ema].every(Number.isFinite)) return null;
+  const zone = evaluateMaZone2(c.close, wma, ema);
+  return { tf, ts: c.ts, price: c.close, adx, wma12: wma, ema21: ema, status: adx < 20 ? "CHOPPY" : zone.allowedSide === "LONG" ? "BULLISH" : zone.allowedSide === "SHORT" ? "BEARISH" : "MIXED" };
+}
+function statusTransition2(market, previous, current) {
+  if (!current || !previous || previous.tf !== current.tf || current.ts <= previous.ts || current.status === previous.status) return null;
+  return { id: [market, current.tf, current.ts, current.status].join(":"), market, ...current, previousStatus: previous.status, entryAuthorized: false };
+}
+
+// src/github/workerChartPng.mjs
+var ist2 = (ms) => formatIstTimestamp2(ms);
+var u322 = (n) => new Uint8Array([n >>> 24, n >>> 16, n >>> 8, n]);
+var join2 = (...a) => {
+  const b = new Uint8Array(a.reduce((n, x) => n + x.length, 0));
+  let i = 0;
+  for (const x of a) {
+    b.set(x, i);
+    i += x.length;
+  }
+  return b;
+};
+var enc3 = new TextEncoder();
+var pngCrc2 = Uint32Array.from({ length: 256 }, (_, c) => {
+  for (let bit = 0; bit < 8; bit++) c = c >>> 1 ^ (c & 1 ? 3988292384 : 0);
+  return c;
+});
+function chunk2(name, data) {
+  const b = join2(enc3.encode(name), data);
+  let c = 4294967295;
+  for (let i = 0; i < b.length; i++) c = c >>> 8 ^ pngCrc2[(c ^ b[i]) & 255];
+  return join2(u322(data.length), b, u322(c ^ 4294967295));
+}
+var ink2 = [23, 41, 72];
+var muted2 = [84, 103, 128];
+var grid2 = [222, 230, 241];
+var blue2 = [0, 0, 255];
+var red2 = [255, 0, 0];
+var fmt3 = (v) => Number.isFinite(v) ? v.toFixed(2) : "-";
+function samePlotWindow2(name, from, to) {
+  const period = {
+    VWAP_STANDARD: 864e5,
+    VWAPH: 864e5,
+    VWAPL: 864e5,
+    VWAPC: 864e5,
+    AVWAP15M: 9e5,
+    AVWAP30M: 18e5,
+    AVWAP1H: 36e5,
+    AVWAP4H: 144e5
+  }[name];
+  return !period || Number.isFinite(from) && Number.isFinite(to) && Math.floor(from / period) === Math.floor(to / period);
+}
+async function workerChartPng2(chart) {
+  const marketPrice2 = (v) => Number.isFinite(v) ? v.toFixed(["XRPUSD", "SOLUSD"].includes(chart?.market) ? 4 : 2) : "-";
+  const panels = chart?.panels ?? [chart], summary = chart?.summary;
+  if (!panels.length || panels.length > 10 || summary?.length > 10) throw Error("INVALID_CHART");
+  const master = summary && chart.masterDetails;
+  const wrap = (v) => String(v ?? "").replace(/[^\x20-\x7e]/g, " ").split(/\s+/).reduce((a, t) => {
+    if (!a.length || a.at(-1).length + t.length + 1 > 55) a.push(t);
+    else a[a.length - 1] += " " + t;
+    return a;
+  }, []);
+  const detailRows = master ? [...wrap("SIGNAL " + master.action), ...String(master.sharedDetails ?? "").split("\n").flatMap(wrap), ...master.events.flatMap(wrap), ...String(master.studies ?? "").split("\n").flatMap(wrap)] : [];
+  const compact = !!chart?.compact && !summary, hd = !!chart?.hd && compact, scale = hd || compact && chart.pageNumber === 1 ? 1.5 : 1;
+  if (chart?.hd && (!hd || panels.length !== STATUS_TFS2.length || panels.some((p, i) => p.tf !== STATUS_TFS2[i]))) throw Error("INVALID_HD_LAYOUT");
+  const logicalWidth = master ? 1440 : compact ? 1440 : 720, logicalHeight = hd ? 2700 : 540 * (compact ? Math.ceil(panels.length / 2) : panels.length);
+  const w = logicalWidth * scale, h = master ? 430 + Math.ceil(summary.length / 2) * 280 + summary.length * 76 + detailRows.length * 22 : summary ? 120 + summary.length * 74 : logicalHeight * scale, stride = w * 3 + 1;
+  let offsetX = 0;
+  const raw = new Uint8Array(stride * h).fill(255);
+  for (let i = 0; i < h; i++) raw[i * stride] = 0;
+  function rect(x, y, width, height, color) {
+    x = Math.round((x + offsetX) * scale);
+    y = Math.round(y * scale);
+    width = Math.round(width * scale);
+    height = Math.round(height * scale);
+    for (let j = Math.max(0, y); j < Math.min(h, y + height); j++)
+      for (let i = Math.max(0, x); i < Math.min(w, x + width); i++) raw.set(color, j * stride + 1 + i * 3);
+  }
+  function blendPixel(x, y, color, alpha) {
+    if (x < 0 || x >= w || y < 0 || y >= h || alpha <= 0) return;
+    const at = y * stride + 1 + x * 3;
+    for (let k = 0; k < 3; k++) raw[at + k] = Math.round(raw[at + k] * (1 - alpha) + color[k] * alpha);
+  }
+  function strokeSegment(x0, y0, x1, y1, color, width = 2) {
+    x0 = (x0 + offsetX) * scale;
+    x1 = (x1 + offsetX) * scale;
+    y0 *= scale;
+    y1 *= scale;
+    const dx = x1 - x0, dy = y1 - y0, steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) * 1.5));
+    const radius = Math.max(0.5, width * scale / 2);
+    for (let i = 0; i <= steps; i++) {
+      const x = x0 + dx * i / steps, y = y0 + dy * i / steps;
+      for (let py = Math.floor(y - radius - 0.5); py <= Math.ceil(y + radius + 0.5); py++)
+        for (let px = Math.floor(x - radius - 0.5); px <= Math.ceil(x + radius + 0.5); px++) {
+          const coverage3 = Math.max(0, Math.min(1, radius + 0.5 - Math.hypot(px + 0.5 - x, py + 0.5 - y)));
+          blendPixel(px, py, color, coverage3);
+        }
+    }
+  }
+  const label = chartLabels2(raw, stride, w, h, scale, () => offsetX, ink2);
+  if (master) {
+    const bg = [15, 23, 36], fg = [230, 238, 248], green = [74, 222, 128], bear = [248, 113, 113], yellow = [250, 204, 21];
+    rect(0, 0, w, h, bg);
+    label(20, 18, "629 / " + (chart.market ?? "BTCUSD") + " - MTF TREND", fg, 3);
+    label(20, 54, "CLOSED CANDLES / IST / AUTO ORDERS OFF", fg, 2);
+    summary.forEach((p, i) => {
+      const x = 12 + i % 2 * 714;
+      const y2 = 90 + Math.floor(i / 2) * 280;
+      rect(x, y2, 702, 268, [24, 37, 53]);
+      rect(x, y2, 702, 36, [31, 47, 65]);
+      label(x + 12, y2 + 8, String(p.tf).toUpperCase(), fg, 3);
+      if (p.missing) {
+        label(x + 180, y2 + 10, "WAIT DATA", yellow, 2);
+        label(x + 12, y2 + 65, String(p.reason ?? "MISSING DATA").slice(0, 90), fg, 1);
+        return;
+      }
+      const signal = p.signal ?? "WAIT";
+      const sc = signal === "BUY" ? blue2 : signal === "SELL" ? red2 : signal === "HOLD" ? green : yellow;
+      label(x + 180, y2 + 10, signal, sc, 3);
+      label(x + 420, y2 + 10, p.direction ?? "MIXED", fg, 2);
+      const c = p.candle;
+      const valid = c && ["open", "high", "low", "close"].every(
+        (k) => Number.isFinite(c[k])
+      ) && c.high >= Math.max(c.open, c.close) && c.low <= Math.min(c.open, c.close);
+      if (valid) {
+        const color = c.close > c.open ? blue2 : c.close < c.open ? red2 : yellow;
+        const range = c.high - c.low;
+        const Y = (v2) => range > 0 ? y2 + 60 + (c.high - v2) * 132 / range : y2 + 126;
+        rect(
+          x + 74,
+          Y(c.high),
+          4,
+          Math.max(2, Y(c.low) - Y(c.high)),
+          color
+        );
+        rect(
+          x + 48,
+          Y(Math.max(c.open, c.close)),
+          56,
+          Math.max(3, Math.abs(Y(c.open) - Y(c.close))),
+          color
+        );
+        label(x + 12, y2 + 207, p.candleColor ?? "DOJI", color, 2);
+        label(x + 155, y2 + 48, "CLOSE PRICE", fg, 2);
+        label(x + 155, y2 + 72, marketPrice2(c.close), color, 3);
+        label(x + 155, y2 + 110, "VOLUME " + fmt3(c.volume), fg, 2);
+      } else {
+        label(x + 12, y2 + 90, "WAIT DATA", yellow, 2);
+      }
+      const v = p.volumeInfo;
+      label(x + 155, y2 + 136, "VOL " + (v?.status === "OK" ? v.strength + " " + fmt3(v.ratio) + "X" : "WAIT DATA"), fg, 2);
+      label(x + 155, y2 + 162, "RSI " + fmt3(p.rsi) + " / ADX " + fmt3(p.adx), fg, 2);
+      label(x + 155, y2 + 188, "MA ABOVE " + (p.above ?? "-") + " BELOW " + (p.below ?? "-") + " / " + (p.total ?? "-"), fg, 2);
+      label(x + 155, y2 + 212, "TREND " + (p.direction ?? "MIXED"), fg, 2);
+      label(
+        x + 12,
+        y2 + 234,
+        Number.isFinite(p.closedAt) ? ist2(p.closedAt) : "WAIT DATA",
+        fg,
+        1
+      );
+      const cross = (p.crosses ?? [])[0];
+      label(x + 12, y2 + 250, cross ? ("CROSS " + (cross.pair ?? "MA") + " " + (cross.direction ?? "")).slice(0, 100) : "NO CROSS IN AVAILABLE HISTORY", fg, 1);
+      label(
+        x + 360,
+        y2 + 234,
+        String(p.statusText ?? signal).slice(0, 50),
+        yellow,
+        1
+      );
+    });
+    let y = 100 + Math.ceil(summary.length / 2) * 280;
+    label(12, y, "NEAREST MA LEVELS", fg, 2);
+    y += 24;
+    label(12, y, "TF", fg, 2);
+    label(90, y, "SUPPORT", green, 2);
+    label(300, y, "CLOSE", yellow, 2);
+    label(490, y, "RESISTANCE", bear, 2);
+    y += 22;
+    const shortName = (n) => String(n ?? "-").replace("VWAP_STANDARD", "VWAP").replace(/^(WMA12|WMA144|EMA21|EMA50|EMA200)C$/, "$1");
+    summary.forEach((p, i) => {
+      rect(0, y, w, 42, i % 2 ? [24, 37, 53] : [31, 47, 65]);
+      label(12, y + 10, p.tf, fg, 2);
+      if (p.missing) label(90, y + 10, "WAIT DATA", yellow, 2);
+      else {
+        label(90, y + 3, fmt3(p.maSupport?.value), green, 2);
+        label(90, y + 20, shortName(p.maSupport?.name), green, 1);
+        label(300, y + 10, marketPrice2(p.close), yellow, 2);
+        label(490, y + 3, fmt3(p.maResistance?.value), bear, 2);
+        label(490, y + 20, shortName(p.maResistance?.name), bear, 1);
+      }
+      y += 44;
+    });
+    y += 8;
+    label(12, y, "ATR / ESTIMATED RANGE", fg, 2);
+    y += 24;
+    label(12, y, "TF", fg, 2);
+    label(90, y, "LOW", bear, 2);
+    label(300, y, "CLOSE", yellow, 2);
+    label(490, y, "HIGH", green, 2);
+    y += 22;
+    summary.forEach((p, i) => {
+      rect(0, y, w, 30, i % 2 ? [24, 37, 53] : [31, 47, 65]);
+      label(12, y + 7, p.tf, fg, 2);
+      if (p.missing) {
+        label(90, y + 7, "WAIT DATA", yellow, 2);
+      } else {
+        label(90, y + 7, Number.isFinite(p.atr) ? fmt3(p.close - p.atr) : "-", bear, 2);
+        label(300, y + 7, marketPrice2(p.close), yellow, 2);
+        label(490, y + 7, Number.isFinite(p.atr) ? fmt3(p.close + p.atr) : "-", green, 2);
+      }
+      y += 32;
+    });
+    y += 10;
+    label(12, y, "INDICATOR DETAILS / RESEARCH ONLY", fg, 2);
+    y += 25;
+    for (const line of detailRows) {
+      label(12, y, line, fg, 2);
+      y += 22;
+    }
+  } else if (summary) {
+    rect(0, 0, w, 54, ink2);
+    label(18, 16, "ASSTRADES / " + (chart.market ?? "BTCUSD") + "    MASTER SUMMARY", [255, 255, 255], 3);
+    label(18, 76, "TF      CLOSE       ABOVE   BELOW    ATR14     RANGE");
+    summary.forEach((p, i) => {
+      const y = 112 + i * 74;
+      rect(0, y, w, 72, i % 2 ? [250, 252, 254] : [239, 245, 252]);
+      label(18, y + 24, p.tf, ink2, 3);
+      if (p.missing) return label(114, y + 26, "WAIT DATA", muted2);
+      if (p.candleColor) rect(88, y + 21, 14, 14, p.candleColor === "BLUE" ? blue2 : p.candleColor === "RED" ? red2 : [128, 128, 128]);
+      label(114, y + 21, marketPrice2(p.close));
+      label(114, y + 46, ist2(p.closedAt), muted2, 1);
+      label(258, y + 14, p.above + "/" + p.total, [20, 120, 65]);
+      if (p.direction === "MIXED") rect(254, y + 40, 78, 22, [250, 210, 75]);
+      label(258, y + 44, p.direction ?? "-", p.direction === "LONG" ? [20, 120, 65] : p.direction === "SHORT" ? [180, 35, 45] : ink2, 2);
+      label(354, y + 14, p.below + "/" + p.total, red2);
+      label(390, y + 44, p.signal ?? "-", muted2, 2);
+      label(462, y + 26, fmt3(p.atr));
+      label(576, y + 26, (p.phase ?? "-").replace("FAILED_", "FAIL ").replaceAll("_", " "), ink2, p.phase?.length > 11 ? 1 : 2);
+    });
+  } else panels.forEach((p, index) => {
+    offsetX = compact ? index % 2 * 720 : 0;
+    const top = (compact ? Math.floor(index / 2) : index) * 540;
+    rect(0, top, 720, 42, [237, 243, 252]);
+    if (p?.missing) {
+      label(18, top + 12, p.tf + " / WAIT DATA");
+      if (p.reason) label(18, top + 48, String(p.reason).slice(0, 110), muted2, 1);
+      return;
+    }
+    const rows = p?.candles?.slice(-60);
+    if (!rows?.length || rows.some((c) => !["open", "high", "low", "close"].every((k) => Number.isFinite(c[k])) || c.high < Math.max(c.open, c.close) || c.low > Math.min(c.open, c.close))) throw Error("INVALID_CHART");
+    const end = rows.at(-1);
+    label(12, top + 11, p.tf ?? "BTC", ink2, 3);
+    label(86, top + 14, (chart.market ?? "BTCUSD") + "  " + marketPrice2(end.close));
+    if (p.study) label(350, top + 14, p.study.replace("_", " "), muted2);
+    else if (Number.isFinite(p.atr)) label(350, top + 14, "ATR " + fmt3(p.atr), muted2);
+    if (Number.isFinite(p.closedAt)) label(534, top + 14, ist2(p.closedAt), muted2);
+    if (compact) {
+      const direction = p.direction ?? "MIXED", signal = p.signal ?? "WAIT", phase = (p.phase ?? "NO RETEST").replaceAll("_", " ");
+      const green = [20, 120, 65], bear = [180, 35, 45], amber = [250, 210, 75], white = [255, 255, 255];
+      rect(0, top, 720, 42, [237, 243, 252]);
+      label(10, top + 8, p.tf, ink2, 2);
+      if (chart.pageNumber === 1) label(10, top + 20, chart.market ?? "BTCUSD", ink2, 1);
+      rect(65, top + 4, 100, 22, direction === "LONG" ? chart.pageNumber === 1 ? ink2 : green : direction === "SHORT" ? bear : amber);
+      label(72, top + 8, direction, direction === "MIXED" ? ink2 : white, 2);
+      rect(170, top + 4, 100, 22, signal === "BUY" ? blue2 : signal === "SELL" ? red2 : signal === "HOLD" || signal === "RUNNING" || signal === "TARGET" ? [0, 128, 0] : signal === "SL" || signal === "EXIT" ? red2 : [255, 215, 0]);
+      label(176, top + 8, signal, ["BUY", "SELL", "HOLD", "RUNNING", "SL", "EXIT", "TARGET"].includes(signal) ? white : ink2, 2);
+      rect(275, top + 4, 205, 22, [220, 230, 240]);
+      label(280, top + 9, phase, ink2, 1);
+      label(490, top + 7, "C " + marketPrice2(end.close), end.close >= end.open ? blue2 : red2, 2);
+      if (Number.isFinite(p.closedAt)) label(490, top + 29, ist2(p.closedAt), muted2, 1);
+      if (p.statusText) label(10, top + 30, p.statusText.slice(0, 76), ink2, 1);
+      if (hd) {
+        const crosses = (p.crosses ?? []).slice(0, 3).map((e) => (e.fresh ? "NEW " : "HIST ") + e.pair.replace("dailyVwap", "VWAP") + " " + e.direction).join(" | ") || "NO CROSS HISTORY";
+        if (chart.offlinePreview) label(10, top + 517, chart.market + " / OFFLINE SYNTHETIC / AUTO ORDERS OFF", ink2, 2);
+        label(10, top + 44, "CROSS " + crosses, muted2, 1);
+        const retest = p.retest || (/^RETEST_/.test(p.phase ?? "") ? p.phase : "NONE");
+        const range = ["BO " + (p.breakout || (p.phase === "BREAKOUT" ? "ACTIVE" : "NONE")), "BD " + (p.breakdown || (p.phase === "BREAKDOWN" ? "ACTIVE" : "NONE")), "RETEST " + retest].join(" | ");
+        label(10, top + 59, (p.levelText ? p.levelText + "  RETEST " + retest : range).slice(0, 112), ink2, 1);
+      } else {
+        if (!p.statusText && Number.isFinite(p.atr)) label(10, top + 30, "ATR " + fmt3(p.atr), muted2, 1);
+        chartNoteLines629(p.retest, p.breakout).forEach((note, i) => label(10, top + 43 + i * 8, note, ink2, 1));
+      }
+    }
+    if (p.plot) {
+      const values2 = p.plot.filter(Number.isFinite);
+      if (!values2.length) return label(20, top + 180, "WAIT DATA");
+      const low = Math.min(...values2), high = Math.max(...values2);
+      const y = (v) => top + 88 + (high - v) * 246 / (high - low || 1);
+      for (let j = 0; j <= 4; j++) {
+        rect(14, top + 88 + j * 61.5, 574, 1, grid2);
+        label(596, top + 82 + j * 61.5, fmt3(high - j * (high - low) / 4), muted2, 1);
+      }
+      for (let j = 1; j < p.plot.length; j++) {
+        const a = p.plot[j - 1], b = p.plot[j];
+        if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+        const n = Math.max(12, Math.ceil(Math.abs(y(a) - y(b))));
+        for (let i = 0; i <= n; i++) rect(14 + 570 * (j - 1 + i / n) / (p.plot.length - 1), y(a) + (y(b) - y(a)) * i / n, 3, 3, blue2);
+      }
+      label(16, top + 366, p.study + "  " + fmt3(values2.at(-1)));
+      return;
+    }
+    const lines = Object.entries(p.overlays ?? {}).filter(([, o]) => o.enabled !== false && Array.isArray(o.values));
+    const levels = (p.levels ?? []).filter(Number.isFinite);
+    const values = [...rows.flatMap((c) => [c.high, c.low]), ...lines.flatMap(([, o]) => o.values.slice(-rows.length).filter(Number.isFinite)), ...p.study ? levels : []];
+    const min = Math.min(...values), max = Math.max(...values), pad = (max - min || 1) * 0.04;
+    const lo = min - pad, hi = max + pad, span = hi - lo;
+    const height = hd ? 236 : p.volume ? 260 : 324;
+    const plotWidth = hd ? 630 : compact ? 475 : 582, plotTop = hd ? 82 : 58;
+    const X = (i) => Math.round(10 + (i + 0.5) * plotWidth / rows.length), Y = (v) => top + plotTop + Math.round((hi - v) * height / span);
+    for (let i = 0; i <= 4; i++) {
+      const y = top + plotTop + i * height / 4;
+      rect(8, y, plotWidth + 4, 1, grid2);
+      if (!compact || hd) label(hd ? 650 : 602, y - 6, fmt3(hi - i * span / 4), muted2, 1);
+    }
+    for (const level of levels.filter((v) => v >= lo && v <= hi)) for (let x = 10; x < plotWidth + 8; x += 12) rect(x, Y(level), 7, 2, muted2);
+    for (const [name, value] of p.tradeLevels ?? []) {
+      if (!Number.isFinite(value) || value < lo || value > hi) continue;
+      const color = name === "SL" ? [220, 38, 38] : ["T1", "TARGET"].includes(name) ? [0, 128, 0] : [0, 0, 255];
+      for (let x = 10; x < plotWidth + 8; x += 12) rect(x, Y(value), 7, 1, color);
+      label(12, Math.max(top + plotTop, Y(value) - 9), name + " " + fmt3(value), color, 1);
+    }
+    const peak = Math.max(1, ...rows.map((c) => c.volume ?? 0), ...(p.volumeLine ?? []).filter(Number.isFinite));
+    for (const [name, o] of lines) {
+      const a = o.values.slice(-rows.length), offset = rows.length - a.length;
+      const color = /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((v) => parseInt(v, 16)) : ink2;
+      const width = Number.isInteger(o.width) && o.width >= 1 && o.width <= 5 ? o.width : 2;
+      for (let i = 1; i < a.length; i++) {
+        if (!Number.isFinite(a[i - 1]) || !Number.isFinite(a[i])) continue;
+        if (!samePlotWindow2(name, rows[i - 1 + offset].ts, rows[i + offset].ts)) continue;
+        const x = X(i - 1 + offset), y = Y(a[i - 1]), dx = X(i + offset) - x, dy = Y(a[i]) - y, n = Math.max(dx, Math.abs(dy));
+        for (let j = 0; j < n; j++) {
+          const pos = x + j * dx / n;
+          if (o.style === "dashed" && pos % 12 >= 8 || o.style === "dotted" && pos % 8 >= 2) continue;
+          if (hd) strokeSegment(pos, y + j * dy / n, pos + dx / n, y + (j + 1) * dy / n, color, width);
+          else rect(pos - Math.floor(width / 2), y + j * dy / n - Math.floor(width / 2), width, width, color);
+        }
+      }
+    }
+    drawChartMarkers629({ p, rows, span: RESOLUTION_MS2[p.tf], X, Y, rect, label, top: top + plotTop, plotHeight: height, plotWidth });
+    rows.forEach((c, i) => {
+      const x = X(i), color = c.close >= c.open ? blue2 : red2;
+      rect(x, Y(c.high), 1, Y(c.low) - Y(c.high) + 1, color);
+      rect(x - 3, Y(Math.max(c.open, c.close)), 7, Math.max(2, Math.abs(Y(c.close) - Y(c.open))), color);
+      const vol = Math.round(57 * c.volume / peak);
+      if (p.volume && vol > 0) rect(x - 3, top + 398 - vol, 7, vol, color);
+    });
+    if (p.volume) {
+      label(compact ? 494 : 604, top + 374, p.volumeMA ?? "VOL", muted2);
+      if (compact && p.volumeStrength) label(494, top + 392, p.volumeStrength + " " + fmt3(p.volumeRatio) + "X", ink2, 1);
+      for (let i = 1; i < (p.volumeLine?.length ?? 0); i++) {
+        const a = p.volumeLine[i - 1], b = p.volumeLine[i];
+        if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+        const n = Math.ceil(Math.max(X(i) - X(i - 1), 57 * Math.abs(a - b) / peak));
+        for (let j = 0; j <= n; j++) rect(X(i - 1) + (X(i) - X(i - 1)) * j / n, top + 398 - 57 * (a + (b - a) * j / n) / peak, 2, 2, [255, 144, 0]);
+      }
+    }
+    if (hd) {
+      const supportColor = [20, 120, 65], resistanceColor = [180, 35, 45];
+      if (Number.isFinite(p.closedAt)) label(10, top + 325, ist2(p.closedAt), muted2, 1);
+      label(180, top + 325, "O " + marketPrice2(end.open) + " H " + marketPrice2(end.high) + " L " + marketPrice2(end.low) + " C " + marketPrice2(end.close), ink2, 1);
+      const overlays = Object.entries(p.overlays ?? {}).filter(([, o]) => o.enabled !== false && Array.isArray(o.values)).slice(0, 14);
+      overlays.forEach(([name, o], i) => {
+        const value = o.values.at(-1), delta = value - end.close;
+        const color = /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((v) => parseInt(v, 16)) : ink2;
+        const x = 10 + (i < 7 ? 0 : 355), y = top + 350 + i % 7 * 14;
+        rect(x, y + 3, 9, 3, color);
+        label(x + 13, y, name + " " + fmt3(value) + " \u0394 " + (delta > 0 ? "+" : "") + fmt3(delta) + " " + (delta > 0 ? "ABOVE" : delta < 0 ? "BELOW" : "EQUAL"), delta > 0 ? red2 : delta < 0 ? [0, 128, 0] : ink2, 1);
+      });
+      for (const [name, items, x, color] of [["SUP", p.nearestSupports ?? [], 10, supportColor], ["RES", p.nearestResistances ?? [], 365, resistanceColor]]) {
+        items.slice(0, 3).forEach((item, i) => {
+          const delta = item.value - end.close;
+          label(x, top + 451 + i * 18, name + " " + (i + 1) + " " + item.name + " " + fmt3(item.value) + " \u0394 " + (delta > 0 ? "+" : "") + fmt3(delta), color, 1);
+        });
+      }
+    } else {
+      if (Number.isFinite(p.closedAt)) {
+        label(10, top + (compact ? 410 : 407), ist2(p.closedAt), muted2, 1);
+        label(250, top + 407, "O " + marketPrice2(end.open) + " H " + marketPrice2(end.high) + " L " + marketPrice2(end.low) + " C " + marketPrice2(end.close), muted2, 1);
+      }
+      Object.entries(p.overlays ?? {}).filter(([, o]) => o.enabled !== false && Array.isArray(o.values)).slice(0, 15).forEach(([k, o], i) => {
+        const v = o.values.at(-1), color = /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((x2) => parseInt(x2, 16)) : ink2;
+        const x = 10 + i % 3 * 236, y = top + 425 + Math.floor(i / 3) * 19;
+        rect(x, y + 3, 10, 3, color);
+        label(x + 14, y, k + " " + fmt3(v) + " " + (end.close > v ? "ABOVE" : end.close < v ? "BELOW" : "EQUAL"), v > end.close ? red2 : v < end.close ? [0, 128, 0] : ink2, 1);
+      });
+    }
+    if (compact && !hd) {
+      const ladder = [{ name: "CLOSE", value: end.close, color: end.close >= end.open ? blue2 : red2 }, ...Object.entries(p.overlays ?? {}).filter(([, o]) => o.enabled !== false && Array.isArray(o.values)).map(([name, o]) => ({ name, value: o.values.at(-1), color: /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((v) => parseInt(v, 16)) : ink2 }))].filter((o) => Number.isFinite(o.value)).sort((a, b) => b.value - a.value);
+      rect(494, top + 48, 226, 300, [245, 248, 252]);
+      label(500, top + 54, "PRICE / DIFF", ink2, 2);
+      ladder.slice(0, 18).forEach((o, i) => {
+        const large = ladder.length <= 10, size = chart.pageNumber === 1 ? 1 : large ? 2 : 1;
+        const y = top + 78 + i * (large ? 25 : 14);
+        if (o.name === "CLOSE") rect(498, y - 2, 218, large ? 22 : 13, [220, 235, 255]);
+        rect(500, y, 8, large ? 14 : 7, o.color);
+        label(512, y, o.name.replace("VWAP_STANDARD", "VWAP").replace(/^(WMA12|WMA144|EMA21|EMA50|EMA200)C$/, "$1"), ink2, size);
+        const val = fmt3(o.value);
+        if (chart.pageNumber === 1) {
+          label(636 - val.length * 6, y, val, o.name === "CLOSE" ? o.color : o.value > end.close ? red2 : o.value < end.close ? [0, 128, 0] : ink2, 1);
+          const difference = o.name === "CLOSE" ? "" : (o.value - end.close >= 0 ? "+" : "") + fmt3(o.value - end.close);
+          label(714 - difference.length * 6, y, difference, o.value > end.close ? red2 : o.value < end.close ? [0, 128, 0] : ink2, 1);
+        } else label(714 - val.length * 6 * size, y, val, o.name === "CLOSE" ? o.color : o.value > end.close ? red2 : o.value < end.close ? [0, 128, 0] : ink2, size);
+      });
+    }
+    if (compact && !hd) {
+      for (const i of [0, Math.floor((rows.length - 1) / 2), rows.length - 1]) {
+        const ts = rows[i].ts;
+        if (Number.isFinite(ts)) label(Math.min(plotWidth - 32, Math.max(10, X(i) - 15)), top + 400, formatIstTimestamp2(ts).slice(11, 16), muted2, 1);
+      }
+      rect(0, top + 420, 720, 120, [250, 252, 254]);
+      if (chart.historicalTest && index === 0) label(10, top + 532, "629 HISTORICAL TEST - NOT A LIVE SIGNAL", muted2, 1);
+      if (p.levelText) label(10, top + 424, p.levelText.slice(0, 112), ink2, 1);
+      if (!p.levelText) label(10, top + 424, "LATEST MA CROSSES - COMPLETED CANDLES", ink2, 1);
+      const crosses = p.crosses ?? [];
+      if (!crosses.length) label(10, top + 440, "NO CROSS IN AVAILABLE HISTORY", muted2, 1);
+      crosses.slice(0, 8).forEach((e, i) => {
+        const x = 10 + i % 2 * 355, y = top + 438 + Math.floor(i / 2) * 23;
+        const color = [126, 34, 206];
+        label(x, y, (e.pair.replace("dailyVwap", "VWAP") + " " + e.direction).slice(0, 48), color, 1);
+        label(x + 190, y + 10, e.fresh ? "NEW" : "OLD", e.fresh ? [20, 120, 65] : muted2, 1);
+        label(x, y + 10, ist2(e.closedAt), muted2, 1);
+      });
+    }
+    if (levels.length && !hd && !compact) label(10, top + 510, "LEVELS " + levels.slice(0, 4).map(fmt3).join(" / "), muted2, 1);
+  });
+  const compressed = new Uint8Array(await new Response(new ReadableStream({ start(c) {
+    c.enqueue(raw);
+    c.close();
+  } }).pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
+  const png = join2(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk2("IHDR", join2(u322(w), u322(h), new Uint8Array([8, 2, 0, 0, 0]))), chunk2("IDAT", compressed), chunk2("IEND", new Uint8Array()));
+  if (png.length > 1e7) throw Error("TELEGRAM_PHOTO_LIMIT_EXCEEDED");
+  return png;
+}
+
+// src/github/backgroundSettings.mjs
+function normalizeBackgroundSettings2(input = {}) {
+  const mode = input.mode ?? "STOP";
+  if (!["STOP", "GITHUB_ACTIVE", "CLOUD_ACTIVE"].includes(mode)) throw Error("INVALID_MODE");
+  const tf = input.tf ?? "15m";
+  if (!["5m", "15m"].includes(tf)) throw Error("INVALID_TF");
+  return { account: "ASSTRADES", mode, tf, researchOnly: true, autoOrders: false, liveDelivery: false };
+}
+function backgroundSlot2(settings, provider, nowMs = Date.now()) {
+  const s = normalizeBackgroundSettings2(settings);
+  if (!Number.isSafeInteger(nowMs) || nowMs < 0) throw Error("INVALID_TIME");
+  if (s.mode === "STOP" || s.mode !== provider + "_ACTIVE") return null;
+  const interval2 = s.tf === "5m" ? 3e5 : 9e5;
+  return { account: s.account, tf: s.tf, slot: Math.floor(nowMs / interval2) * interval2 };
+}
+function normalizeNotificationSettings2(input = {}) {
+  for (const k of ["automatic", "mobile", "telegram"]) if (input[k] !== void 0 && typeof input[k] !== "boolean") throw Error("INVALID_NOTIFICATION_SETTING");
+  return { account: "ASSTRADES", automatic: input.automatic === true, mobile: input.mobile === true, telegram: input.telegram === true };
+}
+function notificationChannels2(settings, preferences, provider = "GITHUB") {
+  if (!["GITHUB", "CLOUD"].includes(provider)) return { mobile: false, telegram: false };
+  const p = normalizeNotificationSettings2(preferences);
+  const active3 = settings?.account === "ASSTRADES" && settings.mode === provider + "_ACTIVE" && settings.autoOrders === false && settings.researchOnly === true && settings.liveDelivery === false && p.automatic;
+  return { mobile: !!(active3 && p.mobile), telegram: !!(active3 && p.telegram) };
+}
+
+// src/github/backgroundStore.mjs
+function backgroundStore2(db) {
+  if (!db || typeof db.prepare !== "function") throw Error("DB_REQUIRED");
+  return {
+    async readNotifications() {
+      const r = await db.prepare("SELECT automatic,mobile,telegram FROM v12_notification_settings WHERE account='ASSTRADES'").first();
+      return normalizeNotificationSettings2({ automatic: r?.automatic === 1, mobile: r?.mobile === 1, telegram: r?.telegram === 1 });
+    },
+    async saveNotifications(input) {
+      const s = normalizeNotificationSettings2(input);
+      await db.prepare("INSERT INTO v12_notification_settings(account,automatic,mobile,telegram) VALUES('ASSTRADES',?,?,?) ON CONFLICT(account) DO UPDATE SET automatic=excluded.automatic,mobile=excluded.mobile,telegram=excluded.telegram").bind(+s.automatic, +s.mobile, +s.telegram).run();
+      return s;
+    },
+    async read() {
+      const r = await db.prepare("SELECT mode,tf FROM v10_background_settings WHERE account='ASSTRADES'").first();
+      return normalizeBackgroundSettings2(r ?? {});
+    },
+    async save(input, now = Date.now()) {
+      const s = normalizeBackgroundSettings2(input);
+      await db.prepare("UPDATE v10_background_settings SET mode=?,tf=?,updated_at=? WHERE account='ASSTRADES'").bind(s.mode, s.tf, now).run();
+      return s;
+    },
+    async claim(provider, now = Date.now()) {
+      const s = await this.read(), slot = backgroundSlot2(s, provider, now);
+      if (!slot) return false;
+      const r = await db.prepare("INSERT OR IGNORE INTO v10_background_claims(account,tf,slot,provider) SELECT account,tf,?,? FROM v10_background_settings WHERE account='ASSTRADES' AND mode=? AND tf=?").bind(slot.slot, provider, s.mode, s.tf).run();
+      return r.success === true && r.meta?.changes === 1;
+    },
+    async claimEvent(id, now = Date.now()) {
+      if (typeof id !== "string" || !id.length || id.length > 512) throw Error("INVALID_EVENT");
+      const r = await db.prepare("INSERT OR IGNORE INTO v10_background_events(account,event_id,created_at) VALUES ('ASSTRADES',?,?)").bind(id, now).run();
+      return r.success === true && r.meta?.changes === 1;
+    }
+  };
+}
+
+// src/github/hybridDispatch.mjs
+var interval = 3e5;
+var repository = "asstrades-ship-it/629";
+var hybridSlot = (now) => Math.floor(now / interval) * interval;
+var hybridEnabled = (env) => env.HYBRID_FREE_MODE === "true";
+var configured = (env) => hybridEnabled(env) && typeof env.GITHUB_DISPATCH_TOKEN === "string" && env.GITHUB_DISPATCH_TOKEN.length >= 32 && typeof env.CONTROL_TOKEN === "string" && env.CONTROL_TOKEN.length >= 32 && !!env.CONTROL_DB;
+var safe = (s) => s?.account === "ASSTRADES" && s.mode === "GITHUB_ACTIVE" && s.researchOnly === true && s.autoOrders === false && s.liveDelivery === false && ["5m", "15m"].includes(s.tf);
+async function dispatchHybrid(event, env, ctx, { fetchFn = fetch, now = Date.now(), manualTest = false } = {}) {
+  const task = (async () => {
+    if (!configured(env)) return { dispatched: false, reason: "HYBRID_NOT_CONFIGURED" };
+    const store = backgroundStore2(env.CONTROL_DB);
+    if (!safe(await store.read())) return { dispatched: false, reason: "INACTIVE" };
+    const slot = hybridSlot(event?.scheduledTime ?? now);
+    if (slot !== hybridSlot(now)) return { dispatched: false, reason: "STALE_SLOT" };
+    if (!await store.claimEvent("629:hybrid:" + (manualTest ? "test-dispatch:" : "dispatch:") + slot, now)) return { dispatched: false, reason: "DUPLICATE" };
+    try {
+      const r = await fetchFn("https://api.github.com/repos/" + repository + "/actions/workflows/v10-background-scheduler.yml/dispatches", {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(8e3),
+        headers: { Authorization: "Bearer " + env.GITHUB_DISPATCH_TOKEN, Accept: "application/vnd.github+json", "Content-Type": "application/json", "User-Agent": "ASSTRADES-629", "X-GitHub-Api-Version": "2022-11-28" },
+        body: JSON.stringify({ ref: "main", inputs: manualTest ? { confirm_telegram_test: "true" } : { hybrid_slot: String(slot) } })
+      });
+      return { dispatched: r.ok, status: r.status, reason: r.ok ? "ACCEPTED" : "DISPATCH_REJECTED" };
+    } catch {
+      return { dispatched: false, reason: "DISPATCH_NETWORK_FAILURE" };
+    }
+  })();
+  ctx?.waitUntil?.(task);
+  return task;
+}
+async function hybridApi(request, env, { now = Date.now() } = {}) {
+  const reply = (data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+  if (typeof env.CONTROL_TOKEN !== "string" || env.CONTROL_TOKEN.length < 32 || request.headers.get("Authorization") !== "Bearer " + env.CONTROL_TOKEN) return reply({ ok: false }, 401);
+  if (!configured(env)) return reply({ ok: true, ready: false, autoOrders: false });
+  const store = backgroundStore2(env.CONTROL_DB);
+  const settings = await store.read();
+  if (request.method === "GET") return reply({ ok: true, ready: true, settings, autoOrders: false });
+  if (request.method !== "POST") return reply({ ok: false }, 405);
+  let slot, testRun;
+  try {
+    const raw = await request.text();
+    if (raw.length > 256) return reply({ ok: false }, 413);
+    ({ slot, testRun } = JSON.parse(raw));
+  } catch {
+    return reply({ ok: false }, 400);
+  }
+  if (testRun !== void 0) {
+    if (typeof testRun !== "string" || !/^\d{1,20}$/.test(testRun) || !safe(settings)) return reply({ ok: true, claimed: false, autoOrders: false });
+    const claimed2 = await store.claimEvent("629:hybrid:manual-test:" + testRun, now);
+    return reply({ ok: true, claimed: claimed2, settings, autoOrders: false });
+  }
+  if (!Number.isSafeInteger(slot) || slot !== hybridSlot(now) || !safe(settings)) return reply({ ok: true, claimed: false, autoOrders: false });
+  const claimed = await store.claimEvent("629:hybrid:scan:" + slot, now);
+  return reply({ ok: true, claimed, settings, autoOrders: false });
+}
+
+// src/core/constants.mjs
+var INFRASTRUCTURE2 = Object.freeze({
+  account: "ASSTRADES",
+  cloudflareAccountId: "0be91e3375cc677d3efbb96d8f97d4a5",
+  workerName: "629",
+  d1Database: "delta-monitor-db",
+  d1Id: "229b4a83-0449-4966-acb0-151f47cd6483",
+  d1Binding: "DB",
+  githubRepo: "asstrades-ship-it/629",
+  workerUrl: "https://629.asstrades.workers.dev",
+  appUrl: "https://asstrades-ship-it.github.io/629/",
+  telegramHandle: "@asstradesbot",
+  deltaIndiaApiBase: "https://api.india.delta.exchange",
+  forbiddenAccount: "SRI MATSYA TRADES"
+});
+var EXECUTION_MODES2 = Object.freeze({
+  CLOUD_ACTIVE: "CLOUD_ACTIVE",
+  GITHUB_ACTIVE: "GITHUB_ACTIVE",
+  STOP_ALL: "STOP_ALL"
+});
+var DELIVERY_STATES2 = Object.freeze({
+  PENDING: "PENDING",
+  SENDING: "SENDING",
+  SENT: "SENT",
+  FAILED: "FAILED",
+  UNCERTAIN: "UNCERTAIN"
+});
+var LEGACY_ALERT_STATUSES2 = Object.freeze([
+  "pending",
+  "sent",
+  "failed",
+  "uncertain"
+]);
+var MARKETS2 = Object.freeze([
+  "BTCUSD",
+  "ETHUSD",
+  "SOLUSD",
+  "XRPUSD",
+  "XAUTUSD",
+  "SLVONUSD",
+  "OILUSD"
+]);
+var BACKGROUND_TIMEFRAMES2 = Object.freeze(["5m", "15m", "30m", "1h"]);
+var CHART_TIMEFRAMES2 = Object.freeze([
+  "1m",
+  "3m",
+  "5m",
+  "15m",
+  "30m",
+  "1h",
+  "2h",
+  "3h",
+  "4h",
+  "6h",
+  "D",
+  "W",
+  "M"
+]);
+var BACKTEST_ENTRY_TIMEFRAMES2 = Object.freeze(["5m", "15m", "30m", "1h"]);
+var CALENDAR_PERIODS2 = Object.freeze(["D", "W", "M", "Y"]);
+var INDICATOR_COLORS2 = Object.freeze({
+  WMA12: "#000000",
+  WMA144: "#00FFFF",
+  EMA21: "#00FF00",
+  EMA50: "#008000",
+  EMA200: "#FF00FF",
+  DAILY_VWAP: "#6A6AFF",
+  AVWAP15m: "Yellow",
+  AVWAP1H: "Orange",
+  AVWAP4H: "Purple",
+  RSI14: "#334155",
+  ADX14: "#0F766E",
+  ATR14: "#B45309",
+  VOLUME_MA20: "#64748B",
+  ORB: "#1D4ED8"
+});
+var DEFAULT_INDICATOR_TOGGLES2 = Object.freeze({
+  WMA12: true,
+  WMA144: true,
+  EMA21: true,
+  EMA50: true,
+  EMA200: true,
+  DAILY_VWAP: true,
+  AVWAP15m: true,
+  AVWAP1H: true,
+  AVWAP4H: true,
+  RSI14: true,
+  ADX14: true,
+  ATR14: true,
+  VOLUME_MA20: true,
+  ORB: true
+});
+var STRATEGIES_262 = Object.freeze([
+  { id: "S01", name: "WMA12 Pure Close Crossover", pure: true },
+  { id: "S02", name: "EMA21 Pure Close Crossover", pure: true },
+  { id: "S03", name: "WMA12 Support and Resistance", pure: true },
+  { id: "S04", name: "EMA21 Support and Resistance", pure: true },
+  { id: "S05", name: "WMA12 Breakout and Retest", pure: true },
+  { id: "S06", name: "EMA21 Breakout and Retest", pure: true },
+  { id: "S07", name: "Combined WMA12 + EMA21 MA Zone", pure: true },
+  { id: "S08", name: "MA Zone Breakout / Breakdown", pure: true },
+  { id: "S09", name: "MA Zone Retest", pure: true },
+  { id: "S10", name: "Previous Candle High / Low Close Break", pure: true },
+  { id: "S11", name: "Daily VWAP Crossover", pure: true },
+  { id: "S12", name: "AVWAP 15m Crossover", pure: true },
+  { id: "S13", name: "AVWAP 1H Crossover", pure: true },
+  { id: "S14", name: "AVWAP 4H Crossover", pure: true },
+  { id: "S15", name: "AVWAP 15m vs 1H Crossover", pure: true },
+  { id: "S16", name: "AVWAP 15m vs 4H Crossover", pure: true },
+  { id: "S17", name: "AVWAP 1H vs 4H Crossover", pure: true },
+  { id: "S18", name: "Combined AVWAP Alignment", pure: true },
+  { id: "S19", name: "WMA12 / WMA144 Crossover", pure: true },
+  { id: "S20", name: "EMA50 / EMA200 Crossover", pure: true },
+  { id: "S21", name: "ORB Breakout", pure: true },
+  { id: "S22", name: "ORB Retest", pure: true },
+  { id: "S23", name: "MA Zone + Previous Candle Break", pure: false },
+  { id: "S24", name: "MA Zone + Retest + Previous Candle Break", pure: false },
+  { id: "S25", name: "MA Zone + VWAP Confirmation", pure: false },
+  { id: "S26", name: "All Combined Strategy", pure: false }
+]);
+var SAFETY_LOCKS2 = Object.freeze({
+  productionScanner: false,
+  liveTelegram: false,
+  autoOrders: false,
+  executionMode: EXECUTION_MODES2.STOP_ALL,
+  liveStrategyDeliveryEnabled: false,
+  backtestAllStrategiesEnabled: true,
+  initialCapitalInr: 1e4,
+  riskPercent: 5,
+  initialRiskBudgetInr: 500,
+  defaultUsdInr: 85,
+  allowedNetRr: Object.freeze([3, 5])
+});
+var DEFAULT_VOLUME_FILTER2 = Object.freeze({ enabled: false, maType: "SMA20", multiplier: 1 });
+var VOLUME_MA_TYPES2 = Object.freeze(["SMA20", "EMA20"]);
+var VOLUME_MULTIPLIERS2 = Object.freeze([1, 1.5, 2]);
+
+// src/github/telegramClient.mjs
+function telegramClient2({ botToken, chatId, fetchFn = fetch, renderChart }) {
+  const api = "https://api.telegram.org/bot" + encodeURIComponent(String(botToken).trim()) + "/";
+  async function call(method, body) {
+    const multipart = body instanceof FormData;
+    let response, data;
+    try {
+      response = await fetchFn(api + method, {
+        method: "POST",
+        redirect: "manual",
+        signal: AbortSignal.timeout(15e3),
+        ...multipart ? { body } : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+      });
+      data = await response.json();
+    } catch {
+      throw Object.assign(Error("TELEGRAM_HTTP_FAILURE"), { uncertain: method !== "getMe", retry: method === "getMe" });
+    }
+    if (!response.ok || data?.ok !== true) {
+      const code = Number(data?.error_code ?? response.status);
+      const rateLimited = code === 429, serverFailure = code >= 500;
+      throw Object.assign(Error(response.ok ? "TELEGRAM_REJECTED" : "TELEGRAM_HTTP_FAILURE"), {
+        // Only an explicit 429 rejection is safe to retry. Network loss and 5xx
+        // responses may follow acceptance, so quarantine the current part.
+        uncertain: method !== "getMe" && (!data || data?.ok !== false || serverFailure),
+        retry: rateLimited || method === "getMe" && serverFailure,
+        delay: Math.max(0, Number(data?.parameters?.retry_after) || 0) * 1e3
+      });
+    }
+    if (method !== "getMe" && data.result?.chat?.id != null) {
+      const chat = data.result.chat;
+      const matches = String(chatId).startsWith("@") ? ("@" + chat.username).toLowerCase() === String(chatId).toLowerCase() : String(chat.id) === String(chatId);
+      if (!matches) throw Object.assign(Error("TELEGRAM_DESTINATION_MISMATCH"), { uncertain: true });
+    }
+    return data.result;
+  }
+  return {
+    async verify() {
+      if (!botToken?.trim() || !chatId) throw Object.assign(Error("NOT_CONFIGURED"), { retry: true });
+      const bot = await call("getMe", {});
+      if (bot?.username?.toLowerCase() !== "asstradesbot") throw Error("BOT_ISOLATION");
+    },
+    text: (message) => call("sendMessage", { chat_id: chatId, text: message }),
+    async photo(frame) {
+      const png = await renderChart(frame);
+      const form = new FormData();
+      form.set("chat_id", String(chatId));
+      form.set("caption", frame.caption ?? "ASSTRADES " + (frame.market ?? "BTCUSD") + " | Research candle chart");
+      form.set("photo", new Blob([png], { type: "image/png" }), "btc-chart.png");
+      return call("sendPhoto", form);
+    }
+  };
+}
+function confirmed2(msg, photo = false) {
+  return Number.isSafeInteger(msg?.message_id) && msg.message_id > 0 && (!photo || msg.photo?.some((p) => p.file_id && p.width > 0 && p.height > 0));
+}
+
 // src/engine/studies.mjs
 var extraLines2 = {
   AVWAP15M: ["avwap15m", "#FFD700"],
@@ -4612,6 +5201,145 @@ function sessionStudies2(histories, now) {
   return { previous, four, orb, cpr, fib };
 }
 var levelImages2 = ["CPR D", "CPR W", "CPR M", "CPR Y", "FIBONACCI", "ORB", "PRIOR DAY", "4H OHLC", "SUPPORT RANGE"];
+
+// src/github/maRetest629.mjs
+function maRetests629(rows, overlays, indicators, i, span, nowMs) {
+  const prior = rows[i - 1], candle = rows[i];
+  if (!prior || !candle || candle.ts - prior.ts !== span || candle.ts + span > nowMs) return [];
+  const result = [];
+  for (const name of new Set(indicators)) {
+    const values = overlays[name]?.values;
+    const previous = values?.[i - 1], value = values?.[i];
+    if (![previous, value, prior.close, candle.low, candle.high, candle.close].every(Number.isFinite)) continue;
+    const epsilon = Number.EPSILON * 64 * Math.max(1, Math.abs(previous), Math.abs(value), Math.abs(prior.close), Math.abs(candle.close));
+    const unchanged = ["open", "high", "low", "close"].every((k) => Number.isFinite(prior[k]) && Number.isFinite(candle[k]) && Math.abs(prior[k] - candle[k]) <= epsilon);
+    if (unchanged) continue;
+    const long = prior.close - previous > epsilon && candle.low <= value + epsilon && candle.close - value > epsilon;
+    const short = previous - prior.close > epsilon && candle.high >= value - epsilon && value - candle.close > epsilon;
+    if (long || short) result.push({ indicator: name, value, side: long ? "BUY" : "SELL", close: candle.ts + span, price: candle.close });
+  }
+  return result;
+}
+
+// src/github/volumeStrength.mjs
+function volumeStrength2(candles, { tf, nowMs = Date.now(), volumeMA = "SMA20" } = {}) {
+  const duration = { "1m": 6e4, "3m": 18e4, "6h": 216e5, "1d": 864e5, "5m": 3e5, "15m": 9e5, "30m": 18e5, "1h": 36e5, "2h": 72e5, "4h": 144e5 }[tf];
+  if (!duration || !Array.isArray(candles)) return { status: "WAIT_DATA" };
+  const closed = candles.filter((c) => Number.isFinite(c.ts) && c.ts + duration <= nowMs).slice(-21);
+  if (closed.length !== 21 || closed.some((c, i) => !Number.isFinite(c.volume) || c.volume < 0 || i > 0 && c.ts - closed[i - 1].ts !== duration)) return { status: "WAIT_DATA" };
+  const avg = closed.slice(0, 20).reduce((s, c) => s + c.volume, 0) / 20;
+  if (volumeMA !== "SMA20" && volumeMA !== "EMA20") return { status: "WAIT_DATA" };
+  let baseline = avg;
+  if (volumeMA === "EMA20") {
+    const history = candles.filter((c) => Number.isFinite(c.ts) && c.ts + duration <= nowMs).slice(0, -1);
+    if (history.length < 20 || history.some((c, i) => !Number.isFinite(c.volume) || c.volume < 0 || i > 0 && c.ts - history[i - 1].ts !== duration)) return { status: "WAIT_DATA" };
+    baseline = history.slice(0, 20).reduce((s, c) => s + c.volume, 0) / 20;
+    for (const c of history.slice(20)) baseline += (c.volume - baseline) * 2 / 21;
+  }
+  if (baseline <= 0) return { status: "WAIT_DATA" };
+  const ratio = closed[20].volume / baseline;
+  return { status: "OK", tf, candleTs: closed[20].ts, ratio, averageVolume: baseline, volumeMA, strength: ratio < 0.8 ? "WEAK" : ratio < 1.2 ? "NORMAL" : ratio < 1.5 ? "STRONG" : "VERY_STRONG", informationalOnly: true };
+}
+
+// src/github/approvedEvents629.mjs
+function classify629Event(message) {
+  if (typeof message !== "string") return null;
+  message = message.toUpperCase();
+  if (/^RETEST_(BUY|SELL)\b/.test(message) || /^(?:VWAP|VWAPC|WMA(?:12|144)[HCL]|EMA21C|EMA(?:50|200)[HCL]) RETEST CONFIRMED (LONG|SHORT)\b/.test(message))
+    return "RETEST";
+  if (/^(WAIT|HOLD|RECOVERY|HISTORICAL|MISSED)\b/.test(message))
+    return null;
+  if (/^WMA12 CLOSE CROSSOVER (ABOVE|UP|BUY)\b/.test(message) || /^VWAP CROSSOVER ABOVE\b/.test(message) || /^[A-Z0-9]+(?:\s*\/\s*[A-Z0-9]+)+ crossed ABOVE\b/.test(message))
+    return "MA_CROSSOVER";
+  if (/^WMA12 CLOSE CROSSOVER (BELOW|DOWN|SELL)\b/.test(message) || /^VWAP CROSSOVER BELOW\b/.test(message) || /^[A-Z0-9]+(?:\s*\/\s*[A-Z0-9]+)+ crossed BELOW\b/.test(message))
+    return "MA_CROSSUNDER";
+  return null;
+}
+function approved629Events(events, nowMs) {
+  if (!Number.isFinite(nowMs)) return [];
+  const seen = /* @__PURE__ */ new Set();
+  const result = [];
+  for (const event of events ?? []) {
+    const action = classify629Event(event.message);
+    const span = RESOLUTION_MS2[event.frame];
+    if (!action || !span || !Number.isSafeInteger(event.close) || event.close % span !== 0 || event.close > nowMs || nowMs - event.close > 6e5)
+      continue;
+    const eventKey = [
+      event.frame,
+      event.close - span,
+      action
+    ].join(":");
+    const identity = eventKey + ":" + event.message;
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    result.push({ ...event, action, eventKey });
+  }
+  return result.sort((a, b) => a.close - b.close);
+}
+
+// src/github/eventReports629.mjs
+function eventReports629({
+  market,
+  events,
+  charts = [],
+  settings,
+  nowMs
+}) {
+  const groups2 = /* @__PURE__ */ new Map();
+  for (const event of approved629Events(events, nowMs)) {
+    if (!groups2.has(event.eventKey))
+      groups2.set(event.eventKey, []);
+    groups2.get(event.eventKey).push(event);
+  }
+  const reports = [];
+  for (const [eventKey, items] of groups2) {
+    const e = items[0];
+    const heading = "629 " + market + " | " + e.frame.toUpperCase() + " | " + e.action.replaceAll("_", " ");
+    const tradeFrame = settings.signalTf;
+    const higher = RESOLUTION_MS2[e.frame] > RESOLUTION_MS2[tradeFrame];
+    const directions = new Set(items.map((x) => {
+      if (x.action === "MA_CROSSOVER") return "LONG";
+      if (x.action === "MA_CROSSUNDER") return "SHORT";
+      const entry = x.message.match(/^RETEST_(BUY|SELL)\b/i)?.[1]?.toUpperCase();
+      if (entry) return entry === "BUY" ? "LONG" : "SHORT";
+      return x.message.match(/RETEST CONFIRMED (LONG|SHORT)\b/i)?.[1]?.toUpperCase();
+    }).filter(Boolean));
+    const guidance = higher && directions.size ? [
+      directions.size === 1 ? `HIGHER TF ${[...directions][0]} \u2014 WAIT FOR ${tradeFrame} ${directions.has("LONG") ? "BULLISH" : "BEARISH"} BREAKOUT CONFIRMATION` : `HIGHER TF MIXED \u2014 WAIT FOR ${tradeFrame} CONFIRMATION`,
+      "Direction only \u2014 not a trade entry"
+    ] : [];
+    const detail = [
+      heading,
+      "Candle close: " + formatIstTimestamp2(e.close),
+      ...items.map((x) => x.message),
+      ...guidance,
+      "Auto orders OFF"
+    ].join("\n");
+    const photos = charts.filter(
+      (c) => c.market === market && settings[{
+        1: "charts",
+        2: "hdChart",
+        3: "darkChart"
+      }[c.pageNumber]] === true
+    ).map((c) => ({
+      ...c,
+      caption: (heading + "\n" + formatIstTimestamp2(e.close) + "\n" + c.caption).slice(0, 1e3)
+    }));
+    const messages = settings.telegramText === true ? ["AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL\n" + detail.slice(0, 3800)] : [];
+    if (!messages.length && !photos.length) continue;
+    reports.push({
+      action: e.action,
+      frame: e.frame,
+      eventClose: e.close,
+      eventKey,
+      messages,
+      charts: photos,
+      silent: false,
+      fallback: ""
+    });
+  }
+  return reports;
+}
 
 // src/github/wait09.mjs
 function anchorWait092(five, end, minutes) {
@@ -4830,75 +5558,6 @@ function sizeNetTrade2({ side, entry, stop, budget, capital, spec, fx, rr, fundi
   const target = (d === 1 ? Math.ceil(raw / tick) : Math.floor(raw / tick)) * tick;
   if (!(target > 0 && d * (target - entry) > 0)) return null;
   return { qty, target, plannedRiskInr: loss * qty };
-}
-
-// src/core/dataValidator.mjs
-var RESOLUTION_MS2 = Object.freeze({
-  "1m": 60 * 1e3,
-  "3m": 3 * 60 * 1e3,
-  "5m": 5 * 60 * 1e3,
-  "15m": 15 * 60 * 1e3,
-  "30m": 30 * 60 * 1e3,
-  "1h": 60 * 60 * 1e3,
-  "2h": 2 * 60 * 60 * 1e3,
-  "3h": 3 * 60 * 60 * 1e3,
-  "4h": 4 * 60 * 60 * 1e3,
-  "6h": 6 * 60 * 60 * 1e3,
-  "1d": 24 * 60 * 60 * 1e3,
-  "D": 24 * 60 * 60 * 1e3,
-  "1w": 7 * 24 * 60 * 60 * 1e3,
-  "W": 7 * 24 * 60 * 60 * 1e3,
-  "1M": 30 * 24 * 60 * 60 * 1e3,
-  "M": 30 * 24 * 60 * 60 * 1e3
-});
-function validateCandles2(candles, {
-  timeframe = "5m",
-  nowMs = Date.now(),
-  maxStaleMs = null,
-  requireClosed = true,
-  allowSynthetic = false
-} = {}) {
-  const tfMs = RESOLUTION_MS2[timeframe];
-  if (!tfMs) return { ok: false, state: "WAIT DATA", reason: `UNSUPPORTED_TIMEFRAME:${timeframe}`, candles: [] };
-  if (!Array.isArray(candles) || candles.length === 0) return { ok: false, state: "WAIT DATA", reason: "EMPTY_CANDLES", candles: [] };
-  const seenTs = /* @__PURE__ */ new Set();
-  const normalized = [];
-  for (let i = 0; i < candles.length; i++) {
-    const c = candles[i];
-    if (!c || typeof c !== "object") return { ok: false, state: "WAIT DATA", reason: `MALFORMED_CANDLE_AT_${i}`, candles: [] };
-    if (!allowSynthetic && (c.synthetic === true || c.mock === true || c.random === true || c.source === "synthetic" || c.source === "mock")) {
-      return { ok: false, state: "WAIT DATA", reason: "SYNTHETIC_OR_MOCK_REJECTED_IN_PROD", candles: [] };
-    }
-    const ts = Number(c.ts ?? c.time ?? c.timestamp);
-    const open = Number(c.open);
-    const high = Number(c.high);
-    const low = Number(c.low);
-    const close = Number(c.close);
-    const volume = Number(c.volume);
-    if (!Number.isFinite(ts) || ts <= 0) return { ok: false, state: "WAIT DATA", reason: `INVALID_TIMESTAMP_AT_${i}`, candles: [] };
-    if (![open, high, low, close, volume].every(Number.isFinite) || open <= 0 || high <= 0 || low <= 0 || close <= 0 || volume < 0) {
-      return { ok: false, state: "WAIT DATA", reason: `MALFORMED_OHLCV_AT_${i}`, candles: [] };
-    }
-    if (high < Math.max(open, close) || low > Math.min(open, close) || high < low) {
-      return { ok: false, state: "WAIT DATA", reason: `INVALID_OHLC_BOUNDS_AT_${i}`, candles: [] };
-    }
-    if (ts % tfMs !== 0) return { ok: false, state: "WAIT DATA", reason: `MISALIGNED_TIMESTAMP_AT_${i}`, candles: [] };
-    if (requireClosed && ts + tfMs > nowMs) return { ok: false, state: "WAIT DATA", reason: `UNCLOSED_OR_FUTURE_CANDLE_AT_${i}`, candles: [] };
-    if (seenTs.has(ts)) return { ok: false, state: "WAIT DATA", reason: `DUPLICATE_CANDLE_TS_${ts}`, candles: [] };
-    seenTs.add(ts);
-    if (i > 0) {
-      const prevTs = normalized[i - 1].ts;
-      if (ts < prevTs) return { ok: false, state: "WAIT DATA", reason: `UNSORTED_CANDLES_AT_${i}`, candles: [] };
-      if (ts - prevTs !== tfMs) return { ok: false, state: "WAIT DATA", reason: `MISSING_GAP_CANDLE_BETWEEN_${prevTs}_AND_${ts}`, candles: [] };
-    }
-    normalized.push({ ts, open, high, low, close, volume });
-  }
-  const lastCandle = normalized[normalized.length - 1];
-  const staleThreshold = maxStaleMs ?? tfMs * 3;
-  if (nowMs - (lastCandle.ts + tfMs) > staleThreshold) {
-    return { ok: false, state: "WAIT DATA", reason: "STALE_CANDLE_FEED", candles: [] };
-  }
-  return { ok: true, state: "OK", reason: "VERIFIED", candles: normalized };
 }
 
 // src/github/reportPlan.mjs
@@ -5125,31 +5784,10 @@ function reportParts2({ market = "BTCUSD", strategies, decision, charts, events 
   const context = updates.join("\n");
   const eventClose = decision.closed ?? plan?.closed;
   const eventKey = Number.isSafeInteger(eventClose) ? [frame, eventClose - RESOLUTION_MS2[frame], ...decision.completedPlan ? [action] : []].join(":") : void 0;
-  return { eventKey, messages: textEnabled || ["BUY", "SELL"].includes(action) ? [lines.join("\n").slice(0, 3900)] : [], charts: charts.map((c, i) => ({
+  return { eventKey, messages: textEnabled ? [lines.join("\n").slice(0, 3900)] : [], charts: charts.map((c, i) => ({
     ...c,
     caption: [title, "Event close: " + stamp, c.caption, context.slice(i * 650, (i + 1) * 650)].filter(Boolean).join("\n").slice(0, 1e3)
-  })), fallback: "", silent: false };
-}
-
-// src/engine/mtfStatus.mjs
-var STATUS_TFS2 = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "1d"];
-function timeframeStatus2(candles, tf, nowMs = Date.now()) {
-  const span = RESOLUTION_MS2[tf];
-  if (!STATUS_TFS2.includes(tf)) return null;
-  const v = validateCandles2(candles, { timeframe: tf, nowMs });
-  if (!v.ok || v.candles.length < 200 || v.candles.at(-1).ts !== Math.floor(nowMs / span) * span - span) return null;
-  return statusAt2(v.candles, tf, computeIndicatorBundle2(v.candles), v.candles.length - 1);
-}
-function statusAt2(rows, tf, b, i) {
-  if (i < 199) return null;
-  const c = rows[i], adx = b.adx14[i], wma = b.wma12[i], ema = b.ema21[i];
-  if (![adx, wma, ema].every(Number.isFinite)) return null;
-  const zone = evaluateMaZone2(c.close, wma, ema);
-  return { tf, ts: c.ts, price: c.close, adx, wma12: wma, ema21: ema, status: adx < 20 ? "CHOPPY" : zone.allowedSide === "LONG" ? "BULLISH" : zone.allowedSide === "SHORT" ? "BEARISH" : "MIXED" };
-}
-function statusTransition2(market, previous, current) {
-  if (!current || !previous || previous.tf !== current.tf || current.ts <= previous.ts || current.status === previous.status) return null;
-  return { id: [market, current.tf, current.ts, current.status].join(":"), market, ...current, previousStatus: previous.status, entryAuthorized: false };
+  })), fallback: "", silent: !textEnabled && !charts.length };
 }
 
 // src/engine/mtfCrossovers.mjs
@@ -5236,7 +5874,7 @@ function hlcOverlays2(candles, b = computeIndicatorBundle2(candles), { span, ses
 function overlayPreferences2(overlays, saved = {}) {
   return Object.fromEntries(Object.entries(overlays).map(([key, v]) => {
     const p = saved[key] ?? {};
-    return [key, { ...v, enabled: typeof p.enabled === "boolean" ? p.enabled : /^(WMA12[HCL]|EMA21C|EMA50C|WMA144[HCL]|EMA200C|VWAPC)$/.test(key), width: Number.isInteger(p.width) && p.width >= 1 && p.width <= 5 ? p.width : 2, style: ["solid", "dashed", "dotted"].includes(p.style) ? p.style : v.style }];
+    return [key, { ...v, enabled: typeof p.enabled === "boolean" ? p.enabled : /^(WMA12[HCL]|EMA21C|EMA50[HCL]|WMA144[HCL]|EMA200[HCL]|VWAPC)$/.test(key), width: Number.isInteger(p.width) && p.width >= 1 && p.width <= 5 ? p.width : 2, style: ["solid", "dashed", "dotted"].includes(p.style) ? p.style : v.style }];
   }));
 }
 
@@ -5534,10 +6172,10 @@ function decisionText2(s) {
 var keys2 = ["WMA12C", "WMA144C", "EMA21C", "EMA50C", "EMA200C", "VWAPC"];
 var allLines2 = ["AVWAP30M", "VWAP_STANDARD", ...Object.keys(extraLines2), ...keys2, ...["WMA12", "WMA144", "EMA21", "EMA50", "EMA200", "VWAP"].flatMap((k) => [k + "H", k + "L"]), "VWAPC"];
 var HD_INDICATORS = Object.freeze(["WMA12H", "WMA12C", "WMA12L", "EMA21C", "EMA50H", "EMA50C", "EMA50L", "WMA144H", "WMA144C", "WMA144L", "EMA200H", "EMA200C", "EMA200L", "VWAPC"]);
-var selectedIndicators2 = HD_INDICATORS.filter((k) => !/^EMA(50|200)[HL]$/.test(k));
+var selectedIndicators2 = HD_INDICATORS;
 var mainFrames = STATUS_TFS2;
 var marketPrice = (market, x) => Number.isFinite(x) ? x.toFixed(["XRPUSD", "SOLUSD"].includes(market) ? 4 : 2) : "WAIT DATA";
-var fmt3 = (x) => Number.isFinite(x) ? x.toFixed(2) : "\u2014";
+var fmt4 = (x) => Number.isFinite(x) ? x.toFixed(2) : "\u2014";
 function monitorSettings2(raw) {
   const defaults = { ...entryDefaults2, markets: ["BTCUSD"], every5mStatus: false, buyEntry: true, sellEntry: true, retestEntry: true, directionAlerts: true, candleRecovery: true, directionInterval: 15, imageMode: "change", rangeMode: "AUTO_ATR", rangeAtr: 3, rangePercent: 1, rangePoints: 1e3, masterTheme: "dark", layout: "grid", signalTf: "5m", night: false, nightStart: "22:00", nightEnd: "06:00", rr: 3, volumeFilter: false, volumeMA: "SMA20", multiplier: 1, images: [], strategies: [], details: true, alertFrames: STATUS_TFS2, frames: STATUS_TFS2, summary: false, widths: {}, colors: {}, styles: {}, indicators: selectedIndicators2, alerts: ["status", "cross", "break", "retest"], charts: true, hdChart: false, darkChart: false, telegramText: true, master: true, volume: false, atr: false, levels: false };
   const input = raw === void 0 ? {} : JSON.parse(raw);
@@ -5691,7 +6329,7 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
   const fresh = (frame, ts) => ts + RESOLUTION_MS2[frame] > Math.floor(nowMs / RESOLUTION_MS2[tf]) * RESOLUTION_MS2[tf] - RESOLUTION_MS2[tf];
   function change(e) {
     if (!e || !s.alertFrames.includes(e.tf) || !s.alerts.includes(e.pair ? "cross" : "status") || e.ts + RESOLUTION_MS2[e.tf] <= (lastCloses[e.tf] ?? 0)) return;
-    const message = e.pair ? e.pair.join(" / ") + " crossed " + e.direction + " | close " + fmt3(e.price) + " | " + e.pair[0] + " " + fmt3(e.values?.[0]) + " | " + e.pair[1] + " " + fmt3(e.values?.[1]) : e.previousStatus + " \u2192 " + e.status + " | close " + fmt3(e.price) + " | WMA12 " + fmt3(e.wma12) + " | EMA21 " + fmt3(e.ema21);
+    const message = e.pair ? e.pair.join(" / ") + " crossed " + e.direction + " | close " + fmt4(e.price) + " | " + e.pair[0] + " " + fmt4(e.values?.[0]) + " | " + e.pair[1] + " " + fmt4(e.values?.[1]) : e.previousStatus + " \u2192 " + e.status + " | close " + fmt4(e.price) + " | WMA12 " + fmt4(e.wma12) + " | EMA21 " + fmt4(e.ema21);
     events.push({ frame: e.tf, close: e.ts + RESOLUTION_MS2[e.tf], message });
   }
   for (const e of changes) if (!fastFrames2.includes(e.tf) && fresh(e.tf, e.ts)) change(e);
@@ -5736,9 +6374,16 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
       if (close2 > (lastCloses[frame] ?? 0)) events.push({ frame, close: close2, message });
     };
     const enabled = s.alertFrames.includes(frame);
+    if (enabled && s.alerts.includes("retest") && s.retestEntry) {
+      for (let i = first; i < rows.length; i++) {
+        if (nowMs - (rows[i].ts + span) > 6e5) continue;
+        for (const r of maRetests629(rows, o, s.indicators.filter((k) => HD_INDICATORS.includes(k)), i, span, nowMs))
+          emit(i, r.indicator + " RETEST CONFIRMED " + (r.side === "BUY" ? "LONG" : "SHORT") + " | CLOSE " + r.side + " | MA " + fmt4(r.value) + " | PRICE " + fmt4(r.price));
+      }
+    }
     const { state } = replayRange2(rows, frame, b, o, (i, event) => {
       if (enabled && i >= first && s.alerts.includes(event.phase.startsWith("RETEST") ? "retest" : "break"))
-        emit(i, event.phase + " " + fmt3(event.low) + " \u2013 " + fmt3(event.high));
+        emit(i, event.phase + " " + fmt4(event.low) + " \u2013 " + fmt4(event.high));
     });
     const selected = enabled && s.strategies.length ? strategyEvents2(rows, b, s, first, emit) : null;
     const price = (k) => o[k].values.at(-1);
@@ -5780,13 +6425,10 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
         const strongShort = prior.close >= wLow.at(-2) && c.close < wLow.at(-1);
         const vwapUp = prior.close <= vwap.at(-2) && c.close > vwap.at(-1);
         const vwapDown = prior.close >= vwap.at(-2) && c.close < vwap.at(-1);
-        if (s.alerts.includes("break") && strongLong) events.push({ frame, close: closedNow, message: "STRONG LONG \u2022 close above WMA12 HIGH " + fmt3(wHigh.at(-1)) });
-        if (s.alerts.includes("break") && strongShort) events.push({ frame, close: closedNow, message: "STRONG SHORT \u2022 close below WMA12 LOW " + fmt3(wLow.at(-1)) });
-        if (s.alerts.includes("cross") && vwapUp) events.push({ frame, close: closedNow, message: "VWAP CROSSOVER ABOVE \u2022 close " + fmt3(c.close) + " \u2022 VWAP " + fmt3(vwap.at(-1)) });
-        if (s.alerts.includes("cross") && vwapDown) events.push({ frame, close: closedNow, message: "VWAP CROSSOVER BELOW \u2022 close " + fmt3(c.close) + " \u2022 VWAP " + fmt3(vwap.at(-1)) });
-        const priorVwapSide = prior.close >= vwap.at(-2), retestLong = priorVwapSide && c.low <= vwap.at(-1) && c.close > vwap.at(-1), retestShort = !priorVwapSide && c.high >= vwap.at(-1) && c.close < vwap.at(-1);
-        if (s.alerts.includes("retest") && retestLong) events.push({ frame, close: closedNow, message: "VWAP RETEST CONFIRMED LONG \u2022 " + fmt3(vwap.at(-1)) });
-        if (s.alerts.includes("retest") && retestShort) events.push({ frame, close: closedNow, message: "VWAP RETEST CONFIRMED SHORT \u2022 " + fmt3(vwap.at(-1)) });
+        if (s.alerts.includes("break") && strongLong) events.push({ frame, close: closedNow, message: "STRONG LONG \u2022 close above WMA12 HIGH " + fmt4(wHigh.at(-1)) });
+        if (s.alerts.includes("break") && strongShort) events.push({ frame, close: closedNow, message: "STRONG SHORT \u2022 close below WMA12 LOW " + fmt4(wLow.at(-1)) });
+        if (s.alerts.includes("cross") && vwapUp) events.push({ frame, close: closedNow, message: "VWAP CROSSOVER ABOVE \u2022 close " + fmt4(c.close) + " \u2022 VWAP " + fmt4(vwap.at(-1)) });
+        if (s.alerts.includes("cross") && vwapDown) events.push({ frame, close: closedNow, message: "VWAP CROSSOVER BELOW \u2022 close " + fmt4(c.close) + " \u2022 VWAP " + fmt4(vwap.at(-1)) });
         if (previousPlan && s.alerts.includes("status")) {
           const long = previousPlan.side === "BUY", highCross = prior.close >= wHigh.at(-2) && c.close < wHigh.at(-1), lowCross = prior.close <= wLow.at(-2) && c.close > wLow.at(-1), closeCross = long ? prior.close >= wClose.at(-2) && c.close < wClose.at(-1) : prior.close <= wClose.at(-2) && c.close > wClose.at(-1);
           if (long && highCross || !long && lowCross) events.push({ frame, close: closedNow, message: "WAIT FOR EXIT \u2022 " + previousPlan.side + " WMA12 channel warning" });
@@ -5796,13 +6438,13 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
       }
       if (candidate && primary.warning) events.push({ frame, close: c.ts + span, message: primary.warning });
       if (candidate && primary.closeCrossover && s.alertFrames.includes(frame) && s.alerts.includes("cross"))
-        events.push({ frame, close: c.ts + span, message: "WMA12 CLOSE CROSSOVER " + primary.closeCrossover + " \u2022 information only \u2022 close " + fmt3(c.close) + " \u2022 WMA12C " + fmt3(o.WMA12C.values.at(-1)) });
+        events.push({ frame, close: c.ts + span, message: "WMA12 CLOSE CROSSOVER " + primary.closeCrossover + " \u2022 information only \u2022 close " + fmt4(c.close) + " \u2022 WMA12C " + fmt4(o.WMA12C.values.at(-1)) });
       if (recovery.gap || recovery.missed) lines.push(frame + " RECOVERY: " + (recovery.gap ? "HISTORY GAP" : "MISSED CANDLES - HISTORICAL ENTRY NOT AUTHORIZED"));
       if (!recovery.gap) {
         if (s.candleRecovery && recovery.missed && !previousPlan && !s.strategies.length && !s.volumeFilter) {
           for (const missed of replayMissedEntries(histories, frame, recovery.pending)) {
             if (missed.side === direction2) missedEntry = { ...missed, frame };
-            lines.push(frame + " MISSED " + missed.side + " " + formatIstTimestamp2(missed.closedAt) + " " + fmt3(missed.price) + " WAIT FOR RETEST");
+            lines.push(frame + " MISSED " + missed.side + " " + formatIstTimestamp2(missed.closedAt) + " " + fmt4(missed.price) + " WAIT FOR RETEST");
           }
         }
         fastCloses[frame] = recovery.last;
@@ -5811,7 +6453,7 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
       const filterBlocked = primary.action === "WAIT" && candidate?.action !== "WAIT";
       const gated = previousPlan ? candidate : candidate && (candidate.action === "WAIT" || allowed(candidate.action) && !filterBlocked) ? candidate : null;
       const retest2 = !previousPlan && !recovery.gap && recovery.pending.length && first < rows.length ? retestCandidate(rows, b, direction2) : null;
-      if (retest2) lines.push(frame + " RESEARCH RETEST " + retest2.action + " " + fmt3(retest2.zoneLow) + " / " + fmt3(retest2.zoneHigh));
+      if (retest2) lines.push(frame + " RESEARCH RETEST " + retest2.action + " " + fmt4(retest2.zoneLow) + " / " + fmt4(retest2.zoneHigh));
       decision = reportPlan2({ ...product !== void 0 || market !== "BTCUSD" ? { market, product } : {}, rows, frame, nowMs, signal: gated, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr, signalOnly: true });
       decision.checks = primary.checks;
       decision.rawCandidate = primary.rawCandidate;
@@ -5834,18 +6476,57 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
     const maLevels = [...keys2, "AVWAP1H", "AVWAP4H"].map((name) => ({ name, value: o[name]?.values.at(-1) })).filter((x) => Number.isFinite(x.value));
     const maSupport = maLevels.filter((x) => x.value < c.close).sort((a, b2) => b2.value - a.value)[0] ?? null;
     const maResistance = maLevels.filter((x) => x.value > c.close).sort((a, b2) => a.value - b2.value)[0] ?? null;
-    if (summarize) summaryPanels.push({ tf: frame, candleColor: c.close > c.open ? "BLUE" : c.close < c.open ? "RED" : "DOJI", channel, maSupport, maResistance, closedAt: c.ts + span, close: c.close, above: displayAbove, below: displayBelow, total: displayValues.length, direction: displayDirection, maStates: [...keys2, "AVWAP1H", "AVWAP4H"].map((k) => {
-      const v = o[k]?.values.at(-1);
-      return !Number.isFinite(v) ? "MISSING" : c.close > v ? "ABOVE" : c.close < v ? "BELOW" : "EQUAL";
-    }), maValues: HD_INDICATORS.map((name) => ({ name, source: name.endsWith("H") ? "high" : name.endsWith("L") ? "low" : "close", price: o[name]?.values.at(-1) })), ...display, maTrend, atr: s.atr ? b.atr14.at(-1) : null, phase: state?.phase ?? null });
+    if (summarize) summaryPanels.push({
+      tf: frame,
+      candle: {
+        ts: c.ts,
+        open: c.open,
+        high: c.high,
+        low: c.low,
+        close: c.close,
+        volume: c.volume
+      },
+      volumeInfo: volumeStrength2(rows, {
+        tf: frame,
+        nowMs: c.ts + span,
+        volumeMA: s.volumeMA
+      }),
+      rsi: b.rsi14?.at(-1),
+      adx: b.adx14?.at(-1),
+      crosses: chartCrosses629(
+        rows,
+        o,
+        span,
+        latestMaCrosses2(rows, b, span)
+      ),
+      candleColor: c.close > c.open ? "BLUE" : c.close < c.open ? "RED" : "DOJI",
+      channel,
+      maSupport,
+      maResistance,
+      closedAt: c.ts + span,
+      close: c.close,
+      above: displayAbove,
+      below: displayBelow,
+      total: displayValues.length,
+      direction: displayDirection,
+      maStates: [...keys2, "AVWAP1H", "AVWAP4H"].map((k) => {
+        const v = o[k]?.values.at(-1);
+        return !Number.isFinite(v) ? "MISSING" : c.close > v ? "ABOVE" : c.close < v ? "BELOW" : "EQUAL";
+      }),
+      maValues: HD_INDICATORS.map((name) => ({ name, source: name.endsWith("H") ? "high" : name.endsWith("L") ? "low" : "close", price: o[name]?.values.at(-1) })),
+      ...display,
+      maTrend,
+      atr: s.atr ? b.atr14.at(-1) : null,
+      phase: state?.phase ?? null
+    });
     if (!visible) continue;
     const latestCross = chartCrosses629(rows, o, span, latestMaCrosses2(rows, b, span));
-    const priceCrossText = latestCross.filter((e) => Number.isFinite(e.price) && Number.isFinite(e.value)).map((e) => (e.fresh ? "NEW " : "OLD ") + e.pair + " " + e.direction + " " + formatIstTimestamp2(e.closedAt) + " PRICE " + fmt3(e.price) + " LINE " + fmt3(e.value) + " DIFF " + fmt3(e.difference)).join(" | ");
+    const priceCrossText = latestCross.filter((e) => Number.isFinite(e.price) && Number.isFinite(e.value)).map((e) => (e.fresh ? "NEW " : "OLD ") + e.pair + " " + e.direction + " " + formatIstTimestamp2(e.closedAt) + " PRICE " + fmt4(e.price) + " LINE " + fmt4(e.value) + " DIFF " + fmt4(e.difference)).join(" | ");
     const visibleIndicators = s.indicators.filter((k) => o[k]?.enabled !== false);
     const indicatorDetails = visibleIndicators.map((name) => {
       const source2 = name.endsWith("H") ? "high" : name.endsWith("L") ? "low" : name === "VWAPC" ? "close" : "close";
       const value = price(name);
-      return name + " source " + source2 + " " + fmt3(value) + " \u0394 " + fmt3(value - c.close);
+      return name + " source " + source2 + " " + fmt4(value) + " \u0394 " + fmt4(value - c.close);
     }).join(" \xB7 ");
     const levelDetails = visibleIndicators.map((name) => ({ name, value: price(name) })).filter((x) => Number.isFinite(x.value));
     const nearestSupports = levelDetails.filter((x) => x.value < c.close).sort((a, b2) => b2.value - a.value).slice(0, 3);
@@ -5865,11 +6546,11 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
       "SIGNAL: " + display.signal + " / " + display.statusText,
       display.levelText,
       priceCrossText,
-      frame + " \u2022 " + formatIstTimestamp2(c.ts + RESOLUTION_MS2[frame]) + " \u2022 " + marketPrice(market, c.close) + " \u2022 OHLC " + fmt3(c.open) + " / " + fmt3(c.high) + " / " + fmt3(c.low) + " / " + fmt3(c.close),
+      frame + " \u2022 " + formatIstTimestamp2(c.ts + RESOLUTION_MS2[frame]) + " \u2022 " + marketPrice(market, c.close) + " \u2022 OHLC " + fmt4(c.open) + " / " + fmt4(c.high) + " / " + fmt4(c.low) + " / " + fmt4(c.close),
       "MA ALIGNMENT " + indicatorAlignment + " \u2022 price above " + indicatorAbove + " / below " + indicatorBelow + " of " + visibleIndicators.length,
       "INDICATORS: " + indicatorDetails,
-      "NEAREST SUPPORTS " + nearestSupports.map((x) => x.name + " " + fmt3(x.value) + " \u0394 " + fmt3(x.value - c.close)).join(" / "),
-      "NEAREST RESISTANCES " + nearestResistances.map((x) => x.name + " " + fmt3(x.value) + " \u0394 +" + fmt3(x.value - c.close)).join(" / "),
+      "NEAREST SUPPORTS " + nearestSupports.map((x) => x.name + " " + fmt4(x.value) + " \u0394 " + fmt4(x.value - c.close)).join(" / "),
+      "NEAREST RESISTANCES " + nearestResistances.map((x) => x.name + " " + fmt4(x.value) + " \u0394 +" + fmt4(x.value - c.close)).join(" / "),
       "CROSSOVERS " + (latestCross.slice(0, 3).map((x) => (x.fresh ? "FRESH " : "HISTORICAL ") + x.pair + " " + x.direction + " " + formatIstTimestamp2(x.closedAt)).join(" | ") || "NONE"),
       "BREAKOUT " + (breakout || (activePhase === "BREAKOUT" ? "ACTIVE" : "NONE")) + " \u2022 BREAKDOWN " + (breakdown || (activePhase === "BREAKDOWN" ? "ACTIVE" : "NONE")) + " \u2022 RETEST " + (retest || (/^RETEST_/.test(activePhase) ? activePhase : "NONE"))
     ].filter(Boolean).join("\n");
@@ -5948,7 +6629,7 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
   const targetStatus = [1, 2, 3, 5].map((r) => {
     const target = plan && risk > 0 ? plan.entry + direction * risk * r : null;
     const hit = Number.isFinite(target) && activeRows.some((c) => direction > 0 ? c.high >= target : c.low <= target);
-    return "T" + r + " " + (Number.isFinite(target) ? fmt3(target) + " " + (hit ? "HIT" : "PENDING") : "N/A");
+    return "T" + r + " " + (Number.isFinite(target) ? fmt4(target) + " " + (hit ? "HIT" : "PENDING") : "N/A");
   }).join(" | ");
   const slHit = !!plan && activeRows.some((c) => direction > 0 ? c.low <= plan.stop : c.high >= plan.stop);
   const crossDetails = (signalPanel?.crosses ?? []).slice(0, 3).map((x) => (x.fresh ? "FRESH " : "HISTORICAL ") + x.pair + " " + x.direction + " " + formatIstTimestamp2(x.closedAt)).join(" | ") || "NONE";
@@ -5957,8 +6638,8 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
   const retestDetails = signalPanel?.retest || (/^RETEST_/.test(signalPanel?.phase ?? "") ? signalPanel.phase : "NONE");
   const sharedDetails = [
     "MARKET " + market + " \u2022 " + s.signalTf + " \u2022 " + (current ? formatIstTimestamp2(current.ts + RESOLUTION_MS2[s.signalTf]) : "WAIT DATA"),
-    "SIGNAL " + signal + " \u2022 STATUS " + decision.action + " \u2022 ENTRY " + (plan ? fmt3(plan.entry) : "WAIT") + " \u2022 CURRENT " + fmt3(current?.close),
-    "ORIGINAL SL " + (plan ? fmt3(plan.stop) : "N/A") + " \u2022 SL HIT " + (slHit || decision.action === "SL" ? "YES" : "NO"),
+    "SIGNAL " + signal + " \u2022 STATUS " + decision.action + " \u2022 ENTRY " + (plan ? fmt4(plan.entry) : "WAIT") + " \u2022 CURRENT " + fmt4(current?.close),
+    "ORIGINAL SL " + (plan ? fmt4(plan.stop) : "N/A") + " \u2022 SL HIT " + (slHit || decision.action === "SL" ? "YES" : "NO"),
     targetStatus,
     "TARGET HIT " + ([1, 2, 3, 5].some((r) => {
       const target = plan && risk > 0 ? plan.entry + direction * risk * r : null;
@@ -5982,13 +6663,19 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
         action: decision.action,
         reason: decision.reason,
         sharedDetails,
-        studies: summaryPanels.filter((p) => p.maValues).map((p) => p.tf + " " + p.maValues.map((v) => v.name + "(" + v.source + ") " + fmt3(v.price)).join(" | ")).join("\n"),
+        studies: summaryPanels.filter((p) => p.maValues).map((p) => p.tf + " " + p.maValues.map((v) => v.name + "(" + v.source + ") " + fmt4(v.price)).join(" | ")).join("\n"),
         events: events.slice(-5).map((e) => e.frame + " " + formatIstTimestamp2(e.close) + " " + e.message)
       },
       caption: "Image 3 \u2022 Master Summary \u2022 Research"
     });
   }
-  for (const chart of charts) chart.market = market;
+  for (const chart of charts) {
+    chart.market = market;
+    const prefix = "629 " + market;
+    if (!(chart.caption ?? "").startsWith(prefix)) {
+      chart.caption = prefix + "\n" + (chart.caption ?? "");
+    }
+  }
   const close = histories[s.signalTf]?.findLast((c) => c.ts + RESOLUTION_MS2[s.signalTf] <= nowMs)?.ts + RESOLUTION_MS2[s.signalTf];
   const delivery = directionDelivery({ vwapReference, rows: histories["15m"], nowMs, settings: s, previous: previousDirection ?? null }) ?? {};
   const waitMuted = decision.action === "WAIT" && !s.every5mStatus;
@@ -6006,7 +6693,14 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
   const fastEvents = events.filter((e) => fastFrames2.includes(e.frame));
   const latest = fastEvents.at(-1);
   const fastSummary = latest ? fastEvents.length + " fast candle event(s) \u2022 " + latest.frame + " " + formatIstTimestamp2(latest.close) + " \u2022 " + latest.message : null;
-  return { dataReasons, report, decision, missedEntry, nextDirection: delivery?.nextState, muted: quietTime2(s, nowMs), charts, fastCloses, fastSummary, details: s.details, triggered: triggers.length > 0, text: [...s.strategies.length ? [s.strategies.join(" + ")] : [], s.signalTf + " \u2022 " + decision.action, ...triggers, ...lines].join("\n\n") };
+  const eventReports = eventReports629({
+    market,
+    events,
+    charts,
+    settings: s,
+    nowMs
+  });
+  return { eventReports, approvedEvents: approved629Events(events, nowMs), dataReasons, report, decision, missedEntry, nextDirection: delivery?.nextState, muted: quietTime2(s, nowMs), charts, fastCloses, fastSummary, details: s.details, triggered: triggers.length > 0, text: [...s.strategies.length ? [s.strategies.join(" + ")] : [], s.signalTf + " \u2022 " + decision.action, ...triggers, ...lines].join("\n\n") };
 }
 
 // src/github/monitorStore.mjs
@@ -6024,7 +6718,7 @@ async function readMonitor2(env) {
   if (alertControlsVersion !== void 0 && alertControlsVersion !== 1) throw Error("INVALID_SETTINGS");
   const settings = monitorSettings2(JSON.stringify(preferences));
   if (raw !== void 0 && alertControlsVersion !== 1) {
-    Object.assign(settings, { markets: ["BTCUSD"], charts: true, hdChart: false, darkChart: false, summary: false, images: [] });
+    Object.assign(settings, { markets: ["BTCUSD"], charts: true, hdChart: false, darkChart: false, telegramText: true, summary: false, images: [] });
   }
   settings.every5mStatus = false;
   return settings;
@@ -6130,7 +6824,7 @@ async function drain2(db, transport, now = Date.now(), env = {}) {
     const photo = typeof parts[i] !== "string";
     const current = await readMonitor2({ ...env, CONTROL_DB: db });
     if (!current.markets.includes(id.split(":")[1]) || quietTime2(current, now)) return result("MUTED");
-    if (photo && !enabledAlertPhoto(parts[i], current)) {
+    if (photo && !enabledAlertPhoto(parts[i], current) || !photo && current.telegramText === false) {
       const next2 = i + 1, state2 = next2 === parts.length ? "DONE" : "READY";
       const saved2 = await run(`UPDATE v16_telegram_outbox SET state=?,part=?,attempts=0,payload=CASE WHEN ?='READY' THEN payload ELSE '' END
     WHERE account='ASSTRADES' AND id=? AND state='READY' AND part=? AND ${active2}`, state2, next2, state2, id, i);
@@ -6230,8 +6924,8 @@ function deliveryLedger2(db, provider = "GITHUB") {
     }
   };
 }
-async function deliverResearchEvents2({ events, tf, ledger, senders, approved = false }) {
-  if (approved !== true) throw Error("DELIVERY_NOT_APPROVED");
+async function deliverResearchEvents2({ events, tf, ledger, senders, approved: approved2 = false }) {
+  if (approved2 !== true) throw Error("DELIVERY_NOT_APPROVED");
   const results = [];
   for (const event of events) {
     const send = senders[event.channel];
@@ -6463,420 +7157,6 @@ async function loadCompletedCandles2(t, { market = "BTCUSD", fetchFn = fetch, no
   return d.candles.slice(-500);
 }
 
-// src/github/chartLabels.mjs
-var glyphMasks2 = /* @__PURE__ */ new Map();
-var chartAlphabet2 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.-/: +";
-var coverage2 = Uint8Array.from(atob("AAAAAAIAN6Tg+vviqT4AAgAAAAAAAAADAHP4///8/P//+38AAwAAAAAAAwBh///8//////z+/3AAAwAAAAEBFu79/P/2npzz//z89h8AAgAABABz//v9+kYAADr2/vr/hAAEAAABAMP++f+zAAYHAKX/+f7RAgEBAQAT7//6/2wCBQUCXf/7//ceAAIDADP//v3/RAIBAAI2//79/0EAAwMATP/8/v8vAAoMACT5//v/WwAEBABb//v//RpD3+NQD/T/+v9qAAQEAGL/+//5Gcr//9oV7//6/3EABAQAYP/7//sWmv//qQ/x//r/bwAEBABV//v//iQJdXkOGfb/+v9lAAQDAEH//f7/NwAAAAAr/f/8/1AABAIAJfv/+/9UAQgHAkX//f7+MgADAQAH3v/5/4gABgYBef/5/+kOAAEAAwCj/vn/3AQAAADR//n+sgADAAADAET/+/3/pSMgm//9+/9TAAQAAAACAbr/+f7/+vj//vn/yAQCAQAAAAIBHd7///r+/vr//+cmAAIAAAAAAAIAG6n3//////mxIwACAAAAAAAAAAIAAC5piotsMgAAAgAAAAAAAAAAAAYoVoeQjpB4AAABAAAAAAABABGn2Pb//////+EAAAEAAAAAAAIAH////Pv9/Pr80gAAAQAAAAAAAgAc9P////z//f/VAAABAAAAAAACAB/sy49GhP/6/9UAAAEAAAAAAAAACBwAAABu//n/1QAAAQAAAAAAAAAAAAEIA3P/+f/VAAABAAAAAAAAAAACAAQAcv/5/9UAAAEAAAAAAAAAAAAABABy//n/1QAAAQAAAAAAAAAAAAAEAHL/+f/VAAABAAAAAAAAAAAAAAQAcv/5/9UAAAEAAAAAAAAAAAAABABy//n/1QAAAQAAAAAAAAAAAAAEAHL/+f/VAAABAAAAAAAAAAAAAAQAcv/5/9UAAAEAAAAAAAAAAAAABABy//n/1QAAAQAAAAAAAAACBAQIBHT/+f/WBAQFBAMAAAAAAAAAAAAAZ//5/9IAAAAAAAAAAAIAM358gH64//z/6n5+fn5lAAAABABv///////+//7//////9sAAAAEAGj++v7+///////+/vz+ywAAAAQAY/Lu8vLy8vLy8vLy8PLCAAAAAAALGxsbGxsbGxsbGxsbGxYAAAAAABRVmMzr/P3v0JEyAAAAAAAAAQAS2f/////8/P7///eMBAIBAAABABjx/P////////78//+gAAIAAAEAF/z/3aFuUmCg/P79+v9DAAMAAQAYqE0IAAAAAABb/v37/pYABAAAAAIAAAADBAMEAwDV//n/sgADAAAAAAIDAQAAAAABAMf/+f6oAAQAAAAAAAAAAAAAAgIY8f/6/3EABAAAAAAAAAAAAAAFAJf/+v3xGQACAAAAAAAAAAAABQBe//z5/2oAAwAAAAAAAAAAAAUAUPv8+f+eAAMAAAAAAAAAAAAEAFD6/vn/pgICAQAAAAAAAAAABQBS+/75/58AAgEAAAAAAAAAAAQAVf39+v+TAAIBAAAAAAAAAAAFAFn+/fr/hQADAQAAAAAAAAAAAwBe//3//3kACAUEBAQDAAAAAAIAY//8/O5TAAAAAAAAAAAAAAADAFP//Pz/yXSCfn5+fn1+XAABAAQAiP75//7////////////HAAIABACB///////+/v7+/v77/rkAAgAEAHry7vLy8vLy8vLy8u/ysQACAAAADhsbGxsbGxsbGxsbGxsUAAAAAAEBIWafz+v7/vTapk0AAAEAAAAAAwCp//////z7/v///7MYAAIAAAADAKr5+/////////z8/84LAQEAAAMAt//wzKeQkrn8//75/2sABAAAAQBqXxsAAAAAADvs/vr9sQADAAAAAAAAAAADBAQGAJH/+P+/AAIAAAAAAgQCAQMDAgIAl//3/aYABAAAAAAAAAAAAAAABVbz+vv/SAADAAAAAAADAEG3tLva/////4EAAgAAAAAAAAQAX//////9758yAAIAAAAAAAAABABe//////vxslcCAAEAAAAAAAADAErPzNPt/////7QLAgEAAAAAAAAAAAAAABVn8vv4/5IAAwAAAAAAAAAAAQEAAABg//v99BcAAgAAAQEAAAAAAAADAxHu//z/QQADAAAAAAQEAwIBAQMDC+v/+/5NAAMBABAJAAAAAAAAAABh//z+/zgAAwQAXN2WXjgiFhgyhPj+/P3qDgABBABZ//////nz8/////35/3wAAwAEAGH//Pv8/v///Pn///+nBAIBAAMAOMXt//////////vMYwABAQAAAAAAABtCZoCNjoFhMwIAAQEAAAAAAAAAAAAAAAIANZCOjpBAAAIAAAAAAAAAAAABAgzY/////3gABAAAAAAAAAAAAAQAnP/5/Pj8cQAEAAAAAAAAAAADAFL/+v7/+/9yAAQAAAAAAAAAAgEZ6v3////7/3IABAAAAAAAAAAEALL//8TK//n/cgAEAAAAAAAABABp//v1JLz/+P9yAAQAAAAAAAIAKPX7/2oAzP/4/3IABAAAAAABAwPI//+xAAHH//j/cgAEAAAAAAQAgf/86BgBAMf/+P9yAAQAAAADADv9+/9QAAUBx//4/3MBBQAAAQEO2f7/kwAAAADG//j/cAABAAAEAI///dkZERAQD8r/+P96DxEAAAMAuP788+vt7e3t+//+//Pt0AYAAwCu+/j+/////////////f/gBgADAL///////////////////+8GAAIAZI+Nj4+Pj4+P5v/8/8CPfwMAAAAAAAAAAAAAAADD//f/aAAAAAAAAAMEBAQEBAQFBMf+9/50BAgAAAAAAAAAAAAAAAEAyv/8/3QABAAAAAAAAAAAAAAAAQC98uzybAAEAAAAAAAAAAAAAAAAABUbGxsMAAAAAAACADCQjpCQkJCQkJCPkHcAAAAAAAMAW///////////////3gAAAAAAAwBV/Pn8/v///////f/TAAAAAAADAFb//P/18vLy8vLw8sgAAAAAAAMAVv/6/1QUFxQUFBQUEQAAAAAAAwBW//r/RAABAAAAAAAAAAAAAAADAFb/+v85AAAAAAABBAEAAAAAAAMAVv/7/pGQqqF/QwIAAwAAAAAAAwBW//z9////////y0EAAwAAAAADAFX7/f//////+Pz//VcAAgAAAAMAW//40rCluOr//vv/+CoBAgAAAgBCgCYAAAAAE4f//fr/pwADAAAAAAAAAAADBAIAAJn/+v7rDwABAAAAAQQCAAAAAAQCM//9/v4uAAMAAAABAAAAAAAAAgEm/f/9/zcAAwAAAAAEAwIBAQIHAEf//P/9KgACAAAJDQAAAAAAAAAJxf76/uMKAAECACTdl1QtGBYrX87//vr/kAADAAIAIPv///7z8v3///z6/+MWAQIAAgAk///7/f///fn8///dLgACAAABABOx5//////////ijBQAAgAAAAAAAAATPWKAjYtzRxAAAAIAAAAAAAAAAAEAADaS0fD9+N2rWwoBAQAAAAABAAqX+f///vz9////QAADAAAAAQIJvv/++v////////tCAAMAAAADAJD/+P3/yHdTW4vS/0cAAwAAAgAn+/z8/4QAAAAAAAJbLgACAAAEAIT/+P+7AAYIBwcHAAAAAAAAAAEAyf76/1AAAAAAAAAABgEAAAABABPu///0DSV1n6iSXRIAAgAAAAIALP7+/9x69f//////5VUAAgAAAwA9//3//P//////+vv//0oAAwADAEX//f///f/FpM7//vv/3QkBAQMAQ//9//3+ZgAAAIP//fz/SQADAwA6//78/8QAAgUAANv/+f6AAAQCACr9//r/iAIFAAQApP/3/5sABAEAFO7/+v96AQQABAGW//f/ngAEAAABzv/5/4wBBQAFAKj/9/6MAAQABACT/vn/zwAABAAH4//6/2IABAADADr//P3/gwoAEZ3//P34HgACAAACALP/+P3/4MXn//34/5UAAwAAAAIBGdf///v////7///FDAIBAAAAAAEAFZvv///////sjgwAAQAAAAAAAAIAACFcgo6DWx4AAAEAAAACACCQj5CQkJCQkJCQkI+QgwgAAQMAO//////////////////1EAABAwA4//7//////////fz7/OgQAAEDADXy8fLy8vLy8u/7//3+2wcBAQAABBQUFBQUFBYVLfL/+v99AAQAAAAAAAAAAAAAAAB0//v+8xsAAgAAAAABAQEBAQICCd//+f+gAAMAAAAAAAAAAAAABABV//z+/jYBAwAAAAAAAAAAAAACAMH++f/CAAIAAAAAAAAAAAAAAwE0/f78/1cABAAAAAAAAAAAAAADAJ7/+f/eCQEBAAAAAAAAAAAAAgAa8v76/3oABAAAAAAAAAAAAAAEAHr/+v7zGgACAAAAAAAAAAAAAAEI3v/5/58AAwAAAAAAAAAAAAAEAFX//P7+NAADAAAAAAAAAAAAAAIAwf74/sEAAgAAAAAAAAAAAAADATT+/vz/VQAEAAAAAAAAAAAAAAMAnv/5/94IAQEAAAAAAAAAAAACABnx/vn/eQAEAAAAAAAAAAAAAAQAff/+//UZAAEAAAAAAAAAAAABAQrS8u3ylAADAAAAAAAAAAAAAAAABR4bGxsHAQEAAAAAAAAAAAAAAAEAAmC55/z86L1mBgACAAAAAAACABq9/////Pz////GIgACAAAAAQEIzP/7/P/////9+//XDQEBAAAEAF7/+f7/q1xZo//++f9uAAQAAAQApf34/5oAAAAAif/4/bMAAwAAAgC3//r/OgMHBgMs//z/xQABAAAEAKb9+P9DAAcHADT/+v20AAMAAAMAWP/2/rQEAAABp/71/2gABAAAAAIDsP///8+HhMr///++BwIBAAAAAQEFdeT8//////zrgQkBAQAAAAABAABd2vz8///8++RqBQABAAAAAQIKtf////7W1fz////CDwIBAAADAJD/9//IMQMCLL7/9/+gAAMAAgAX9Pz98BsAAQEAEej+/PshAAIDAEL/+v+7AAQAAAUArP/5/1EABAMATP75/7oABAAABQCs//j+WwAEAwA3//3+7xcAAgIAEOf+/P9FAAMBAA3p/fv/wSkAACW7//z98hYAAQADAIH/+f3/+c3M9//9+P+SAAMAAAECCLf///z+///++///wg0CAQAAAAEABX3h////////5IUJAAEAAAAAAAEAAA9JdoyNeEwTAAABAAAAAAAAAwAfitLz/fXYlzAAAgAAAAAAAAIAUuj/////////9XUAAwAAAAADAD7+//v///n///v//2oAAwAAAAIDzv/5/9pOIDm1//v98xoAAQADADf//P34LQAAAAfd//n/dgAEAAQAb/74/8UABAEGAI7/+P7BAAEABACK//f/pwEEAAQBb//5/+sPAAEEAI7/9/+rAQMABAJz//r//SsAAgQAff74/9UABAQHAKH/+/3/QAADAwBR//z9/1oAAAAo8P7+/P9OAAQBABHt/fz++ZFce+T//f/8/1QABAADAHH/+/v+//////////z/UQAEAAADAI//////////xt3//P9EAAMAAAABAESi0ubgwHEO3f/9/i0AAwAAAAACAAABCgcAACX8/v/qDwABAAAAAAMGBAAAAAgAdf/4/rsAAgAAAAACAAAAAQIAAB7o/vn/ZgAEAAACADCoRhEAAApK2v/7/uQOAQEAAAIANP//6czG4P//+v7/TgADAAAAAgA1//z//////P///WgAAwAAAAACACjn////////8rA4AAMAAAAAAAAAABNCbIiOf1olAAADAAAAAAAAAAAAAAEAapCOjpByAAAAAAAAAAAAAAABAA/y//////wZAAIAAAAAAAAAAAMASf/6+/v5/1gABAAAAAAAAAAABACR/vv///v/oQADAAAAAAAAAAABBNb//ujl///iCQABAAAAAAAAAgAu/fz/n5b/+v88AAMAAAAAAAAEAHT/9/9gUv/3/4QABAAAAAAAAAIAvP/8/y0f/f3/ywABAAAAAAABABjz///lCQLb//75IwACAAAAAAQAVv/5/68AAKL/9/9mAQQAAAAAAwCg//f/dgUEZ//4/68AAwAAAAEACeH//PwkAAAX+P7/6xAAAQAAAwA7//3/9n92dnrw//z/SgADAAAEAIP/+//+////////+/+SAAQAAAEAyf/8///////////9/9cEAAACACP5/v7+2NPT09PW/f/+/TAAAwQBZv/6/9kDAAAAAADS//n/dQAEAwCv//j/ngAEAAAEAJP/+P++AAIAD+v++v9dAQQAAAQBUf/7/vMYAABJ/////SMAAgAAAgAZ9////1kAAIny7PLFAgEAAAAAAQC48uzylwAAFRsaGxEAAAAAAAAAABAbGhsXAAIAM5COkJCQkJCMfFoqAAACAAAABABg//////////////a8QQACAAAEAFr8+fz9///////7////VgACAAQAW//8//nHxcbL6//++v/sEQEBBABb//r/4gAAAAAUmv/9/P9LAAQEAFv/+v/jCQIDAwAa9v/6/WQABAQAW//6/+MKAwQEABb0//v/UgAEBABb//r/4gAAAAAJh//4//MXAAEEAFv/+//3ube3vN7/////XwADAAQAW//8//////////zmmCcAAwAABABb//z//////////++9bQoAAQAEAFv/+//0mpeXnL76////xA8CAQQAW//6/+EAAAAAADXn/Pf/kQADBABb//r/4wsEBQQGAH3/+f3pDAAEAFv/+v/jBwABAAQDU//8//0qAAQAW//6/+MKAwQDCAFb//v+/zIABABb//r/4QAAAAAAALP/+//6IQAEAFv/+//qSENESGa4//77/dUDAQQAW/77/v/////////7+///XAADBABc////////////////+HcAAgAEAFby7/Ly8vLy8OnXtXkmAAIAAAAAChsbGxsbGxsaFAUAAAADAAAAAAAAAAADAAhgsuD4/fPXoEgDAQAAAAAAAwBB0P////37/v//8hQAAQAAAAIAU/3//fr///////rsFgABAAADASf1/vz9/+mpjaPb//MTAAEAAAMAsP/7/f+qFQAAAAhk3BoAAQACACf7/vz+zQMABAQDAAAZDQAAAAQAcf/7/P9TAAUAAAABAwAAAAAAAwCp//r/7xIBAQAAAAAAAQAAAAAAAMr/+v/KAAEAAAAAAAAAAAAAAQAD3f/6/7MAAwAAAAAAAAAAAAABAAjk//r/qgADAAAAAAAAAAAAAAEABuL/+v+tAAMAAAAAAAAAAAAAAQAB1v/6/7wAAgAAAAAAAAAAAAAAAgC9//r/2wQAAQAAAAAAAAAAAAAEAJL++v77KQICAAAAAAEDAAAAAAMAT//8+/+KAAcCAQIEAAAAAAAAAQEM5f38/fY9AAAAAAAFdRkAAQAABABu//n+//R4LBYnYc/+FQABAAABAgO4//r8///+8vv//+gVAAEAAAABAQ62///++f3//fn/+hcAAQAAAAABAABo0P3///////a0DAEBAAAAAAABAAAEOWiHjYBdKQAAAAACAByQj5CQj4l4WC0BAAACAAAAAAMANP//////////+MxzDAACAAAAAwAw/Pv8/P7//vr////WLwACAAADADH//v//9fL6///7+v/nHAECAAMAMf/+/f9UFCda0f/++v+nAAMAAwAx//79/0EAAAAO0v78/folAAIDADH//v3/RgEFBwBR//z7/24ABAMAMf/+/f9FAAMBARPv//r/pQAEAwAx//79/0UAAwAAAM7/+v/FAAEDADH//v3/RQADAAIAuf/6/9cCAAMAMf/+/f9FAAMAAwCy//r/3gUAAwAx//79/0UAAwADALT/+v/bBAADADH//v3/RQADAAEAwv/6/88AAAMAMf/+/f9FAAMBAAXd//r/uAADAwAx//79/0UAAwMDKPv++v6MAAQDADH//v3/SAQHAwCM//v9/0oAAwMAMf/+/f83AAAAYfr9/P3gCQEBAwAx//7+/6F+k8v///36/14AAwADADH+/f7+//////r7//+TAAMAAAMAMv/////////////mbQACAAAAAwAv8vHy8vLu486jXxIAAgAAAAAAAAUbGxsbGxgPAAAAAAMAAAAAAAACAGWQjpCQkJCQkJCQkI+QKAACAAMAvf////////////////9LAAMAAwCx/Pn8/f/////////9/0cAAwADALP//P/78vLy8vLy8vDyQwADAAMAs//4/70UFxQUFBQUFBQGAAAAAwCz//j/tgAAAAAAAAAAAAAAAAADALP/+P+5BgkGBgYGBgYDAAAAAAMAs//4/7IAAAAAAAAAAAAAAAAAAwCz//r/2nt9e3t7e3l7LQACAAADALP//P////////////9lAAQAAAMAs//8//79/f39/f35/V0ABAAAAwCz//z//fj4+Pj4+PT4WwAEAAADALP/+P+/Gx4bGxsbGxsKAAAAAAMAs//4/7UAAAAAAAAAAAAAAAAAAwCz//j/twIFAgICAgICAQAAAAADALP/+P+4BAcEBAQEBAQEAQAAAAMAs//4/7IAAAAAAAAAAAAAAAAAAwCz//r/236Afn5+fn59fiMAAQADALL+/P7/////////////TAADAAMAtv/////+/v7+/v7+/P5HAAMAAwCq8u/y8vLy8vLy8vLw8kMAAwAAABMbGxsbGxsbGxsbGxsbCAAAAAIAR5COkJCQkJCQkJCQjpBFAAIABACF/////////////////4AABAAEAHz8+Pz8//////////v/egAEAAQAfv/7//7y8vLy8vLy7vJ0AAQABAB+//n/5hsUFRQUFBQUFAoAAAAEAH7/+f/jAwAAAAAAAAAAAAAAAAQAfv/5/+UNBgcGBgYGBgQBAAAABAB+//n/4gAAAAAAAAAAAAAAAAAEAH7/+v/xf3t8e3t7eXtMAAIAAAQAfv/7/////////////6kABAAABAB+//v///39/f39/fn9nQAEAAAEAH7/+//++Pj4+Pj49PiZAAQAAAQAfv/5/+cjGxwbGxsbGxEAAAAABAB+//n/4wEAAAAAAAAAAAAAAAAEAH7/+f/kCgIDAgICAgIBAAAAAAQAfv/5/+QIAAEAAAAAAAAAAAAABAB+//n/5AgAAQAAAAAAAAAAAAAEAH7/+f/kCAABAAAAAAAAAAAAAAQAfv74/uMIAAEAAAAAAAAAAAAABACA//3/5wgAAQAAAAAAAAAAAAAEAHjy7PLZCAABAAAAAAAAAAAAAAAADRsbGxgBAAAAAAAAAAAAAAAAAAAAAQAAMI3O7/3536tTAwABAAAAAAEACZH2////+/z///+3BgEBAAABAgq+///7/P//////++4LAAEAAAMAnf/5/v//yJePsev/4gkAAQADADn/+/397k4AAAAAGJXwCwABAAMApf77/f9QAAMEBAMAAFkTAAEBAA3o//v/xgAEAQAAAAECAAAAAAMANf/++/95AQQAAAAAAAECAAAABABZ//z8/0sAAwABAQEBAQEBAAAEAG7/+v7/MwACAAAAAAAAAAAAAAQAd//6//8sAAAnz8/Pz8zPmQACBAB0//r//y4AADH////////FAAIEAGb/+/7/PQAAMv////36/bsAAgMASf/9/P9eAQEit7fC//z/vQACAgAh+f/7/5sABAAAAB7//P+9AAIAAQHN/vv+6hABBQYELv/8/70AAgAEAHL/+/z/nwAAAAAe//z/vQACAAEBD+T//P3/rj8ZHGX/+/+7AAIAAAMASf//+/3///P2///5/cUAAgAAAAMAXfj///r7///7////lQADAAAAAAMAL6rw///////6w1gBAQAAAAAAAAMAACNagI6GZDEAAAAAAAIAHJCPj5AnAAICAB6Qj4+QJAACAwA0/////0kAAwMAOf////9DAAMDADD8+/r8RAADAwA1/Pv6/D4AAwMAMf/+/f9FAAMDADb//v3/PwADAwAx//79/0UAAwMANv/+/f8/AAMDADH//v3/RQADAwA2//79/z8AAwMAMf/+/f9HAwYGAzj//v3/PwADAwAx//79/zsAAAAALP/+/f8/AAMDADH//v7/yre4uLfG///9/z8AAwMAMf/+//////////////3/PwADAwAx//7//////////////f8/AAMDADH//v//3M/Pz8/Z///9/z8AAwMAMf/+/f9BAAAAADL//v3/PwADAwAx//79/0YBBAQBN//+/f8/AAMDADH//v3/RQADAwA2//79/z8AAwMAMf/+/f9FAAMDADb//v3/PwADAwAx//79/0UAAwMANv/+/f8/AAMDADH//v3/RQADAwA2//79/z8AAwMAMf79/P5FAAMDADb+/fz+PwADAwAy/////0YAAwMAN/////9AAAMDAC/y8fDyQgADAwAz8vHw8jwAAwAABRsbGxsHAAAAAAYbGxsbBwAAAAIAXZCOkJCQkJCQkJCOkGUAAgAABACu////////////////vAADAAAEAKX/+////Pz8/P7//P+zAAMAAAQAnPLu8vT/////9fLv8qoAAwAAAAANFBYURf/+/f9RFBcUDgAAAAAAAAAAAAAx//79/z4AAAAAAAAAAAAAAQEEATb//v3/QwEEAQEAAAAAAAAAAAMANf/+/f9CAAMAAAAAAAAAAAAAAwA1//79/0IAAwAAAAAAAAAAAAADADX//v3/QgADAAAAAAAAAAAAAAMANf/+/f9CAAMAAAAAAAAAAAAAAwA1//79/0IAAwAAAAAAAAAAAAADADX//v3/QgADAAAAAAAAAAAAAAMANf/+/f9CAAMAAAAAAAAAAAAAAwA1//79/0IAAwAAAAAAAAAAAwQHBDj//v3/RQQHBAMAAAAAAAAAAAAAJv/+/f80AAAAAAAAAAACAFJ+fn6Z//7+/59+fn5ZAAEAAAQAsf/////+/v7+/////8AAAwAABACl/vr+/////////vv+swADAAAEAJ3y7vLy8vLy8vLy7/KqAAMAAAAAEhsbGxsbGxsbGxsbGxMAAAAAAAABAAZ/kI+QkJCQj5B+AwABAAAAAAEADO7//////////+wFAAEAAAAAAQAL4v/9///+/Pr83AUAAQAAAAABAArW8vDy8vn//f/fBQABAAAAAAAAARIUFBgUjv/5/98FAAEAAAAAAAAAAAAAAACC//n/3wUAAQAAAAAAAAABAQEFAYX/+f/fBQABAAAAAAAAAAAAAAQAhP/5/98FAAEAAAAAAAAAAAAABACE//n/3wUAAQAAAAAAAAAAAAAEAIT/+f/fBQABAAAAAAAAAAAAAAQAhP/5/98FAAEAAAAAAAAAAAAABACE//n/3wUAAQAAAAAAAAAAAAAEAIT/+f/fBQABAAAAAgEAAAAAAAQAhP/5/98FAAEAAAAAAAIAAAAABAGE//n/3wQAAQABADYCAAQDAgEGAJb/+f/XAQABAAQApLodAAAAAAAF3P/6/78AAgAABACU/+uNQRwZPbb//fv/jAAEAAAEAJb5/f//9fP///79+/8xAAIAAAQAnP///fv///v6////hgADAAAAAQEmidT7////////2GkAAgAAAAAAAAAABTJgg4+IbD8IAAEAAAAAAAIARJCMkIIHAAEAAwAukI6NlGEABACA////9A0AAQIAGNz////1MQEEAHf89vzkDAACAgjH//j78TEAAgQAef/5/+cMAAQAqf/6/P9OAAQABAB5//n/5wwCAIj/+vv/agAEAAAEAHn/+f/nEQBn//v6/4YABAAAAAQAef/5/+sARP38+/+jAAQBAAAABAB5//n/3TXt/vv/vQUCAQAAAAAEAHn/+v/t5P/8/+8UAAIAAAAAAAQAef/7/////f/8/V4AAwAAAAAABAB5//v///3///3/6BECAQAAAAAEAHn/+//+/v7+/vz/jwADAAAAAAQAef/7/v7/UJ//+/35LAADAAAABAB5//v9/XgAJfX9+/+6AAMAAAAEAHn/+f/oBQMAhP/7/P9SAAMAAAQAef/5/+cOAAIO4v77/t0KAgEABAB5//n/5wwABABe//z8/38AAwAEAHn/+f/nDAABAgLI//v99CEBAgQAef74/uYMAAEDADv+/Pr/rAADBAB7//3/6gwAAQADAKb/////RQAEAHPy7PLbCwABAAIBHuPx7/LDCgAADRsbGxkBAAAAAAAAExsbGx8GAAAAAHaQjJBTAAIAAAAAAAAAAAAAAAAA3v///5wABAAAAAAAAAAAAAAAAADP/Pb8kgAEAAAAAAAAAAAAAAAAANL/+f+UAAQAAAAAAAAAAAAAAAAA0v/5/5QABAAAAAAAAAAAAAAAAADS//n/lAAEAAAAAAAAAAAAAAAAANL/+f+UAAQAAAAAAAAAAAAAAAAA0v/5/5QABAAAAAAAAAAAAAAAAADS//n/lAAEAAAAAAAAAAAAAAAAANL/+f+UAAQAAAAAAAAAAAAAAAAA0v/5/5QABAAAAAAAAAAAAAAAAADS//n/lAAEAAAAAAAAAAAAAAAAANL/+f+UAAQAAAAAAAAAAAAAAAAA0v/5/5QABAAAAAAAAAAAAAAAAADS//n/lAAEAAAAAAAAAAAAAAAAANL/+f+WBAgEBAQEBAQEAAAAAAAA0v/5/4wAAAAAAAAAAAAAAAAAAADS//v/yX6Afn5+fn5+eg4AAAAAANH+/f7/////////////HwAAAAAA1f/////+/v7+/v79/vUdAAAAAADH8vDy8vLy8vLy8vHy6hwAAAAAABYbGxsbGxsbGxsbGxsaAwAABYGQj42QPAACAgA3kI6PkIYKAAAI8v////+pAAMEAKD/////+xMAAAji/Pr6/OYMAAAI4Pz6+/zrEgAACOX//f/9/0MAADr//v/+/+4SAAAI5f/++/j/jAAAgv/5+v7/7hIAAAjl///a1P/RAgDJ/9vT///uEgAACOX//8eY//skGfj/pLv//+4SAAAI5f//yVb//2BU//9iuf//7hIAAAjl///SHPL/r6j/+yXB///uEgAACOX//9oAxP/29f/WAsn//+4SAAAI5f//3QCE//z8/5oAzv//7hIAAAjl///cAEL9+Pf9WADO///uEgAACOX//9oAD/j///8eAMz//+4SAAAI5f//2AIAX3t7ZwEAyv//7hIAAAjl///YAQAAAAAAAQDK///uEgAACOX//9gBAAQEBAQBAMr//+4SAAAI5f//2AEAAQAAAAEAyv//7hIAAAjl///YAQABAAAAAQDK///uEgAACOT+/tcBAAEAAAABAMn+/u0SAAAI6P//2wEAAQAAAAEAzf//8RIAAAjZ8vLNAQABAAAAAQDA8vLiEQAAARgbGxcAAAAAAAAAABYbGxkCAAIAQJCOjpA7AAIAAgA+kIuQRQACBAB4/////74AAgAEAHT///+BAAQEAHH8+Pz7/C8AAwQAbfz0/HgABAQAcv/7//v/lQADBABu//f/egAEBABy//v//f7tEwAFAG7/9/96AAQEAHL/+////P9rAAgAbv/3/3oABAQAcv/6/9b6/tEDBABu//f/egAEBABy//j/gNP//0MAAG7/9/96AAQEAHL/9/9jdf//rAAAbv/3/3oABAQAcv/3/20U+v/2JQBv//f/egAEBABy//f/eQCz/v+GAHL/9/96AAQEAHL/9/95AUr//uUBa//3/3oABAQAcv/3/3YABtP+/0Vd//f/egAEBABy//f/dgAAbf/+rmT/9/96AAQEAHL/9/92AAIU7f/wo//5/3oABAQAcv/3/3YACACW//z3//v/egAEBABy//f/dgAHADD8/f//+/96AAQEAHL/9/92AAQCAL7/+//7/3oABAQAcv72/nYABAQAVP/7/vr+egAEBAB0//v/eAAEAQEI4P////98AAQEAGzy6/JwAAQABAB28u/u8nQABAAADBsaGw0AAAAAAQQbGxsbDQAAAAAAAQAASq7j+vvkslAAAAEAAAAAAAECBpv////8/P///6UKAQEAAAAAAgCl//37//////v8/7MCAgEAAAMAVv/6/v/tm5jp//75/2UABAAAAQPP/vv+5yYAAB7e/vv93AcBAAMAMv7++/9zAAgIAGP//P3/QQADBABx//r//CsCAgICHvf/+v6AAAQEAJ//+v/nDAABAQAE2//6/64AAwIAu//6/9EAAAEAAQDE//r/yQABAADK//r/xAABAAACALf/+v/YAgAAANH/+v+/AAIAAAMAsv/6/94FAAAAz//6/8EAAQAAAwCz//r/3AQAAQDF//r/yQAAAAACALv/+v/SAQADALD/+v/aAwABAAAAzv/6/74AAgQAi/76//IYAAEBAA3p//r/mwAEBABV//z9/0QCBQUDNv7++/9lAAQCABby/vr/rAAAAACd//v++CEAAgADAJz/+v7/iCAefv7++/+tAAMAAAIBHvD/+/7/+Pf///v/9ykBAwAAAAIASvj///r+/vn+//1XAAIAAAAAAAMANr38//////3DPgADAAAAAAAAAAMAADZsi4tuOQAAAwAAAAAAAQBwkI6QkJCPh3JQIwAAAgAAAAABANH////////////yu0sAAgAAAAEAxPz5/P3///77+////3wAAgAAAQDG//z/+vLy9////fz8/z4AAwABAMb/+f+pFBgfRLP//fv+qAADAAEAxv/5/6AAAAAAAtn/+//aAwAAAQDG//n/ogEEAgcBof/6/+wPAAABAMb/+f+jAgUCBwCi//r/6w8AAAEAxv/5/6AAAAAABdz/+//ZAwAAAQDG//n/rBsfJ027//37/qUAAwABAMb//P/8+Pj8///9+/3/OQADAAEAxv/8//79/fz5+v///3MAAgAAAQDG//z/////////8LVEAAIAAAABAMb/+v/Pe3x0YUIZAAACAAAAAAEAxv/5/5sAAAAAAAACAwAAAAAAAQDG//n/pAQHBAQDAQAAAAAAAAABAMb/+f+iAAMAAAAAAAAAAAAAAAEAxv/5/6IAAwAAAAAAAAAAAAAAAQDF/vj+oQADAAAAAAAAAAAAAAABAMn//f+kAAMAAAAAAAAAAAAAAAEAvPLs8poAAwAAAAAAAAAAAAAAAAAVGxsbEQAAAAAAAAAAAAAAAAAAAAEAAEqu4/r75LJQAAABAAAAAAABAgab/////Pz///+kCgEBAAAAAAIApf/9+//////7/P+yAgIBAAADAFb/+v7/7ZuY6f/++v9kAAQAAAEDz/77/ucmAAAe3v77/dsGAQADADL+/vv/cwAICABj//v9/0AAAwQAcf/6//wrAgICAh73//r+gAAEBACf//r/5wwAAQEABNv/+v+tAAMCALv/+v/RAAABAAEAxP/6/8gAAQAAyv/6/8QAAQAAAgC3//r/1wIAAADR//r/vwACAAADALL/+v/eBQAAAM//+v/BAAEAAAMAs//6/90EAAEAxf/6/8kAAAAAAgC7//r/0wEAAwCw//r/2gMAAQAAAM7/+v/AAAIEAIv++v/yGAABAQAN6f/6/50ABAQAVf/8/f9EAgUFAzb+/vv/aAAEAgAW8v76/6wAAAAAnf/7/vokAAIAAwCc//r+/4ggHn7+/vv/tgACAAACAR7w//v+//j3///+//4zAQMAAAACAEr4///6/v/8/v32aAADAAAAAAADADe9/P/////8/5AABAAAAAAAAAADAAA2bouY+v798mAAAgAAAgAkkI+QkJCQjoVsRRQAAAIAAAADAEP/////////////5pkaAAEAAAMAPvz6/Pz////9+f7//+AgAQIAAwA///3///Xy8vz///74/6sAAwADAD///f7/RxQYKHH3/v3+9BcAAgMAP//9/v8zAAAAAIr/+/7/OgADAwA///3+/zgBBAYFU//8/f5GAAMDAD///f7/OgQHBwBj//v+/zUAAwMAP//9/v8oAAAAE8r++f3mCwEBAwA///3//6OJjKPk/////2YAAwADAD///f/////////9+ORrAAIAAAMAP//9//////r6/P6rDQACAAAAAwA///3///Pw///+/P51AAMAAAADAD///f7/RhJD2v/8//okAQIAAAMAP//9/v8zAAAm8v36/6kAAwAAAwA///3+/zgBCQCA//v9/joAAwADAD///f7/NwAEAhDn/vv/wgADAAMAP//9/v83AAMEAHH//Pz/UwADAwA//vz9/jcAAwECCt/++v3YBgIDAED/////OAADAAQAZP////9vAAMAPPLw8fI0AAMAAQIGyfLu8doWAAAHGxsbGwYAAAAAAQAMGxsbHgsAAAADABJzwer8/fDWqGcgAAAAAAAAAgBE3P////z7/v///+8qAAIAAAMAN/r//Pz////////4/zYAAgAAAgHF//r+/9KbjZ7F8v//MwACAAIAJvz+/P+MAgAAAAAcaNE3AAIAAwBI//z/+BYDBwQDAQAABQoAAAADAEn//f39RAAAAwMBAgQAAAAAAAIAKf79/f/oZRAAAAAEAQEBAAAAAAICxf/5////5JtHBwAAAwAAAAAAAgAu6f/9+vv////ZfRMAAwAAAAAAAgAksv////r4/f//4EUAAgAAAAAAAgAAP6Tt/////Pv/+j4AAwAAAAAAAgIAABliuP///vv/1QYBAQAAAAAAAAMDAAAAO97+/f3/PQADAAAAAAMAAAABBAUARv79+/5pAAQAAAgAAAEEAwIBBAYX9//6/3EABAMAOr1BAAAAAAAAAFP//Pv/XAAEAwA3///IeT4gFidq7f79/P0nAAIDADj5+v////jy+////fn/rQACAAMAOf////r7/v/9+f3//9IYAgIAAQELZLjs/////////+CIEAABAAAAAAAAABpIb4iPhmtBDgAAAQAAAAABepCPkJCQkJCQkJCQkI+QggUAAALj///////////////////yCAAAAtj//f////z8/Pz+///9/+YIAAACzfLw8vL0//////Xy8vDy2ggAAAARFBQXFEX//v3/URQXFBQSAQAAAAAAAAAAMf/+/f8+AAAAAAAAAAAAAQEBBAE2//79/0MBBAEBAQAAAAAAAAADADX//v3/QgADAAAAAAAAAAAAAAMANf/+/f9CAAMAAAAAAAAAAAAAAwA1//79/0IAAwAAAAAAAAAAAAADADX//v3/QgADAAAAAAAAAAAAAAMANf/+/f9CAAMAAAAAAAAAAAAAAwA1//79/0IAAwAAAAAAAAAAAAADADX//v3/QgADAAAAAAAAAAAAAAMANf/+/f9CAAMAAAAAAAAAAAAAAwA1//79/0IAAwAAAAAAAAAAAAADADX//v3/QgADAAAAAAAAAAAAAAMANf/+/f9CAAMAAAAAAAAAAAAAAwA1/v38/kIAAwAAAAAAAAAAAAADADb/////QwADAAAAAAAAAAAAAAMAMvLx8PI/AAMAAAAAAAAAAAAAAAAGGxsbGwcAAAAAAAAAAgBckIyQcAABAAABAGmQjJBjAAIEAKz////RAAEAAAIAxv///7oABAQAofz2/MQAAQAAAgC5/PX8rgAEBACj//n/xgABAAACALv/+P+wAAQEAKP/+f/GAAEAAAIAu//4/7AABAQAo//5/8YAAQAAAgC7//j/sAAEBACj//n/xgABAAACALv/+P+wAAQEAKP/+f/GAAEAAAIAu//4/7AABAQAo//5/8YAAQAAAgC7//j/sAAEBACj//n/xgABAAACALv/+P+wAAQEAKP/+f/GAAEAAAIAu//4/7AABAQAo//5/8YAAQAAAgC7//j/sAAEBACj//n/xgABAAACALv/+P+wAAQEAKL/+f/GAAEAAAIAu//4/7AABAQAnP/5/8UAAQAAAgG6//j/qQAEBACG/vn/2QADAgIEAND/+f+TAAQEAFz/+/39QwAAAAA5+/77/2kABAIAHvj9/f/nXB4dV+P//f38JwACAAMAn//4/v//9vX///75/6wAAgAAAQIU0////Pr+//r8///bGwICAAAAAQASlOn////////smxcAAQAAAAAAAQAAGVB5jI17UxwAAAIAAAAALZCOkI8YAAEAAAEAEoyQjZA2AAAr/////1QABAAAAwBF/////zkAAQDQ/PX8jQAEAAAEAH789vzcBAAEAJf/+P/EAAEAAAIAtv/4/6YAAwQAVv/7/+8TAAEBAAvl//r/ZQAEAgAe9v/9/0EAAwIANP7+/vwqAAIAAQDK//j/dwAEBABp//n/2AQAAQAEAI3/+P+wAAMEAKP/+P+dAAQAAAMATf/7/+EIAAAD1v/6/1wABAAAAQAX8v/+/S4AACP5/v75IwACAAAAAQDC//n/YgAAVf/6/9ABAQAAAAAEAIT/9/+cAACP//f/lAAEAAAAAAMARf/7/9EBAMb/+f9TAAQAAAAAAQAR7f//9xgO8v//9RwAAQAAAAAAAgC6//n/QTT/+//IAAEAAAAAAAAEAHv/9/90aP/3/4oABAAAAAAAAAMAPP/7/7Kq//r/SwADAAAAAAAAAQAM6P/+8vD///EVAAEAAAAAAAAAAwCx/vv///v+wAACAAAAAAAAAAAEAHL//////v+DAAQAAAAAAAAAAAMAMfHx8vLw8j4AAwAAAAAAAAAAAAABGhsbGxsbAgAAAAAAACGQjpBgAAIAAAAAAAACAFqQjZAqKv///8YAAgAAAAAAAAMAuP///zkL3/z80wEAAAAAAAAAAQDB/PzrGQDJ///nDgABAQICAQAAANb//9sGAKz//vcfAAIAAAAAAQAL5P//wQAAi//6/zMAARgfHxkBABjw//+mAABq//n/TAAL2/v76RUAJv38/4YAAEr/+P9mACz+//7/QwA6//r/aAAALf77/4IAWP/7+f58AE//+v9KAAAV8f//ngCK//3+/7YAYP/7/y8AAAPa//+2ALj/7u7/5gBv//7zGAACAL3//8kG3v+xp//+H33//98FAAQAnf//1y73/3dj//9WjP//xQABBAB7///ga///Riz//5Sg//+pAAQEAFr//+2v//geCOv/zcT//4gABAMAOv///PH/1gQAu//29f3/aQAEAgAg+P///f+lAACB//z//P9KAAMBAAnk//36/20AAEf//P7//i4AAwABAMn++/3/OQAAFvH+/P7wGAABAAMArf/+/+4PAAIAyP/+/+AEAAEABACC8uzytAACBACF8uzyuAABAAAAAAwbGhsQAAEAAAobGhsSAAAAAEWTjZCLEAEBAAABAQqIkI2STwABI/n///+RAAMAAAMAgv////8uAAMAWv/4+v44AAMCACz6+/f/bAADAAMAuf/5/80EAwMBwf/6/8kCAwEAAgEl9f36/3MAAGX/+/z7MwADAAAAAwB4//r98xkP7f36/4wABAAAAAABAwXP//r/p57/+v7eDAIBAAAAAAADADn9/P3///78/0wAAwAAAAAAAAADAJP//P7+/P+pAAMAAAAAAAAAAAECD93//f7+6hsBAgAAAAAAAAAAAAQAZP/7+/99AAQAAAAAAAAAAAABAwTB//z9/9ILAgEAAAAAAAAAAAMAcP/8/f38/4cABAAAAAAAAAACAR/y/f3///78+i8AAwAAAAAAAAMAsf/6/8/J//r/xAEDAAAAAAADAFT/+/z/NCj8/Pv/aAADAAAAAgIQ5P76/5wAAI//+v3uGgECAAADAJb/+v7nEwICDOD++v+oAAMAAwA7/fv7/1sAAwMATv/7+/9LAAMCB9X//f+6AAMAAAMAq//9/+ENAQBx9+7x5SUAAgAAAgEb3/Hu9oAAABsaGhsUAAAAAAAAAAARGxsaHAAIg4+NkHIAAQAAAAABAGmQjo+JDQGY/////zcBAwAAAgEr/////6gCAA7n+vf+vAACAAADAK3/9/ruFgAEAG7//P3/RAADAwA3/f37/34ABAECB9f++v/HAQICALr/+v7iDQIBAAMAUf/8/P9QAABD//38/2EABAAAAAMAwf/5/tIDAMf/+f/OAwIBAAAAAwA4/vz8/05B//z8/0YAAwAAAAAAAwCn//r+2NP++v+2AAMAAAAAAAACASP2/f7///79+y4AAwAAAAAAAAADAIv/+/7+/P+bAAMAAAAAAAAAAAECEun//f7+8RwBAgAAAAAAAAAAAAQAbv/8+/99AAMAAAAAAAAAAAAAAwEw//79/z0BAwAAAAAAAAAAAAADADb//v3/QwADAAAAAAAAAAAAAAMANf/+/f9CAAMAAAAAAAAAAAAAAwA1//79/0IAAwAAAAAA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"), (c) => c.charCodeAt(0));
-function chartLabels2(raw, stride, pw, ph, scale, offset, ink3) {
-  function mask(index, w, h) {
-    const id = index + ":" + w + ":" + h;
-    if (glyphMasks2.has(id)) return glyphMasks2.get(id);
-    const a = new Uint8Array(w * h);
-    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-      const x = Math.max(0, Math.min(19, (i + 0.5) * 20 / w - 0.5));
-      const y = Math.max(0, Math.min(21, (j + 0.5) * 22 / h - 0.5));
-      const dx = x - Math.floor(x), dy = y - Math.floor(y);
-      const k = index * 440 + Math.floor(y) * 20 + Math.floor(x);
-      const r = x >= 19 ? 0 : 1, b = y >= 21 ? 0 : 20;
-      a[j * w + i] = Math.round((1 - dy) * ((1 - dx) * coverage2[k] + dx * coverage2[k + r]) + dy * ((1 - dx) * coverage2[k + b] + dx * coverage2[k + b + r]));
-    }
-    if (a.length <= 2048) {
-      if (glyphMasks2.size >= 384) glyphMasks2.delete(glyphMasks2.keys().next().value);
-      glyphMasks2.set(id, a);
-    }
-    return a;
-  }
-  return function label(x, y, value, color = ink3, size = 2) {
-    const w = Math.round(5 * size * scale), h = Math.round(7 * size * scale), top = Math.round(y * scale);
-    for (const ch of String(value).toUpperCase()) {
-      const left = Math.round((offset() + x) * scale), index = chartAlphabet2.indexOf(ch);
-      x += size * 6;
-      if (index < 0 || ch === " ") continue;
-      const a = mask(index, w, h);
-      for (let j = Math.max(0, -top); j < Math.min(h, ph - top); j++) {
-        let pos = (top + j) * stride + 1 + 3 * Math.max(0, left);
-        for (let i = Math.max(0, -left); i < Math.min(w, pw - left); i++, pos += 3) {
-          const alpha = a[j * w + i];
-          if (!alpha) continue;
-          if (alpha === 255) {
-            raw[pos] = color[0];
-            raw[pos + 1] = color[1];
-            raw[pos + 2] = color[2];
-            continue;
-          }
-          for (let k = 0; k < 3; k++) raw[pos + k] = Math.round((raw[pos + k] * (255 - alpha) + color[k] * alpha) / 255);
-        }
-      }
-    }
-  };
-}
-
-// src/github/workerChartPng.mjs
-var ist2 = (ms) => formatIstTimestamp2(ms);
-var u322 = (n) => new Uint8Array([n >>> 24, n >>> 16, n >>> 8, n]);
-var join2 = (...a) => {
-  const b = new Uint8Array(a.reduce((n, x) => n + x.length, 0));
-  let i = 0;
-  for (const x of a) {
-    b.set(x, i);
-    i += x.length;
-  }
-  return b;
-};
-var enc3 = new TextEncoder();
-var pngCrc2 = Uint32Array.from({ length: 256 }, (_, c) => {
-  for (let bit = 0; bit < 8; bit++) c = c >>> 1 ^ (c & 1 ? 3988292384 : 0);
-  return c;
-});
-function chunk2(name, data) {
-  const b = join2(enc3.encode(name), data);
-  let c = 4294967295;
-  for (let i = 0; i < b.length; i++) c = c >>> 8 ^ pngCrc2[(c ^ b[i]) & 255];
-  return join2(u322(data.length), b, u322(c ^ 4294967295));
-}
-var ink2 = [23, 41, 72];
-var muted2 = [84, 103, 128];
-var grid2 = [222, 230, 241];
-var blue2 = [0, 0, 255];
-var red2 = [255, 0, 0];
-var fmt4 = (v) => Number.isFinite(v) ? v.toFixed(2) : "-";
-function samePlotWindow2(name, from, to) {
-  const period = {
-    VWAP_STANDARD: 864e5,
-    VWAPH: 864e5,
-    VWAPL: 864e5,
-    VWAPC: 864e5,
-    AVWAP15M: 9e5,
-    AVWAP30M: 18e5,
-    AVWAP1H: 36e5,
-    AVWAP4H: 144e5
-  }[name];
-  return !period || Number.isFinite(from) && Number.isFinite(to) && Math.floor(from / period) === Math.floor(to / period);
-}
-async function workerChartPng2(chart) {
-  const marketPrice2 = (v) => Number.isFinite(v) ? v.toFixed(["XRPUSD", "SOLUSD"].includes(chart?.market) ? 4 : 2) : "-";
-  const panels = chart?.panels ?? [chart], summary = chart?.summary;
-  if (!panels.length || panels.length > 10 || summary?.length > 10) throw Error("INVALID_CHART");
-  const master = summary && chart.masterDetails;
-  const wrap = (v) => String(v ?? "").replace(/[^\x20-\x7e]/g, " ").split(/\s+/).reduce((a, t) => {
-    if (!a.length || a.at(-1).length + t.length + 1 > 55) a.push(t);
-    else a[a.length - 1] += " " + t;
-    return a;
-  }, []);
-  const detailRows = master ? [...wrap("SIGNAL " + master.action), ...String(master.sharedDetails ?? "").split("\n").flatMap(wrap), ...master.events.flatMap(wrap), ...String(master.studies ?? "").split("\n").flatMap(wrap)] : [];
-  const compact = !!chart?.compact && !summary, hd = !!chart?.hd && compact, scale = hd || compact && chart.pageNumber === 1 ? 1.5 : 1;
-  if (chart?.hd && (!hd || panels.length !== STATUS_TFS2.length || panels.some((p, i) => p.tf !== STATUS_TFS2[i]))) throw Error("INVALID_HD_LAYOUT");
-  const logicalWidth = compact ? 1440 : 720, logicalHeight = hd ? 2700 : 540 * (compact ? Math.ceil(panels.length / 2) : panels.length);
-  const w = logicalWidth * scale, h = master ? 250 + summary.length * 108 + detailRows.length * 22 : summary ? 120 + summary.length * 74 : logicalHeight * scale, stride = w * 3 + 1;
-  let offsetX = 0;
-  const raw = new Uint8Array(stride * h).fill(255);
-  for (let i = 0; i < h; i++) raw[i * stride] = 0;
-  function rect(x, y, width, height, color) {
-    x = Math.round((x + offsetX) * scale);
-    y = Math.round(y * scale);
-    width = Math.round(width * scale);
-    height = Math.round(height * scale);
-    for (let j = Math.max(0, y); j < Math.min(h, y + height); j++)
-      for (let i = Math.max(0, x); i < Math.min(w, x + width); i++) raw.set(color, j * stride + 1 + i * 3);
-  }
-  function blendPixel(x, y, color, alpha) {
-    if (x < 0 || x >= w || y < 0 || y >= h || alpha <= 0) return;
-    const at = y * stride + 1 + x * 3;
-    for (let k = 0; k < 3; k++) raw[at + k] = Math.round(raw[at + k] * (1 - alpha) + color[k] * alpha);
-  }
-  function strokeSegment(x0, y0, x1, y1, color, width = 2) {
-    x0 = (x0 + offsetX) * scale;
-    x1 = (x1 + offsetX) * scale;
-    y0 *= scale;
-    y1 *= scale;
-    const dx = x1 - x0, dy = y1 - y0, steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) * 1.5));
-    const radius = Math.max(0.5, width * scale / 2);
-    for (let i = 0; i <= steps; i++) {
-      const x = x0 + dx * i / steps, y = y0 + dy * i / steps;
-      for (let py = Math.floor(y - radius - 0.5); py <= Math.ceil(y + radius + 0.5); py++)
-        for (let px = Math.floor(x - radius - 0.5); px <= Math.ceil(x + radius + 0.5); px++) {
-          const coverage3 = Math.max(0, Math.min(1, radius + 0.5 - Math.hypot(px + 0.5 - x, py + 0.5 - y)));
-          blendPixel(px, py, color, coverage3);
-        }
-    }
-  }
-  const label = chartLabels2(raw, stride, w, h, scale, () => offsetX, ink2);
-  if (master) {
-    const bg = [15, 23, 36], fg = [230, 238, 248], green = [74, 222, 128], bear = [248, 113, 113], yellow = [250, 204, 21];
-    rect(0, 0, w, h, bg);
-    label(12, 12, "ASSTRADES / " + (chart.market ?? "BTCUSD") + " MASTER", fg, 3);
-    label(12, 46, "TF", fg, 2);
-    ["W12", "W144", "E21", "E50", "E200", "VW", "A1H", "A4H"].forEach((n, j) => label(95 + j * 61 - n.length * 6, 46, n, fg, 2));
-    label(590, 46, "TREND", fg, 2);
-    summary.forEach((p, i) => {
-      const y2 = 72 + i * 32;
-      rect(0, y2, w, 30, i % 2 ? [24, 37, 53] : [31, 47, 65]);
-      label(12, y2 + 7, p.tf, fg, 2);
-      if (p.missing) {
-        label(90, y2 + 7, "WAIT DATA", yellow, 2);
-        return;
-      }
-      if (p.candleColor) rect(66, y2 + 8, 12, 13, p.candleColor === "BLUE" ? blue2 : p.candleColor === "RED" ? red2 : yellow);
-      (p.maStates ?? []).forEach((v, j) => rect(89 + j * 61, y2 + 8, 13, 13, v === "ABOVE" ? green : v === "BELOW" ? bear : yellow));
-      label(590, y2 + 7, p.direction ?? "-", p.direction === "LONG" ? green : p.direction === "SHORT" ? bear : yellow, 2);
-    });
-    let y = 78 + summary.length * 32;
-    label(12, y, "NEAREST MA LEVELS", fg, 2);
-    y += 24;
-    label(12, y, "TF", fg, 2);
-    label(90, y, "SUPPORT", green, 2);
-    label(300, y, "CLOSE", yellow, 2);
-    label(490, y, "RESISTANCE", bear, 2);
-    y += 22;
-    const shortName = (n) => String(n ?? "-").replace("VWAP_STANDARD", "VWAP").replace(/^(WMA12|WMA144|EMA21|EMA50|EMA200)C$/, "$1");
-    summary.forEach((p, i) => {
-      rect(0, y, w, 42, i % 2 ? [24, 37, 53] : [31, 47, 65]);
-      label(12, y + 10, p.tf, fg, 2);
-      if (p.missing) label(90, y + 10, "WAIT DATA", yellow, 2);
-      else {
-        label(90, y + 3, fmt4(p.maSupport?.value), green, 2);
-        label(90, y + 20, shortName(p.maSupport?.name), green, 1);
-        label(300, y + 10, marketPrice2(p.close), yellow, 2);
-        label(490, y + 3, fmt4(p.maResistance?.value), bear, 2);
-        label(490, y + 20, shortName(p.maResistance?.name), bear, 1);
-      }
-      y += 44;
-    });
-    y += 8;
-    label(12, y, "ATR / ESTIMATED RANGE", fg, 2);
-    y += 24;
-    label(12, y, "TF", fg, 2);
-    label(90, y, "LOW", bear, 2);
-    label(300, y, "CLOSE", yellow, 2);
-    label(490, y, "HIGH", green, 2);
-    y += 22;
-    summary.forEach((p, i) => {
-      rect(0, y, w, 30, i % 2 ? [24, 37, 53] : [31, 47, 65]);
-      label(12, y + 7, p.tf, fg, 2);
-      if (p.missing) {
-        label(90, y + 7, "WAIT DATA", yellow, 2);
-      } else {
-        label(90, y + 7, Number.isFinite(p.atr) ? fmt4(p.close - p.atr) : "-", bear, 2);
-        label(300, y + 7, marketPrice2(p.close), yellow, 2);
-        label(490, y + 7, Number.isFinite(p.atr) ? fmt4(p.close + p.atr) : "-", green, 2);
-      }
-      y += 32;
-    });
-    y += 10;
-    label(12, y, "INDICATOR DETAILS / RESEARCH ONLY", fg, 2);
-    y += 25;
-    for (const line of detailRows) {
-      label(12, y, line, fg, 2);
-      y += 22;
-    }
-  } else if (summary) {
-    rect(0, 0, w, 54, ink2);
-    label(18, 16, "ASSTRADES / " + (chart.market ?? "BTCUSD") + "    MASTER SUMMARY", [255, 255, 255], 3);
-    label(18, 76, "TF      CLOSE       ABOVE   BELOW    ATR14     RANGE");
-    summary.forEach((p, i) => {
-      const y = 112 + i * 74;
-      rect(0, y, w, 72, i % 2 ? [250, 252, 254] : [239, 245, 252]);
-      label(18, y + 24, p.tf, ink2, 3);
-      if (p.missing) return label(114, y + 26, "WAIT DATA", muted2);
-      if (p.candleColor) rect(88, y + 21, 14, 14, p.candleColor === "BLUE" ? blue2 : p.candleColor === "RED" ? red2 : [128, 128, 128]);
-      label(114, y + 21, marketPrice2(p.close));
-      label(114, y + 46, ist2(p.closedAt), muted2, 1);
-      label(258, y + 14, p.above + "/" + p.total, [20, 120, 65]);
-      if (p.direction === "MIXED") rect(254, y + 40, 78, 22, [250, 210, 75]);
-      label(258, y + 44, p.direction ?? "-", p.direction === "LONG" ? [20, 120, 65] : p.direction === "SHORT" ? [180, 35, 45] : ink2, 2);
-      label(354, y + 14, p.below + "/" + p.total, red2);
-      label(390, y + 44, p.signal ?? "-", muted2, 2);
-      label(462, y + 26, fmt4(p.atr));
-      label(576, y + 26, (p.phase ?? "-").replace("FAILED_", "FAIL ").replaceAll("_", " "), ink2, p.phase?.length > 11 ? 1 : 2);
-    });
-  } else panels.forEach((p, index) => {
-    offsetX = compact ? index % 2 * 720 : 0;
-    const top = (compact ? Math.floor(index / 2) : index) * 540;
-    rect(0, top, 720, 42, [237, 243, 252]);
-    if (p?.missing) {
-      label(18, top + 12, p.tf + " / WAIT DATA");
-      if (p.reason) label(18, top + 48, String(p.reason).slice(0, 110), muted2, 1);
-      return;
-    }
-    const rows = p?.candles?.slice(-60);
-    if (!rows?.length || rows.some((c) => !["open", "high", "low", "close"].every((k) => Number.isFinite(c[k])) || c.high < Math.max(c.open, c.close) || c.low > Math.min(c.open, c.close))) throw Error("INVALID_CHART");
-    const end = rows.at(-1);
-    label(12, top + 11, p.tf ?? "BTC", ink2, 3);
-    label(86, top + 14, (chart.market ?? "BTCUSD") + "  " + marketPrice2(end.close));
-    if (p.study) label(350, top + 14, p.study.replace("_", " "), muted2);
-    else if (Number.isFinite(p.atr)) label(350, top + 14, "ATR " + fmt4(p.atr), muted2);
-    if (Number.isFinite(p.closedAt)) label(534, top + 14, ist2(p.closedAt), muted2);
-    if (compact) {
-      const direction = p.direction ?? "MIXED", signal = p.signal ?? "WAIT", phase = (p.phase ?? "NO RETEST").replaceAll("_", " ");
-      const green = [20, 120, 65], bear = [180, 35, 45], amber = [250, 210, 75], white = [255, 255, 255];
-      rect(0, top, 720, 42, [237, 243, 252]);
-      label(10, top + 8, p.tf, ink2, 2);
-      rect(65, top + 4, 100, 22, direction === "LONG" ? chart.pageNumber === 1 ? ink2 : green : direction === "SHORT" ? bear : amber);
-      label(72, top + 8, direction, direction === "MIXED" ? ink2 : white, 2);
-      rect(170, top + 4, 100, 22, signal === "BUY" ? blue2 : signal === "SELL" ? red2 : signal === "HOLD" || signal === "RUNNING" || signal === "TARGET" ? [0, 128, 0] : signal === "SL" || signal === "EXIT" ? red2 : [255, 215, 0]);
-      label(176, top + 8, signal, ["BUY", "SELL", "HOLD", "RUNNING", "SL", "EXIT", "TARGET"].includes(signal) ? white : ink2, 2);
-      rect(275, top + 4, 205, 22, [220, 230, 240]);
-      label(280, top + 9, phase, ink2, 1);
-      label(490, top + 7, "C " + marketPrice2(end.close), end.close >= end.open ? blue2 : red2, 2);
-      if (Number.isFinite(p.closedAt)) label(490, top + 29, ist2(p.closedAt), muted2, 1);
-      if (p.statusText) label(10, top + 30, p.statusText.slice(0, 76), ink2, 1);
-      if (hd) {
-        const crosses = (p.crosses ?? []).slice(0, 3).map((e) => (e.fresh ? "NEW " : "HIST ") + e.pair.replace("dailyVwap", "VWAP") + " " + e.direction).join(" | ") || "NO CROSS HISTORY";
-        if (chart.offlinePreview) label(10, top + 517, chart.market + " / OFFLINE SYNTHETIC / AUTO ORDERS OFF", ink2, 2);
-        label(10, top + 44, "CROSS " + crosses, muted2, 1);
-        const retest = p.retest || (/^RETEST_/.test(p.phase ?? "") ? p.phase : "NONE");
-        const range = ["BO " + (p.breakout || (p.phase === "BREAKOUT" ? "ACTIVE" : "NONE")), "BD " + (p.breakdown || (p.phase === "BREAKDOWN" ? "ACTIVE" : "NONE")), "RETEST " + retest].join(" | ");
-        label(10, top + 59, (p.levelText ? p.levelText + "  RETEST " + retest : range).slice(0, 112), ink2, 1);
-      } else {
-        if (!p.statusText && Number.isFinite(p.atr)) label(10, top + 30, "ATR " + fmt4(p.atr), muted2, 1);
-        if (p.breakout) label(10, top + 48, p.breakout, ink2, 1);
-        if (p.retest) label(10, top + 62, p.retest, ink2, 1);
-      }
-    }
-    if (p.plot) {
-      const values2 = p.plot.filter(Number.isFinite);
-      if (!values2.length) return label(20, top + 180, "WAIT DATA");
-      const low = Math.min(...values2), high = Math.max(...values2);
-      const y = (v) => top + 88 + (high - v) * 246 / (high - low || 1);
-      for (let j = 0; j <= 4; j++) {
-        rect(14, top + 88 + j * 61.5, 574, 1, grid2);
-        label(596, top + 82 + j * 61.5, fmt4(high - j * (high - low) / 4), muted2, 1);
-      }
-      for (let j = 1; j < p.plot.length; j++) {
-        const a = p.plot[j - 1], b = p.plot[j];
-        if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
-        const n = Math.max(12, Math.ceil(Math.abs(y(a) - y(b))));
-        for (let i = 0; i <= n; i++) rect(14 + 570 * (j - 1 + i / n) / (p.plot.length - 1), y(a) + (y(b) - y(a)) * i / n, 3, 3, blue2);
-      }
-      label(16, top + 366, p.study + "  " + fmt4(values2.at(-1)));
-      return;
-    }
-    const lines = Object.entries(p.overlays ?? {}).filter(([, o]) => o.enabled !== false && Array.isArray(o.values));
-    const levels = (p.levels ?? []).filter(Number.isFinite);
-    const values = [...rows.flatMap((c) => [c.high, c.low]), ...lines.flatMap(([, o]) => o.values.slice(-rows.length).filter(Number.isFinite)), ...p.study ? levels : []];
-    const min = Math.min(...values), max = Math.max(...values), pad = (max - min || 1) * 0.04;
-    const lo = min - pad, hi = max + pad, span = hi - lo;
-    const height = hd ? 236 : p.volume ? 260 : 324;
-    const plotWidth = hd ? 630 : compact ? 475 : 582, plotTop = hd ? 82 : 58;
-    const X = (i) => Math.round(10 + (i + 0.5) * plotWidth / rows.length), Y = (v) => top + plotTop + Math.round((hi - v) * height / span);
-    for (let i = 0; i <= 4; i++) {
-      const y = top + plotTop + i * height / 4;
-      rect(8, y, plotWidth + 4, 1, grid2);
-      if (!compact || hd) label(hd ? 650 : 602, y - 6, fmt4(hi - i * span / 4), muted2, 1);
-    }
-    for (const level of levels.filter((v) => v >= lo && v <= hi)) for (let x = 10; x < plotWidth + 8; x += 12) rect(x, Y(level), 7, 2, muted2);
-    const peak = Math.max(1, ...rows.map((c) => c.volume ?? 0), ...(p.volumeLine ?? []).filter(Number.isFinite));
-    for (const [name, o] of lines) {
-      const a = o.values.slice(-rows.length), offset = rows.length - a.length;
-      const color = /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((v) => parseInt(v, 16)) : ink2;
-      const width = Number.isInteger(o.width) && o.width >= 1 && o.width <= 5 ? o.width : 2;
-      for (let i = 1; i < a.length; i++) {
-        if (!Number.isFinite(a[i - 1]) || !Number.isFinite(a[i])) continue;
-        if (!samePlotWindow2(name, rows[i - 1 + offset].ts, rows[i + offset].ts)) continue;
-        const x = X(i - 1 + offset), y = Y(a[i - 1]), dx = X(i + offset) - x, dy = Y(a[i]) - y, n = Math.max(dx, Math.abs(dy));
-        for (let j = 0; j < n; j++) {
-          const pos = x + j * dx / n;
-          if (o.style === "dashed" && pos % 12 >= 8 || o.style === "dotted" && pos % 8 >= 2) continue;
-          if (hd) strokeSegment(pos, y + j * dy / n, pos + dx / n, y + (j + 1) * dy / n, color, width);
-          else rect(pos - Math.floor(width / 2), y + j * dy / n - Math.floor(width / 2), width, width, color);
-        }
-      }
-    }
-    drawChartMarkers629({ p, rows, span: RESOLUTION_MS2[p.tf], X, Y, rect, label, top: top + plotTop, plotHeight: height, plotWidth });
-    rows.forEach((c, i) => {
-      const x = X(i), color = c.close >= c.open ? blue2 : red2;
-      rect(x, Y(c.high), 1, Y(c.low) - Y(c.high) + 1, color);
-      rect(x - 3, Y(Math.max(c.open, c.close)), 7, Math.max(2, Math.abs(Y(c.close) - Y(c.open))), color);
-      const vol = Math.round(57 * c.volume / peak);
-      if (p.volume && vol > 0) rect(x - 3, top + 398 - vol, 7, vol, color);
-    });
-    if (p.volume) {
-      label(compact ? 494 : 604, top + 374, p.volumeMA ?? "VOL", muted2);
-      if (compact && p.volumeStrength) label(494, top + 392, p.volumeStrength + " " + fmt4(p.volumeRatio) + "X", ink2, 1);
-      for (let i = 1; i < (p.volumeLine?.length ?? 0); i++) {
-        const a = p.volumeLine[i - 1], b = p.volumeLine[i];
-        if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
-        const n = Math.ceil(Math.max(X(i) - X(i - 1), 57 * Math.abs(a - b) / peak));
-        for (let j = 0; j <= n; j++) rect(X(i - 1) + (X(i) - X(i - 1)) * j / n, top + 398 - 57 * (a + (b - a) * j / n) / peak, 2, 2, [255, 144, 0]);
-      }
-    }
-    if (hd) {
-      const supportColor = [20, 120, 65], resistanceColor = [180, 35, 45];
-      if (Number.isFinite(p.closedAt)) label(10, top + 325, ist2(p.closedAt), muted2, 1);
-      label(180, top + 325, "O " + marketPrice2(end.open) + " H " + marketPrice2(end.high) + " L " + marketPrice2(end.low) + " C " + marketPrice2(end.close), ink2, 1);
-      const overlays = Object.entries(p.overlays ?? {}).filter(([, o]) => o.enabled !== false && Array.isArray(o.values)).slice(0, 14);
-      overlays.forEach(([name, o], i) => {
-        const value = o.values.at(-1), delta = value - end.close;
-        const color = /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((v) => parseInt(v, 16)) : ink2;
-        const x = 10 + (i < 7 ? 0 : 355), y = top + 350 + i % 7 * 14;
-        rect(x, y + 3, 9, 3, color);
-        label(x + 13, y, name + " " + fmt4(value) + " \u0394 " + (delta > 0 ? "+" : "") + fmt4(delta) + " " + (delta > 0 ? "ABOVE" : delta < 0 ? "BELOW" : "EQUAL"), delta > 0 ? red2 : delta < 0 ? [0, 128, 0] : ink2, 1);
-      });
-      for (const [name, items, x, color] of [["SUP", p.nearestSupports ?? [], 10, supportColor], ["RES", p.nearestResistances ?? [], 365, resistanceColor]]) {
-        items.slice(0, 3).forEach((item, i) => {
-          const delta = item.value - end.close;
-          label(x, top + 451 + i * 18, name + " " + (i + 1) + " " + item.name + " " + fmt4(item.value) + " \u0394 " + (delta > 0 ? "+" : "") + fmt4(delta), color, 1);
-        });
-      }
-    } else {
-      if (Number.isFinite(p.closedAt)) {
-        label(10, top + (compact ? 410 : 407), ist2(p.closedAt), muted2, 1);
-        label(250, top + 407, "O " + marketPrice2(end.open) + " H " + marketPrice2(end.high) + " L " + marketPrice2(end.low) + " C " + marketPrice2(end.close), muted2, 1);
-      }
-      Object.entries(p.overlays ?? {}).filter(([, o]) => o.enabled !== false && Array.isArray(o.values)).slice(0, 15).forEach(([k, o], i) => {
-        const v = o.values.at(-1), color = /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((x2) => parseInt(x2, 16)) : ink2;
-        const x = 10 + i % 3 * 236, y = top + 425 + Math.floor(i / 3) * 19;
-        rect(x, y + 3, 10, 3, color);
-        label(x + 14, y, k + " " + fmt4(v) + " " + (end.close > v ? "ABOVE" : end.close < v ? "BELOW" : "EQUAL"), v > end.close ? red2 : v < end.close ? [0, 128, 0] : ink2, 1);
-      });
-    }
-    if (compact && !hd) {
-      const ladder = [{ name: "CLOSE", value: end.close, color: end.close >= end.open ? blue2 : red2 }, ...Object.entries(p.overlays ?? {}).filter(([, o]) => o.enabled !== false && Array.isArray(o.values)).map(([name, o]) => ({ name, value: o.values.at(-1), color: /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((v) => parseInt(v, 16)) : ink2 }))].filter((o) => Number.isFinite(o.value)).sort((a, b) => b.value - a.value);
-      rect(494, top + 48, 226, 300, [245, 248, 252]);
-      label(500, top + 54, "PRICE / DIFF", ink2, 2);
-      ladder.slice(0, 18).forEach((o, i) => {
-        const large = ladder.length <= 10, size = chart.pageNumber === 1 ? 1 : large ? 2 : 1;
-        const y = top + 78 + i * (large ? 25 : 14);
-        if (o.name === "CLOSE") rect(498, y - 2, 218, large ? 22 : 13, [220, 235, 255]);
-        rect(500, y, 8, large ? 14 : 7, o.color);
-        label(512, y, o.name.replace("VWAP_STANDARD", "VWAP").replace(/^(WMA12|WMA144|EMA21|EMA50|EMA200)C$/, "$1"), ink2, size);
-        const val = fmt4(o.value);
-        if (chart.pageNumber === 1) {
-          label(636 - val.length * 6, y, val, o.name === "CLOSE" ? o.color : o.value > end.close ? red2 : o.value < end.close ? [0, 128, 0] : ink2, 1);
-          const difference = o.name === "CLOSE" ? "" : (o.value - end.close >= 0 ? "+" : "") + fmt4(o.value - end.close);
-          label(714 - difference.length * 6, y, difference, o.value > end.close ? red2 : o.value < end.close ? [0, 128, 0] : ink2, 1);
-        } else label(714 - val.length * 6 * size, y, val, o.name === "CLOSE" ? o.color : o.value > end.close ? red2 : o.value < end.close ? [0, 128, 0] : ink2, size);
-      });
-    }
-    if (compact && !hd) {
-      for (const i of [0, Math.floor((rows.length - 1) / 2), rows.length - 1]) {
-        const ts = rows[i].ts;
-        if (Number.isFinite(ts)) label(Math.min(plotWidth - 32, Math.max(10, X(i) - 15)), top + 400, formatIstTimestamp2(ts).slice(11, 16), muted2, 1);
-      }
-      rect(0, top + 420, 720, 120, [250, 252, 254]);
-      if (p.levelText) label(10, top + 424, p.levelText.slice(0, 112), ink2, 1);
-      if (!p.levelText) label(10, top + 424, "LATEST MA CROSSES - COMPLETED CANDLES", ink2, 1);
-      const crosses = p.crosses ?? [];
-      if (!crosses.length) label(10, top + 440, "NO CROSS IN AVAILABLE HISTORY", muted2, 1);
-      crosses.slice(0, 8).forEach((e, i) => {
-        const x = 10 + i % 2 * 355, y = top + 438 + Math.floor(i / 2) * 23;
-        const color = [126, 34, 206];
-        label(x, y, (e.pair.replace("dailyVwap", "VWAP") + " " + e.direction).slice(0, 28), color, 2);
-        label(x + 220, y + 14, e.fresh ? "NEW " : "OLD ", e.fresh ? [20, 120, 65] : muted2, 1);
-        label(x, y + 14, ist2(e.closedAt), muted2, 1);
-      });
-    }
-    if (levels.length && !hd) label(10, top + (compact ? 532 : 510), "LEVELS " + levels.slice(0, 4).map(fmt4).join(" / "), muted2, 1);
-  });
-  const compressed = new Uint8Array(await new Response(new ReadableStream({ start(c) {
-    c.enqueue(raw);
-    c.close();
-  } }).pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
-  const png = join2(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk2("IHDR", join2(u322(w), u322(h), new Uint8Array([8, 2, 0, 0, 0]))), chunk2("IDAT", compressed), chunk2("IEND", new Uint8Array()));
-  if (png.length > 1e7) throw Error("TELEGRAM_PHOTO_LIMIT_EXCEEDED");
-  return png;
-}
-
 // src/github/workerWebPush.mjs
 var enc4 = new TextEncoder();
 var bytes2 = (s) => enc4.encode(s);
@@ -7105,9 +7385,11 @@ async function sendCurrentStatus2(request, env, headers) {
           ...unavailable.length ? [market + " \u2022 WAIT DATA \u2022 Image " + unavailable.join(", ") + " unavailable for " + settings.signalTf + " closed candles."] : [],
           monitor?.text ?? market + " \u2022 WAIT DATA \u2022 Chart data unavailable for " + settings.signalTf + " closed candles."
         ].join("\n");
-        const msg = await client.text(message.slice(0, 4096));
-        if (!confirmed2(msg)) throw Error("NO_RECEIPT");
-        receipts.push(msg.message_id);
+        if (settings.telegramText === true) {
+          const msg = await client.text(message.slice(0, 4096));
+          if (!confirmed2(msg)) throw Error("NO_RECEIPT");
+          receipts.push(msg.message_id);
+        }
         for (const chart of charts) {
           const photo = await client.photo({ ...chart, caption: [
             caption,
@@ -7476,8 +7758,8 @@ function planSharedDelivery2(snapshot, previous, { monitor, nowMs = Date.now() }
 }
 
 // src/github/deliveryCoordinator.mjs
-async function coordinateDelivery2({ monitor, snapshot, previous, ledger, settings, transport, approved = false, channels, automatic = false, provider = "GITHUB", nowMs = Date.now() } = {}) {
-  if (approved !== true) return { sent: false, reason: "NOT_APPROVED" };
+async function coordinateDelivery2({ monitor, snapshot, previous, ledger, settings, transport, approved: approved2 = false, channels, automatic = false, provider = "GITHUB", nowMs = Date.now() } = {}) {
+  if (approved2 !== true) return { sent: false, reason: "NOT_APPROVED" };
   if (!["GITHUB", "CLOUD"].includes(provider)) return { sent: false, reason: "INVALID_PROVIDER" };
   if (settings?.account !== "ASSTRADES" || settings.mode !== provider + "_ACTIVE" || settings.tf !== snapshot?.tf || settings.researchOnly !== true || settings.autoOrders !== false || settings.liveDelivery !== false) return { sent: false, reason: "INACTIVE_OR_UNSAFE" };
   const events = planSharedDelivery2(snapshot, previous, { nowMs, monitor }).filter((e) => !channels || (e.channel === "push" ? channels.mobile === true : channels.telegram === true)).map((e) => automatic ? e.channel === "push" ? { ...e, payload: { ...e.payload, title: e.payload.title.replace(/ASSTRADES V\d+ TEST/, "ASSTRADES V12 AUTO RESEARCH") } } : { ...e, messages: e.messages.map((m) => m.replace("RESEARCH TEST \u2014 NOT A LIVE SIGNAL", "AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL").replace(/ASSTRADES V\d+ TEST/g, "ASSTRADES V12 AUTO RESEARCH")) } : e);
@@ -7485,6 +7767,80 @@ async function coordinateDelivery2({ monitor, snapshot, previous, ledger, settin
   const senders = createDeliverySenders2({ ...transport, testMode: !automatic, charts: monitor?.report?.charts ?? monitor?.charts, chart: snapshot.chart });
   const results = await deliverResearchEvents2({ events, tf: snapshot.tf, ledger, senders, approved: true });
   return { sent: results.some((r) => r.status === "SENT"), results, autoOrders: false, liveDelivery: false };
+}
+
+// src/github/standaloneDelivery629.mjs
+var approved = /* @__PURE__ */ new Set([
+  "RETEST",
+  "MA_CROSSOVER",
+  "MA_CROSSUNDER"
+]);
+function standaloneReports629(monitor, market, prefs, nowMs) {
+  if (monitor?.muted || !prefs?.markets?.includes(market)) return [];
+  const seen = /* @__PURE__ */ new Set();
+  const result = [];
+  for (const r of monitor.eventReports ?? []) {
+    const span = RESOLUTION_MS2[r.frame];
+    if (!approved.has(r.action) || r.silent !== false || !span || !Number.isSafeInteger(r.eventClose) || r.eventClose % span !== 0 || r.eventClose > nowMs || nowMs - r.eventClose > 6e5 || r.eventKey !== [
+      r.frame,
+      r.eventClose - span,
+      r.action
+    ].join(":") || seen.has(r.eventKey)) continue;
+    const report = {
+      ...r,
+      messages: prefs.telegramText === true ? r.messages ?? [] : [],
+      charts: (r.charts ?? []).filter((c) => [1, 2, 3].includes(c.pageNumber) && enabledAlertPhoto(c, prefs))
+    };
+    if (!report.messages.length && !report.charts.length)
+      continue;
+    if (!matchesTelegramMarket2(market, report))
+      continue;
+    seen.add(r.eventKey);
+    result.push(report);
+  }
+  return result;
+}
+async function deliverStandalone629({
+  monitor,
+  snapshot,
+  prefs,
+  settings,
+  transport,
+  ledger,
+  channels,
+  provider,
+  deliver,
+  clock = Date.now,
+  deadline = Infinity
+}) {
+  const results = [];
+  let sent = false;
+  if (channels?.telegram !== true)
+    return { sent, results };
+  for (const report of standaloneReports629(
+    monitor,
+    snapshot.market,
+    prefs,
+    clock()
+  )) {
+    if (clock() >= deadline) break;
+    const delivery = await deliver({
+      monitor: { ...monitor, report },
+      snapshot,
+      previous: null,
+      ledger,
+      settings,
+      transport,
+      channels: { telegram: true, mobile: false },
+      approved: true,
+      automatic: true,
+      provider,
+      nowMs: clock()
+    });
+    sent = sent || delivery.sent === true;
+    results.push(...delivery.results ?? []);
+  }
+  return { sent, results };
 }
 
 // src/github/cloudScheduled.mjs
@@ -7571,6 +7927,41 @@ async function cloudScheduled2(controller, env, ctx, { scan = scanCloud2, log = 
               if (report && prefs.telegram && recovery?.status !== "RETRY") {
                 const sent = await drain2(env.CONTROL_DB, transport, Date.now(), env);
                 delivery = { ...delivery, sent: delivery.sent || sent.status === "SENT", results: [...delivery.results ?? [], sent], reason: sent.status };
+              }
+            }
+            if (!expired() && latestMonitor && env.CLOUD_DELIVERY_READY === "true" && channels.telegram && standaloneReports629(result.monitor, market, latestMonitor, Date.now()).length) {
+              const final = await store.read();
+              const prefs = notificationChannels2(
+                final,
+                await store.readNotifications(),
+                "CLOUD"
+              );
+              const finalMonitor = await readMonitor2(env);
+              if (prefs.telegram) {
+                const transport = await transportFactory(
+                  env,
+                  { telegram: true, mobile: false }
+                );
+                const standalone = await deliverStandalone629({
+                  monitor: result.monitor,
+                  snapshot: result.snapshot,
+                  prefs: finalMonitor,
+                  settings: final,
+                  transport,
+                  ledger: deliveryLedger2(env.CONTROL_DB, "CLOUD"),
+                  channels: prefs,
+                  provider: "CLOUD",
+                  deliver: coordinateDelivery2,
+                  deadline: nowMs + 3e5
+                });
+                delivery = {
+                  ...delivery,
+                  sent: delivery.sent || standalone.sent,
+                  results: [
+                    ...delivery.results ?? [],
+                    ...standalone.results
+                  ]
+                };
               }
             }
             if (recovery) log.log(JSON.stringify({ component: "ASSTRADES_RECOVERY", status: recovery.status }));
@@ -7675,10 +8066,15 @@ function withV13Controls2(existing) {
 }
 
 // src/worker/production-entry.source.mjs
+function chart629(chart) {
+  return [1, 2, 3].includes(chart?.pageNumber) ? workerChartPng2(chart) : workerChartPng(chart);
+}
 var worker = withV13Controls2(production_entry_default);
 var production_entry_source_default = worker;
 export {
-  workerChartPng as chart629,
+  chart629,
+  telegramMonitor2 as currentMonitor629,
+  monitorSettings2 as currentSettings629,
   production_entry_source_default as default,
   coordinateDelivery as deliver629,
   combinedPreview as preview629,

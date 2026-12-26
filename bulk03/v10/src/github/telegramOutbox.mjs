@@ -57,7 +57,7 @@ export async function drain(db,transport,now=Date.now(),env={}){
   // The settings are authoritative at delivery, including for retries.
   const current=await readMonitor({...env,CONTROL_DB:db});
   if(!current.markets.includes(id.split(':')[1])||quietTime(current,now))return result('MUTED');
-  if(photo&&!enabledAlertPhoto(parts[i],current)){
+  if((photo&&!enabledAlertPhoto(parts[i],current))||(!photo&&current.telegramText===false)){
    const next=i+1,state=next===parts.length?'DONE':'READY';
    const saved=await run(`UPDATE v16_telegram_outbox SET state=?,part=?,attempts=0,payload=CASE WHEN ?='READY' THEN payload ELSE '' END
     WHERE account='ASSTRADES' AND id=? AND state='READY' AND part=? AND ${active}`,state,next,state,id,i);

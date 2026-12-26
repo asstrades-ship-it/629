@@ -9,16 +9,53 @@ import {remoteDeliveryLedger} from './remoteDeliveryLedger.mjs';
 import {cloudTransport} from './cloudTransport.mjs';
 import {coordinateDelivery} from './deliveryCoordinator.mjs';
 import {enabledAlertPhoto} from './alertOutputPolicy.mjs';
+import {standaloneReports629,deliverStandalone629} from './standaloneDelivery629.mjs';
 
 const base='https://629.asstrades.workers.dev';
 const slotOf=now=>Math.floor(now/300000)*300000;
 const safe=s=>s?.account==='ASSTRADES'&&s.mode==='GITHUB_ACTIVE'&&s.researchOnly===true&&s.autoOrders===false&&s.liveDelivery===false&&['5m','15m'].includes(s.tf);
 export function freshEntry(monitor,now){
- const action=monitor?.decision?.action,frame=monitor?.decision?.plan?.frame,closed=monitor?.decision?.closed??monitor?.decision?.plan?.closed;
+ const d=monitor?.decision;
+ const report=monitor?.report;
+ const action=d?.action;
+ const terminal=['SL','TARGET','EXIT'].includes(action);
+ const entry=['BUY','SELL'].includes(action);
+
+ if(!entry&&!terminal)return null;
+ if(monitor.muted||report?.silent!==false)return null;
+
+ const plan=terminal?d.completedPlan:d.plan;
+ if(!plan)return null;
+
+ const frame=plan.frame;
+ const closed=d.closed??(entry?plan.closed:undefined);
  const span=RESOLUTION_MS[frame];
- if(!['BUY','SELL'].includes(action)||monitor.muted||monitor.report?.silent!==false||!Number.isSafeInteger(closed)||!span||closed%span||closed>now||now-closed>600000)return null;
- const reportFrame=monitor.report.eventKey?.split(':')[0],reportSpan=RESOLUTION_MS[reportFrame];
- if(!reportSpan||monitor.report.eventKey!==reportFrame+':'+(closed-reportSpan)||!monitor.report.messages?.[0]?.startsWith('SIGNAL ALERT — FRESH '+action+' — AUTO ORDERS OFF'))return null;
+
+ if(!Number.isSafeInteger(closed)||!span||
+    closed%span||closed>now||now-closed>600000)
+   return null;
+
+ const reportFrame=report.eventKey?.split(':')[0];
+ const reportSpan=RESOLUTION_MS[reportFrame];
+
+ if(!reportSpan)return null;
+
+ const expected=reportFrame+':'+
+   (closed-reportSpan)+(terminal?':'+action:'');
+
+ if(report.eventKey!==expected)return null;
+
+ if(!report.messages?.length&&!report.charts?.length)
+   return null;
+
+ const heading=entry
+   ?'SIGNAL ALERT \u2014 FRESH '+action+' \u2014 AUTO ORDERS OFF'
+   :'TRADE MANAGEMENT ALERT \u2014 '+action+' \u2014 NOT A NEW ENTRY \u2014 AUTO ORDERS OFF';
+
+ if(report.messages?.length&&
+    !report.messages[0].startsWith(heading))
+   return null;
+
  return {action,frame,closed};
 }
 export async function runHybrid(env,{fetchFn=fetch,previewFn=combinedPreview,productFn=loadProduct09,transportFactory=cloudTransport,deliver=coordinateDelivery,clock=Date.now}={}){
@@ -64,7 +101,9 @@ export async function runHybrid(env,{fetchFn=fetch,previewFn=combinedPreview,pro
    const outcome={market,scanned:true,published:true,elapsedMs:clock()-begin,sent:false};
    outcomes.push(outcome);
    const entry=freshEntry(monitor,clock());
-   if(!entry)continue;
+   if(!entry&&!standaloneReports629(
+    monitor,market,selected,clock()
+   ).length)continue;
    const final=(await call('settings')).settings,preferences=(await call('notifications')).preferences;
    const finalMonitor=(await call('monitor')).settings;
    if(!safe(final)||final.tf!==tf||!finalMonitor.markets.includes(market)||clock()>=slot+300000)continue;
@@ -74,12 +113,28 @@ export async function runHybrid(env,{fetchFn=fetch,previewFn=combinedPreview,pro
    const transport=await transportFactory(env,channels,{fetchFn});
    transport.renderChart=workerChartPng;
    const remote=remoteDeliveryLedger({baseUrl:base,token,fetchFn});
+   if(entry){
    const identity=e=>({...e,id:['ASSTRADES-V10',market,'ENTRY',entry.frame,entry.closed,entry.action,e.channel].join(':')});
    const ledger={claim:(e,t)=>remote.claim(identity(e),t),finish:(e,ok)=>remote.finish(identity(e),ok)};
    // A fresh fast-frame event can legitimately share a reporting candle.
    // The event-specific D1 claim, not the report candle, owns delivery.
    const result=await deliver({monitor:deliveryMonitor,snapshot,previous:null,ledger,settings:final,transport,channels,approved:true,automatic:true,provider:'GITHUB',nowMs:clock()});
-   outcome.sent=result.sent===true;outcome.results=result.results??[];
+   outcome.sent=result.sent===true;
+   outcome.results=result.results??[];
+   }
+
+   const standalone=await deliverStandalone629({
+    monitor,snapshot,prefs:finalMonitor,
+    settings:final,transport,ledger:remote,
+    channels,provider:'GITHUB',deliver,
+    clock,deadline:slot+300000
+   });
+
+   outcome.sent=outcome.sent||standalone.sent;
+   outcome.results=[
+    ...(outcome.results??[]),
+    ...standalone.results
+   ];
   }catch{outcomes.push({market,reason:'MARKET_SCAN_OR_DELIVERY_FAILED'});}
  }
  return {scanned:outcomes.some(m=>m.scanned),outcomes,elapsedMs:clock()-started,autoOrders:false};

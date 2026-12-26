@@ -1569,7 +1569,7 @@ function scheduledReport629({market="BTCUSD",page,decision,previousAlert,charts,
  const messages=[],photos=[];
  // Page 1 follows the scan slot, independent of entry and summary events.
  const grid=settings.charts&&charts.find(c=>!c.mtfEvent&&c.panels?.some(p=>groups[0].includes(p.tf)));
- if(grid&&(settings.every5mStatus!==false||entry||terminal||targetHit||wmaCrossEvent)){
+ if(grid&&(settings.every5mStatus!==false||entry||terminal||targetHit||wmaCrossEvent||retests.size>0)){
   const heading=['629 '+market,headline??action,formatIstTimestamp(slot)].join(' • ');
   photos.push({...grid,caption:(heading+'\n'+grid.caption).slice(0,1024)});
  }
@@ -1826,7 +1826,13 @@ function telegramMonitor({dataReasons={},market="BTCUSD", product, automatic=fal
   const page=alertPage629(decision,pageContext,previousAlert,s);
   const retestEvent=events.some(e=>/\bRETEST\b|RETEST_/.test(e.message));
   if (s.summary&&(s.manualStatus||["BUY","SELL","EXIT","SL","TARGET"].includes(decision.action)||retestEvent||wmaCrossEvent)) charts.push({ page, summary: STATUS_TFS.map((tf2) => summaryPanels.find((p) => p.tf === tf2) ?? { tf: tf2, missing: true }), caption: "Master Summary\n" + studies });
-  for(const chart of charts)chart.market=market;
+  for(const chart of charts){
+  chart.market=market;
+  const prefix='629 '+market;
+  if(!(chart.caption??'').startsWith(prefix)){
+   chart.caption=prefix+'\n'+(chart.caption??'');
+  }
+ }
   const close=histories[s.signalTf]?.findLast(c=>c.ts+RESOLUTION_MS[s.signalTf]<=nowMs)?.ts+RESOLUTION_MS[s.signalTf];
   const report = automatic ? scheduledReport629({market,page,decision,previousAlert,charts,events,settings:s,tf,nowMs}) : reportParts({ market,page, strategies:s.strategies, decision, charts, events, frame: s.signalTf, nowMs: Number.isFinite(close) ? close : nowMs, details: lines.join("\n") });
   const triggers = events.sort((a, b) => a.close - b.close).map((e) => e.frame + " " + formatIstTimestamp(e.close) + " \u2022 " + e.message);

@@ -16,8 +16,8 @@ const row=(offset,close=90000)=>({ts:nowMs-offset*span,open:close,high:close+10,
 const plan=(side,atr,close)=>({frame,rows:[row(1,close)],signal:{action:side},atr,rr:3,nowMs});
 const parts=decision=>api.reportParts({decision,charts,events:[],frame,nowMs});
 
-test('monitor defaults keep ten overlays and all strategies selectable',()=>{
- assert.deepEqual(api.monitorSettings().indicators,['WMA12H','WMA12C','WMA12L','EMA21C','EMA50C','WMA144H','WMA144C','WMA144L','EMA200C','VWAPC']);
+test('monitor defaults keep fourteen overlays and all strategies selectable',()=>{
+ assert.deepEqual(api.monitorSettings().indicators,['WMA12H','WMA12C','WMA12L','EMA21C','EMA50H','EMA50C','EMA50L','WMA144H','WMA144C','WMA144L','EMA200H','EMA200C','EMA200L','VWAPC']);
  assert.deepEqual(api.monitorSettings().strategies,[]);
  assert.equal(api.STRATEGIES_26.length,26);
  for(const {id} of api.STRATEGIES_26)assert.deepEqual(api.monitorSettings(JSON.stringify({strategies:[id]})).strategies,[id]);
@@ -75,10 +75,43 @@ test('WAIT stays photo-only under noisy events and no-photo configuration stays 
 });
 test('missing frame groups do not invent secondary or Master Summary images',()=>{
  const histories={'5m':Array.from({length:250},(_,i)=>row(250-i))};
- const result=api.telegramMonitor({histories,settings:api.monitorSettings(),tf:frame,nowMs,changes:[]});
- assert.deepEqual(result.report.charts,[],'default WAIT status stays silent');
- assert.deepEqual(result.charts.map(c=>c.pageNumber),[1],'Image 1 remains available in the monitor preview');
- assert.equal(result.charts.some(c=>c.hd),false,'Image 2 is OFF by default');
+ const defaults=api.telegramMonitor({
+  histories,
+  settings:api.monitorSettings(),
+  tf:frame,nowMs,changes:[]
+ });
+
+ assert.deepEqual(defaults.report.charts,[],
+  'default WAIT status stays silent');
+
+ assert.deepEqual(defaults.charts.map(c=>c.pageNumber),[1],
+  'only Image 1 is enabled by default');
+
+ const result=api.telegramMonitor({
+  histories,
+  settings:api.monitorSettings(JSON.stringify({
+   charts:true,
+   hdChart:true,
+   darkChart:true
+  })),
+  tf:frame,nowMs,changes:[]
+ });
+
+ assert.deepEqual(result.report.charts,[],
+  'WAIT stays silent even with all images enabled');
+
+ assert.deepEqual(result.charts.map(c=>c.pageNumber),[1,2,3]);
+ for(const chart of result.charts){
+   const frames=chart.panels??chart.summary;
+   assert.equal(frames.length,10);
+   assert.equal(frames.filter(p=>!p.missing).length,1);
+   assert.equal(frames.find(p=>!p.missing).tf,'5m');
+   for(const p of frames.filter(p=>p.missing)){
+    assert.equal(p.close,undefined);
+    assert.equal(p.candle,undefined);
+    assert.equal(p.candles,undefined);
+   }
+  }
 });
 test('completed history accepts identical duplicates, ignores current bar, rejects conflicts and malformed series',async()=>{
  const bars=Array.from({length:220},(_,i)=>({...row(220-i),time:row(220-i).ts/1000}));

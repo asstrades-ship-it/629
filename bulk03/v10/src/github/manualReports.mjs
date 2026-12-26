@@ -100,9 +100,11 @@ export async function sendCurrentStatus(request,env,headers){
     const message=['TEST • AUTOMATIC RESEARCH — NOT A LIVE SIGNAL','Auto orders OFF',
      ...(unavailable.length?[market+' • WAIT DATA • Image '+unavailable.join(', ')+' unavailable for '+settings.signalTf+' closed candles.']:[]),
      monitor?.text??(market+' • WAIT DATA • Chart data unavailable for '+settings.signalTf+' closed candles.')].join('\n');
-    const msg=await client.text(message.slice(0,4096));
-    if(!confirmed(msg))throw Error('NO_RECEIPT');
-    receipts.push(msg.message_id);
+    if(settings.telegramText===true){
+      const msg=await client.text(message.slice(0,4096));
+      if(!confirmed(msg))throw Error('NO_RECEIPT');
+      receipts.push(msg.message_id);
+    }
     for(const chart of charts){
      const photo=await client.photo({...chart,caption:[caption,chart.caption,
       chart.masterDetails?.sharedDetails??''].join('\n').slice(0,1024)});

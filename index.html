@@ -418,7 +418,7 @@
   <div class="card">
     <div class="top-bar">
       <div class="title-wrap">
-        <h1>629 — ASSTRADES PRO</h1><small>Build 629-ALERT-CONTROLS-2026.12.23 · ASSTRADES</small>
+        <h1>629 — ASSTRADES PRO</h1><small>Build 629-PATCH28-2026.12.26 · ASSTRADES</small>
         <p>12/144 WMA · 21/50/200 EMA · VWAP · RSI 14 · ADX 14 · 15m Trend · Wilder ATR · Volume SMA 20</p>
       </div>
       <div class="actions-row">
@@ -484,7 +484,7 @@
         </div>
         <div style="background:var(--panel-2);padding:12px;border-radius:10px;">
           <strong>Telegram</strong>
-          <button type="button" id="testTelegramBtn" style="margin-top:8px;">Test Telegram · Image 3</button>
+          <button type="button" id="testTelegramBtn" style="margin-top:8px;">Test Telegram</button>
           <div id="telegramStatus" style="font-size:.75rem;color:var(--muted);margin-top:7px;">Not configured</div>
         </div>
         <div id="legacyEmailSettings" hidden inert style="display:none!important" aria-hidden="true">
@@ -1072,7 +1072,7 @@ import {completedIndicators,mountMonitor,MONITOR_MARKETS_CACHE,verifiedMarkets,c
     if (!('Notification' in window)) throw new Error('Notification API unavailable in this browser');
     if (Notification.permission !== 'granted') throw new Error('Notification permission: '+Notification.permission);
     if (!('serviceWorker' in navigator)) throw new Error('Service Worker unavailable');
-    const registration = await navigator.serviceWorker.register('./sw.js?v=629-alert-controls-20261223', { scope: './', updateViaCache: 'none' });
+    const registration = await navigator.serviceWorker.register('./sw.js?v=629-patch28-20261226', { scope: './', updateViaCache: 'none' });
     await navigator.serviceWorker.ready;
     if (typeof registration.showNotification !== 'function') throw new Error('Service Worker notification API unavailable');
     await registration.showNotification('Delta Exchange alert', {
@@ -2183,7 +2183,7 @@ import {completedIndicators,mountMonitor,MONITOR_MARKETS_CACHE,verifiedMarkets,c
       const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
       updatePhoneNotifyStatus();
       if (permission !== 'granted') { status.textContent = 'Notification permission: '+permission; return; }
-      const reg = await navigator.serviceWorker.register('./sw.js?v=629-alert-controls-20261223', {scope:'./', updateViaCache:'none'});
+      const reg = await navigator.serviceWorker.register('./sw.js?v=629-patch28-20261226', {scope:'./', updateViaCache:'none'});
       const sub = await reg.pushManager.getSubscription();
       status.textContent = sub ? 'Permission granted · Device subscription found. Background delivery not yet verified.' : 'Permission granted · Complete secure device registration.';
       if (!sub) window.location.href='./push-setup-v10.html';
@@ -2264,7 +2264,7 @@ import {completedIndicators,mountMonitor,MONITOR_MARKETS_CACHE,verifiedMarkets,c
   // PWA Install Prompt
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=629-alert-controls-20261223', {updateViaCache:'none'}).catch(err => console.warn('Service worker registration failed:', err));
+      navigator.serviceWorker.register('./sw.js?v=629-patch28-20261226', {updateViaCache:'none'}).catch(err => console.warn('Service worker registration failed:', err));
     });
   }
   window.addEventListener('beforeinstallprompt', (e) => {

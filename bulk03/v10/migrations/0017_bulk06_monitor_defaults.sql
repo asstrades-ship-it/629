@@ -8,7 +8,7 @@ UPDATE v15_monitor_settings
 SET payload=json_patch(
  json_object(
   'markets',json('["BTCUSD"]'),
-  'indicators',json('["WMA12H","WMA12C","WMA12L","EMA21C","EMA50C","WMA144H","WMA144C","WMA144L","EMA200C","VWAPC"]'),
+  'indicators',json('["WMA12H","WMA12C","WMA12L","EMA21C","EMA50H","EMA50C","EMA50L","WMA144H","WMA144C","WMA144L","EMA200H","EMA200C","EMA200L","VWAPC"]'),
   'strategies',json('[]'),
   'images',json('[]'),
   'signalTf','5m',

@@ -25,8 +25,18 @@ export function chartStatus629({frame,selected,decision,primary,settings,bar,spa
  const terminal=selected&&['SL','TARGET','EXIT'].includes(signal)&&Number.isSafeInteger(decision.closed)
    ?{side:signal,price:decision.price,closedAt:decision.closed,fresh:decision.closed>lastClose}:null;
  const statusText=[selected?'ENTRY FRAME':'CHART ONLY',type,reason??(signal==='HOLD'?'ACTIVE CYCLE':null)].filter(Boolean).join(' / ');
- const levelText=plan?('ENTRY '+fmt(plan.entry)+'  SL '+fmt(plan.stop)+'  TARGET '+fmt(plan.target)):'';
- return {signal,entryType:type,waitReason:reason,statusText,signalMarker:marker,terminalMarker:terminal,levelText,entryAuthorized:selected&&['BUY','SELL'].includes(signal),signalScope:selected?'ENTRY':'CHART_ONLY',signalFresh:!!marker?.fresh};
+ const terminalAction=['SL','TARGET','EXIT'].includes(signal);
+ const tradePrice=terminalAction?decision?.price:bar.close;
+ const points=selected&&plan&&['BUY','SELL'].includes(plan.side)&&Number.isFinite(plan.entry)&&Number.isFinite(tradePrice)?(tradePrice-plan.entry)*(plan.side==='BUY'?1:-1):null;
+ // T1 is the recorded original 1R milestone, not the configured final target.
+ // Do not infer risk from a possibly moved stop, or invent a missing milestone.
+ const sign=plan?.side==='BUY'?1:plan?.side==='SELL'?-1:0;
+ const risk=plan?.risk;
+ const t1=sign&&Number.isFinite(plan?.entry)&&Number.isFinite(plan?.target)&&Number.isFinite(risk)&&risk>0&&(plan.target-plan.entry)*sign>risk
+  ?plan.entry+sign*risk:null;
+ const tradeLevels=selected&&plan&&!terminalAction?[['ENTRY',plan.entry],['T1',t1],['TARGET',plan.target],['SL',plan.stop]].filter(([,value])=>Number.isFinite(value)):[];
+ const levelText=plan?('ENTRY '+fmt(plan.entry)+'  SL '+fmt(plan.stop)+(Number.isFinite(t1)?'  T1 '+fmt(t1):'')+'  TARGET '+fmt(plan.target)+(points===null?'':'  PTS '+(points>=0?'+':'')+fmt(points))):'';
+ return {signal,entryType:type,waitReason:reason,statusText,signalMarker:marker,terminalMarker:terminal,levelText,tradeLevels,points,entryAuthorized:selected&&['BUY','SELL'].includes(signal),signalScope:selected?'ENTRY':'CHART_ONLY',signalFresh:!!marker?.fresh};
 }
 export function chartMaTrend629(overlays){
  const values=['WMA12C','WMA144C','EMA21C','EMA50C','EMA200C'].map(k=>overlays[k]?.values?.at(-1));
@@ -54,6 +64,20 @@ export function exactMarkerIndex629(rows,span,closedAt){
  if(!Number.isFinite(span)||!Number.isSafeInteger(closedAt))return -1;
  return rows.findIndex(c=>Number.isSafeInteger(c.ts)&&c.ts+span===closedAt);
 }
+// Two 7-pixel text rows in the compact panel header, never inside the candle plot.
+export function chartNoteLines629(retest,breakout){
+ const words=[retest,breakout].filter(Boolean).join(' | ').trim().split(/\s+/).filter(Boolean);
+ const rows=[];
+ for(const word of words){
+  const last=rows.at(-1);
+  if(last&&last.length+1+word.length<=74)rows[rows.length-1]=last+' '+word;
+  else {
+   for(let i=0;i<word.length;i+=74)rows.push(word.slice(i,i+74));
+  }
+ }
+ if(rows.length>2)rows[1]=rows[1].slice(0,71)+'...';
+ return rows.slice(0,2);
+}
 export function drawChartMarkers629({p,rows,span,X,Y,rect,label,top,plotHeight,plotWidth}){
  const purple=[126,34,206],white=[255,255,255];
  const crosses=new Set();
@@ -73,7 +97,7 @@ export function drawChartMarkers629({p,rows,span,X,Y,rect,label,top,plotHeight,p
   const color=ENTRY_COLORS_629[marker.side]??purple;
   // Draw a hollow outline around the candle close; preserve the candle body.
   rect(x-6,y-6,13,2,color);rect(x-6,y+5,13,2,color);rect(x-6,y-4,2,9,color);rect(x+5,y-4,2,9,color);
-  const tag=marker.side+(marker.fresh?' NEW':' OLD'),tx=Math.max(8,Math.min(plotWidth-tag.length*6-6,x-10)),ty=Math.max(top, y-17);
+  const tag=(marker.authorized===false?'C':'')+({BUY:'B',SELL:'S',TARGET:'TG',EXIT:'EX',SL:'SL'}[marker.side]??marker.side),tx=Math.max(8,Math.min(plotWidth-tag.length*6-6,x-10)),ty=Math.max(top, y-17);
   rect(tx,ty,tag.length*6+4,10,color);label(tx+2,ty+1,tag,white,1);
  }
 }

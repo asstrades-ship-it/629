@@ -163,7 +163,7 @@ test('chart and standalone monitor use identical volume-weighted completed 5m ob
  const panel=result.charts.find(c=>c.hd).panels.find(p=>p.tf==='15m');
  assert.equal(panel.closedAt,now);
  assert.deepEqual(panel.overlays.VWAPC.values,hlcOverlays(higher,b).VWAPC.values.slice(-60));
- assert.equal(panel.total,10);
+ assert.equal(panel.total,14);
  assert.equal(panel.total,Object.keys(panel.overlays).length);
  const summary=monitor(base,{frames:['15m']},{manualStatus:true,histories:{'5m':base,'15m':higher}})
   .charts.find(c=>c.pageNumber===3).summary.find(p=>p.tf==='15m');

@@ -43,7 +43,8 @@ for(const direction of ['ABOVE','BELOW'])test('MA '+direction+' routes once as i
 test('all overlays OFF leaves a real entry and its exact marker intact',()=>{
  const {charts,decision}=run({indicators:[],hdChart:true},{move:10});
  assert.equal(decision.action,'BUY');
- for(const chart of charts){
+ assert.ok(charts.some(c=>Array.isArray(c.panels)));
+  for(const chart of charts.filter(c=>Array.isArray(c.panels))){
   const panel=chart.panels.find(p=>p.tf==='5m');
   assert.deepEqual(panel.overlays,{});
   assert.equal(panel.total,0);

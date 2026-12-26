@@ -69,14 +69,14 @@ for(const action of ['BUY','SELL','WAIT','SL','TARGET','EXIT']){
  });
 }
 for(const side of ['BUY','SELL']){
- test(side+' always includes detailed Telegram text when the optional text toggle is disabled',()=>{
+ test(side+' respects disabled Telegram text and preserves selected images',()=>{
   const {decision,report}=scan(side);
   const forced=api.reportParts({market:'BTCUSD',decision,charts:report.charts,events:[],frame:'5m',nowMs,textEnabled:false});
-  assert.equal(forced.messages.length,1);
-  assert.ok(forced.messages[0].startsWith('SIGNAL ALERT — FRESH '+side+' — AUTO ORDERS OFF'));
-  assert.ok(forced.messages[0].includes('Entry:'));
-  assert.ok(forced.messages[0].includes('SL:'));
-  assert.ok(forced.messages[0].includes('Target:'));
+  assert.equal(forced.messages.length,0);
+  assert.ok(report.messages[0].startsWith('SIGNAL ALERT — FRESH '+side+' — AUTO ORDERS OFF'));
+  assert.ok(report.messages[0].includes('Entry:'));
+  assert.ok(report.messages[0].includes('SL:'));
+  assert.ok(report.messages[0].includes('Target:'));
   assert.equal(forced.charts.length,3);
  });
 }

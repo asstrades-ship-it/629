@@ -69,7 +69,8 @@ export async function pushSubscriptionApi(request,env){
  const v=s.keys?.[k];if(typeof v!=='string'||!/^[A-Za-z0-9_-]+$/.test(v)||atob(v.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(v.length/4)*4,'=')).length!==n)throw Error('INVALID_KEY');
  }
  const payload=JSON.stringify({endpoint:u.href,keys:{p256dh:s.keys.p256dh,auth:s.keys.auth}});
- await db.prepare("INSERT INTO v10_push_subscription(account,subscription_json,enabled,updated_at) VALUES ('ASSTRADES',?,0,?) ON CONFLICT(account) DO UPDATE SET subscription_json=excluded.subscription_json,enabled=0,updated_at=excluded.updated_at").bind(payload,Date.now()).run();
- return json({ok:true,registered:true,enabled:false});
+ await db.prepare("INSERT INTO v10_push_subscription(account,subscription_json,enabled,updated_at) VALUES ('ASSTRADES',?,0,?) ON CONFLICT(account) DO UPDATE SET subscription_json=excluded.subscription_json,enabled=CASE WHEN v10_push_subscription.subscription_json=excluded.subscription_json THEN v10_push_subscription.enabled ELSE 0 END,updated_at=excluded.updated_at").bind(payload,Date.now()).run();
+ const saved=await db.prepare("SELECT enabled FROM v10_push_subscription WHERE account='ASSTRADES'").first();
+  return json({ok:true,registered:true,enabled:saved?.enabled===1});
  }catch{return json({ok:false,error:'REGISTRATION_FAILED'},400);}
 }

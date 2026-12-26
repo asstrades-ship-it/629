@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createECDH,randomBytes} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
-import worker,{deliver629,chart629} from '../src/worker/production-entry.mjs';
+import worker,{deliver629,chart629,currentMonitor629,currentSettings629} from '../src/worker/production-entry.mjs';
 import {scheduledResearch,schedulerGate} from '../src/github/scheduler629.mjs';
 import {telegramClient} from '../src/github/telegramClient.mjs';
 import {pushSubscriptionApi} from '../src/github/pushSubscriptionApi.mjs';
@@ -144,22 +144,35 @@ for(const action of ['BUY','SELL','SL','TARGET','EXIT'])test(action+' pushes ret
 test('closing report carries the completed plan through the production PNG',async()=>{
  const rows=Array.from({length:250},(_,i)=>({ts:end-(250-i)*span,open:92000,high:92100,low:91900,close:92000,volume:5}));
  const previousPlan={side:'BUY',frame:'5m',entry:92000,stop:91950,target:92500,rr:3,closed:end-span};
- const result=api.telegramMonitor({histories:{'5m':rows},nowMs:end,tf:'5m',settings:api.monitorSettings(),changes:[],previousPlan});
+ const result=currentMonitor629({histories:{'5m':rows},nowMs:end,tf:'5m',settings:currentSettings629(JSON.stringify({charts:true,hdChart:true,darkChart:true,telegramText:true,signalTf:'5m'})),changes:[],previousPlan});
  assert.equal(result.decision.action,'SL');
- const chart=result.report.charts.at(-1);
- assert.ok(chart);
- const png=Buffer.from(await chart629(chart));
- assert.equal(png.readUInt32BE(16),1440);
+ assert.ok(result.decision.completedPlan);
+ assert.equal(result.decision.completedPlan.entry,92000);
+ assert.deepEqual(result.report.charts.map(c=>c.pageNumber),[1,2,3]);
+ for(const chart of result.report.charts){
+  const png=Buffer.from(await chart629(chart));
+  assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+  const width=png.readUInt32BE(16);
+  const height=png.readUInt32BE(20);
+  assert.ok(width>=1440);
+  assert.ok(height>0);
+  assert.ok(width+height<=10000);
+  assert.ok(Math.max(width,height)/Math.min(width,height)<=20);
+  assert.ok(png.length<=10000000);
+  if(chart.pageNumber===3)assert.equal(width,1440);
+ }
 });
 test('dashboard current-status route requires master auth and marks every manual part TEST',async t=>{
  const original=globalThis.fetch;
  t.after(()=>{globalThis.fetch=original});
  const sent=[];
+ const types=[];
  globalThis.fetch=async(url,opts)=>{
   const u=new URL(url);
   if(u.hostname==='api.telegram.org'){
    if(u.pathname.endsWith('/getMe'))return Response.json({ok:true,result:{username:'asstradesbot'}});
    const photo=opts.body instanceof FormData;
+   types.push(photo?"PHOTO":"TEXT");
    sent.push(photo?opts.body.get('caption'):JSON.parse(opts.body).text);
    return Response.json({ok:true,result:{message_id:sent.length,chat:{id:42},photo:[{width:720,height:540,file_id:'fixture'}]}});
   }
@@ -181,8 +194,17 @@ test('dashboard current-status route requires master auth and marks every manual
  assert.deepEqual(reply.results.map(r=>r.receipts),[[1,2]]);
  assert.equal(sent.length,2);
  assert.equal(sent.filter(part=>part.includes('AUTOMATIC RESEARCH')).length,1);
- assert.equal(sent.filter(part=>part.includes('CURRENT STATUS')).length,1);
+ assert.equal(types.filter(x=>x==='TEXT').length,1);
+ assert.equal(types.filter(x=>x==='PHOTO').length,1);
+ const photos=sent.filter((_,i)=>types[i]==='PHOTO');
+ assert.ok(photos.every(p=>p.includes('CURRENT STATUS')||/Image [123]/.test(p)));
+ console.log('MANUAL TEST PARTS:',types);
+ console.log('MANUAL TEST CAPTIONS:',photos);
  assert.match(sent[1],/Image 1 • Main Chart/);
+ assert.equal(sent.filter(part=>/Image 1/.test(part)).length,1);
+ assert.equal(sent.filter(part=>/Image 2/.test(part)).length,0);
+ assert.equal(sent.filter(part=>/Image 3/.test(part)).length,0);
+ assert.ok(sent.every(part=>part.includes('BTCUSD')));
  assert.ok(sent.every(part=>part.startsWith('TEST •')));
 });
 

@@ -42,7 +42,12 @@ test('automatic ETH WAIT and retest summary never use a BTC title or forming pri
  const {page}=monitor.charts.find(c=>c.summary);
  assert.equal(page.current,1476.4);
  assert.equal(page.closed,Date.UTC(2026,11,21,19,25));
- assert.match(monitor.report.charts[0].caption,/629 ETHUSD/);
+ assert.equal(monitor.report.silent,true);
+  assert.equal(monitor.report.charts.length,0);
+  const main=monitor.charts.find(c=>c.panels?.some(p=>p.tf==='5m'));
+  assert.ok(main);
+  assert.match(main.caption,/629 ETHUSD/);
+  assert.doesNotMatch(main.caption,/BTCUSD|999999/);
  const report=worker.scheduledReport629({market,page,decision:monitor.decision,charts:monitor.charts,events:[{frame:'5m',close:page.closed,message:'RETEST_BUY'}],settings,tf:'5m',nowMs});
  assert.equal(report.charts.length,2);
  for(const c of report.charts){
@@ -134,9 +139,13 @@ test('small price decimals survive the scheduled caption, summary and individual
  for(const market of ['SOLUSD','XRPUSD']){
   const {monitor}=await worker.combinedPreview({market,nowMs,tf:'5m',automatic:true,
    fetchFn:fixture(market).fetchFn,monitorOptions:{...worker.monitorSettings(),manualStatus:true,summary:true}});
-  const caption=monitor.report.charts[0].caption;
+  assert.equal(monitor.report.silent,true);
+   assert.equal(monitor.report.charts.length,0);
+   const main=monitor.charts.find(c=>c.panels?.some(p=>p.tf==='5m'));
+   assert.ok(main);
+   const caption=main.caption;
   assert.ok(caption.includes(market)&&caption.includes(prices[market].toFixed(4)));
   assert.equal(monitor.charts.find(c=>c.summary).page.current,prices[market]);
-  assert.equal(monitor.report.charts[0].panels.find(p=>p.tf==='5m').close,prices[market]);
+  assert.equal(main.panels.find(p=>p.tf==='5m').close,prices[market]);
  }
 });

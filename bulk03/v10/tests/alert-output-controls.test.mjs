@@ -45,9 +45,9 @@ test('fresh BUY/SELL report keeps approved text and only supplied image selectio
    charts:[{pageNumber:1,caption:'Image 1 • Main Chart'}],
    frame:'5m',nowMs:1800000000000,textEnabled:false
   });
-  assert.equal(report.messages.length,1,'BUY/SELL text remains mandatory');
-  assert.match(report.messages[0],new RegExp('FRESH '+action));
-  assert.match(report.messages[0],/Auto orders OFF/);
+  assert.equal(report.messages.length,0,'Disabled text must not be sent');
+  assert.equal(report.fallback,'');
+  assert.equal(report.silent,false);
   assert.deepEqual(report.charts.map(x=>x.pageNumber),[1]);
   assert.equal(report.silent,false);
  }
@@ -62,5 +62,7 @@ test('automatic gate rejects all informational and periodic decisions, including
  assert.equal(queuedAlertAction({eventKey:'5m:123:PAGE1',charts:[{caption:'WAIT'}]}),null);
  assert.equal(queuedAlertAction({action:'WAIT',messages:['SIGNAL ALERT — FRESH BUY — AUTO ORDERS OFF']}),null);
  assert.equal(queuedAlertAction({messages:['SIGNAL ALERT — FRESH BUY — AUTO ORDERS OFF']}),'BUY');
- for(const n of [1,2,3])assert.equal(enabledAlertPhoto({pageNumber:n},monitorSettings()),n===1);
+ for(const n of [1,2,3]){
+  assert.equal(enabledAlertPhoto({pageNumber:n},monitorSettings()),n===1);
+ }
 });
