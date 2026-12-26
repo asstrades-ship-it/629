@@ -1,0 +1,9 @@
+629 PATCH27D | HISTORICAL TEST - NOT A LIVE SIGNAL
+BTCUSD | 5m | SELL | Image 1 HD
+Candle close: 2026-12-25 19:05:00 IST
+Entry: 49620.00
+SL: 49843.17 | 223.17 points
+Target: 48950.48 | 669.52 points
+Event: CONFIRMED RETEST NO FRESH CROSSOVER
+10 timeframes | 14 indicators | Auto orders OFF
+Verification only. Historical Delta data. No orders or live recommendation.
