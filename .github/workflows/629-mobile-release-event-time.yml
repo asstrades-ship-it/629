@@ -1,0 +1,75 @@
+name: 629 Mobile Event-Time Backup and Paused Release
+on:
+  push:
+    branches: [629-mobile-handover-b569b99]
+    paths: ['.github/workflows/629-mobile-release-event-time.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: asstrades-629-production
+  cancel-in-progress: false
+env:
+  CANDIDATE_SHA: bb039599d46602625222768f0c9ae52d44198871
+jobs:
+  guarded-release:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-mobile-handover-b569b99' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    environment: production
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Verify exact event-time source and release approval
+        env:
+          ALLOW_629_RELEASE: ${{ vars.ALLOW_629_RELEASE }}
+        run: |
+          test "$ALLOW_629_RELEASE" = true
+          test "$(sha256sum bulk03/v10/src/worker/production-entry.mjs | cut -d' ' -f1)" = "b0853a5fc8de6940ae287bfb5007f7af1c9b02ed651c81b77923ba937191a796"
+          node bulk03/v10/scripts/629-mobile-backup-event-time.mjs selftest
+          mkdir 629-worker
+          cp bulk03/v10/src/worker/production-entry.mjs 629-worker/
+          printf '%s\n' "$CANDIDATE_SHA" > 629-worker/candidate.sha
+      - name: Verify paused production identity and credentials
+        id: preflight
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+          DISPATCH_TOKEN_629: ${{ secrets.DISPATCH_TOKEN_629 }}
+          BACKUP_KEY_629: ${{ secrets.BACKUP_KEY_629 }}
+          REQUIRE_ACTIVATION_KEYS: 'true'
+        run: node bulk03/v10/scripts/629-mobile-backup-event-time.mjs preflight
+      - name: Fresh AES-256 encrypted backup of the verified paused production
+        id: backup
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BACKUP_KEY_629: ${{ secrets.BACKUP_KEY_629 }}
+          PREVIOUS_VERSION: ${{ steps.preflight.outputs.previous_version }}
+          EXPECTED_SETTINGS_HASH: ${{ steps.preflight.outputs.settings_hash }}
+        run: |
+          node bulk03/v10/scripts/629-mobile-backup-event-time.mjs backup
+          mkdir 629-backup
+          cp "$RUNNER_TEMP/629-private-backup/"629-production-backup.enc 629-backup/
+          cp "$RUNNER_TEMP/629-private-backup/"manifest.json 629-backup/
+          printf 'hash=%s\n' "$(sha256sum 629-backup/629-production-backup.enc | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 629-encrypted-production-backup-bb03959
+          path: |
+            629-backup/629-production-backup.enc
+            629-backup/manifest.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Install exact Worker while all automatic delivery remains paused
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+          DISPATCH_TOKEN_629: ${{ secrets.DISPATCH_TOKEN_629 }}
+          BACKUP_KEY_629: ${{ secrets.BACKUP_KEY_629 }}
+          ALLOW_629_RELEASE: ${{ vars.ALLOW_629_RELEASE }}
+          APPROVED_BACKUP_HASH: ${{ steps.backup.outputs.hash }}
+        run: node bulk03/v10/scripts/629-mobile-deploy-fresh-backup.mjs deploy
