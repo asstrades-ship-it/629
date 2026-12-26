@@ -6667,7 +6667,11 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", product, bundle
   const range = s.rangeMode === "AUTO_ATR" ? Number.isFinite(hourly?.atr) && hourly.atr > 0 ? hourly.atr * s.rangeAtr : null : s.rangeMode === "PERCENTAGE" ? Number.isFinite(reference?.close) ? reference.close * s.rangePercent / 100 : null : s.rangePoints;
   if (product?.ok === false) {
     dataReasons.product = product.detail;
-    lines.push(market + " WAIT \u2014 INVALID PRODUCT DATA \u2022 " + product.detail.replaceAll("_", " "));
+    if (["BUY", "SELL", "HOLD", "EXIT", "SL", "TARGET"].includes(decision.action)) {
+      lines.push(market + " ORDER SIZING UNAVAILABLE | " + String(product.detail).replaceAll("_", " ") + " | SIGNAL ONLY | AUTOMATIC ORDERS OFF");
+    } else {
+      lines.push(market + " WAIT - INVALID PRODUCT DATA | " + String(product.detail).replaceAll("_", " "));
+    }
   }
   for (const grid3 of charts.filter((x) => x.panels)) {
     const notes = grid3.panels.filter((x) => dataReasons[x.tf] && (grid3.pageNumber !== 1 || !x.missing)).map((x) => x.tf + " WAIT DATA \u2014 " + dataReasons[x.tf]);
