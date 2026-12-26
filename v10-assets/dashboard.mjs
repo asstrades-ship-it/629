@@ -4,6 +4,20 @@ import {MARKETS,STRATEGIES_26} from './core/constants.mjs';
 import {hlcOverlays} from './engine/hlc.mjs';
 import {computeIndicatorBundle} from './engine/indicators.mjs';
 
+// Only a successful Worker response may populate the shared-market cache.
+export const MONITOR_MARKETS_CACHE='629.verified-monitor-markets.v1';
+export function verifiedMarkets(value){
+ if(!Array.isArray(value)||new Set(value).size!==value.length||value.some(m=>!MARKETS.includes(m)))throw Error('Invalid shared market settings');
+ return MARKETS.filter(m=>value.includes(m));
+}
+export function cachedMarkets(raw){
+ try{return verifiedMarkets(JSON.parse(raw));}catch{return ['BTCUSD'];}
+}
+export function chartDataMarkets(selected,visible){
+ const markets=verifiedMarkets(selected);
+ return MARKETS.includes(visible)?[visible,...markets.filter(m=>m!==visible)]:markets;
+}
+
 export function chartKey(key){
  return key==='VWAP_STANDARD'?'vwap':(key==='VWAPC'?key:key.replace(/C$/,'')).toLowerCase();
 }
@@ -57,6 +71,13 @@ export function mountMonitor(call,apply){
     if(on)s[key].push(...items);
    });
   }
+  function switchButton(title,checked,update){
+   const button=document.createElement('button');button.type='button';
+   button.style.cssText='display:block;width:100%;min-height:42px;text-align:left;margin:3px 0';
+   const render=()=>{button.textContent=title+': '+(checked?'ON':'OFF');button.classList.toggle('active',checked);button.setAttribute('aria-pressed',String(checked));};
+   button.onclick=()=>{checked=!checked;update(checked);render();};
+   render();fields.append(button);return button;
+  }
   toggle('Telegram delivery',data.telegram,on=>model.telegram=on);
   toggle('Mobile push',data.mobile,on=>model.mobile=on);
   toggle('Night mode · silence alerts in IST',s.night,on=>s.night=on);
@@ -79,17 +100,24 @@ export function mountMonitor(call,apply){
   field('Volume multiplier','multiplier',[1,1.5,2],1);
   // Never add controls to the saved payload that the connected Worker did not advertise.
   if(Array.isArray(s.markets)){
-   section('Background markets');
-   for(const m of MARKETS)option('markets',[m],m);
+   section('Background markets · synced to PC, Android and Cloudflare');
+   const count=document.createElement('p');
+   const renderCount=()=>{count.textContent=s.markets.length+'/'+MARKETS.length+' selected · Save and apply to update shared monitoring';};
+   renderCount();fields.append(count);
+   for(const m of MARKETS)switchButton(m,s.markets.includes(m),on=>{
+    s.markets=verifiedMarkets(on?[...s.markets,m]:s.markets.filter(x=>x!==m));
+    renderCount();
+   });
   }
   if(Object.hasOwn(s,'every5mStatus'))section('Automatic delivery rules');
-  for(const [key,title] of Object.entries({every5mStatus:'Every 5M status',buyEntry:'BUY / LONG',sellEntry:'SELL / SHORT',directionAlerts:'Direction change',candleRecovery:'Candle recovery'}))if(Object.hasOwn(s,key))toggle(title,s[key],on=>s[key]=on);
+  for(const [key,title] of Object.entries({buyEntry:'BUY / LONG',sellEntry:'SELL / SHORT',directionAlerts:'Direction change',candleRecovery:'Candle recovery'}))if(Object.hasOwn(s,key))toggle(title,s[key],on=>s[key]=on);
   field('Chart layout','layout',['grid','vertical'],'grid');
   section('Alert timeframes');
   for(const frame of frames)option('alertFrames',[frame],frame);
   section('Telegram outputs');
-  for(const [key,title] of Object.entries({charts:'Image 1 · Main Chart',hdChart:'Image 2 · HD Chart',darkChart:'Image 3 · Master Summary',telegramText:'Telegram Text'}))
-   if(Object.hasOwn(s,key))toggle(title,s[key],on=>s[key]=on);
+  for(const [key,title] of Object.entries({charts:'Image 1 · Main Chart',hdChart:'Image 2 · HD MTF',darkChart:'Image 3 · Master Summary'}))
+   if(Object.hasOwn(s,key))switchButton(title,s[key],on=>s[key]=on);
+  if(Object.hasOwn(s,'telegramText'))toggle('Telegram approved text',s.telegramText,on=>s.telegramText=on);
   section('Chart groups');
   for(const group of [['1m','3m','5m','15m'],['30m','1h','2h','4h'],['6h','1d']])option('frames',group,group.join(' / '));
   section('Alert types');
@@ -123,8 +151,20 @@ export function mountMonitor(call,apply){
     }
    }
    const data=await call('monitor',write?{interval:model.newInterval,telegram:model.telegram,mobile:model.mobile,settings:model.settings}:undefined);
+   if(write){
+    for(const key of ['telegram','mobile']){
+     if(typeof data[key]!=='boolean'||
+        data[key]!==model[key]){
+      throw Error(key+' save could not be verified. Reload settings.');
+     }
+    }
+   }
    if(write&&JSON.stringify(model.settings.strategies)!==JSON.stringify(data.settings.strategies))
     throw Error('Strategy save could not be verified. Reload settings.');
+   if(write)for(const key of ['indicators','markets','charts','hdChart','darkChart','telegramText','images','alerts','alertFrames','frames','every5mStatus','buyEntry','sellEntry','directionAlerts','candleRecovery']){
+    if(JSON.stringify(model.settings[key])!==JSON.stringify(data.settings[key]))
+     throw Error(key+' save could not be verified. Reload settings.');
+   }
    if(write)for(const field of ['widths','colors','styles']){
     if(Object.entries(model.settings[field]??{}).some(([key,value])=>data.settings[field]?.[key]!==value))
      throw Error('Line settings did not match the saved version. Reload settings.');
@@ -132,7 +172,8 @@ export function mountMonitor(call,apply){
    draw(data);
    apply(data);
    status.textContent=(write?'Saved and applied':'Loaded from Worker')+' · '+(data.settings.strategies.join(' + ')||'WMA12 HIGH/LOW');
-  }catch(e){status.textContent=e.message==='HTTP 401'?'Unlock alerts first':e.message;}
+   return true;
+  }catch(e){status.textContent=e.message==='HTTP 401'?'Unlock alerts first':e.message;return false;}
   finally{load.disabled=false;save.disabled=fields.disabled=!model;}
  }
  load.onclick=()=>sync(false);
