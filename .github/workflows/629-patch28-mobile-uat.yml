@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   send-one:
-    if: github.repository == 'asstrades-ship-it/629' && github.run_attempt == 1 && github.event.before == 'e2facc2f690ef08881db644416fef94f1285e87a'
+    if: github.repository == 'asstrades-ship-it/629' && github.run_attempt == 1 && github.event.before == 'eea681c05f1cb4efcfb7b5fb2c08ddee49127e46'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
