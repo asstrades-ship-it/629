@@ -2,26 +2,37 @@ import {approved629Events} from './approvedEvents629.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
 
+export function primaryCandle629(decision,frame){
+ const action=decision?.action;
+ if(!['BUY','SELL','SL','TARGET','EXIT'].includes(action))return null;
+ const plan=decision.completedPlan??decision.plan;
+ const close=decision.closed??plan?.closed;
+ const tf=plan?.frame??frame;
+ return RESOLUTION_MS[tf]&&Number.isSafeInteger(close)
+  ?{frame:tf,close}:null;
+}
+
 export function eventReports629({
- market,events,charts=[],settings,nowMs
+ market,events,charts=[],settings,nowMs,primary=null
 }){
  const groups=new Map();
 
  for(const event of approved629Events(events,nowMs)){
-  if(!groups.has(event.eventKey))
-   groups.set(event.eventKey,[]);
-
-  groups.get(event.eventKey).push(event);
+  if(primary?.frame===event.frame&&primary.close===event.close)continue;
+  const key=[event.frame,event.close-RESOLUTION_MS[event.frame],'EVENTS'].join(':');
+  if(!groups.has(key))groups.set(key,[]);
+  groups.get(key).push(event);
  }
 
  const reports=[];
 
  for(const [eventKey,items] of groups){
   const e=items[0];
+  const actions=[...new Set(items.map(x=>x.action))];
 
   const heading='629 '+market+' | '+
    e.frame.toUpperCase()+' | '+
-   e.action.replaceAll('_',' ');
+   actions.map(a=>a.replaceAll('_',' ')).join(' + ');
 
   const tradeFrame=settings.signalTf;
   const higher=RESOLUTION_MS[e.frame]>RESOLUTION_MS[tradeFrame];
@@ -55,6 +66,7 @@ export function eventReports629({
    ...c,
    caption:(heading+'\n'+
     formatIstTimestamp(e.close)+'\n'+
+    (settings.telegramText!==true?items.map(x=>x.message).join('\n')+'\n':'')+
     c.caption).slice(0,1000)
   }));
 
@@ -66,7 +78,8 @@ export function eventReports629({
   if(!messages.length&&!photos.length)continue;
 
   reports.push({
-   action:e.action,
+   action:actions.length===1?actions[0]:'EVENTS',
+   actions,
    frame:e.frame,
    eventClose:e.close,
    eventKey,

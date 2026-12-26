@@ -1,6 +1,7 @@
 import {sizeNetTrade} from '../engine/backtester.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
+import {classify629Event} from './approvedEvents629.mjs';
 
 // Research scenarios only. A stop wins when both barriers occur in one bar.
 // Live estimates only. Delta India GST applies to both commissions, not notional or funding.
@@ -210,7 +211,7 @@ export function reportParts({market="BTCUSD",strategies,decision,charts,events=[
   return {messages,charts:selectedPhotos,fallback:'',silent,eventKey,eventClose};
  }
  const alertHeading=['BUY','SELL'].includes(action)?'SIGNAL ALERT — FRESH '+action+' — AUTO ORDERS OFF':'TRADE MANAGEMENT ALERT — '+action+' — NOT A NEW ENTRY — AUTO ORDERS OFF';
- const lines=[alertHeading,title,'Candle close: '+stamp,sharedDetails].filter(Boolean);
+ const lines=[alertHeading,title,'Candle close: '+stamp].filter(Boolean);
  if(decision.completedPlan){
   lines.push(side+' • '+action+' level: '+decision.price.toFixed(2));
   lines.push('Entry candle close: '+formatIstTimestamp(plan.closed));
@@ -220,8 +221,10 @@ export function reportParts({market="BTCUSD",strategies,decision,charts,events=[
   'Target: '+plan.target.toFixed(2));
  lines.push('Auto orders OFF');
  const updates=[];
- for(const event of [...events].sort((a,b)=>a.close-b.close)){
-  const target=/BREAK|BROKE|RETEST|TARGET|EXIT|\bSL\b/.test(event.message)?lines:updates;
+ const sameCandle=[...new Map(events.filter(e=>e.frame===(plan?.frame??frame)&&e.close===(decision.closed??plan?.closed)).map(e=>[e.message,e])).values()];
+ const eventNotes=sameCandle.filter(e=>classify629Event(e.message)).map(e=>e.message);
+ for(const event of sameCandle.sort((a,b)=>a.close-b.close)){
+  const target=classify629Event(event.message)||/BREAK|BROKE|RETEST|TARGET|EXIT|\bSL\b/.test(event.message)?lines:updates;
   target.push(event.frame+' '+formatIstTimestamp(event.close)+' '+event.message);
  }
  // A recovered event belongs to the hit candle, even when this scan ran later.
@@ -231,5 +234,5 @@ export function reportParts({market="BTCUSD",strategies,decision,charts,events=[
   ? [frame,eventClose-RESOLUTION_MS[frame],...(decision.completedPlan?[action]:[])].join(':')
   : undefined;
  return {eventKey,messages:textEnabled?[lines.join('\n').slice(0,3900)]:[],charts:charts.map((c,i)=>({...c,
-  caption:[title,'Event close: '+stamp,c.caption,context.slice(i*650,(i+1)*650)].filter(Boolean).join('\n').slice(0,1000)})),fallback:'',silent:!textEnabled&&!charts.length};
+  caption:[title,'Event close: '+stamp,...(!textEnabled?eventNotes:[]),c.caption].filter(Boolean).join('\n').slice(0,1000)})),fallback:'',silent:!textEnabled&&!charts.length};
 }

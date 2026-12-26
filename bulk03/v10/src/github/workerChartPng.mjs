@@ -191,13 +191,15 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
    label(10,top+8,p.tf,ink,2);
     if(chart.pageNumber===1)label(10,top+20,chart.market??'BTCUSD',ink,1);
    rect(65,top+4,100,22,direction==='LONG'?(chart.pageNumber===1?ink:green):direction==='SHORT'?bear:amber);
-   label(72,top+8,direction,direction==='MIXED'?ink:white,2);
+   label(72,top+5,'MA TREND',direction==='MIXED'?ink:white,1);
+   label(72,top+12,direction,direction==='MIXED'?ink:white,2);
    rect(170,top+4,100,22,signal==='BUY'?blue:signal==='SELL'?red:signal==='HOLD'||signal==='RUNNING'||signal==='TARGET'?[0,128,0]:signal==='SL'||signal==='EXIT'?red:[255,215,0]);
    label(176,top+8,signal,['BUY','SELL','HOLD','RUNNING','SL','EXIT','TARGET'].includes(signal)?white:ink,2);
-   rect(275,top+4,205,22,[220,230,240]);label(280,top+9,phase,ink,1);
+   const headerReason=p.entryReasonText||('RANGE '+phase);
+   rect(275,top+4,205,22,[220,230,240]);label(280,top+9,headerReason.slice(0,32),ink,1);
    label(490,top+7,'C '+marketPrice(end.close),end.close>=end.open?blue:red,2);
    if(Number.isFinite(p.closedAt))label(490,top+29,ist(p.closedAt),muted,1);
-   if(p.statusText)label(10,top+30,p.statusText.slice(0,76),ink,1);
+   if(p.statusText)label(10,top+30,(p.statusText+(p.entryReasonText?' | RANGE '+phase:'')).slice(0,76),ink,1);
    if(hd){
     const crosses=(p.crosses??[]).slice(0,3).map(e=>(e.fresh?'NEW ':'HIST ')+e.pair.replace('dailyVwap','VWAP')+' '+e.direction).join(' | ')||'NO CROSS HISTORY';
     if(chart.offlinePreview)label(10,top+517,chart.market+' / OFFLINE SYNTHETIC / AUTO ORDERS OFF',ink,2);

@@ -3,6 +3,26 @@ import {waitReason} from './waitReason.mjs';
 export const ENTRY_COLORS_629={BUY:[0,0,255],SELL:[255,0,0],WAIT:[255,215,0],HOLD:[0,128,0],SL:[255,0,0],EXIT:[255,0,0],TARGET:[0,128,0]};
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'-';
 const entryType=(side,reason)=>side==='BUY'?(reason==='WMA12_HIGH_BREAKOUT'?'STRONG LONG':'LONG'):(reason==='WMA12_LOW_BREAKDOWN'?'STRONG SHORT':'SHORT');
+
+export function chartEntryReason629(side,reason){
+ if(side==='BUY'){
+  if(reason==='CONFIRMED_RETEST_NO_FRESH_CROSSOVER')
+   return 'WMA12 HIGH BUY RETEST CONFIRMED';
+  if(reason==='WMA12_HIGH_BREAKOUT')
+   return 'WMA12 HIGH BUY BREAKOUT';
+  if(reason==='WMA12_CLOSE_LONG')
+   return 'WMA12 CLOSE BUY CROSSOVER';
+ }
+ if(side==='SELL'){
+  if(reason==='CONFIRMED_RETEST_NO_FRESH_CROSSOVER')
+   return 'WMA12 LOW SELL RETEST CONFIRMED';
+  if(reason==='WMA12_LOW_BREAKDOWN')
+   return 'WMA12 LOW SELL BREAKDOWN';
+  if(reason==='WMA12_CLOSE_SHORT')
+   return 'WMA12 CLOSE SELL CROSSUNDER';
+ }
+ return null;
+}
 export function chartStatus629({frame,selected,decision,primary,settings,bar,span,lastClose=0,eligible=true}){
  const at=bar.ts+span;
  const actual=selected?decision:primary;
@@ -36,7 +56,8 @@ export function chartStatus629({frame,selected,decision,primary,settings,bar,spa
   ?plan.entry+sign*risk:null;
  const tradeLevels=selected&&plan&&!terminalAction?[['ENTRY',plan.entry],['T1',t1],['TARGET',plan.target],['SL',plan.stop]].filter(([,value])=>Number.isFinite(value)):[];
  const levelText=plan?('ENTRY '+fmt(plan.entry)+'  SL '+fmt(plan.stop)+(Number.isFinite(t1)?'  T1 '+fmt(t1):'')+'  TARGET '+fmt(plan.target)+(points===null?'':'  PTS '+(points>=0?'+':'')+fmt(points))):'';
- return {signal,entryType:type,waitReason:reason,statusText,signalMarker:marker,terminalMarker:terminal,levelText,tradeLevels,points,entryAuthorized:selected&&['BUY','SELL'].includes(signal),signalScope:selected?'ENTRY':'CHART_ONLY',signalFresh:!!marker?.fresh};
+ const entryReasonText=selected&&plan?.side===signal?chartEntryReason629(signal,plan.reason):null;
+ return {entryReasonText,signal,entryType:type,waitReason:reason,statusText,signalMarker:marker,terminalMarker:terminal,levelText,tradeLevels,points,entryAuthorized:selected&&['BUY','SELL'].includes(signal),signalScope:selected?'ENTRY':'CHART_ONLY',signalFresh:!!marker?.fresh};
 }
 export function chartMaTrend629(overlays){
  const values=['WMA12C','WMA144C','EMA21C','EMA50C','EMA200C'].map(k=>overlays[k]?.values?.at(-1));

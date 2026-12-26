@@ -1,3 +1,4 @@
+import {cleanTelegramText629} from './telegramText629.mjs';
 import {MARKETS} from '../core/constants.mjs';
 import {telegramClient,confirmed} from './telegramClient.mjs';
 export function createDeliverySenders({botToken,chatId,subscription,sendNotification,renderChart,chart,charts,testMode=false,fetchFn=fetch}={}){
@@ -12,7 +13,7 @@ export function createDeliverySenders({botToken,chatId,subscription,sendNotifica
  for(const message of event.messages){
  const allowed=/^(?:RESEARCH TEST — NOT A LIVE SIGNAL|AUTOMATIC RESEARCH — NOT A LIVE SIGNAL|SIGNAL ALERT — FRESH (?:BUY|SELL) — AUTO ORDERS OFF|TRADE MANAGEMENT ALERT — (?:EXIT|SL|TARGET) — NOT A NEW ENTRY — AUTO ORDERS OFF)/;
  if(typeof message!=='string'||!allowed.test(message)||message.length>4096)throw Error('INVALID_MESSAGE');
- const receipt=await client.text(testing?message.replace(/^AUTOMATIC RESEARCH/,'RESEARCH TEST'):message);
+ const receipt=await client.text(testing?message.replace(/^AUTOMATIC RESEARCH/,'RESEARCH TEST'):cleanTelegramText629(message));
  if(!confirmed(receipt))throw Error('TEXT_UNCONFIRMED');
  }
  let failed=false;

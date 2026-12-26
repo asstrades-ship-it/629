@@ -19,7 +19,9 @@ export function standaloneReports629(
  for(const r of monitor.eventReports??[]){
   const span=RESOLUTION_MS[r.frame];
 
-  if(!approved.has(r.action)||
+  const actions=r.actions??[r.action];
+  if(!Array.isArray(actions)||!actions.length||!actions.every(a=>approved.has(a))||
+     (actions.length===1?r.action!==actions[0]:r.action!=='EVENTS')||
      r.silent!==false||
      !span||
      !Number.isSafeInteger(r.eventClose)||
@@ -27,7 +29,7 @@ export function standaloneReports629(
      r.eventClose>nowMs||
      nowMs-r.eventClose>600000||
      r.eventKey!==[
-      r.frame,r.eventClose-span,r.action
+      r.frame,r.eventClose-span,'EVENTS'
      ].join(':')||
      seen.has(r.eventKey))continue;
 

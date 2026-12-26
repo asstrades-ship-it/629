@@ -13,12 +13,12 @@ export function classify629Event(message){
 
  if(/^WMA12 CLOSE CROSSOVER (ABOVE|UP|BUY)\b/.test(message)||
     /^VWAP CROSSOVER ABOVE\b/.test(message)||
-    /^[A-Z0-9]+(?:\s*\/\s*[A-Z0-9]+)+ crossed ABOVE\b/.test(message))
+    /^[A-Z0-9]+(?:\s*\/\s*[A-Z0-9]+)+ CROSSED ABOVE\b/.test(message))
    return 'MA_CROSSOVER';
 
  if(/^WMA12 CLOSE CROSSOVER (BELOW|DOWN|SELL)\b/.test(message)||
     /^VWAP CROSSOVER BELOW\b/.test(message)||
-    /^[A-Z0-9]+(?:\s*\/\s*[A-Z0-9]+)+ crossed BELOW\b/.test(message))
+    /^[A-Z0-9]+(?:\s*\/\s*[A-Z0-9]+)+ CROSSED BELOW\b/.test(message))
    return 'MA_CROSSUNDER';
 
  return null;

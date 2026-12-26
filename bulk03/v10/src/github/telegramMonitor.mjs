@@ -1,7 +1,7 @@
-import {maRetests629} from './maRetest629.mjs';
+import {freshMaRetests629} from './maRetest629.mjs';
 import {volumeStrength} from './volumeStrength.mjs';
 import {approved629Events} from './approvedEvents629.mjs';
-import {eventReports629} from './eventReports629.mjs';
+import {eventReports629,primaryCandle629} from './eventReports629.mjs';
 import {chartStatus629,chartMaTrend629,chartCrosses629,drawChartMarkers629} from './chartStatus629.mjs';
 import {anchorWait09,historyWait09} from './wait09.mjs';
 import {evaluateVolumeFilter} from '../engine/volumeFilter.mjs';
@@ -241,7 +241,7 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
   if(enabled&&s.alerts.includes('retest')&&s.retestEntry){
    for(let i=first;i<rows.length;i++){
     if(nowMs-(rows[i].ts+span)>600000)continue;
-    for(const r of maRetests629(rows,o,s.indicators.filter(k=>HD_INDICATORS.includes(k)),i,span,nowMs))
+    for(const r of freshMaRetests629(rows,o,s.indicators.filter(k=>HD_INDICATORS.includes(k)),i,span,nowMs))
      emit(i,r.indicator+' RETEST CONFIRMED '+(r.side==='BUY'?'LONG':'SHORT')+' | CLOSE '+r.side+' | MA '+fmt(r.value)+' | PRICE '+fmt(r.price));
    }
   }
@@ -396,7 +396,7 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
    const stamps=selected.map(p=>p.missing?p.tf+' • WAIT DATA — '+dataReasons[p.tf]:
     p.tf+' • '+formatIstTimestamp(p.closedAt)+' • '+marketPrice(market,p.close));
    charts.push({pageNumber:1,panels:selected,compact:s.layout==='grid',
-    caption:['Image 1 • Main Chart',selected.map(p=>p.tf).join(' / ')+' • Closed candles IST',...stamps].join('\n')});
+    caption:'Image 1 • Main Chart'});
   }
  }
  if(s.hdChart){
@@ -482,7 +482,8 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",product,bundles,
   events,
   charts,
   settings:s,
-  nowMs
+  nowMs,
+  primary:report.silent===false?primaryCandle629(decision,s.signalTf):null
  });
 
  return {eventReports,approvedEvents:approved629Events(events,nowMs),dataReasons,report,decision,missedEntry,nextDirection:delivery?.nextState,muted:quietTime(s,nowMs),charts,fastCloses,fastSummary,details:s.details,triggered:triggers.length>0,text:[...(s.strategies.length?[s.strategies.join(' + ')]:[]),s.signalTf+' • '+decision.action,...triggers,...lines].join('\n\n')};

@@ -1,3 +1,4 @@
+import {cleanTelegramText629} from './telegramText629.mjs';
 import {telegramClient,confirmed} from './telegramClient.mjs';
 import {quietTime} from '../engine/studies.mjs';
 import {readMonitor} from './monitorStore.mjs';
@@ -70,7 +71,7 @@ export async function drain(db,transport,now=Date.now(),env={}){
   let state='READY',next=i+1,attempts=0,due=now;
   try{
    if(!verified){await client.verify();verified=true;}
-   const msg=photo?await client.photo(parts[i]):await client.text(parts[i]);
+   const msg=photo?await client.photo(parts[i]):await client.text(cleanTelegramText629(parts[i]));
    if(!confirmed(msg,photo))throw Object.assign(Error('NO_RECEIPT'),{uncertain:true});
   }catch(e){
    if(e.uncertain)state='UNCERTAIN';

@@ -17,3 +17,23 @@ export function maRetests629(rows, overlays, indicators, i, span, nowMs){
  }
  return result;
 }
+
+
+// Notification-only retest episode control.
+export function freshMaRetests629(rows,overlays,indicators,i,span,nowMs){
+ return maRetests629(rows,overlays,indicators,i,span,nowMs).filter(r=>{
+  const values=overlays[r.indicator].values;
+  for(let j=i-1;j>=1;j--){
+   const c=rows[j],v=values[j];
+   if(rows[j+1].ts-c.ts!==span||![c.low,c.high,c.close,v].every(Number.isFinite))break;
+   const eps=Number.EPSILON*64*Math.max(1,Math.abs(v),Math.abs(c.close));
+
+   if(r.side==='BUY'
+      ? c.low>v+eps||c.close<=v+eps
+      : c.high<v-eps||c.close>=v-eps)break;
+
+   if(maRetests629(rows,overlays,[r.indicator],j,span,nowMs).some(x=>x.side===r.side))return false;
+  }
+  return true;
+ });
+}
