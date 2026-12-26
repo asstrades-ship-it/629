@@ -5854,14 +5854,13 @@ function reportParts2({ market = "BTCUSD", strategies, decision, charts, events 
   const fullBody = [
     ...lines.slice(1),
     ...plan?.reason || decision.reason ? ["Signal reason: " + (plan?.reason ?? decision.reason)] : [],
-    context,
-    ...sharedDetails ? ["SCAN CONTEXT - NOT NECESSARILY EVENT CANDLE", sharedDetails] : []
+    context
   ].filter(Boolean).join("\n");
   const eventClose = decision.closed ?? plan?.closed;
   const eventKey = Number.isSafeInteger(eventClose) ? [frame, eventClose - RESOLUTION_MS2[frame], ...decision.completedPlan ? [action] : []].join(":") : void 0;
   return { eventKey, messages: textEnabled ? splitTelegramReport629(alertHeading, market, fullBody) : [], charts: charts.map((c, i) => ({
     ...c,
-    caption: [title, "Event close: " + stamp, ...!textEnabled ? eventNotes : [], c.caption].filter(Boolean).join("\n").slice(0, 1e3)
+    caption: [title, "Event close: " + stamp, "Chart: scan context (not event-time snapshot)", ...!textEnabled ? eventNotes : [], c.caption].filter(Boolean).join("\n").slice(0, 1e3)
   })), fallback: "", silent: !textEnabled && !charts.length };
 }
 
