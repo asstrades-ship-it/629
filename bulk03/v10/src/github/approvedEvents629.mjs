@@ -114,21 +114,25 @@ export function activeTargetEvents629({decision,previous,rows,settings,nowMs}){
 }
 
 export const fastAlignmentMa629=Object.freeze(['WMA12H','WMA12C','WMA12L','WMA144H','WMA144C','WMA144L','EMA21C','EMA50H','EMA50C','EMA50L']);
+// Presentation/notification only; never used by the entry strategy.
+export function ema200Trend629({overlays,indicators=[...fastAlignmentMa629,'EMA200C'],index=-1,length}={}){
+ const keys=fastAlignmentMa629.filter(k=>indicators.includes(k));
+ if(!keys.length||!indicators.includes('EMA200C'))return 'WAIT DATA';
+ const series=k=>overlays?.[k]?.values;
+ const ref=series('EMA200C'),ma=keys.map(series);
+ if(!ref?.length||ma.some(a=>!a?.length||a.length!==ref.length)||(Number.isSafeInteger(length)&&ref.length!==length))return 'WAIT DATA';
+ const base=ref.at(index),values=ma.map(a=>a.at(index));
+ if(!Number.isFinite(base)||!values.every(Number.isFinite))return 'WAIT DATA';
+ return values.every(v=>v>base)?'LONG':values.every(v=>v<base)?'SHORT':'MIXED';
+}
 export function fastAlignmentEvent629({frame,rows,overlays,indicators,index,span,nowMs}){
  if(!['1m','3m'].includes(frame)||!Number.isSafeInteger(index)||index<1||rows?.length<=index||span!==RESOLUTION_MS[frame])return null;
  const keys=fastAlignmentMa629.filter(k=>indicators?.includes(k));
  if(!keys.length||!indicators?.includes('EMA200C'))return null;
  const current=rows[index],prior=rows[index-1],close=current.ts+span;
  if(current.ts!==prior.ts+span||close>nowMs||nowMs-close>300000)return null;
- const values=k=>overlays?.[k]?.values;
- const side=i=>{
-  const ref=values('EMA200C');
-  if(ref?.length!==rows.length||!Number.isFinite(ref[i]))return null;
-  const ma=keys.map(k=>values(k));
-  if(ma.some(a=>a?.length!==rows.length||!Number.isFinite(a[i])))return null;
-  return ma.every(a=>a[i]>ref[i])?'LONG':ma.every(a=>a[i]<ref[i])?'SHORT':'MIXED';
- };
+ const side=i=>ema200Trend629({overlays,indicators,index:i,length:rows.length});
  const prev=side(index-1),next=side(index);
- if(!prev||!next||next==='MIXED'||next===prev)return null;
- return {frame,close, message:'EMA200 ALIGNMENT '+next+' | '+keys.length+'/'+keys.length+' selected MAs '+(next==='LONG'?'ABOVE':'BELOW')+' EMA200 CLOSE '+values('EMA200C')[index].toFixed(2)+' | NOT A NEW ENTRY'};
+ if(prev==='WAIT DATA'||!['LONG','SHORT'].includes(next)||next===prev)return null;
+ return {frame,close,message:'EMA200 ALIGNMENT '+next+' | '+keys.length+'/'+keys.length+' selected MAs '+(next==='LONG'?'ABOVE':'BELOW')+' EMA200 CLOSE '+overlays.EMA200C.values[index].toFixed(2)+' | NOT A NEW ENTRY'};
 }
