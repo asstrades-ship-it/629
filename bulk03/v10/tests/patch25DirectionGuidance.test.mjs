@@ -13,7 +13,9 @@ test('short and mixed higher retests give distinct guidance',()=>{
  assert.match(report('5m','30m',['LONG','SHORT']).messages[0],/HIGHER TF MIXED/);
 });
 test('same or lower timeframe has no higher timeframe guidance',()=>{
- for(const frame of ['5m','1m'])assert.doesNotMatch(report('5m',frame).messages[0],/HIGHER TF/);
+ for(const frame of ['5m','15m'])assert.doesNotMatch(report('15m',frame).messages[0],/HIGHER TF/);
+ assert.equal(report('5m','1m'),undefined);
+ assert.equal(report('5m','3m'),undefined);
 });
 
 test('higher crossover and crossunder give direction only, not entry',()=>{
