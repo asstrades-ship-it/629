@@ -21,7 +21,8 @@ export function eventReports629({
  for(const event of approved629Events(events,nowMs)){
   // Recovery remains available for analysis, not historical Telegram delivery.
   const span=RESOLUTION_MS[event.frame];
-  if(event.close!==Math.floor(nowMs/span)*span)continue;
+  const fastAlignment=['1m','3m'].includes(event.frame)&&/^EMA200 ALIGNMENT (LONG|SHORT)\b/i.test(event.message);
+  if(event.close!==Math.floor(nowMs/span)*span&&!(fastAlignment&&nowMs-event.close<=300000))continue;
   if(primary?.frame===event.frame&&primary.close===event.close)continue;
   const key=[event.frame,event.close-RESOLUTION_MS[event.frame],'EVENTS'].join(':');
   if(!groups.has(key))groups.set(key,[]);
