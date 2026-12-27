@@ -20,6 +20,9 @@ jobs:
       - name: Verify combined delivery and full regression
         working-directory: bulk03/v10
         run: |
+          npm ci
+          npm run build:worker
+          npm run check:worker
           node --test tests/combinedMtf629.test.mjs
           npm test > /tmp/629-regression.log 2>&1 || { tail -n 200 /tmp/629-regression.log; exit 1; }
           tail -n 16 /tmp/629-regression.log
