@@ -7,8 +7,26 @@ export const hybridEnabled=env=>env.HYBRID_FREE_MODE==='true';
 const configured=env=>hybridEnabled(env)&&typeof env.GITHUB_DISPATCH_TOKEN==='string'&&env.GITHUB_DISPATCH_TOKEN.length>=32&&typeof env.CONTROL_TOKEN==='string'&&env.CONTROL_TOKEN.length>=32&&!!env.CONTROL_DB;
 const safe=s=>s?.account==='ASSTRADES'&&s.mode==='GITHUB_ACTIVE'&&s.researchOnly===true&&s.autoOrders===false&&s.liveDelivery===false&&['5m','15m'].includes(s.tf);
 
+// Fixed diagnostic labels only: never log request/response bodies, credentials or exceptions.
+function classifyDispatch(status){
+ if(status>=200&&status<300)return 'ACCEPTED';
+ if(status===401)return 'AUTHENTICATION_REJECTED';
+ if(status===403)return 'PERMISSION_OR_POLICY_REJECTED';
+ if(status===404)return 'REPOSITORY_OR_WORKFLOW_UNAVAILABLE';
+ if(status===422)return 'INVALID_DISPATCH_INPUT';
+ if(status===429)return 'RATE_LIMITED';
+ if(status>=500&&status<600)return 'GITHUB_UPSTREAM_ERROR';
+ return 'HTTP_REJECTED';
+}
+function publishDiagnostic(logFn,slot,manualTest,result){
+ // Logging must never affect dispatch success or permit a retry.
+ try{logFn(JSON.stringify({event:'629_HYBRID_DISPATCH',slot,manualTest:!!manualTest,
+  dispatched:result.dispatched,status:result.status??null,reason:result.reason,diagnostic:result.diagnostic,autoOrders:false}));}catch{}
+ return result;
+}
+
 // No history requests, indicator computations, image encoding or Telegram on this cron.
-export async function dispatchHybrid(event,env,ctx,{fetchFn=fetch,now=Date.now(),manualTest=false}={}){
+export async function dispatchHybrid(event,env,ctx,{fetchFn=fetch,now=Date.now(),manualTest=false,logFn=message=>console.info(message)}={}){
  const task=(async()=>{
   if(!configured(env))return {dispatched:false,reason:'HYBRID_NOT_CONFIGURED'};
   const store=backgroundStore(env.CONTROL_DB);
@@ -21,8 +39,8 @@ export async function dispatchHybrid(event,env,ctx,{fetchFn=fetch,now=Date.now()
     method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),
     headers:{Authorization:'Bearer '+env.GITHUB_DISPATCH_TOKEN,Accept:'application/vnd.github+json','Content-Type':'application/json','User-Agent':'ASSTRADES-629','X-GitHub-Api-Version':'2022-11-28'},
     body:JSON.stringify({ref:'main',inputs:manualTest?{confirm_telegram_test:'true'}:{hybrid_slot:String(slot)}})});
-   return {dispatched:r.ok,status:r.status,reason:r.ok?'ACCEPTED':'DISPATCH_REJECTED'};
-  }catch{return {dispatched:false,reason:'DISPATCH_NETWORK_FAILURE'};}
+   return publishDiagnostic(logFn,slot,manualTest,{dispatched:r.ok,status:r.status,reason:r.ok?'ACCEPTED':'DISPATCH_REJECTED',diagnostic:classifyDispatch(r.status)});
+  }catch(e){return publishDiagnostic(logFn,slot,manualTest,{dispatched:false,reason:'DISPATCH_NETWORK_FAILURE',diagnostic:e?.name==='TimeoutError'||e?.name==='AbortError'?'TIMEOUT_OR_ABORT':'NETWORK_OR_FETCH_ERROR'});}
  })();
  ctx?.waitUntil?.(task);
  return task;

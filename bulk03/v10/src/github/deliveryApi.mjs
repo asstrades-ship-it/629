@@ -13,16 +13,22 @@ export async function deliveryApi(request,env){
  const raw=await request.text();if(raw.length>2048)return reply({ok:false},413);
  const b=JSON.parse(raw);
  if(env.HYBRID_FREE_MODE==='true'){
-  const match=typeof b.id==='string'&&b.id.match(/^ASSTRADES-V10:([A-Z0-9]+USD):ENTRY:(5m|15m):(\d+):(BUY|SELL):(telegram|push)$/);
-  if(!match||!MARKETS.includes(match[1])||match[5]!==b.channel)return reply({ok:false},400);
+  // Preserve the existing entry/exit identity and allow the already-approved
+  // event-report identity from standaloneDelivery629. No new signal types.
+  const entry=typeof b.id==='string'&&b.id.match(/^ASSTRADES-V10:([A-Z0-9]+USD):ENTRY:(5m|15m):(\d+):(BUY|SELL|EXIT|SL|TARGET):(telegram|push)$/);
+  const research=typeof b.id==='string'&&b.id.match(/^ASSTRADES-V10:([A-Z0-9]+USD):(1m|3m|5m|15m|30m|1h|2h|4h|6h|1d):(\d+):EVENTS:(telegram)$/);
+  const market=entry?.[1]??research?.[1],frame=entry?.[2]??research?.[2];
+  const stamp=Number(entry?.[3]??research?.[3]),channel=entry?.[5]??research?.[4];
+  const span=RESOLUTION_MS[frame];
+  if(!market||!MARKETS.includes(market)||channel!==b.channel||!span||!Number.isSafeInteger(stamp)||stamp<=0||stamp%span)return reply({ok:false},400);
   const ledger=deliveryLedger(env.CONTROL_DB),event={id:b.id,channel:b.channel},path=new URL(request.url).pathname;
   if(path.endsWith('/claim')){
-   const close=Number(match[3]),now=Date.now();
-   if(!Number.isSafeInteger(close)||close%RESOLUTION_MS[match[2]]||close>now||now-close>600000||!['5m','15m'].includes(b.tf))return reply({ok:false},400);
+   const close=research?stamp+span:stamp,now=Date.now();
+   if(!Number.isSafeInteger(close)||close%span||close>now||now-close>600000||!['5m','15m'].includes(b.tf))return reply({ok:false},400);
    const store=backgroundStore(env.CONTROL_DB),settings=await store.read();
    const channels=notificationChannels(settings,await store.readNotifications(),'GITHUB');
    const selected=await readMonitor(env);
-   if(settings.tf!==b.tf||!selected.markets.includes(match[1])||!(b.channel==='telegram'?channels.telegram:channels.mobile))return reply({ok:true,claimed:false});
+   if(settings.tf!==b.tf||!selected.markets.includes(market)||!(b.channel==='telegram'?channels.telegram:channels.mobile))return reply({ok:true,claimed:false});
    return reply({ok:true,claimed:await ledger.claim(event,b.tf)});
   }
   if(path.endsWith('/finish')&&typeof b.success==='boolean')return reply({ok:true,finished:await ledger.finish(event,b.success)});

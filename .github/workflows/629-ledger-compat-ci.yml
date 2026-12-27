@@ -1,0 +1,28 @@
+name: 629 Guarded Delivery Ledger Compatibility CI
+on:
+  push:
+    branches: [629-image1-singletext-2026-12-27]
+    paths: ['.github/workflows/629-ledger-compat-ci.yml']
+permissions:
+  contents: read
+jobs:
+  validate:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-image1-singletext-2026-12-27'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Offline ledger guard and regression only
+        working-directory: bulk03/v10
+        run: |
+          npm ci
+          npm run build:worker
+          npm run check:worker
+          node --test tests/deliveryLedgerCompat629.test.mjs tests/singleTelegram629.test.mjs tests/hybridDispatchDiagnostics.test.mjs
+          npm test
+          sha256sum src/worker/production-entry.mjs
