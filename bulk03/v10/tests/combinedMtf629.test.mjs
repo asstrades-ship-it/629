@@ -34,3 +34,15 @@ for(const action of ['BUY','SELL','SL','TARGET','EXIT'])test('629 combined lifec
  assert.equal(seen.size,2);assert.equal(done.length,2);
  assert.equal((await deliverCombined629(args)).sent,false);assert.equal(calls.length,1);
 });
+
+test('629 original target milestones are present for long and short lifecycle text',async()=>{
+ for(const side of ['BUY','SELL']){
+  const sign=side==='BUY'?1:-1,plan={side,entry:100,risk:5,stop:100-sign*5,target:100+sign*15,frame:'5m',closed:now};
+  const report={...main,messages:['SIGNAL ALERT — FRESH '+side+' — AUTO ORDERS OFF\n629 BTCUSD\nEntry: 100\nSL: '+plan.stop+'\nTarget: '+plan.target]};
+  let message;
+  const result=await deliverCombined629({monitor:{report,eventReports:[other],decision:{action:side,plan}},snapshot:{market,tf:'5m'},prefs:p,primary:{action:side,frame:'5m',closed:now},channels:{telegram:true},clock:()=>now,ledger:{claim:async()=>true,finish:async()=>{}},deliver:async({monitor})=>{message=monitor.report.messages[0];return {sent:true}}});
+  assert.equal(result.sent,true);
+  for(const n of [1,2,3])assert.ok(message.includes('T'+n+': '+(100+sign*5*n).toFixed(2)));
+  assert.ok(message.indexOf('T1:')<message.indexOf('ALL TIMEFRAMES'));
+ }
+});
