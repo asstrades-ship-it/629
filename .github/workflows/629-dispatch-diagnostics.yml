@@ -1,0 +1,59 @@
+name: 629 Dispatch diagnostics - offline only
+on:
+  push:
+    branches: [629-dispatch-diagnostics-2026-12-27]
+    paths:
+      - 'bulk03/v10/src/github/hybridDispatch.mjs'
+      - 'bulk03/v10/src/worker/v13ControlAdapter.mjs'
+      - 'bulk03/v10/tests/hybridDispatchDiagnostics.test.mjs'
+      - 'bulk03/v10/src/worker/production-entry.mjs'
+      - '.github/workflows/629-dispatch-diagnostics.yml'
+permissions:
+  contents: read
+jobs:
+  offline:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-dispatch-diagnostics-2026-12-27'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: bulk03/v10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: node --test tests/hybridDispatchDiagnostics.test.mjs
+      - run: npm run build:worker && npm run check:worker
+      - run: npm test
+  credential-readback:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-dispatch-diagnostics-2026-12-27'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Read only GitHub scheduler credential metadata (no dispatch and no delivery)
+        env:
+          DISPATCH_TOKEN_629: ${{ secrets.DISPATCH_TOKEN_629 }}
+        run: |
+          node --input-type=module <<'JS'
+          const token=process.env.DISPATCH_TOKEN_629;
+          if(typeof token!=='string'||token.length<32){
+            console.log('629_GITHUB_SECRET_CHECK CONFIGURATION_MISSING');
+            process.exitCode=1;
+          }else{
+            try{
+              const r=await fetch('https://api.github.com/repos/asstrades-ship-it/629/actions/workflows/v10-background-scheduler.yml',{
+                method:'GET',redirect:'error',signal:AbortSignal.timeout(8000),
+                headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'}
+              });
+              console.log('629_GITHUB_SECRET_CHECK HTTP '+r.status);
+              if(!r.ok)process.exitCode=1;
+            }catch{
+              console.log('629_GITHUB_SECRET_CHECK NETWORK_FAILURE');
+              process.exitCode=1;
+            }
+          }
+          JS

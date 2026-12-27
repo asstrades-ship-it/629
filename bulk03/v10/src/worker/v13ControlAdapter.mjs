@@ -22,7 +22,7 @@ export function withV13Controls(existing){
     const headers={'Access-Control-Allow-Origin':origin,'Cache-Control':'no-store'};
     if(request.method!=='POST'||typeof env.CONTROL_TOKEN!=='string'||env.CONTROL_TOKEN.length<32||request.headers.get('Authorization')!=='Bearer '+env.CONTROL_TOKEN)return Response.json({ok:false},{status:401,headers});
     const result=await dispatchHybrid({scheduledTime:Date.now()},env,ctx,{manualTest:true});
-    return Response.json({ok:result.dispatched,queued:result.dispatched,error:result.dispatched?undefined:result.reason},{status:result.dispatched?202:503,headers});
+    return Response.json({ok:result.dispatched,queued:result.dispatched,error:result.dispatched?undefined:result.reason,dispatchStatus:result.status??null,diagnostic:result.diagnostic??null},{status:result.dispatched?202:503,headers});
    }
    if(['/background/telegram-report','/background/connectivity'].includes(path)&&request.method!=='OPTIONS')return Response.json({ok:false,error:'HYBRID_RUNNER_REQUIRED'},{status:503,headers:{'Access-Control-Allow-Origin':origin,'Cache-Control':'no-store'}});
   }
