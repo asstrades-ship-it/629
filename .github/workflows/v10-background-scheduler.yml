@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   scan:
-    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/main' && vars.ALLOW_629_HYBRID == 'true' && (vars.ASSTRADES_629_HYBRID_SHA == 'bb039599d46602625222768f0c9ae52d44198871' || vars.ASSTRADES_629_HYBRID_SHA == '170986f19ede483035aee3595ec29b0b4b204eb8') && github.event_name == 'workflow_dispatch' && inputs.hybrid_slot != '' && !inputs.validation_slot && !inputs.confirm_telegram_test && !inputs.confirm_push_test
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/main' && vars.ALLOW_629_HYBRID == 'true' && (vars.ASSTRADES_629_HYBRID_SHA == '086670369d2b1f9e61f89d4dc814ac6fe80a8784' || vars.ASSTRADES_629_HYBRID_SHA == '170986f19ede483035aee3595ec29b0b4b204eb8') && github.event_name == 'workflow_dispatch' && inputs.hybrid_slot != '' && !inputs.validation_slot && !inputs.confirm_telegram_test && !inputs.confirm_push_test
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -61,7 +61,7 @@ jobs:
 
   hybrid-hd-test:
     # Explicit manual confirmation; never triggered by the cron or a source push.
-    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/main' && vars.ALLOW_629_HYBRID == 'true' && (vars.ASSTRADES_629_HYBRID_SHA == 'bb039599d46602625222768f0c9ae52d44198871' || vars.ASSTRADES_629_HYBRID_SHA == '170986f19ede483035aee3595ec29b0b4b204eb8') && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && inputs.confirm_telegram_test && !inputs.confirm_push_test && !inputs.validation_slot && !inputs.hybrid_slot
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/main' && vars.ALLOW_629_HYBRID == 'true' && (vars.ASSTRADES_629_HYBRID_SHA == '086670369d2b1f9e61f89d4dc814ac6fe80a8784' || vars.ASSTRADES_629_HYBRID_SHA == '170986f19ede483035aee3595ec29b0b4b204eb8') && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && inputs.confirm_telegram_test && !inputs.confirm_push_test && !inputs.validation_slot && !inputs.hybrid_slot
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
