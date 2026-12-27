@@ -23,5 +23,5 @@ jobs:
           npm ci
           npm run build:worker
           npm run check:worker
-          node --test tests/lifecycleSymbol629.test.mjs tests/terminalDelivery629.test.mjs tests/buySellTelegramRetry629.test.mjs
+          node --test tests/lifecycleSymbol629.test.mjs tests/terminalDelivery629.test.mjs tests/buySellTelegramRetry629.test.mjs tests/alertDisplayText629.test.mjs
           npm test
