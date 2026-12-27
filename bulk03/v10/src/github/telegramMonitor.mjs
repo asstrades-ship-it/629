@@ -1,6 +1,6 @@
 import {freshMaRetests629} from './maRetest629.mjs';
 import {volumeStrength} from './volumeStrength.mjs';
-import {approved629Events,activeManagementEvents629,classify629Event} from './approvedEvents629.mjs';
+import {approved629Events,activeTargetEvents629,classify629Event} from './approvedEvents629.mjs';
 import {eventReports629,primaryCandle629} from './eventReports629.mjs';
 import {chartStatus629,chartMaTrend629,chartCrosses629,drawChartMarkers629} from './chartStatus629.mjs';
 import {anchorWait09,historyWait09} from './wait09.mjs';
@@ -459,15 +459,9 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",bundles,overlays
  if(chartOnly)return {charts};
  const close=histories[s.signalTf]?.findLast(c=>c.ts+RESOLUTION_MS[s.signalTf]<=nowMs)?.ts+RESOLUTION_MS[s.signalTf];
  const delivery=directionDelivery({vwapReference,rows:histories['15m'],nowMs,settings:s,previous:previousDirection??null})??{};
- const waitMuted=decision.action==='WAIT'&&!s.every5mStatus;
- if(!s.directionAlerts||waitMuted){delivery.directionChanged=false;delivery.periodicDue=false;}
- if(s.every5mStatus&&latest5mClose>(lastCloses['5m']??0)){
-  delivery.periodicDue=true;
-  delivery.statusClose=latest5mClose;
-  fastCloses['5m']=latest5mClose;
- }
- const activeBar=histories[s.signalTf]?.findLast(c=>c.ts+RESOLUTION_MS[s.signalTf]<=nowMs);
- events.push(...activeManagementEvents629({decision,previous:previousPlan,close,price:activeBar?.close,settings:s,nowMs}));
+ // Event-only delivery, even if legacy saved periodic preferences are enabled.
+ delivery.directionChanged=false;delivery.periodicDue=false;
+ events.push(...activeTargetEvents629({decision,previous:previousPlan,rows:signalRows,settings:s,nowMs}));
  const report=reportParts({market,strategies:s.strategies,delivery,decision,charts,events,frame:s.signalTf,nowMs:Number.isFinite(close)?close:nowMs,details:lines.join('\n'),sharedDetails,textEnabled:s.telegramText});
  const triggers=events.sort((a,b)=>a.close-b.close).map(e=>e.frame+' '+formatIstTimestamp(e.close)+' • '+e.message);
  const fastEvents=events.filter(e=>fastFrames.includes(e.frame));
