@@ -1,4 +1,4 @@
-name: 629 combined primary lifecycle and dashboard read-only verification
+name: 629 combined T123 SELL SL TARGET EXIT verification
 on:
   push:
     branches: [629-combined-mtf-2026-12-27]
@@ -9,7 +9,7 @@ jobs:
   verify:
     if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-combined-mtf-2026-12-27' && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -40,9 +40,9 @@ jobs:
           const html=await app.text();
           console.log('629_DASHBOARD_READ '+JSON.stringify({http:app.status,app629:html.includes('629'),build:html.match(/629-PATCH[0-9]+-[0-9.]+/)?.[0]??null}));
           JS
-      - name: User-approved one historical primary plus timeframe Telegram TEST group
+      - name: User-approved distinct combined SELL SL TARGET EXIT historical TEST groups
         env:
           CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: node bulk03/v10/scripts/629-combined-primary-uat.mjs
+        run: node bulk03/v10/scripts/629-combined-lifecycle-uat.mjs
