@@ -1,6 +1,6 @@
 import {freshMaRetests629} from './maRetest629.mjs';
 import {volumeStrength} from './volumeStrength.mjs';
-import {approved629Events,activeTargetEvents629,classify629Event} from './approvedEvents629.mjs';
+import {approved629Events,activeTargetEvents629,classify629Event,fastAlignmentEvent629} from './approvedEvents629.mjs';
 import {eventReports629,primaryCandle629} from './eventReports629.mjs';
 import {chartStatus629,chartMaTrend629,chartCrosses629,drawChartMarkers629} from './chartStatus629.mjs';
 import {anchorWait09,historyWait09} from './wait09.mjs';
@@ -238,6 +238,12 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",bundles,overlays
    if(close>(lastCloses[frame]??0))events.push({frame,close,message});
   };
   const enabled=s.alertFrames.includes(frame);
+  if(enabled&&s.alerts.includes('cross')&&['1m','3m'].includes(frame)){
+   for(let i=first;i<rows.length;i++){
+    const alignment=fastAlignmentEvent629({frame,rows,overlays:o,indicators:s.indicators,index:i,span,nowMs});
+    if(alignment&&alignment.close>(lastCloses[frame]??0))events.push(alignment);
+   }
+  }
   if(enabled&&s.alerts.includes('retest')&&s.retestEntry){
    for(let i=first;i<rows.length;i++){
     if(nowMs-(rows[i].ts+span)>600000)continue;
