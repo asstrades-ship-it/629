@@ -42,6 +42,7 @@ jobs:
           node-version: '24.22.3'
       - name: Explicitly authorized simulated historical BTCUSD EXIT SL TARGET TESTs, one image and one text each, no production changes
         env:
+          TERMINAL_TEST_ACTIONS: 'SL,TARGET'
           CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
