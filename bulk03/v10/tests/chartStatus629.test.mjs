@@ -33,7 +33,7 @@ test('629 terminal event on exact candle, not latest candle',()=>{
 });
 test('629 all four MA trend versus EMA200 and exact price cross',()=>{
  const o=Object.fromEntries(['WMA12C','WMA144C','EMA21C','EMA50C','EMA200C'].map((k,i)=>[k,{values:[i===4?90:100]}]));
- assert.equal(chartMaTrend629(o),'LONG');o.WMA144C.values=[80];assert.equal(chartMaTrend629(o),'MIXED');
+ assert.equal(chartMaTrend629(o,Object.keys(o)),'LONG');o.WMA144C.values=[80];assert.equal(chartMaTrend629(o,Object.keys(o)),'MIXED');
  const rows=[{ts:bar.ts,close:99},{ts:bar.ts+span,close:101}];
  const crosses=chartCrosses629(rows,{WMA12C:{values:[100,100]},VWAPC:{values:[100,100]}},span);
  assert.equal(crosses.length,2);assert.ok(crosses.every(e=>e.closedAt===closed+span&&e.fresh));
