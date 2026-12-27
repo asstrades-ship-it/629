@@ -51,7 +51,9 @@ for(let i=12;i<rows.length;i++){
  if(p.close<=wma(i-1)&&b.close>wma(i))fixtures.EXIT={plan:plan('SELL',entry*2,entry/2),close};
 }
 const prepared=[];
-for(const action of ['EXIT','SL','TARGET']){
+const requested=process.env.TERMINAL_TEST_ACTIONS??'EXIT,SL,TARGET';
+check(['EXIT,SL,TARGET','SL,TARGET','EXIT'].includes(requested),'UNAPPROVED_TEST_SELECTION');
+for(const action of requested.split(',')){
  const fixture=fixtures[action];check(fixture,'FIXTURE_MISSING_'+action);
  const at=fixture.close;
  const preview=await combinedPreview({market:'BTCUSD',tf:'5m',nowMs:at+30000,monitorOptions:settings,lastCloses:{'5m':fixture.plan.closed},previousPlan:fixture.plan,eventTimeCharts:true});
