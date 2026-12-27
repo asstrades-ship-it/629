@@ -1,4 +1,4 @@
-name: 629 combined multi-timeframe verification
+name: 629 combined multi-timeframe new historical verification
 on:
   push:
     branches: [629-combined-mtf-2026-12-27]
