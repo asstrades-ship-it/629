@@ -26,7 +26,7 @@ const safeFetch=async(input,init)=>{
  }
  check(['getMe','sendPhoto','sendMessage'].includes(method),'UNEXPECTED_TELEGRAM_METHOD');
  let r;
- try{r=await fetch(input,init);}catch(e){console.log('629_TELEGRAM_DIAG '+JSON.stringify({current,method,reason:['AbortError','TimeoutError'].includes(e?.name)?'TIMEOUT':'NETWORK_FAILURE'}));throw Error('TELEGRAM_NETWORK_FAILURE');}
+ try{r=await fetch(input,init);}catch(e){console.log('629_TELEGRAM_DIAG '+JSON.stringify({current,method,reason:['AbortError','TimeoutError'].includes(e?.name)?'TIMEOUT':'NETWORK_FAILURE',networkCode:['ECONNRESET','ECONNREFUSED','ETIMEDOUT','ENOTFOUND','EAI_AGAIN','UND_ERR_SOCKET','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT'].includes(e?.cause?.code)?e.cause.code:'UNCLASSIFIED'}));throw Error('TELEGRAM_NETWORK_FAILURE');}
  let body;try{body=await r.clone().json();}catch{}
  const desc=String(body?.description??'').toLowerCase();
  const reason=body?.ok===true?'ACCEPTED':[/photo_invalid_dimensions|photo dimensions|image dimensions/,'DIMENSIONS',/file is too big|file too large|entity too large/,'FILE_SIZE',/caption is too long|caption too long/,'CAPTION_LENGTH',/wrong file identifier|wrong type of the web page content|wrong type of file/,'FILE_TYPE',/failed to get http url content|wrong http url/,'URL_CONTENT',/not enough rights|forbidden|bot was blocked/,'PERMISSION',/too many requests|retry after/,'RATE_LIMIT',/image_process_failed|image process|failed to process/,'IMAGE_PROCESSING',/there is no photo|photo is empty|no photo/,'MISSING_PHOTO'].reduce((acc,x,i,a)=>i%2===0&&acc==='TELEGRAM_REJECTED'&&x.test(desc)?a[i+1]:acc,'TELEGRAM_REJECTED');
@@ -43,8 +43,9 @@ import {coordinateDelivery} from '../src/github/deliveryCoordinator.mjs';
 import {sharedAlertSnapshot} from '../src/github/sharedAlertSnapshot.mjs';
 
 let selected;
-for(const time of ['18:50','18:00','18:30','18:45','18:15','18:27','19:00']){
+for(const time of ['18:30','18:45','18:15','18:27','19:00','19:05','19:25','17:30','17:45','20:00']){
  const at=Date.parse('2026-12-25T'+time+':00+05:30'), now=at+30000;
+ check(time!=='18:00','PREVIOUS_UNCERTAIN_TEST_MUST_NOT_REPEAT');
  const previous= time==='18:50'?{market:'BTCUSD',side:'SELL',entry:49970,risk:153.08333333333333,stop:50123.083333333336,target:49510.75,rr:3,frame:'5m',closed:Date.parse('2026-12-25T18:35:00+05:30'),signalOnly:true,reason:'SIMULATED_LIFECYCLE_TEST',managementState:'NORMAL',managementClosed:Date.parse('2026-12-25T18:45:00+05:30')}:null;
  const preview=await combinedPreview({market:'BTCUSD',tf:'5m',nowMs:now,monitorOptions:settings,lastCloses:{'5m':at-300000,'1m':at-300000,'3m':at-300000},previousPlan:previous,eventTimeCharts:true});
  const monitor=preview.monitor,primary=freshEntry(monitor,now);
