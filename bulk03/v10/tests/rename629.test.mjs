@@ -193,7 +193,8 @@ test('dashboard current-status route requires master auth and marks every manual
  assert.deepEqual(reply.results.map(r=>r.market),['BTCUSD']);
  assert.deepEqual(reply.results.map(r=>r.receipts),[sent.map((_,i)=>i+1)]);
  assert.ok(sent.length>=2);
- assert.equal(sent.filter(part=>part.includes('AUTOMATIC RESEARCH')).length,types.filter(x=>x==='TEXT').length);
+ assert.ok(sent.every(part=>!/research/i.test(part)));
+ assert.equal(sent.filter((part,i)=>types[i]==='TEXT'&&part.includes('629 MARKET ALERT')&&part.includes('TEST')&&part.includes('NOT A LIVE SIGNAL')).length,types.filter(x=>x==='TEXT').length);
  assert.ok(types.filter(x=>x==='TEXT').length>=1);
  assert.ok(sent.filter((_,i)=>types[i]==='TEXT').every(t=>t.length<=3900));
  assert.equal(types.filter(x=>x==='PHOTO').length,1);
