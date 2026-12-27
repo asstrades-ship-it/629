@@ -4,6 +4,8 @@ import {formatIstTimestamp} from '../core/istTime.mjs';
 export function classify629Event(message){
  if(typeof message!=='string')return null;
  message=message.toUpperCase();
+ if(/^EMA200 ALIGNMENT LONG\b/.test(message))return 'MA_CROSSOVER';
+ if(/^EMA200 ALIGNMENT SHORT\b/.test(message))return 'MA_CROSSUNDER';
 
  if(/^RETEST_(BUY|SELL)\b/.test(message)||
     /^(?:VWAP|VWAPC|WMA(?:12|144)[HCL]|EMA21C|EMA(?:50|200)[HCL]) RETEST CONFIRMED (LONG|SHORT)\b/.test(message))
@@ -35,6 +37,9 @@ export function approved629Events(events,nowMs){
  for(const event of events??[]){
    const action=classify629Event(event.message);
    const span=RESOLUTION_MS[event.frame];
+   // Fast frames notify only when all configured MAs newly align around EMA200C.
+   // Target lifecycle events remain valid regardless of the active entry timeframe.
+   if(['1m','3m'].includes(event.frame)&&!/^EMA200 ALIGNMENT (LONG|SHORT)\b/i.test(event.message??'')&&!/^TARGET_[123]$/.test(action??''))continue;
 
    if(!action||!span||
       !Number.isSafeInteger(event.close)||
@@ -106,4 +111,24 @@ export function activeTargetEvents629({decision,previous,rows,settings,nowMs}){
   frame:plan.frame,close:m.closedAt,
   message:'TARGET '+m.n+' REACHED | '+plan.side+' | NOT A NEW ENTRY\nOriginal '+plan.side+' candle close: '+formatIstTimestamp(plan.closed)+'\nEntry: '+plan.entry.toFixed(2)+' | T'+m.n+': '+m.price.toFixed(2)+' | SL: '+plan.stop.toFixed(2)+' | Final target: '+plan.target.toFixed(2)
  }));
+}
+
+export const fastAlignmentMa629=Object.freeze(['WMA12H','WMA12C','WMA12L','WMA144H','WMA144C','WMA144L','EMA21C','EMA50H','EMA50C','EMA50L']);
+export function fastAlignmentEvent629({frame,rows,overlays,indicators,index,span,nowMs}){
+ if(!['1m','3m'].includes(frame)||!Number.isSafeInteger(index)||index<1||rows?.length<=index||span!==RESOLUTION_MS[frame])return null;
+ const keys=fastAlignmentMa629.filter(k=>indicators?.includes(k));
+ if(!keys.length||!indicators?.includes('EMA200C'))return null;
+ const current=rows[index],prior=rows[index-1],close=current.ts+span;
+ if(current.ts!==prior.ts+span||close>nowMs||nowMs-close>300000)return null;
+ const values=k=>overlays?.[k]?.values;
+ const side=i=>{
+  const ref=values('EMA200C');
+  if(ref?.length!==rows.length||!Number.isFinite(ref[i]))return null;
+  const ma=keys.map(k=>values(k));
+  if(ma.some(a=>a?.length!==rows.length||!Number.isFinite(a[i])))return null;
+  return ma.every(a=>a[i]>ref[i])?'LONG':ma.every(a=>a[i]<ref[i])?'SHORT':'MIXED';
+ };
+ const prev=side(index-1),next=side(index);
+ if(!prev||!next||next==='MIXED'||next===prev)return null;
+ return {frame,close, message:'EMA200 ALIGNMENT '+next+' | '+keys.length+'/'+keys.length+' selected MAs '+(next==='LONG'?'ABOVE':'BELOW')+' EMA200 CLOSE '+values('EMA200C')[index].toFixed(2)+' | NOT A NEW ENTRY'};
 }
