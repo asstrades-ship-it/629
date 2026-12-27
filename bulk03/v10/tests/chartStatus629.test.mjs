@@ -40,7 +40,7 @@ test('629 all four MA trend versus EMA200 and exact price cross',()=>{
 });
 test('selected trade points and levels use original plan, not chart-only candidate',()=>{
  const active=status({bar:{...bar,close:110},decision:{action:'HOLD',plan}});
- assert.equal(active.points,10);assert.deepEqual(active.tradeLevels,[['ENTRY',100],['T1',105],['TARGET',115],['SL',95]]);
+ assert.equal(active.points,10);assert.deepEqual(active.tradeLevels,[['ENTRY',100],['T1',105],['T2',110],['TARGET',115],['SL',95]]);
  const short=status({bar:{...bar,close:90},decision:{action:'HOLD',plan:{...plan,side:'SELL'}}});assert.equal(short.points,10);
  const terminal=status({decision:{action:'SL',completedPlan:plan,closed,price:95}});assert.equal(terminal.points,-5);assert.deepEqual(terminal.tradeLevels,[]);
  const candidate=status({selected:false,primary:{action:'BUY',plan}});assert.equal(candidate.points,null);assert.deepEqual(candidate.tradeLevels,[]);
@@ -48,10 +48,10 @@ test('selected trade points and levels use original plan, not chart-only candida
 
 test('PATCH28 BUY and SELL distinguish 1R from final target and preserve recorded risk',()=>{
  const buy=status({decision:{action:'HOLD',plan:{...plan,stop:98}}});
- assert.deepEqual(buy.tradeLevels,[['ENTRY',100],['T1',105],['TARGET',115],['SL',98]]);
+ assert.deepEqual(buy.tradeLevels,[['ENTRY',100],['T1',105],['T2',110],['TARGET',115],['SL',98]]);
  const sell=status({decision:{action:'SELL',plan:{...plan,side:'SELL',entryType:'SHORT',stop:105,target:85}}});
- assert.deepEqual(sell.tradeLevels,[['ENTRY',100],['T1',95],['TARGET',85],['SL',105]]);
- assert.match(sell.levelText,/T1 95\.00  TARGET 85\.00/);
+ assert.deepEqual(sell.tradeLevels,[['ENTRY',100],['T1',95],['T2',90],['TARGET',85],['SL',105]]);
+ assert.match(sell.levelText,/T1 95\.00  T2 90\.00  TARGET 85\.00/);
  const missing=status({decision:{action:'HOLD',plan:{...plan,risk:undefined}}});
  assert.deepEqual(missing.tradeLevels,[['ENTRY',100],['TARGET',115],['SL',95]]);
 });
