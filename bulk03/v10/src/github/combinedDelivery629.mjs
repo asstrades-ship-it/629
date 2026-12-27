@@ -13,7 +13,7 @@ export function combinedReport629({market,claims,prefs,monitor}){
  const first=claims[0], latest=[...claims].sort((a,b)=>b.close-a.close||Number(b.primary)-Number(a.primary))[0];
  const at=latest.close;
  const page=(latest.report.charts??[]).find(c=>c.pageNumber===1&&c.eventSnapshotClose===at)
-   ??(latest.report.charts??[]).find(c=>c.pageNumber===1);
+   ??(latest.report.charts??[]).find(c=>c.pageNumber===1&&c.panels?.every(p=>p.missing===true||(Number.isSafeInteger(p.closedAt)&&p.closedAt<=at)));
  // Status uses the same snapshot as the delivered image, not a newer scan.
  const panels=page?.panels??[];
  const status=frames.map(tf=>{
@@ -41,7 +41,7 @@ export function combinedReport629({market,claims,prefs,monitor}){
  const prefix=['COMBINED MULTI-TIMEFRAME ALERT','Snapshot: '+date(at),'Auto orders OFF','FRESH EVENTS: '+claims.length+' candle group(s)'].join('\n');
  const context=['ALL TIMEFRAMES — STATUS ONLY (not new entries)',...status].join('\n');
  // The fresh trade comes first; reference timeframes remain clearly chart-only.
- const body=[prefix,...notes,context].join('\n\n');
+ const body=[prefix,...(first.primary?notes.slice(0,1):[]),context,...(first.primary?notes.slice(1):notes)].join('\n\n');
  const caption=['629 '+market+' | COMBINED MULTI-TIMEFRAME ALERT','Chart snapshot: '+date(at),'Fresh: '+claims.map(x=>x.frame+' '+(x.report.actions??[x.report.action??monitor?.decision?.action]).filter(Boolean).join('+')+' @ '+date(x.close)).join(' / '),'Image 1 • Main Chart','Auto orders OFF'].join('\n').slice(0,970);
  const charts=page&&enabledAlertPhoto(page,prefs)?[{...page,caption}]:[];
  const messages=prefs.telegramText===true?singleTelegramReport629(heading,market,body):[];
