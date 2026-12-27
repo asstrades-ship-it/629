@@ -1,6 +1,7 @@
 import {waitReason} from './waitReason.mjs';
+import {targetLevels629,targetMilestones629} from './approvedEvents629.mjs';
 
-export const ENTRY_COLORS_629={BUY:[0,0,255],SELL:[255,0,0],WAIT:[255,215,0],HOLD:[0,128,0],SL:[255,0,0],EXIT:[105,105,105],TARGET:[0,128,0],T1:[0,128,0]};
+export const ENTRY_COLORS_629={BUY:[0,0,255],SELL:[255,0,0],WAIT:[255,215,0],HOLD:[0,128,0],SL:[255,0,0],EXIT:[105,105,105],TARGET:[0,128,0],T1:[0,128,0],T2:[0,128,0],T3:[0,128,0]};
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'-';
 const entryType=(side,reason)=>side==='BUY'?(reason==='WMA12_HIGH_BREAKOUT'?'STRONG LONG':'LONG'):(reason==='WMA12_LOW_BREAKDOWN'?'STRONG SHORT':'SHORT');
 
@@ -49,20 +50,15 @@ export function chartStatus629({frame,selected,decision,primary,settings,bar,row
  const terminalAction=['SL','TARGET','EXIT'].includes(signal);
  const tradePrice=terminalAction?decision?.price:bar.close;
  const points=selected&&plan&&['BUY','SELL'].includes(plan.side)&&Number.isFinite(plan.entry)&&Number.isFinite(tradePrice)?(tradePrice-plan.entry)*(plan.side==='BUY'?1:-1):null;
- // T1 is the recorded original 1R milestone, not the configured final target.
- // Do not infer risk from a possibly moved stop, or invent a missing milestone.
- const sign=plan?.side==='BUY'?1:plan?.side==='SELL'?-1:0;
- const risk=plan?.risk;
- const t1=sign&&Number.isFinite(plan?.entry)&&Number.isFinite(plan?.target)&&Number.isFinite(risk)&&risk>0&&(plan.target-plan.entry)*sign>risk
-  ?plan.entry+sign*risk:null;
- const milestone=selected&&Number.isFinite(t1)&&rows.some(c=>c.ts===plan.closed)
-  ?rows.find(c=>c.ts>=plan.closed&&(!terminalAction||c.ts+span<=decision.closed)&&
-    (sign>0?c.low>plan.stop&&c.high>=t1:c.high<plan.stop&&c.low<=t1)):null;
- const milestoneMarker=milestone?{side:'T1',price:t1,closedAt:milestone.ts+span}:null;
- const tradeLevels=selected&&plan&&!terminalAction?[['ENTRY',plan.entry],['T1',t1],['TARGET',plan.target],['SL',plan.stop]].filter(([,value])=>Number.isFinite(value)):[];
- const levelText=plan?('ENTRY '+fmt(plan.entry)+'  SL '+fmt(plan.stop)+(Number.isFinite(t1)?'  T1 '+fmt(t1):'')+'  TARGET '+fmt(plan.target)+(points===null?'':'  PTS '+(points>=0?'+':'')+fmt(points))):'';
+ // Existing 1R/2R/3R milestones; never invent a missing risk or extend past the final target.
+ const levels=selected?targetLevels629(plan):[];
+ const hits=selected?targetMilestones629({plan,rows,span,decision}):[];
+ const milestoneMarkers=hits.filter(m=>!m.final).map(m=>({side:'T'+m.n,price:m.price,closedAt:m.closedAt}));
+ const milestoneMarker=milestoneMarkers[0]??null; // compatibility with existing consumers
+ const tradeLevels=selected&&plan&&!terminalAction?[['ENTRY',plan.entry],...levels.filter(m=>!m.final).map(m=>['T'+m.n,m.price]),['TARGET',plan.target],['SL',plan.stop]].filter(([,value])=>Number.isFinite(value)):[];
+ const levelText=plan?('ENTRY '+fmt(plan.entry)+'  SL '+fmt(plan.stop)+levels.filter(m=>!m.final).map(m=>'  T'+m.n+' '+fmt(m.price)).join('')+'  TARGET '+fmt(plan.target)+(points===null?'':'  PTS '+(points>=0?'+':'')+fmt(points))):'';
  const entryReasonText=selected&&plan?.side===signal?chartEntryReason629(signal,plan.reason):null;
- return {entryReasonText,signal,holdSide,entryType:type,waitReason:reason,statusText,signalMarker:marker,terminalMarker:terminal,milestoneMarker,levelText,tradeLevels,points,entryAuthorized:selected&&['BUY','SELL'].includes(signal),signalScope:selected?'ENTRY':'CHART_ONLY',signalFresh:!!marker?.fresh};
+ return {entryReasonText,signal,holdSide,entryType:type,waitReason:reason,statusText,signalMarker:marker,terminalMarker:terminal,milestoneMarker,milestoneMarkers,levelText,tradeLevels,points,entryAuthorized:selected&&['BUY','SELL'].includes(signal),signalScope:selected?'ENTRY':'CHART_ONLY',signalFresh:!!marker?.fresh};
 }
 export function chartMaTrend629(overlays){
  const values=['WMA12C','WMA144C','EMA21C','EMA50C','EMA200C'].map(k=>overlays[k]?.values?.at(-1));
@@ -130,15 +126,20 @@ export function drawChartMarkers629({p,rows,span,X,Y,rect,label,top,plotHeight,p
   const tx=Math.max(8,Math.min(plotWidth-16,x-8));
   rect(tx,y,16,10,ENTRY_COLORS_629.WAIT);label(tx+2,y+1,'RT',[23,41,72],1);
  }
- for(const marker of [p.signalMarker,p.milestoneMarker,p.terminalMarker]){
+ const milestoneByCandle=new Map();
+ for(const m of p.milestoneMarkers??(p.milestoneMarker?[p.milestoneMarker]:[])){
+  if(!milestoneByCandle.has(m.closedAt))milestoneByCandle.set(m.closedAt,{...m});
+  else milestoneByCandle.get(m.closedAt).side+='/'+m.side;
+ }
+ for(const marker of [p.signalMarker,...milestoneByCandle.values(),p.terminalMarker]){
   if(!marker)continue;
   const i=exactMarkerIndex629(rows,span,marker.closedAt);
   if(i<0)continue;
   const x=X(i),y=Math.max(top+2,Math.min(top+plotHeight-10,Y(rows[i].close)));
-  const color=ENTRY_COLORS_629[marker.side]??purple;
+  const color=ENTRY_COLORS_629[marker.side]??(/^T[123](?:\/T[123])*$/.test(marker.side)?ENTRY_COLORS_629.T1:purple);
   // Draw a hollow outline around the candle close; preserve the candle body.
   rect(x-6,y-6,13,2,color);rect(x-6,y+5,13,2,color);rect(x-6,y-4,2,9,color);rect(x+5,y-4,2,9,color);
-  const tag=marker.authorized===false?(marker.side==='BUY'?'B?':'S?'):({BUY:'B',SELL:'S',TARGET:'TG',T1:'T1',EXIT:'EX',SL:'SL'}[marker.side]??marker.side),tx=Math.max(8,Math.min(plotWidth-tag.length*6-6,x-10)),ty=Math.max(top, y-17);
+  const tag=marker.authorized===false?(marker.side==='BUY'?'B?':'S?'):({BUY:'B',SELL:'S',TARGET:'TG',T1:'T1',EXIT:'EX',SL:'SL'}[marker.side]??marker.side),tx=Math.max(8,Math.min(plotWidth-tag.length*6-6,x-10)),ty=Math.max(top, y-(p.terminalMarker?.closedAt===marker.closedAt&&/^T[123]/.test(marker.side)?29:17));
   rect(tx,ty,tag.length*6+4,10,color);label(tx+2,ty+1,tag,white,1);
   if(marker.closeSide==='BUY'||marker.closeSide==='SELL'){
    const closeTag=marker.closeSide==='BUY'?'CB':'CS',cx=Math.max(8,Math.min(plotWidth-18,tx+tag.length*6+6));
