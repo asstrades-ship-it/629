@@ -307,7 +307,7 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",bundles,overlays
    // Existing active scenario retains its original exit and barrier monitoring.
    const allowed=side=>side==='BUY'?s.buyEntry:side==='SELL'?s.sellEntry:false;
    const filterBlocked=primary.action==='WAIT'&&candidate?.action!=='WAIT';
-   const gated=previousPlan?candidate:candidate&&(candidate.action==='WAIT'||allowed(candidate.action)&&!filterBlocked)?candidate:null;
+   const gated=previousPlan?candidate:!fastFrames.includes(frame)&&candidate&&(candidate.action==='WAIT'||allowed(candidate.action)&&!filterBlocked)?candidate:null;
    const retest=!previousPlan&&!recovery.gap&&recovery.pending.length&&first<rows.length?retestCandidate(rows,b,direction):null;
    if(retest)lines.push(frame+' RESEARCH RETEST '+retest.action+' '+fmt(retest.zoneLow)+' / '+fmt(retest.zoneHigh));
    decision=reportPlan({market,rows,frame,nowMs,signal:gated,previous:previousPlan,atr:b.atr14.at(-1),rr:s.rr,signalOnly:true});
@@ -319,8 +319,8 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",bundles,overlays
   if(chartOnly&&chartDecision&&frame===s.signalTf)decision=chartDecision;
   framePrimary??=primaryEntry({histories,tf:frame,nowMs:c.ts+span,rr:s.rr,settings:s,bundle:b,overlays:o});
   const eligible=enabled&&(framePrimary.action==='BUY'?s.buyEntry:framePrimary.action==='SELL'?s.sellEntry:true);
-  const display=chartStatus629({frame,selected:frame===s.signalTf,decision,primary:framePrimary,settings:s,bar:c,rows,span,lastClose:lastCloses[frame]??0,eligible});
-  const maTrend=chartMaTrend629(o);
+  const display=chartStatus629({frame,selected:frame===s.signalTf&&(!fastFrames.includes(frame)||!!previousPlan),decision,primary:framePrimary,settings:s,bar:c,rows,span,lastClose:lastCloses[frame]??0,eligible});
+  const maTrend=chartMaTrend629(o,s.indicators);
   const channel=channelDirection(c.close,o.WMA12L?.values.at(-1),o.WMA12C?.values.at(-1),o.WMA12H?.values.at(-1),b.ema21.at(-1),entryDirection(histories['15m']?.filter(c=>c.ts+900000<=nowMs),vwapReference,nowMs),previousPlan?.side);
   const displayValues=[...keys,'AVWAP1H','AVWAP4H'].map(k=>o[k]?.values.at(-1)).filter(Number.isFinite);
   const displayAbove=displayValues.filter(v=>c.close>v).length,displayBelow=displayValues.filter(v=>c.close<v).length;
@@ -353,7 +353,7 @@ export function telegramMonitor({dataReasons={},market="BTCUSD",bundles,overlays
     crosses:chartCrosses629(
       rows,o,span,latestMaCrosses(rows,b,span)
     ),
-    candleColor:c.close>c.open?"BLUE":c.close<c.open?"RED":"DOJI",channel,maSupport,maResistance,closedAt:c.ts+span,close:c.close,above:displayAbove,below:displayBelow,total:displayValues.length,direction:displayDirection,maStates:[...keys,'AVWAP1H','AVWAP4H'].map(k=>{const v=o[k]?.values.at(-1);return !Number.isFinite(v)?'MISSING':c.close>v?'ABOVE':c.close<v?'BELOW':'EQUAL'}),maValues:HD_INDICATORS.map(name=>({name,source:name.endsWith('H')?'high':name.endsWith('L')?'low':'close',price:o[name]?.values.at(-1)})),...display,maTrend,atr:s.atr?b.atr14.at(-1):null,phase:state?.phase??null});
+    candleColor:c.close>c.open?"BLUE":c.close<c.open?"RED":"DOJI",channel,maSupport,maResistance,closedAt:c.ts+span,close:c.close,above:displayAbove,below:displayBelow,total:displayValues.length,direction:maTrend,maStates:[...keys,'AVWAP1H','AVWAP4H'].map(k=>{const v=o[k]?.values.at(-1);return !Number.isFinite(v)?'MISSING':c.close>v?'ABOVE':c.close<v?'BELOW':'EQUAL'}),maValues:HD_INDICATORS.map(name=>({name,source:name.endsWith('H')?'high':name.endsWith('L')?'low':'close',price:o[name]?.values.at(-1)})),...display,maTrend,atr:s.atr?b.atr14.at(-1):null,phase:state?.phase??null});
   if(!visible)continue;
   const latestCross=chartCrosses629(rows,o,span,latestMaCrosses(rows,b,span));
   const priceCrossText=latestCross.filter(e=>Number.isFinite(e.price)&&Number.isFinite(e.value)).map(e=>(e.fresh?'NEW ':'OLD ')+e.pair+' '+e.direction+' '+formatIstTimestamp(e.closedAt)+' PRICE '+fmt(e.price)+' LINE '+fmt(e.value)+' DIFF '+fmt(e.difference)).join(' | ');
