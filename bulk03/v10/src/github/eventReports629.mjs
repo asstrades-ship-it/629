@@ -1,4 +1,4 @@
-import {splitTelegramReport629} from './telegramText629.mjs';
+import {singleTelegramReport629} from './telegramText629.mjs';
 import {approved629Events} from './approvedEvents629.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
@@ -81,7 +81,7 @@ export function eventReports629({
 
   const messages=rawMessages.flatMap(message=>{
   const newline=message.indexOf('\n');
-  return splitTelegramReport629(
+  return singleTelegramReport629(
    message.slice(0,newline),
    market,
    message.slice(newline+1)

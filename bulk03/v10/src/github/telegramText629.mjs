@@ -41,3 +41,20 @@ export function splitTelegramReport629(heading,market,body,limit=3900){
   return prefix+label+'\n'+chunk;
  });
 }
+
+ // Single event message; essential trade fields are placed first by reportPlan.
+ // Preserve Unicode boundaries and omit excess optional context rather than
+ // emitting a multi-message report. The approved chart still contains MTF details.
+export function singleTelegramReport629(heading,market,body,limit=3900){
+ const prefix=heading+'\n629 '+market+'\n';
+ const suffix='\nAdditional chart detail omitted.';
+ if(!Number.isSafeInteger(limit)||limit-prefix.length-suffix.length<100)throw Error('INVALID_REPORT_LIMIT');
+ const text=String(body??'');
+ if(prefix.length+text.length<=limit)return [prefix+text];
+ const capacity=limit-prefix.length-suffix.length;
+ let cut=text.lastIndexOf('\n',capacity);
+ if(cut<capacity/2)cut=capacity;
+ const last=text.charCodeAt(cut-1);
+ if(last>=0xD800&&last<=0xDBFF)cut--;
+ return [prefix+text.slice(0,cut).trimEnd()+suffix];
+}

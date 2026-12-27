@@ -1,4 +1,4 @@
-import {splitTelegramReport629} from './telegramText629.mjs';
+import {singleTelegramReport629} from './telegramText629.mjs';
 import {sizeNetTrade} from '../engine/backtester.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
@@ -220,6 +220,6 @@ export function reportParts({market="BTCUSD",strategies,decision,charts,events=[
  const eventKey=Number.isSafeInteger(eventClose)
   ? [frame,eventClose-RESOLUTION_MS[frame],...(decision.completedPlan?[action]:[])].join(':')
   : undefined;
- return {eventKey,messages:textEnabled?splitTelegramReport629(alertHeading,market,fullBody):[],charts:charts.map((c,i)=>({...c,
+ return {eventKey,messages:textEnabled?singleTelegramReport629(alertHeading,market,fullBody):[],charts:charts.map((c,i)=>({...c,
   caption:[title,'Event close: '+stamp,'Chart: scan context (not event-time snapshot)',...(!textEnabled?eventNotes:[]),c.caption].filter(Boolean).join('\n').slice(0,1000)})),fallback:'',silent:!textEnabled&&!charts.length};
 }

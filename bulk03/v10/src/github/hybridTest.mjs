@@ -1,4 +1,6 @@
-import {splitTelegramReport629} from './telegramText629.mjs';
+import {singleTelegramReport629} from './telegramText629.mjs';
+import {formatIstTimestamp} from '../core/istTime.mjs';
+import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {MARKETS} from '../core/constants.mjs';
 import {combinedPreview} from './combinedPreview.mjs';
 import {workerChartPng} from './workerChartPng.mjs';
@@ -36,11 +38,17 @@ export async function runHybridTest(env,{fetchFn=fetch,previewFn=combinedPreview
  const sender=senderFactory({...transport,charts,testMode:true,renderChart:workerChartPng}).telegram;
  if(!sender)throw Error('TELEGRAM_NOT_CONFIGURED');
  const receipts=[];
- const message=('RESEARCH TEST — NOT A LIVE SIGNAL\n629 ASSTRADES PRO • '+market+' • HD delivery verification only\nAuto orders OFF. No entry recommendation.\n'+(preview.monitor?.text??''));
+ const d=preview.monitor?.decision;
+ const c=preview.snapshot?.candle;
+ const closed=d?.closed??d?.plan?.closed??(Number.isFinite(c?.ts)?c.ts+RESOLUTION_MS[initial.tf]:null);
+ const compactReport=(preview.monitor?.report?.messages??[]).map(m=>String(m).split('\n').slice(1).join('\n')).join('\n');
+ const body=['629 ASSTRADES PRO • '+market+' • HD delivery verification only','Auto orders OFF. No entry recommendation.',
+  ...(compactReport?[compactReport]:[initial.tf+' • '+(d?.action??'WAIT'),...(Number.isFinite(closed)?['Candle close: '+formatIstTimestamp(closed)]:[]),...(Number.isFinite(c?.close)?['Close: '+c.close.toFixed(2)]:[]),...(d?.reason?['Reason: '+d.reason]:[])])].join('\n');
+ const message='RESEARCH TEST — NOT A LIVE SIGNAL\n'+body;
  if(latest.settings.telegramText!==true&&!charts.length)
   return {ok:true,market,photoReceipts:0,autoOrders:false,silent:true};
  await sender({channel:'telegram',id:'ASSTRADES-V10:'+market+':TEST:'+run,messages:latest.settings.telegramText===true
-  ?splitTelegramReport629(
+  ?singleTelegramReport629(
     message.slice(0,message.indexOf('\n')),
     market,
     message.slice(message.indexOf('\n')+1)

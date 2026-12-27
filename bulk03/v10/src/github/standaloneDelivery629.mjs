@@ -1,5 +1,5 @@
 
-import {splitTelegramReport629} from './telegramText629.mjs';
+import {singleTelegramReport629} from './telegramText629.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {enabledAlertPhoto} from './alertOutputPolicy.mjs';
 import {matchesTelegramMarket} from './sharedDelivery.mjs';
@@ -98,7 +98,7 @@ export async function deliverStandalone629({
    const caption=['629 '+snapshot.market+' | RESEARCH ONLY | '+(c.eventSnapshotClose?'EVENT-TIME SNAPSHOT':'SCAN CONTEXT'),c.caption,...(prefs.telegramText===true&&c.eventSnapshotClose?[]:otherNotes.length?['Other event details (not shown in this image)',...otherNotes]:[])].join('\n').slice(0,1000);
    return {...c,caption};
   });
-  const report={...first,messages:body?splitTelegramReport629('AUTOMATIC RESEARCH — NOT A LIVE SIGNAL',snapshot.market,body):[],charts};
+  const report={...first,messages:body?singleTelegramReport629('AUTOMATIC RESEARCH — NOT A LIVE SIGNAL',snapshot.market,body):[],charts};
   const batchLedger={claim:async e=>e.id===claimed[0].event.id&&e.channel==='telegram',finish:async(e,ok)=>finish(ok)};
   const delivery=await deliver({monitor:{...monitor,report},snapshot,previous:null,ledger:batchLedger,settings,transport,channels:{telegram:true,mobile:false},approved:true,automatic:true,provider,nowMs:clock()});
   sent=delivery.sent===true;
