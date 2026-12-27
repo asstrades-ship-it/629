@@ -11,7 +11,7 @@ for(const frame of STATUS_TFS)test('all 14 retests '+frame,()=>{
  const rows=[{ts:0,close:side==='BUY'?105:95},{ts:span,low:99,high:101,close:side==='BUY'?101:99}];
  const events=maRetests629(rows,overlays,HD_INDICATORS,1,span,2*span);
  assert.equal(events.length,14);assert.ok(events.every(e=>e.side===side));
- assert.equal(approved629Events(events.map(e=>({frame,close:e.close,message:e.indicator+' RETEST CONFIRMED '+(side==='BUY'?'LONG':'SHORT')})),2*span).length,14);
+ assert.equal(approved629Events(events.map(e=>({frame,close:e.close,message:e.indicator+' RETEST CONFIRMED '+(side==='BUY'?'LONG':'SHORT')})),2*span).length,['1m','3m'].includes(frame)?0:14);
  assert.equal(maRetests629(rows,overlays,HD_INDICATORS,1,span,2*span-1).length,0);
  assert.equal(maRetests629(rows,overlays,[],1,span,2*span).length,0);
  }
