@@ -26,9 +26,11 @@ for(const [name,example] of Object.entries(fixtures)){
   const {monitor}=await combinedPreview({...input,eventTimeCharts:true});
   assert.equal(requests,baselineRequests*2,'reuse validated scan histories; no extra upstream calls');
   assert.deepEqual(monitor.decision,baseline.monitor.decision,'preserve entry and management decisions');
-  assert.ok(monitor.eventReports.length,'fixture must cover standalone research');
+  const standalonePreview=await combinedPreview({...input,monitorOptions:monitorSettings(JSON.stringify({signalTf:'15m'})),eventTimeCharts:true});
+  const standalone=standalonePreview.monitor.eventReports.filter(r=>r.frame==='5m');
+  assert.ok(standalone.length,'fixture must cover standalone 5m events after selecting 15m entry');
   assert.equal(monitor.report.charts.length,1);
-  const reports=[{...monitor.report,eventClose:monitor.decision.closed??monitor.decision.plan.closed},...monitor.eventReports];
+  const reports=[{...monitor.report,eventClose:monitor.decision.closed??monitor.decision.plan.closed},...monitor.eventReports,...standalone];
   for(const report of reports){
    assert.equal(report.charts.length,1);
    const page=report.charts[0],event=report.eventClose;
