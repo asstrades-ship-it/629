@@ -151,7 +151,7 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
   y+=8;label(12,y,'ATR / ESTIMATED RANGE',fg,2);y+=24;
   label(12,y,'TF',fg,2);label(90,y,'LOW',bear,2);label(300,y,'CLOSE',yellow,2);label(490,y,'HIGH',green,2);y+=22;
   summary.forEach((p,i)=>{rect(0,y,w,30,i%2?[24,37,53]:[31,47,65]);label(12,y+7,p.tf,fg,2);if(p.missing){label(90,y+7,'WAIT DATA',yellow,2);}else{label(90,y+7,Number.isFinite(p.atr)?fmt(p.close-p.atr):'-',bear,2);label(300,y+7,marketPrice(p.close),yellow,2);label(490,y+7,Number.isFinite(p.atr)?fmt(p.close+p.atr):'-',green,2);}y+=32;});
-  y+=10;label(12,y,'INDICATOR DETAILS / RESEARCH ONLY',fg,2);y+=25;for(const line of detailRows){label(12,y,line,fg,2);y+=22;}
+  y+=10;label(12,y,'INDICATOR DETAILS / MARKET UPDATE',fg,2);y+=25;for(const line of detailRows){label(12,y,line,fg,2);y+=22;}
  }else if(summary){
   rect(0,0,w,54,ink);
   label(18,16,'ASSTRADES / '+(chart.market??'BTCUSD')+'    MASTER SUMMARY',[255,255,255],3);
