@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {reportParts} from '../src/github/reportPlan.mjs';
+import {lifecycleDeliveryRetry629} from '../src/github/deliveryCoordinator.mjs';
+import {createDeliverySenders} from '../src/github/deliverySenders.mjs';
+import {formatIstTimestamp} from '../src/core/istTime.mjs';
+const start=Date.UTC(2026,11,25,13,55),end=start+300000;
+const plan={side:'BUY',entry:49747.5,stop:49525.26,target:50414.23,closed:start,frame:'5m',reason:'CONFIRMED_RETEST_NO_FRESH_CROSSOVER'};
+const make=action=>{const decision={action,completedPlan:plan,price:action==='SL'?plan.stop:action==='TARGET'?plan.target:49720,closed:end,...(action==='EXIT'?{reason:'WMA12_CLOSE_EXIT'}:{})};return {decision,report:reportParts({market:'BTCUSD',decision,frame:'5m',nowMs:end,charts:[{market:'BTCUSD',pageNumber:1,caption:'629 BTCUSD | Image 1 • Main Chart'}]})}};
+for(const action of ['EXIT','SL','TARGET'])test(action+' terminal report + protected delivery',async()=>{
+ const m=make(action);assert.equal(m.report.messages.length,1);assert.equal(m.report.charts.length,1);
+ const text=m.report.messages[0];for(const x of ['TRADE MANAGEMENT ALERT — '+action,'Entry candle close: '+formatIstTimestamp(start),'Exit candle close: '+formatIstTimestamp(end),'Entry: 49747.50','SL: 49525.26','Target: 50414.23','Auto orders OFF'])assert.ok(text.includes(x),x);
+ if(action==='EXIT')assert.ok(text.includes('Exit reason: WMA12_CLOSE_EXIT'));
+ assert.equal(lifecycleDeliveryRetry629(m),true);assert.equal(lifecycleDeliveryRetry629({...m,report:{...m.report,eventKey:'5m:'+start+':EVENTS'}}),false);
+ let photo=0;const calls=[];
+ const sender=createDeliverySenders({botToken:'fake',chatId:'42',charts:m.report.charts,renderChart:async()=>new Uint8Array([1]),sleep:async()=>{},entryDelivery:lifecycleDeliveryRetry629(m),fetchFn:async u=>{const method=u.split('/').at(-1);calls.push(method);if(method==='sendPhoto'&&photo++===0)return new Response(JSON.stringify({ok:false,error_code:429,parameters:{retry_after:1}}),{status:429});return new Response(JSON.stringify({ok:true,result:method==='getMe'?{username:'asstradesbot'}:{message_id:1,chat:{id:42},photo:[{file_id:'fixture',width:2160,height:4050}]}}))}}).telegram;
+ await sender({channel:'telegram',id:'ASSTRADES-V10:BTCUSD:5m:'+start+':'+action+':telegram',messages:m.report.messages});
+ assert.deepEqual(calls,['getMe','sendMessage','sendPhoto','sendPhoto']);
+});
+test('normal HOLD / WAIT and standalone events retain suppression',()=>{assert.equal(reportParts({decision:{action:'WAIT',reason:'HOLD',plan},frame:'5m',nowMs:end,charts:[]}).silent,true);assert.equal(lifecycleDeliveryRetry629({decision:{action:'WAIT'},report:{eventKey:'5m:'+start+':EVENTS'}}),false)});
