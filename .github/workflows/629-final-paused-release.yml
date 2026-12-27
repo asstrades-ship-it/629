@@ -1,0 +1,79 @@
+name: 629 Approved Final Backup and Paused Worker Release
+on:
+  push:
+    branches: [629-image1-singletext-2026-12-27]
+    paths: ['.github/workflows/629-final-paused-release.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: asstrades-629-production
+  cancel-in-progress: false
+jobs:
+  encrypted-backup:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-image1-singletext-2026-12-27' && github.run_attempt == 1 && vars.ALLOW_629_RELEASE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify immutable diagnostic parent and backup encryption
+        run: |
+          test "$(git rev-parse HEAD^)" = "170986f19ede483035aee3595ec29b0b4b204eb8"
+          git diff --quiet HEAD^ HEAD -- bulk03/v10/src bulk03/v10/tests bulk03/v10/package.json bulk03/v10/package-lock.json
+          node bulk03/v10/scripts/629-final-release.mjs selftest
+      - name: Back up current 629 Worker and D1 with encryption before any change
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+          BACKUP_KEY_629: ${{ secrets.BACKUP_KEY_629 }}
+        run: node bulk03/v10/scripts/629-final-release.mjs backup
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 629-final-encrypted-production-backup
+          path: |
+            ${{ runner.temp }}/629-final-backup/629-production-backup.enc
+            ${{ runner.temp }}/629-final-backup/manifest.json
+          if-no-files-found: error
+          retention-days: 7
+  diagnostic-release:
+    needs: encrypted-backup
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-image1-singletext-2026-12-27' && github.run_attempt == 1 && vars.ALLOW_629_RELEASE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Rebuild and verify exact tested diagnostic bundle
+        working-directory: bulk03/v10
+        run: |
+          test "$(git rev-parse HEAD^)" = "170986f19ede483035aee3595ec29b0b4b204eb8"
+          git diff --quiet HEAD^ HEAD -- src tests package.json package-lock.json
+          npm ci
+          npm run build:worker
+          npm run check:worker
+          test "$(sha256sum src/worker/production-entry.mjs | cut -d' ' -f1)" = "75ad8c379803040dfa41d31a7b3beacd607e12db6e7741b547f2b6a337de0389"
+          node --test tests/hybridDispatchDiagnostics.test.mjs tests/deliveryLedgerCompat629.test.mjs tests/singleTelegram629.test.mjs
+          npm test
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: 629-final-encrypted-production-backup
+          path: ${{ runner.temp }}/629-final-backup
+      - name: Verify backup, pause delivery, and deploy final verified correction with inherited bindings
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+          BACKUP_KEY_629: ${{ secrets.BACKUP_KEY_629 }}
+          ALLOW_629_RELEASE: ${{ vars.ALLOW_629_RELEASE }}
+        run: node bulk03/v10/scripts/629-final-release.mjs deploy
