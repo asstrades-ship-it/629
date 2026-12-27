@@ -29,7 +29,7 @@ test('hybrid scan slot is authenticated, atomic and rejects stale slots',async()
  assert.equal((await (await hybridApi(request(slot-300000),env,{now})).json()).claimed,false);
 });
 const settings={account:'ASSTRADES',mode:'GITHUB_ACTIVE',tf:'5m',researchOnly:true,autoOrders:false,liveDelivery:false};
-function monitor(action){return {decision:{action,plan:{frame:'5m',closed:slot}},report:{silent:false,eventKey:'5m:'+(slot-300000),messages:['SIGNAL ALERT — FRESH '+action+' — AUTO ORDERS OFF'],charts:[1,2,3].map(pageNumber=>({pageNumber}))},fastCloses:{'1m':slot},text:'fixture'};}
+function monitor(action,market='BTCUSD'){return {decision:{action,plan:{frame:'5m',closed:slot}},report:{silent:false,eventKey:'5m:'+(slot-300000),messages:['SIGNAL ALERT — FRESH '+action+' — AUTO ORDERS OFF\n629 '+market],charts:[1,2,3].map(pageNumber=>({pageNumber,market,caption:'629 '+market+' Image '+pageNumber,eventSnapshotClose:slot,panels:[]}))},fastCloses:{'1m':slot},text:'fixture'};}
 test('automatic notification policy accepts only fresh confirmed BUY/SELL',()=>{
  for(const a of ['BUY','SELL'])assert.ok(freshEntry(monitor(a),now));
  for(const a of ['WAIT','EXIT','TARGET','SL','MIXED'])assert.equal(freshEntry(monitor(a),now),null);
@@ -37,8 +37,8 @@ test('automatic notification policy accepts only fresh confirmed BUY/SELL',()=>{
  assert.equal(freshEntry({...monitor('BUY'),muted:true},now),null);
 });
 test('hybrid processes independently enabled markets, publishes WAIT silently and does not force images',async()=>{
- const chosen={markets:MARKETS.filter(m=>m!=='ETHUSD'),charts:true,hdChart:false,darkChart:false,signalTf:'5m',strategies:[]};
- const seen=[],published=[],sent=[];let claimed=false;
+ const chosen={markets:MARKETS.filter(m=>m!=='ETHUSD'),telegramText:true,charts:true,hdChart:false,darkChart:false,signalTf:'5m',strategies:[]};
+ const seen=[],published=[],sent=[],deliveryIds=new Set();let claimed=false;
  const fetchFn=async(url,init)=>{
   const u=new URL(url),path=u.pathname;
   if(path.endsWith('/hybrid')){if(init.method==='GET')return Response.json({ok:true,ready:true,settings,autoOrders:false});const first=!claimed;claimed=true;return Response.json({ok:true,claimed:first,settings});}
@@ -49,10 +49,12 @@ test('hybrid processes independently enabled markets, publishes WAIT silently an
    if(init.method==='GET'){assert.ok(chosen.markets.includes(u.searchParams.get('market')));return new Response(null,{status:404});}
    assert.equal(init.headers['X-Expected-Generation'],'null');published.push(JSON.parse(init.body));return Response.json({ok:true});
   }
+  if(path.endsWith('/delivery/claim')){const {id}=JSON.parse(init.body);const fresh=!deliveryIds.has(id);deliveryIds.add(id);return Response.json({ok:true,claimed:fresh});}
+  if(path.endsWith('/delivery/finish'))return Response.json({ok:true,finished:true});
   assert.fail(path);
  };
- const previewFn=async({market,tf,...rest})=>{assert.equal('product' in rest,false);seen.push(market);return {liveDelivery:false,snapshot:{account:'ASSTRADES',market,tf,autoOrders:false,candle:{ts:slot-300000,close:123}},monitor:monitor(market==='SOLUSD'?'WAIT':market==='BTCUSD'?'BUY':'SELL')};};
- const args={fetchFn,previewFn,transportFactory:async()=>({}),deliver:async({monitor,snapshot,settings:control})=>{assert.equal(control.autoOrders,false);assert.deepEqual(monitor.report.charts.map(x=>x.pageNumber),[1]);sent.push(snapshot.market);return {sent:true,results:[]};},clock:()=>now};
+ const previewFn=async({market,tf,...rest})=>{assert.equal('product' in rest,false);seen.push(market);return {liveDelivery:false,snapshot:{account:'ASSTRADES',market,tf,autoOrders:false,candle:{ts:slot-300000,close:123}},monitor:monitor(market==='SOLUSD'?'WAIT':market==='BTCUSD'?'BUY':'SELL',market)};};
+ const args={fetchFn,previewFn,transportFactory:async()=>({}),deliver:async({monitor,snapshot,settings:control,ledger})=>{assert.equal(await ledger.claim({channel:'telegram'}),true);await ledger.finish({},true);assert.equal(control.autoOrders,false);assert.deepEqual(monitor.report.charts.map(x=>x.pageNumber),[1]);sent.push(snapshot.market);return {sent:true,results:[]};},clock:()=>now};
  const env={ALLOW_629_HYBRID:'true',CONTROL_TOKEN:token,HYBRID_SLOT:String(slot)};
  const first=await runHybrid(env,args);
  assert.equal(first.scanned,true);assert.deepEqual(seen,chosen.markets);assert.deepEqual(published.map(s=>s.market),chosen.markets);assert.deepEqual(sent,chosen.markets.filter(m=>m!=='SOLUSD'));
