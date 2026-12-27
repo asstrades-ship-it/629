@@ -45,7 +45,7 @@ test('same candle: one text one Image 1 and all actions',()=>{
 });
 
 test('distinct current timeframe stays distinct; recovered candle is not delivered',()=>{
- const r=make({events:[...events,{...events[0],frame:'3m'},{...events[0],close:close-300000}]});
+ const r=make({events:[...events,{...events[0],frame:'3m',message:'EMA200 ALIGNMENT LONG | NOT A NEW ENTRY'},{...events[0],frame:'1m'},{...events[0],close:close-300000}]});
  assert.equal(r.length,2);
  assert.ok(r.every(x=>x.eventClose===close));
 });
@@ -58,7 +58,7 @@ test('WAIT and HOLD alone produce no event report',()=>{
 });
 
 test('primary entry owns its candle; different frame remains',()=>{
- const other={...events[0],frame:'3m'};
+ const other={...events[0],frame:'3m',message:'EMA200 ALIGNMENT SHORT | NOT A NEW ENTRY'};
  const primary=primaryCandle629(decision,frame);
  assert.deepEqual(primary,{frame,close});
 
