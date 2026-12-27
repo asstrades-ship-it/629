@@ -1,3 +1,4 @@
+import {alertDisplayText629} from './telegramText629.mjs';
 // A lost reply to a write cannot distinguish delivery from non-delivery.
 export function telegramClient({botToken,chatId,fetchFn=fetch,renderChart,entryRetry=false,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
  const api='https://api.telegram.org/bot'+encodeURIComponent(String(botToken).trim())+'/';
@@ -54,12 +55,12 @@ export function telegramClient({botToken,chatId,fetchFn=fetch,renderChart,entryR
    const bot=await call('getMe',{});
    if(bot?.username?.toLowerCase()!=='asstradesbot')throw Error('BOT_ISOLATION');
   },
-  text:message=>call('sendMessage',{chat_id:chatId,text:message}),
+  text:message=>call('sendMessage',{chat_id:chatId,text:alertDisplayText629(message)}),
   async photo(frame){
    const png=await renderChart(frame);
    const form=new FormData();
    form.set('chat_id',String(chatId));
-   form.set('caption',frame.caption??('ASSTRADES '+(frame.market??'BTCUSD')+' | Research candle chart'));
+   form.set('caption',alertDisplayText629(frame.caption??('ASSTRADES '+(frame.market??'BTCUSD')+' | Market candle chart')).slice(0,1024));
    form.set('photo',new Blob([png],{type:'image/png'}),'btc-chart.png');
    return call('sendPhoto',form);
   }
