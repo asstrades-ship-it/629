@@ -1,0 +1,48 @@
+name: 629 EXIT SL TARGET delivery isolated verification
+on:
+  push:
+    branches: [629-terminal-delivery-2026-12-27]
+    paths: ['.github/workflows/629-terminal-delivery-test.yml']
+permissions:
+  contents: read
+concurrency:
+  group: 629-isolated-terminal-delivery-test
+  cancel-in-progress: false
+jobs:
+  regression:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-terminal-delivery-2026-12-27' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Build and regression, no deployment
+        working-directory: bulk03/v10
+        run: |
+          npm ci
+          npm run build:worker
+          npm run check:worker
+          node --test tests/singleTelegram629.test.mjs tests/buySellTelegramRetry629.test.mjs tests/terminalDelivery629.test.mjs
+          npm test
+  historical-test:
+    needs: regression
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-terminal-delivery-2026-12-27' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Explicitly authorized simulated historical BTCUSD EXIT SL TARGET TESTs, one image and one text each, no production changes
+        env:
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: node bulk03/v10/scripts/629-terminal-delivery-test.mjs
