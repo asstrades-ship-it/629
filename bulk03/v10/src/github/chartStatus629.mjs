@@ -1,6 +1,6 @@
 import {waitReason} from './waitReason.mjs';
 
-export const ENTRY_COLORS_629={BUY:[0,0,255],SELL:[255,0,0],WAIT:[255,215,0],HOLD:[0,128,0],SL:[255,0,0],EXIT:[255,0,0],TARGET:[0,128,0]};
+export const ENTRY_COLORS_629={BUY:[0,0,255],SELL:[255,0,0],WAIT:[255,215,0],HOLD:[0,128,0],SL:[255,0,0],EXIT:[105,105,105],TARGET:[0,128,0],T1:[0,128,0]};
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'-';
 const entryType=(side,reason)=>side==='BUY'?(reason==='WMA12_HIGH_BREAKOUT'?'STRONG LONG':'LONG'):(reason==='WMA12_LOW_BREAKDOWN'?'STRONG SHORT':'SHORT');
 
@@ -23,7 +23,7 @@ export function chartEntryReason629(side,reason){
  }
  return null;
 }
-export function chartStatus629({frame,selected,decision,primary,settings,bar,span,lastClose=0,eligible=true}){
+export function chartStatus629({frame,selected,decision,primary,settings,bar,rows=[],span,lastClose=0,eligible=true}){
  const at=bar.ts+span;
  const actual=selected?decision:primary;
  let signal=actual?.action??'WAIT';
@@ -42,8 +42,9 @@ export function chartStatus629({frame,selected,decision,primary,settings,bar,spa
  if(signal==='HOLD'&&decision?.plan?.managementState==='EXIT_WARNING')reason='WAIT FOR EXIT';
  const marker=plan&&['BUY','SELL'].includes(plan.side)&&Number.isFinite(plan.entry)&&Number.isSafeInteger(plan.closed)
    ?{side:plan.side,price:plan.entry,closedAt:plan.closed,fresh:plan.closed>lastClose,authorized:selected,completed:true}:null;
+ const holdSide=signal==='HOLD'?plan?.side:null;
  const terminal=selected&&['SL','TARGET','EXIT'].includes(signal)&&Number.isSafeInteger(decision.closed)
-   ?{side:signal,price:decision.price,closedAt:decision.closed,fresh:decision.closed>lastClose}:null;
+   ?{side:signal,closeSide:plan?.side,price:decision.price,closedAt:decision.closed,fresh:decision.closed>lastClose}:null;
  const statusText=[selected?'ENTRY FRAME':'CHART ONLY',type,reason??(signal==='HOLD'?'ACTIVE CYCLE':null)].filter(Boolean).join(' / ');
  const terminalAction=['SL','TARGET','EXIT'].includes(signal);
  const tradePrice=terminalAction?decision?.price:bar.close;
@@ -54,10 +55,14 @@ export function chartStatus629({frame,selected,decision,primary,settings,bar,spa
  const risk=plan?.risk;
  const t1=sign&&Number.isFinite(plan?.entry)&&Number.isFinite(plan?.target)&&Number.isFinite(risk)&&risk>0&&(plan.target-plan.entry)*sign>risk
   ?plan.entry+sign*risk:null;
+ const milestone=selected&&Number.isFinite(t1)&&rows.some(c=>c.ts===plan.closed)
+  ?rows.find(c=>c.ts>=plan.closed&&(!terminalAction||c.ts+span<=decision.closed)&&
+    (sign>0?c.low>plan.stop&&c.high>=t1:c.high<plan.stop&&c.low<=t1)):null;
+ const milestoneMarker=milestone?{side:'T1',price:t1,closedAt:milestone.ts+span}:null;
  const tradeLevels=selected&&plan&&!terminalAction?[['ENTRY',plan.entry],['T1',t1],['TARGET',plan.target],['SL',plan.stop]].filter(([,value])=>Number.isFinite(value)):[];
  const levelText=plan?('ENTRY '+fmt(plan.entry)+'  SL '+fmt(plan.stop)+(Number.isFinite(t1)?'  T1 '+fmt(t1):'')+'  TARGET '+fmt(plan.target)+(points===null?'':'  PTS '+(points>=0?'+':'')+fmt(points))):'';
  const entryReasonText=selected&&plan?.side===signal?chartEntryReason629(signal,plan.reason):null;
- return {entryReasonText,signal,entryType:type,waitReason:reason,statusText,signalMarker:marker,terminalMarker:terminal,levelText,tradeLevels,points,entryAuthorized:selected&&['BUY','SELL'].includes(signal),signalScope:selected?'ENTRY':'CHART_ONLY',signalFresh:!!marker?.fresh};
+ return {entryReasonText,signal,holdSide,entryType:type,waitReason:reason,statusText,signalMarker:marker,terminalMarker:terminal,milestoneMarker,levelText,tradeLevels,points,entryAuthorized:selected&&['BUY','SELL'].includes(signal),signalScope:selected?'ENTRY':'CHART_ONLY',signalFresh:!!marker?.fresh};
 }
 export function chartMaTrend629(overlays){
  const values=['WMA12C','WMA144C','EMA21C','EMA50C','EMA200C'].map(k=>overlays[k]?.values?.at(-1));
@@ -99,6 +104,12 @@ export function chartNoteLines629(retest,breakout){
  if(rows.length>2)rows[1]=rows[1].slice(0,71)+'...';
  return rows.slice(0,2);
 }
+export function displaySignal629(p){
+ const signal=p?.signal??'WAIT';
+ const text=signal==='HOLD'?(p.holdSide==='SELL'?'HS HOLD':p.holdSide==='BUY'?'HB HOLD':'HOLD'):signal;
+ const color=signal==='HOLD'&&p.holdSide==='SELL'?ENTRY_COLORS_629.SELL:ENTRY_COLORS_629[signal]??ENTRY_COLORS_629.WAIT;
+ return {text,color};
+}
 export function drawChartMarkers629({p,rows,span,X,Y,rect,label,top,plotHeight,plotWidth}){
  const purple=[126,34,206],white=[255,255,255];
  const crosses=new Set();
@@ -106,11 +117,20 @@ export function drawChartMarkers629({p,rows,span,X,Y,rect,label,top,plotHeight,p
   const i=exactMarkerIndex629(rows,span,event.closedAt);
   if(i<0||crosses.has(i))continue;
   crosses.add(i);
-  const x=X(i),y=Math.max(top, Y(rows[i].high)-5);
-  rect(x-3,y-2,7,3,purple);
-  rect(x,y-5,1,9,purple);
+  const x=X(i),y=Math.max(top+4, Y(rows[i].high)-5);
+  if(!String(event.pair??'').startsWith('PRICE/')&&['ABOVE','BELOW'].includes(event.direction)){
+   const up=event.direction==='ABOVE',color=up?[0,128,0]:[255,0,0],tag=up?'CO':'CU';
+   const tx=Math.max(8,Math.min(plotWidth-16,x-8));
+   rect(tx,y-4,16,10,color);label(tx+2,y-3,tag,white,1);
+  }else{rect(x-3,y-2,7,3,purple);rect(x,y-5,1,9,purple);}
  }
- for(const marker of [p.signalMarker,p.terminalMarker]){
+ for(const at of new Set(p.retestMarkers??[])){
+  const i=exactMarkerIndex629(rows,span,at);if(i<0)continue;
+  const x=X(i),y=Math.max(top+2,Math.min(top+plotHeight-10,Y(rows[i].low)+6));
+  const tx=Math.max(8,Math.min(plotWidth-16,x-8));
+  rect(tx,y,16,10,ENTRY_COLORS_629.WAIT);label(tx+2,y+1,'RT',[23,41,72],1);
+ }
+ for(const marker of [p.signalMarker,p.milestoneMarker,p.terminalMarker]){
   if(!marker)continue;
   const i=exactMarkerIndex629(rows,span,marker.closedAt);
   if(i<0)continue;
@@ -118,7 +138,12 @@ export function drawChartMarkers629({p,rows,span,X,Y,rect,label,top,plotHeight,p
   const color=ENTRY_COLORS_629[marker.side]??purple;
   // Draw a hollow outline around the candle close; preserve the candle body.
   rect(x-6,y-6,13,2,color);rect(x-6,y+5,13,2,color);rect(x-6,y-4,2,9,color);rect(x+5,y-4,2,9,color);
-  const tag=(marker.authorized===false?'C':'')+({BUY:'B',SELL:'S',TARGET:'TG',EXIT:'EX',SL:'SL'}[marker.side]??marker.side),tx=Math.max(8,Math.min(plotWidth-tag.length*6-6,x-10)),ty=Math.max(top, y-17);
+  const tag=marker.authorized===false?(marker.side==='BUY'?'B?':'S?'):({BUY:'B',SELL:'S',TARGET:'TG',T1:'T1',EXIT:'EX',SL:'SL'}[marker.side]??marker.side),tx=Math.max(8,Math.min(plotWidth-tag.length*6-6,x-10)),ty=Math.max(top, y-17);
   rect(tx,ty,tag.length*6+4,10,color);label(tx+2,ty+1,tag,white,1);
+  if(marker.closeSide==='BUY'||marker.closeSide==='SELL'){
+   const closeTag=marker.closeSide==='BUY'?'CB':'CS',cx=Math.max(8,Math.min(plotWidth-18,tx+tag.length*6+6));
+   const closeY=Math.min(top+plotHeight-10,ty+11);
+   rect(cx,closeY,16,10,ENTRY_COLORS_629[marker.closeSide]);label(cx+2,closeY+1,closeTag,white,1);
+  }
  }
 }
