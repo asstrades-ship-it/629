@@ -58,3 +58,14 @@ export function singleTelegramReport629(heading,market,body,limit=3900){
  if(last>=0xD800&&last<=0xDBFF)cut--;
  return [prefix+text.slice(0,cut).trimEnd()+suffix];
 }
+
+// Presentation only: keep internal delivery validation, safety flags and event IDs unchanged.
+export function alertDisplayText629(value){
+ if(typeof value!=='string')return value;
+ return value
+  .replace(/\bRESEARCH TEST\b/gi,'TEST ALERT')
+  .replace(/\bAUTOMATIC RESEARCH\b/gi,'629 MARKET ALERT')
+  .replace(/\bRESEARCH ONLY\b/gi,'MARKET UPDATE — NOT AN ENTRY SIGNAL')
+  .replace(/\bRESEARCH RETEST\b/gi,'RETEST ALERT')
+  .replace(/\bRESEARCH(?=\b|_)/gi,'MARKET');
+}
