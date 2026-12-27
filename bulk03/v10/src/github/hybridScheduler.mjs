@@ -8,7 +8,8 @@ import {remoteDeliveryLedger} from './remoteDeliveryLedger.mjs';
 import {cloudTransport} from './cloudTransport.mjs';
 import {coordinateDelivery} from './deliveryCoordinator.mjs';
 import {enabledAlertPhoto} from './alertOutputPolicy.mjs';
-import {standaloneReports629,deliverStandalone629} from './standaloneDelivery629.mjs';
+import {standaloneReports629} from './standaloneDelivery629.mjs';
+import {deliverCombined629} from './combinedDelivery629.mjs';
 
 const base='https://629.asstrades.workers.dev';
 const slotOf=now=>Math.floor(now/300000)*300000;
@@ -111,18 +112,18 @@ export async function runHybrid(env,{fetchFn=fetch,previewFn=combinedPreview,tra
    const transport=await transportFactory(env,channels,{fetchFn});
    transport.renderChart=workerChartPng;
    const remote=remoteDeliveryLedger({baseUrl:base,token,fetchFn});
-   if(entry){
+   if(entry&&channels.mobile){
    const identity=e=>({...e,id:['ASSTRADES-V10',market,'ENTRY',entry.frame,entry.closed,entry.action,e.channel].join(':')});
    const ledger={claim:(e,t)=>remote.claim(identity(e),t),finish:(e,ok)=>remote.finish(identity(e),ok)};
    // A fresh fast-frame event can legitimately share a reporting candle.
    // The event-specific D1 claim, not the report candle, owns delivery.
-   const result=await deliver({monitor:deliveryMonitor,snapshot,previous:null,ledger,settings:final,transport,channels,approved:true,automatic:true,provider:'GITHUB',nowMs:clock()});
+   const result=await deliver({monitor:deliveryMonitor,snapshot,previous:null,ledger,settings:final,transport,channels:{telegram:false,mobile:true},approved:true,automatic:true,provider:'GITHUB',nowMs:clock()});
    outcome.sent=result.sent===true;
    outcome.results=result.results??[];
    }
 
-   const standalone=await deliverStandalone629({
-    monitor,snapshot,prefs:finalMonitor,
+   const standalone=await deliverCombined629({
+    monitor,snapshot,prefs:finalMonitor,primary:entry,
     settings:final,transport,ledger:remote,
     channels,provider:'GITHUB',deliver,
     clock,deadline:slot+300000
