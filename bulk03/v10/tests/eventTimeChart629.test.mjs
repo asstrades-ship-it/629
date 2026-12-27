@@ -26,9 +26,20 @@ for(const [name,example] of Object.entries(fixtures)){
   const {monitor}=await combinedPreview({...input,eventTimeCharts:true});
   assert.equal(requests,baselineRequests*2,'reuse validated scan histories; no extra upstream calls');
   assert.deepEqual(monitor.decision,baseline.monitor.decision,'preserve entry and management decisions');
-  const standalonePreview=await combinedPreview({...input,monitorOptions:monitorSettings(JSON.stringify({signalTf:'15m'})),eventTimeCharts:true});
-  const standalone=standalonePreview.monitor.eventReports.filter(r=>r.frame==='5m');
-  assert.ok(standalone.length,'fixture must cover standalone 5m events after selecting 15m entry');
+  // Deterministic fast-frame alignment fixture: equality to full alignment at cutoff.
+  // Closed series remains valid; later candles must not appear in the event chart.
+  const alignmentFetch=async url=>{
+   const response=await fetchFn(url);
+   if(new URL(url).searchParams.get('resolution')!=='1m')return response;
+   const data=await response.json();
+   return Response.json({success:true,result:data.result.map(c=>{
+    const price=c.time>=cutoff/1000-60?51000:50000;
+    return {...c,open:price,high:price,low:price,close:price,volume:100};
+   })});
+  };
+  const standalonePreview=await combinedPreview({...input,fetchFn:alignmentFetch,lastCloses:{'1m':cutoff-60000},monitorOptions:monitorSettings(JSON.stringify({signalTf:'15m'})),eventTimeCharts:true});
+  const standalone=standalonePreview.monitor.eventReports.filter(r=>r.frame==='1m'&&r.messages.some(m=>m.includes('EMA200 ALIGNMENT LONG')));
+  assert.ok(standalone.length,'fixture must cover fresh EMA200 standalone alignment');
   assert.equal(monitor.report.charts.length,1);
   const reports=[{...monitor.report,eventClose:monitor.decision.closed??monitor.decision.plan.closed},...monitor.eventReports,...standalone];
   for(const report of reports){
