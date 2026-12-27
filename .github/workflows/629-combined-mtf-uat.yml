@@ -1,4 +1,4 @@
-name: 629 combined multi-timeframe new historical verification
+name: 629 combined primary lifecycle and dashboard read-only verification
 on:
   push:
     branches: [629-combined-mtf-2026-12-27]
@@ -26,9 +26,23 @@ jobs:
           node --test tests/combinedMtf629.test.mjs
           npm test > /tmp/629-regression.log 2>&1 || { tail -n 200 /tmp/629-regression.log; exit 1; }
           tail -n 16 /tmp/629-regression.log
-      - name: User-approved one historical Telegram TEST group
+      - name: Read-only production route and dashboard verification
+        env:
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          const base='https://629.asstrades.workers.dev/background/';
+          const read=async path=>{const r=await fetch(base+path,{headers:{Authorization:'Bearer '+process.env.CONTROL_TOKEN},redirect:'error',signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('CONTROL_HTTP_'+r.status);return r.json()};
+          const {settings}=await read('settings');const hybrid=await read('hybrid');
+          if(settings?.autoOrders!==false||settings?.liveDelivery!==false)throw Error('UNSAFE_SETTINGS');
+          console.log('629_READONLY_ROUTE '+JSON.stringify({mode:settings.mode,tf:settings.tf,hybridReady:hybrid.ready===true,autoOrders:settings.autoOrders,liveDelivery:settings.liveDelivery}));
+          const app=await fetch('https://asstrades-ship-it.github.io/629/',{signal:AbortSignal.timeout(12000)});
+          const html=await app.text();
+          console.log('629_DASHBOARD_READ '+JSON.stringify({http:app.status,app629:html.includes('629'),build:html.match(/629-PATCH[0-9]+-[0-9.]+/)?.[0]??null}));
+          JS
+      - name: User-approved one historical primary plus timeframe Telegram TEST group
         env:
           CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: node bulk03/v10/scripts/629-combined-mtf-uat.mjs
+        run: node bulk03/v10/scripts/629-combined-primary-uat.mjs
