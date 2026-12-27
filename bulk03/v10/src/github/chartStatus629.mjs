@@ -1,5 +1,5 @@
 import {waitReason} from './waitReason.mjs';
-import {targetLevels629,targetMilestones629} from './approvedEvents629.mjs';
+import {targetLevels629,targetMilestones629,ema200Trend629} from './approvedEvents629.mjs';
 
 export const ENTRY_COLORS_629={BUY:[0,0,255],SELL:[255,0,0],WAIT:[255,215,0],HOLD:[0,128,0],SL:[255,0,0],EXIT:[105,105,105],TARGET:[0,128,0],T1:[0,128,0],T2:[0,128,0],T3:[0,128,0]};
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'-';
@@ -60,11 +60,8 @@ export function chartStatus629({frame,selected,decision,primary,settings,bar,row
  const entryReasonText=selected&&plan?.side===signal?chartEntryReason629(signal,plan.reason):null;
  return {entryReasonText,signal,holdSide,entryType:type,waitReason:reason,statusText,signalMarker:marker,terminalMarker:terminal,milestoneMarker,milestoneMarkers,levelText,tradeLevels,points,entryAuthorized:selected&&['BUY','SELL'].includes(signal),signalScope:selected?'ENTRY':'CHART_ONLY',signalFresh:!!marker?.fresh};
 }
-export function chartMaTrend629(overlays){
- const values=['WMA12C','WMA144C','EMA21C','EMA50C','EMA200C'].map(k=>overlays[k]?.values?.at(-1));
- if(!values.every(Number.isFinite))return 'WAIT DATA';
- const base=values[4],mas=values.slice(0,4);
- return mas.every(x=>x>base)?'LONG':mas.every(x=>x<base)?'SHORT':'MIXED';
+export function chartMaTrend629(overlays,indicators){
+ return ema200Trend629({overlays,indicators});
 }
 export function chartCrosses629(rows,overlays,span,latest=[]){
  const out=[...latest];
