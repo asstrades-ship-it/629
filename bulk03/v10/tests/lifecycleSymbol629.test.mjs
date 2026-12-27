@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {activeTargetEvents629,classify629Event,targetMilestones629,targetLevels629} from '../src/github/approvedEvents629.mjs';
+import {activeTargetEvents629,classify629Event,targetMilestones629,targetLevels629,fastAlignmentEvent629,approved629Events,fastAlignmentMa629,ema200Trend629} from '../src/github/approvedEvents629.mjs';
 import {reportParts} from '../src/github/reportPlan.mjs';
 import {eventReports629} from '../src/github/eventReports629.mjs';
 import {standaloneReports629} from '../src/github/standaloneDelivery629.mjs';
@@ -58,4 +58,39 @@ test('terminal marker and target milestone preserve original side and exact cand
  assert.equal(status.terminalMarker.closeSide,'BUY');assert.equal(status.milestoneMarker.closedAt,close);assert.deepEqual(ENTRY_COLORS_629.EXIT,[105,105,105]);
  const labels=[];drawChartMarkers629({p:status,rows:[{ts:start-span,close:50000,high:50010,low:49990},bar],span,X:i=>50+i*30,Y:()=>100,rect:()=>{},label:(x,y,tag)=>labels.push(tag),top:10,plotHeight:200,plotWidth:300});
  for(const label of ['B','T1','EX','CB'])assert.ok(labels.includes(label),label);
+});
+
+for(const frame of ['1m','3m'])test(frame+' requires fresh full EMA200 alignment in both directions; ordinary crossover/retest silent',()=>{
+ const step=frame==='1m'?60000:180000,end=Date.UTC(2026,11,25,14,0),rows=[{ts:end-step*2},{ts:end-step}];
+ const indicators=[...fastAlignmentMa629,'EMA200C','EMA200H','EMA200L','VWAPC'];
+ const make=sign=>Object.fromEntries([...fastAlignmentMa629.map((k,i)=>[k,{values:[i===0?100-sign:100+sign,100+sign]}]),['EMA200C',{values:[100,100]}],['EMA200H',{values:[101,101]}],['EMA200L',{values:[99,99]}],['VWAPC',{values:[98,98]}]]);
+ for(const sign of [1,-1]){
+  const o=make(sign),input={frame,rows,overlays:o,indicators,index:1,span:step,nowMs:end+1000};
+  const alignment=fastAlignmentEvent629(input);
+  assert.ok(alignment);
+  assert.match(alignment.message,sign===1?/EMA200 ALIGNMENT LONG/:/EMA200 ALIGNMENT SHORT/);
+  assert.equal(classify629Event(alignment.message),sign===1?'MA_CROSSOVER':'MA_CROSSUNDER');
+  const noise=[{frame,close:end,message:'WMA12 CLOSE CROSSOVER ABOVE'},{frame,close:end,message:'WMA12H RETEST CONFIRMED LONG'}];
+  assert.deepEqual(approved629Events([...noise,alignment],end+1000).map(x=>x.message),[alignment.message]);
+  assert.equal(approved629Events(noise.map(x=>({...x,frame:'5m'})),end+1000).length,2);
+  const reports=eventReports629({market:'BTCUSD',events:[...noise,alignment],charts:[{market:'BTCUSD',pageNumber:1,caption:'629 BTCUSD | Image 1'}],settings,nowMs:end+1000});
+  assert.equal(reports.length,1);assert.equal(reports[0].messages.length,1);assert.equal(reports[0].charts.length,1);
+  assert.equal(fastAlignmentEvent629({...input,overlays:{...o,[fastAlignmentMa629[0]]:{values:[100+sign,100+sign]}}}),null);
+  assert.equal(fastAlignmentEvent629({...input,overlays:{...o,[fastAlignmentMa629[0]]:{values:[null,100+sign]}}}),null);
+  assert.equal(fastAlignmentEvent629({...input,overlays:{...o,[fastAlignmentMa629[0]]:{values:[100-sign,100-sign]}}}),null);
+  assert.equal(fastAlignmentEvent629({...input,indicators:indicators.filter(k=>k!=='EMA200C')}),null);
+  assert.equal(fastAlignmentEvent629({...input,nowMs:end+300001}),null);
+ }
+});
+
+test('EMA200 trend setter is identical for every displayed timeframe, not an entry gate',()=>{
+ const indicators=[...fastAlignmentMa629,'EMA200C','EMA200H','EMA200L','VWAPC'];
+ const make=sign=>Object.fromEntries([...fastAlignmentMa629.map(k=>[k,{values:[100+sign]}]),['EMA200C',{values:[100]}],['EMA200H',{values:[103]}],['EMA200L',{values:[97]}],['VWAPC',{values:[105]}]]);
+ for(const frame of ['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d']){
+  for(const [sign,expected] of [[1,'LONG'],[-1,'SHORT'],[0,'MIXED']]){
+   const overlays=make(sign);
+   assert.equal(ema200Trend629({overlays,indicators}),expected,frame);
+  }
+ }
+ assert.equal(ema200Trend629({overlays:{...make(1),WMA12H:{values:[null]}},indicators}),'WAIT DATA');
 });
