@@ -196,6 +196,10 @@ export function reportParts({market="BTCUSD",strategies,decision,charts,events=[
  if(decision.completedPlan){
   lines.push(side+' • '+action+' level: '+decision.price.toFixed(2));
   lines.push('Entry candle close: '+formatIstTimestamp(plan.closed));
+  lines.push('Exit candle close: '+formatIstTimestamp(decision.closed??nowMs));
+  lines.push('Trade status: '+({SL:'STOP LOSS HIT',TARGET:'TARGET ACHIEVED',EXIT:'EXIT CONFIRMED'}[action]??action));
+  if(decision.reason)lines.push('Exit reason: '+decision.reason);
+  if(plan.reason)lines.push('Entry reason: '+plan.reason);
  }
  else lines.push('ENTRY CONFIRMED');
  if(plan)lines.push('Entry: '+plan.entry.toFixed(2),'SL: '+plan.stop.toFixed(2),
@@ -212,7 +216,7 @@ export function reportParts({market="BTCUSD",strategies,decision,charts,events=[
  const context=updates.join('\n');
  const fullBody=[
   ...lines.slice(1),
-  ...(plan?.reason||decision.reason
+  ...(!decision.completedPlan&&(plan?.reason||decision.reason)
    ?['Signal reason: '+(plan?.reason??decision.reason)]:[]),
   context
  ].filter(Boolean).join('\n');
