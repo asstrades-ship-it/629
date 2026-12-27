@@ -1,15 +1,15 @@
 // A lost reply to a write cannot distinguish delivery from non-delivery.
-export function telegramClient({botToken,chatId,fetchFn=fetch,renderChart}){
+export function telegramClient({botToken,chatId,fetchFn=fetch,renderChart,entryRetry=false,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
  const api='https://api.telegram.org/bot'+encodeURIComponent(String(botToken).trim())+'/';
- async function call(method,body){
+ async function once(method,body){
   const multipart=body instanceof FormData;
   let response,data;
   try{
-   response=await fetchFn(api+method,{method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),
+   response=await fetchFn(api+method,{method:'POST',redirect:'manual',signal:AbortSignal.timeout(entryRetry&&method==='sendPhoto'?25000:15000),
     ...(multipart?{body}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})});
    data=await response.json();
   }catch{
-   throw Object.assign(Error('TELEGRAM_HTTP_FAILURE'),{uncertain:method!=='getMe',retry:method==='getMe'});
+   throw Object.assign(Error('TELEGRAM_HTTP_FAILURE'),{uncertain:method!=='getMe',retry:method==='getMe',...(entryRetry?{telegramDiagnostic:{method,reason:'NETWORK_OR_RESPONSE_FAILURE'}}:{})});
   }
   if(!response.ok||data?.ok!==true){
    const code=Number(data?.error_code??response.status);
@@ -19,6 +19,8 @@ export function telegramClient({botToken,chatId,fetchFn=fetch,renderChart}){
     // responses may follow acceptance, so quarantine the current part.
     uncertain:method!=='getMe'&&(!data||data?.ok!==false||serverFailure),
     retry:rateLimited||(method==='getMe'&&serverFailure),
+    explicitRateLimit:rateLimited&&response.status===429&&data?.ok===false&&Number(data?.error_code)===429,
+    ...(entryRetry?{telegramDiagnostic:{method,httpStatus:response.status,apiCode:Number.isInteger(code)?code:undefined,reason:rateLimited?'RATE_LIMIT':serverFailure?'SERVER_FAILURE':'REJECTED'}}:{}),
     delay:Math.max(0,Number(data?.parameters?.retry_after)||0)*1000
    });
   }
@@ -30,6 +32,21 @@ export function telegramClient({botToken,chatId,fetchFn=fetch,renderChart}){
     if(!matches)throw Object.assign(Error('TELEGRAM_DESTINATION_MISMATCH'),{uncertain:true});
   }
   return data.result;
+ }
+ // Only explicit rejection can be retried for a write. Never retry an
+ // uncertain write, successful text, or historical ledger claim.
+ async function call(method,body){
+  let attempt=0;
+  for(;;){
+   try{return await once(method,body);}
+   catch(error){
+    if(!entryRetry||attempt>=1||!error.retry||error.uncertain||(method!=='getMe'&&!error.explicitRateLimit))throw error;
+    const delay=Math.max(1000,error.delay??0);
+    if(!Number.isFinite(delay)||delay>15000)throw error;
+    attempt++;
+    await sleep(delay);
+   }
+  }
  }
  return {
   async verify(){
