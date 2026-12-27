@@ -51,7 +51,8 @@ for(let i=12;i<rows.length;i++){
  if(p.close<=wma(i-1)&&b.close>wma(i))candidates.EXIT.push({plan:plan('SELL'),close});
 }
 const prepared=[];
-for(const action of ['HB','HS','EXIT']){
+// HB already accepted in the first run; never replay it.
+for(const action of ['HS','EXIT']){
  const expected=action==='HB'?'HOLD_BUY':action==='HS'?'HOLD_SELL':'EXIT';
  let chosen;
  for(const fixture of candidates[action].slice(-3).reverse()){
@@ -90,5 +91,5 @@ for(const p of prepared){
  catch(e){console.log('629_UAT_FAILURE '+JSON.stringify({action:p.action,diagnostic:e.telegramDiagnostic??null,confirmed:accepted.filter(a=>a.current===p.action)}));throw Error('TEST_DELIVERY_FAILED_'+p.action);}
  const a=accepted.filter(x=>x.current===p.action);
  check(a.filter(x=>x.method==='sendMessage').length===1&&a.filter(x=>x.method==='sendPhoto').length===1&&receipts.length===1,'TEST_RECEIPT_COUNT_'+p.action);
- console.log('629_UAT_CONFIRMED '+JSON.stringify({action,photoCount:1,textCount:1,simulated:true,autoOrders:false}));
+ console.log('629_UAT_CONFIRMED '+JSON.stringify({action:p.action,photoCount:1,textCount:1,simulated:true,autoOrders:false}));
 }
