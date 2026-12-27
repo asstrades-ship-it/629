@@ -88,7 +88,7 @@ export function mountMonitor(call,apply){
   interval.value=data.interval??'5m';
   interval.onchange=()=>model.newInterval=interval.value;
   label.append('Report interval',interval);fields.append(label);
-  field('Background decision','signalTf',frames,'5m');
+  field('Active entry timeframe','signalTf',frames.filter(f=>!['1m','3m'].includes(f)),'5m');
   field('Net reward per risk','rr',[3,5],3);
   section('Entry conditions · separate from charts');
   for(const [key,title] of Object.entries({
