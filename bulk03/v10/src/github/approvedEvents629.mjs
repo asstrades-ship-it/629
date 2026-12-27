@@ -9,8 +9,7 @@ export function classify629Event(message){
     /^(?:VWAP|VWAPC|WMA(?:12|144)[HCL]|EMA21C|EMA(?:50|200)[HCL]) RETEST CONFIRMED (LONG|SHORT)\b/.test(message))
    return 'RETEST';
 
- if(/^POSITION HB\b/.test(message))return 'HOLD_BUY';
- if(/^POSITION HS\b/.test(message))return 'HOLD_SELL';
+ if(/^TARGET ([123]) REACHED\b/.test(message))return 'TARGET_'+message.match(/^TARGET ([123])/)[1];
  if(/^(WAIT|HOLD|RECOVERY|HISTORICAL|MISSED)\b/.test(message))
    return null;
 
@@ -62,21 +61,49 @@ export function approved629Events(events,nowMs){
  return result.sort((a,b)=>a.close-b.close);
 }
 
-// Existing management state transitions only; do not create entries or
-// emit ordinary WAIT/unchanged HOLD snapshots. Existing status control owns this.
-export function activeManagementEvents629({decision,previous,close,price,settings,nowMs}){
- const p=decision?.plan,span=RESOLUTION_MS[p?.frame];
- if(decision?.action!=='WAIT'||!p||!previous||p.market!==previous.market||p.side!==previous.side||p.closed!==previous.closed||
-   !['BUY','SELL'].includes(p.side)||!settings?.directionAlerts||!settings.alerts?.includes('status')||
-   !span||!Number.isSafeInteger(close)||close%span||close!==Math.floor(nowMs/span)*span||
-   p.managementClosed!==close||close<= (previous.managementClosed??previous.closed)||
-   ![price,p.entry,p.stop,p.target].every(Number.isFinite)||/^WAIT.DATA/.test(decision.reason??''))return [];
- const events=(decision.managementEvents??[]).filter(e=>e.frame===p.frame&&e.closed===close&&['STRONG_LONG','STRONG_SHORT','WAIT_FOR_EXIT','RECOVERY'].includes(e.type));
- const first=(previous.managementClosed??previous.closed)===previous.closed;
- if(!events.length&&!first)return [];
- const type=events.at(-1)?.type??'HOLD';
- const tag=p.side==='BUY'?'HB':'HS';
- const status=type==='WAIT_FOR_EXIT'?'EXIT WARNING':type==='RECOVERY'?'RECOVERY / HOLD':type.replaceAll('_',' ');
- const message='POSITION '+tag+' | '+status+' | NOT A NEW ENTRY\nOriginal '+p.side+' candle close: '+formatIstTimestamp(p.closed)+'\nEntry: '+p.entry.toFixed(2)+' | Current close: '+price.toFixed(2)+'\nSL: '+p.stop.toFixed(2)+' | Target: '+p.target.toFixed(2);
- return [{frame:p.frame,close,message}];
+// Existing 1R/2R/3R levels only: immutable original risk, bounded by final target.
+// Full entry-to-event history is required to distinguish first hit from an old hit.
+export function targetLevels629(plan){
+ const sign=plan?.side==='BUY'?1:plan?.side==='SELL'?-1:0;
+ const {entry,risk,target}=plan??{};
+ if(!sign||![entry,risk,target].every(Number.isFinite)||risk<=0||entry<=0||target<=0||sign*(target-entry)<=0)return [];
+ const tolerance=Math.max(1e-8,Math.abs(target)*1e-12);
+ return [1,2,3].flatMap(n=>{
+  const price=entry+sign*risk*n;
+  return price>0&&sign*(price-target)<=tolerance?[{n,price,final:Math.abs(price-target)<=tolerance}]:[];
+ });
+}
+export function targetMilestones629({plan,rows=[],span,decision}){
+ if(!Number.isSafeInteger(span)||span<=0||!Number.isSafeInteger(plan?.closed)||!Number.isFinite(plan?.stop))return [];
+ const start=rows.findIndex(c=>c.ts===plan.closed);
+ if(start<0)return [];
+ const sign=plan.side==='BUY'?1:-1,levels=targetLevels629(plan);
+ if(!levels.length)return [];
+ const hit=new Set(),out=[];
+ const terminal=['SL','EXIT','TARGET'].includes(decision?.action)?decision.closed:null;
+ for(let i=start;i<rows.length;i++){
+  const c=rows[i],at=c.ts+span;
+  if(c.ts!==plan.closed+(i-start)*span||![c.high,c.low].every(Number.isFinite)||c.high<c.low)return [];
+  if(Number.isFinite(terminal)&&at>terminal)break;
+  // Preserve existing conservative SL-first rule; do not infer intrabar ordering.
+  if((sign>0?c.low<=plan.stop:c.high>=plan.stop)||(at===terminal&&decision.action==='SL'))break;
+  for(const level of levels){
+   if(hit.has(level.n)||!(sign>0?c.high>=level.price:c.low<=level.price))continue;
+   if(level.final&&!(at===terminal&&decision.action==='TARGET'))continue;
+   hit.add(level.n);out.push({...level,closedAt:at});
+  }
+  if(at===terminal)break;
+ }
+ return out;
+}
+export function activeTargetEvents629({decision,previous,rows,settings,nowMs}){
+ const plan=decision?.completedPlan??decision?.plan,span=RESOLUTION_MS[plan?.frame];
+ if(!plan||!previous||plan.market!==previous.market||plan.side!==previous.side||plan.closed!==previous.closed||
+   !span||/^WAIT.DATA/.test(decision.reason??''))return [];
+ const close=Math.floor(nowMs/span)*span;
+ const cursor=previous.managementClosed??previous.closed;
+ return targetMilestones629({plan,rows,span,decision}).filter(m=>m.closedAt===close&&m.closedAt>cursor).map(m=>({
+  frame:plan.frame,close:m.closedAt,
+  message:'TARGET '+m.n+' REACHED | '+plan.side+' | NOT A NEW ENTRY\nOriginal '+plan.side+' candle close: '+formatIstTimestamp(plan.closed)+'\nEntry: '+plan.entry.toFixed(2)+' | T'+m.n+': '+m.price.toFixed(2)+' | SL: '+plan.stop.toFixed(2)+' | Final target: '+plan.target.toFixed(2)
+ }));
 }
