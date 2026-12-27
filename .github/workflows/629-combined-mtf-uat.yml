@@ -1,0 +1,31 @@
+name: 629 combined multi-timeframe verification
+on:
+  push:
+    branches: [629-combined-mtf-2026-12-27]
+    paths: ['.github/workflows/629-combined-mtf-uat.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-combined-mtf-2026-12-27' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Verify combined delivery and full regression
+        working-directory: bulk03/v10
+        run: |
+          node --test tests/combinedMtf629.test.mjs
+          npm test > /tmp/629-regression.log 2>&1 || { tail -n 200 /tmp/629-regression.log; exit 1; }
+          tail -n 16 /tmp/629-regression.log
+      - name: User-approved one historical Telegram TEST group
+        env:
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: node bulk03/v10/scripts/629-combined-mtf-uat.mjs
