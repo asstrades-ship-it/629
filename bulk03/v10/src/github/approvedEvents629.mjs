@@ -1,4 +1,5 @@
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
+import {formatIstTimestamp} from '../core/istTime.mjs';
 
 export function classify629Event(message){
  if(typeof message!=='string')return null;
@@ -8,6 +9,8 @@ export function classify629Event(message){
     /^(?:VWAP|VWAPC|WMA(?:12|144)[HCL]|EMA21C|EMA(?:50|200)[HCL]) RETEST CONFIRMED (LONG|SHORT)\b/.test(message))
    return 'RETEST';
 
+ if(/^POSITION HB\b/.test(message))return 'HOLD_BUY';
+ if(/^POSITION HS\b/.test(message))return 'HOLD_SELL';
  if(/^(WAIT|HOLD|RECOVERY|HISTORICAL|MISSED)\b/.test(message))
    return null;
 
@@ -57,4 +60,23 @@ export function approved629Events(events,nowMs){
  }
 
  return result.sort((a,b)=>a.close-b.close);
+}
+
+// Existing management state transitions only; do not create entries or
+// emit ordinary WAIT/unchanged HOLD snapshots. Existing status control owns this.
+export function activeManagementEvents629({decision,previous,close,price,settings,nowMs}){
+ const p=decision?.plan,span=RESOLUTION_MS[p?.frame];
+ if(decision?.action!=='WAIT'||!p||!previous||p.market!==previous.market||p.side!==previous.side||p.closed!==previous.closed||
+   !['BUY','SELL'].includes(p.side)||!settings?.directionAlerts||!settings.alerts?.includes('status')||
+   !span||!Number.isSafeInteger(close)||close%span||close!==Math.floor(nowMs/span)*span||
+   p.managementClosed!==close||close<= (previous.managementClosed??previous.closed)||
+   ![price,p.entry,p.stop,p.target].every(Number.isFinite)||/^WAIT.DATA/.test(decision.reason??''))return [];
+ const events=(decision.managementEvents??[]).filter(e=>e.frame===p.frame&&e.closed===close&&['STRONG_LONG','STRONG_SHORT','WAIT_FOR_EXIT','RECOVERY'].includes(e.type));
+ const first=(previous.managementClosed??previous.closed)===previous.closed;
+ if(!events.length&&!first)return [];
+ const type=events.at(-1)?.type??'HOLD';
+ const tag=p.side==='BUY'?'HB':'HS';
+ const status=type==='WAIT_FOR_EXIT'?'EXIT WARNING':type==='RECOVERY'?'RECOVERY / HOLD':type.replaceAll('_',' ');
+ const message='POSITION '+tag+' | '+status+' | NOT A NEW ENTRY\nOriginal '+p.side+' candle close: '+formatIstTimestamp(p.closed)+'\nEntry: '+p.entry.toFixed(2)+' | Current close: '+price.toFixed(2)+'\nSL: '+p.stop.toFixed(2)+' | Target: '+p.target.toFixed(2);
+ return [{frame:p.frame,close,message}];
 }
