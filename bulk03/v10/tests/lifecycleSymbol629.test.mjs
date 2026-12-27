@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {activeManagementEvents629,classify629Event} from '../src/github/approvedEvents629.mjs';
+import {eventReports629} from '../src/github/eventReports629.mjs';
+import {standaloneReports629} from '../src/github/standaloneDelivery629.mjs';
+import {chartStatus629,displaySignal629,ENTRY_COLORS_629,drawChartMarkers629} from '../src/github/chartStatus629.mjs';
+const start=Date.UTC(2026,11,25,13,55),span=300000,close=start+span;
+const settings={markets:['BTCUSD'],signalTf:'5m',directionAlerts:true,alerts:['status'],telegramText:true,charts:true,hdChart:false,darkChart:false};
+const plan=side=>({market:'BTCUSD',frame:'5m',side,entry:50000,stop:side==='BUY'?49900:50100,target:side==='BUY'?50300:49700,risk:100,closed:start,managementClosed:start,managementState:'STRONG'});
+for(const side of ['BUY','SELL'])test(side+' first hold and fresh state change, no duplicate',()=>{
+ const previous=plan(side),p={...previous,managementClosed:close},decision={action:'WAIT',reason:'HOLD',plan:p};
+ const base={decision,previous,close,price:50000,settings,nowMs:close+1000};
+ const events=activeManagementEvents629(base);assert.equal(events.length,1);assert.equal(classify629Event(events[0].message),'HOLD_'+side);
+ assert.match(events[0].message,/Original .* candle close:/);assert.match(events[0].message,/NOT A NEW ENTRY/);
+ assert.equal(activeManagementEvents629({...base,previous:p}).length,0);
+ assert.equal(activeManagementEvents629({...base,settings:{...settings,directionAlerts:false}}).length,0);
+ assert.equal(activeManagementEvents629({...base,decision:{...decision,reason:'WAIT DATA — GAP'}}).length,0);
+ assert.equal(activeManagementEvents629({...base,decision:{...decision,action:'EXIT'}}).length,0);
+ const after=close+span,warning={action:'WAIT',reason:'WAIT_FOR_EXIT',plan:{...p,managementState:'EXIT_WARNING',managementClosed:after},managementEvents:[{frame:'5m',closed:after,type:'WAIT_FOR_EXIT'}]};
+ assert.match(activeManagementEvents629({...base,previous:p,decision:warning,close:after,nowMs:after+1000})[0].message,/EXIT WARNING/);
+ assert.equal(activeManagementEvents629({...base,previous:p,decision:{action:'WAIT',reason:'HOLD',plan:{...p,managementClosed:after}},close:after,nowMs:after+1000}).length,0);
+ const charts=[{market:'BTCUSD',pageNumber:1,caption:'629 BTCUSD | Image 1'}];
+ const reports=eventReports629({market:'BTCUSD',events,charts,settings,nowMs:close+1000});
+ assert.equal(reports.length,1);assert.equal(reports[0].messages.length,1);assert.equal(reports[0].charts.length,1);
+ assert.equal(standaloneReports629({eventReports:reports},'BTCUSD',settings,close+1000).length,1);
+ const status=chartStatus629({frame:'5m',selected:true,decision,primary:{action:'WAIT'},settings,bar:{ts:start,close:50000},span});
+ assert.equal(status.signal,'HOLD');assert.equal(status.holdSide,side);
+ assert.equal(displaySignal629(status).text,side==='BUY'?'HB HOLD':'HS HOLD');
+ assert.deepEqual(displaySignal629(status).color,side==='BUY'?[0,128,0]:[255,0,0]);
+});
+test('terminal marker and target milestone preserve original side and exact candle',()=>{
+ const p=plan('BUY'),bar={ts:start,open:50000,low:49950,high:50120,close:50080};
+ const status=chartStatus629({frame:'5m',selected:true,decision:{action:'EXIT',completedPlan:p,closed:close,price:50080},primary:{action:'WAIT'},settings,bar,rows:[bar],span});
+ assert.equal(status.terminalMarker.closeSide,'BUY');assert.equal(status.milestoneMarker.closedAt,close);assert.deepEqual(ENTRY_COLORS_629.EXIT,[105,105,105]);
+ const labels=[];drawChartMarkers629({p:status,rows:[{ts:start-span,close:50000,high:50010,low:49990},bar],span,X:i=>50+i*30,Y:()=>100,rect:()=>{},label:(x,y,tag)=>labels.push(tag),top:10,plotHeight:200,plotWidth:300});
+ for(const label of ['B','T1','EX','CB'])assert.ok(labels.includes(label),label);
+});
