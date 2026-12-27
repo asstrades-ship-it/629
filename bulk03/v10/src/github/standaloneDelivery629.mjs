@@ -5,7 +5,7 @@ import {enabledAlertPhoto} from './alertOutputPolicy.mjs';
 import {matchesTelegramMarket} from './sharedDelivery.mjs';
 
 const approved=new Set([
- 'RETEST','MA_CROSSOVER','MA_CROSSUNDER'
+ 'RETEST','MA_CROSSOVER','MA_CROSSUNDER','HOLD_BUY','HOLD_SELL'
 ]);
 
 export function standaloneReports629(
@@ -67,7 +67,10 @@ export async function deliverStandalone629({
  if(channels?.telegram!==true)
   return {sent,results};
 
- const candidates=standaloneReports629(monitor,snapshot.market,prefs,clock());
+ const candidates=standaloneReports629(monitor,snapshot.market,prefs,clock()).sort((a,b)=>{
+  const management=r=>(r.actions??[r.action]).some(x=>x==='HOLD_BUY'||x==='HOLD_SELL');
+  return Number(management(b))-Number(management(a));
+ });
  if(!candidates.length||clock()>=deadline)return {sent,results};
  const claimed=[];
  let finished=false;
