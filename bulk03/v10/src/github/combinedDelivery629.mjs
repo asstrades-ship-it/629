@@ -3,6 +3,7 @@ import {matchesTelegramMarket} from './sharedDelivery.mjs';
 import {enabledAlertPhoto} from './alertOutputPolicy.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
 import {singleTelegramReport629} from './telegramText629.mjs';
+import {targetLevels629} from './approvedEvents629.mjs';
 
 const frames=['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d'];
 const date=t=>Number.isSafeInteger(t)?formatIstTimestamp(t):'WAIT DATA';
@@ -23,12 +24,24 @@ export function combinedReport629({market,claims,prefs,monitor}){
  });
  const notes=claims.flatMap(x=>(x.report.messages??[]).map(m=>{
   const lines=m.split('\n');
-  return x.frame.toUpperCase()+' | '+date(x.close)+' | FRESH EVENT\n'+lines.slice(1).filter(l=>l!=='629 '+market&&l!=='Auto orders OFF').join('\n');
+  const detail=lines.slice(1).filter(l=>l!=='629 '+market&&l!=='Auto orders OFF');
+  const plan=x.primary?(monitor?.decision?.completedPlan??monitor?.decision?.plan):null;
+  if(plan){
+   const levels=targetLevels629(plan);
+   const levelsLine=[1,2,3].map(n=>{
+    const level=levels.find(t=>t.n===n);
+    return 'T'+n+': '+(level?level.price.toFixed(2):'N/A');
+   }).join(' | ');
+   const i=detail.findIndex(l=>/^Target:/.test(l));
+   detail.splice(i<0?detail.length:i,0,levelsLine);
+  }
+  return x.frame.toUpperCase()+' | '+date(x.close)+' | FRESH EVENT\n'+detail.join('\n');
  }));
  const heading=first.primary?(first.report.messages?.[0]?.split('\n')[0]??'AUTOMATIC RESEARCH — NOT A LIVE SIGNAL'):'AUTOMATIC RESEARCH — NOT A LIVE SIGNAL';
  const prefix=['COMBINED MULTI-TIMEFRAME ALERT','Snapshot: '+date(at),'Auto orders OFF','FRESH EVENTS: '+claims.length+' candle group(s)'].join('\n');
  const context=['ALL TIMEFRAMES — STATUS ONLY (not new entries)',...status].join('\n');
- const body=[prefix,context,...notes].join('\n\n');
+ // The fresh trade comes first; reference timeframes remain clearly chart-only.
+ const body=[prefix,...notes,context].join('\n\n');
  const caption=['629 '+market+' | COMBINED MULTI-TIMEFRAME ALERT','Chart snapshot: '+date(at),'Fresh: '+claims.map(x=>x.frame+' '+(x.report.actions??[x.report.action??monitor?.decision?.action]).filter(Boolean).join('+')+' @ '+date(x.close)).join(' / '),'Image 1 • Main Chart','Auto orders OFF'].join('\n').slice(0,970);
  const charts=page&&enabledAlertPhoto(page,prefs)?[{...page,caption}]:[];
  const messages=prefs.telegramText===true?singleTelegramReport629(heading,market,body):[];
