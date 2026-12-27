@@ -1,10 +1,10 @@
 import {cleanTelegramText629} from './telegramText629.mjs';
 import {MARKETS} from '../core/constants.mjs';
 import {telegramClient,confirmed} from './telegramClient.mjs';
-export function createDeliverySenders({botToken,chatId,subscription,sendNotification,renderChart,chart,charts,testMode=false,fetchFn=fetch}={}){
+export function createDeliverySenders({botToken,chatId,subscription,sendNotification,renderChart,chart,charts,testMode=false,entryDelivery=false,fetchFn=fetch,sleep}={}){
  const senders={};
  if(botToken&&chatId){
- const client=telegramClient({botToken,chatId,fetchFn,renderChart});
+ const client=telegramClient({botToken,chatId,fetchFn,renderChart,entryRetry:entryDelivery,sleep});
  senders.telegram=async event=>{
  if(event.channel!=='telegram'||!MARKETS.some(m=>event.id.startsWith('ASSTRADES-V10:'+m+':'))||!Array.isArray(event.messages)||(!event.messages.length&&!charts?.length))throw Error('INVALID_EVENT');
  const testing=testMode||event.messages.some(m=>typeof m==='string'&&m.startsWith('RESEARCH TEST'));
@@ -22,7 +22,7 @@ export function createDeliverySenders({botToken,chatId,subscription,sendNotifica
    const msg=await client.photo(testing?{...frame,historicalTest:true,caption:('TEST • '+(frame.caption??'')).slice(0,1000)}:frame);
    if(!confirmed(msg,true))throw Error('PHOTO_UNCONFIRMED');
    event.receipts?.push(msg.message_id);
-  }catch{if(event.receipts)throw Error('PHOTO_FAILED');failed=true;}
+  }catch(error){if(entryDelivery){if(!error.telegramDiagnostic)error.telegramDiagnostic={method:'sendPhoto',reason:'PHOTO_UNCONFIRMED_OR_RENDER_FAILURE'};throw error;}if(event.receipts)throw Error('PHOTO_FAILED');failed=true;}
  }
  if(failed)throw Error('PHOTO_FAILED');
  };
