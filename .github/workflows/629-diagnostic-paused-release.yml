@@ -1,4 +1,4 @@
-name: 629 Approved Diagnostic Backup and Paused Worker Release
+name: 629 Approved Dispatch Compatibility Fix (Paused)
 on:
   push:
     branches: [629-dispatch-diagnostics-2026-12-27]
@@ -24,18 +24,18 @@ jobs:
           node-version: '24'
       - name: Verify immutable diagnostic parent and backup encryption
         run: |
-          test "$(git rev-parse HEAD^)" = "84a63b0e91d3bab818c69c6c1aa14d4ba6e3f6e1"
+          test "$(git rev-parse HEAD^)" = "069e0595adf18e7a23c2dcc3df108b7fffd4777b"
           git diff --quiet HEAD^ HEAD -- bulk03/v10/src bulk03/v10/tests bulk03/v10/package.json bulk03/v10/package-lock.json
-          node bulk03/v10/scripts/629-diagnostic-release.mjs selftest
+          node bulk03/v10/scripts/629-dispatch-flag-release.mjs selftest
       - name: Back up current 629 Worker and D1 with encryption before any change
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
           BACKUP_KEY_629: ${{ secrets.BACKUP_KEY_629 }}
-        run: node bulk03/v10/scripts/629-diagnostic-release.mjs backup
+        run: node bulk03/v10/scripts/629-dispatch-flag-release.mjs backup
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: 629-diagnostic-encrypted-production-backup
+          name: 629-dispatch-fix-encrypted-production-backup
           path: |
             ${{ runner.temp }}/629-diagnostic-backup/629-production-backup.enc
             ${{ runner.temp }}/629-diagnostic-backup/manifest.json
@@ -58,7 +58,7 @@ jobs:
       - name: Rebuild and verify exact tested diagnostic bundle
         working-directory: bulk03/v10
         run: |
-          test "$(git rev-parse HEAD^)" = "84a63b0e91d3bab818c69c6c1aa14d4ba6e3f6e1"
+          test "$(git rev-parse HEAD^)" = "069e0595adf18e7a23c2dcc3df108b7fffd4777b"
           git diff --quiet HEAD^ HEAD -- src tests package.json package-lock.json
           npm ci
           npm run build:worker
@@ -68,12 +68,12 @@ jobs:
           npm test
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
         with:
-          name: 629-diagnostic-encrypted-production-backup
+          name: 629-dispatch-fix-encrypted-production-backup
           path: ${{ runner.temp }}/629-diagnostic-backup
-      - name: Verify backup, pause delivery, and deploy diagnostic only with inherited bindings
+      - name: Verify backup and deploy compatibility flag only with inherited bindings
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
           BACKUP_KEY_629: ${{ secrets.BACKUP_KEY_629 }}
           ALLOW_629_RELEASE: ${{ vars.ALLOW_629_RELEASE }}
-        run: node bulk03/v10/scripts/629-diagnostic-release.mjs deploy
+        run: node bulk03/v10/scripts/629-dispatch-flag-release.mjs deploy
