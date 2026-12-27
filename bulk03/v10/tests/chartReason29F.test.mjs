@@ -27,7 +27,7 @@ test('SELL RETEST display and original trade levels',()=>{
  assert.equal(r.signal,'SELL');
  assert.equal(r.entryAuthorized,true);
  assert.deepEqual(r.tradeLevels,[
-  ['ENTRY',100],['T1',95],
+  ['ENTRY',100],['T1',95],['T2',90],
   ['TARGET',85],['SL',105]
  ]);
 });
