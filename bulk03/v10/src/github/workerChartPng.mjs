@@ -1,4 +1,4 @@
-import {drawChartMarkers629,chartNoteLines629} from './chartStatus629.mjs';
+import {drawChartMarkers629,chartNoteLines629,displaySignal629} from './chartStatus629.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {chartLabels} from './chartLabels.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
@@ -85,9 +85,9 @@ export async function workerChartPng(chart){
     }
 
     const signal=p.signal??'WAIT';
-    const sc=signal==='BUY'?blue:signal==='SELL'?red:signal==='HOLD'?green:yellow;
+    const {text:signalLabel,color:sc}=displaySignal629(p);
 
-    label(x+180,y+10,signal,sc,3);
+    label(x+180,y+10,signalLabel,sc,3);
     label(x+420,y+10,p.direction??'MIXED',fg,2);
 
     const c=p.candle;
@@ -193,8 +193,9 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
    rect(65,top+4,100,22,direction==='LONG'?(chart.pageNumber===1?ink:green):direction==='SHORT'?bear:amber);
    label(72,top+5,'MA TREND',direction==='MIXED'?ink:white,1);
    label(72,top+12,direction,direction==='MIXED'?ink:white,2);
-   rect(170,top+4,100,22,signal==='BUY'?blue:signal==='SELL'?red:signal==='HOLD'||signal==='RUNNING'||signal==='TARGET'?[0,128,0]:signal==='SL'||signal==='EXIT'?red:[255,215,0]);
-   label(176,top+8,signal,['BUY','SELL','HOLD','RUNNING','SL','EXIT','TARGET'].includes(signal)?white:ink,2);
+   const {text:signalLabel,color:signalColor}=displaySignal629(p);
+   rect(170,top+4,100,22,signal==='RUNNING'?[0,128,0]:signalColor);
+   label(176,top+8,signalLabel,['BUY','SELL','HOLD','RUNNING','SL','EXIT','TARGET'].includes(signal)?white:ink,2);
    const headerReason=p.entryReasonText||('RANGE '+phase);
    rect(275,top+4,205,22,[220,230,240]);label(280,top+9,headerReason.slice(0,32),ink,1);
    label(490,top+7,'C '+marketPrice(end.close),end.close>=end.open?blue:red,2);
