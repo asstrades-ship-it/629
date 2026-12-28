@@ -24,7 +24,7 @@ jobs:
           node-version: '24.22.3'
       - name: Verify encryption and actual secret readiness without values
         run: node bulk03/v10/scripts/629-colour-guarded-backup.mjs selftest
-      - name: Read-only inspection and credential readiness
+      - name: Authenticated read-only inspection and credential readiness
         id: preflight
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -74,7 +74,7 @@ async function githubPublic(path){
  check(r.ok,'GITHUB_PUBLIC_HTTP_'+r.status);return r.json();
 }
 async function verifyBaseFrontend(){
- const main=await githubPublic('/git/ref/heads/main');check(main.object?.sha===BASELINE_MAIN,'BASELINE_MAIN_CHANGED');
+ const main=await github('/git/ref/heads/main');check(main.object?.sha===BASELINE_MAIN,'BASELINE_MAIN_CHANGED');
  const front=await fetch('https://asstrades-ship-it.github.io/629/',{redirect:'error',signal:AbortSignal.timeout(20000),cache:'no-store'});
  check(front.ok,'BASELINE_PAGES_UNAVAILABLE');const html=await front.text();check(html.includes('629'),'BASELINE_PAGES_IDENTITY');
 }
