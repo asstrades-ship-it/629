@@ -1,0 +1,50 @@
+name: 629 guarded encrypted production backup only
+on:
+  push:
+    branches: [629-alert-color-format-2026-12-28]
+    paths: ['.github/workflows/629-colour-guarded-backup.yml']
+permissions:
+  contents: read
+concurrency:
+  group: asstrades-629-production
+  cancel-in-progress: false
+env:
+  CANDIDATE_SHA: 0b59fc5e9199c54b7f330a92508bce24d54edb47
+jobs:
+  backup-only:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-alert-color-format-2026-12-28' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Verify encryption and actual secret readiness without values
+        run: node bulk03/v10/scripts/629-colour-guarded-backup.mjs selftest
+      - name: Read-only inspection and credential readiness
+        id: preflight
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+          DISPATCH_TOKEN_629: ${{ secrets.DISPATCH_TOKEN_629 }}
+          BACKUP_KEY_629: ${{ secrets.BACKUP_KEY_629 }}
+          REQUIRE_ACTIVATION_KEYS: 'true'
+        run: node bulk03/v10/scripts/629-colour-guarded-backup.mjs preflight
+      - name: Encrypt current 629 Worker and D1 export and verify decryption
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BACKUP_KEY_629: ${{ secrets.BACKUP_KEY_629 }}
+          PREVIOUS_VERSION: ${{ steps.preflight.outputs.previous_version }}
+          EXPECTED_SETTINGS_HASH: ${{ steps.preflight.outputs.settings_hash }}
+        run: node bulk03/v10/scripts/629-colour-guarded-backup.mjs backup
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 629-encrypted-production-backup-0b59fc5
+          path: |
+            ${{ runner.temp }}/629-private-backup/629-production-backup.enc
+            ${{ runner.temp }}/629-private-backup/manifest.json
+          if-no-files-found: error
+          retention-days: 7
