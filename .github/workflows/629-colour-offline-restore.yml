@@ -20,19 +20,19 @@ jobs:
           node-version: '24.22.3'
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
         with:
-          name: 629-image-fallback-verified-candidate
-          run-id: 52225739631
+          name: 629-easy-terminal-verified-candidate
+          run-id: 52246843694
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: ${{ runner.temp }}/629-candidate
       - name: Verify immutable candidate backup archive and compiled Worker
         working-directory: ${{ runner.temp }}/629-candidate
         run: |
           sha256sum -c SHA256SUMS
-          echo 'd788ffcb4de0918d5b90e9a3a044ed8ee0d0e869387456d9b11ad2943a8cf015  production-entry.mjs' | sha256sum -c -
+          echo '87a48c11059a5653870ac5b3955ab7b4d876da841880499e15d0765ca04b8967  production-entry.mjs' | sha256sum -c -
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
         with:
-          name: 629-encrypted-production-backup-12bbb8cd
-          run-id: 52228546396
+          name: 629-encrypted-production-backup-1a61893
+          run-id: 52247544644
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: ${{ runner.temp }}/629-encrypted-backup
       - name: Decrypt only in memory and restore to temporary in-memory SQLite
