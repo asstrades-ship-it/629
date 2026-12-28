@@ -8,7 +8,8 @@ import {backgroundStore} from './backgroundStore.mjs';
 import {notificationChannels} from './backgroundSettings.mjs';
 import {deliveryLedger} from './deliveryLedger.mjs';
 import {coordinateDelivery} from './deliveryCoordinator.mjs';
-import {standaloneReports629,deliverStandalone629} from './standaloneDelivery629.mjs';
+import {deliverCombined629} from './combinedDelivery629.mjs';
+import {freshEntry} from './freshEntry629.mjs';
 
 // Explicit readiness lock: no transport is enabled merely by deploying this module.
 // The normal slot claim deduplicates retries. This separate expiring lease
@@ -69,11 +70,37 @@ export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=cons
    const latestMonitor=selected?await readMonitor(env):null;
    const muted=result.monitor?.muted||!actionableAlert(result.monitor?.decision?.action??result.snapshot?.signal?.action)||(latestMonitor&&!latestMonitor.markets.includes(market));
    const deliveryMonitor=result.monitor?.report&&latestMonitor?{...result.monitor,report:{...result.monitor.report,charts:(result.monitor.report.charts??[]).filter(c=>enabledAlertPhoto(c,latestMonitor))}}:result.monitor;
-   const report=queued&&env.CLOUD_DELIVERY_READY==='true'&&channels.telegram&&!muted&&!deliveryMonitor?.report?.silent?{...deliveryMonitor.report,action:result.monitor?.decision?.action??result.snapshot?.signal?.action}:null;
+   const report=!latestMonitor&&queued&&env.CLOUD_DELIVERY_READY==='true'&&channels.telegram&&!muted&&!deliveryMonitor?.report?.silent?{...deliveryMonitor.report,action:result.monitor?.decision?.action??result.snapshot?.signal?.action}:null;
    const response=await snapshotApi(new Request('https://629.asstrades.workers.dev/background/snapshot',{method:'POST',headers:{Authorization:'Bearer '+env.CONTROL_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(result.snapshot)}),env,'CLOUD',result.expectedGeneration,report);
    if(!response.ok){log.error(JSON.stringify({component:'ASSTRADES_CLOUD_CRON',stage,status:response.status}));outcomes.push({scanned:true,published:false,reason:'PUBLISH_REJECTED'});continue;}
    stage='DELIVERY';
    let delivery={sent:false,reason:'TRANSPORT_NOT_READY'};
+   if(latestMonitor){
+    // Production native Cloudflare and GitHub share exact event identities,
+    // event-time charts, sender, compact wording and delivery claims.
+    // Existing legacy outbox rows are drained above; do not enqueue new
+    // duplicate primary reports alongside the new combined sender.
+    if(!expired()&&env.CLOUD_DELIVERY_READY==='true'){
+     const final=await store.read(),prefs=notificationChannels(final,await store.readNotifications(),'CLOUD');
+     const finalMonitor=await readMonitor(env);
+     if(final.mode==='CLOUD_ACTIVE'&&final.tf===result.snapshot.tf&&finalMonitor.markets.includes(market)&&!result.monitor?.muted){
+      const active={telegram:channels.telegram&&prefs.telegram,mobile:channels.mobile&&prefs.mobile};
+      const primary=freshEntry(result.monitor,Date.now());
+      const ledger=deliveryLedger(env.CONTROL_DB,'CLOUD');
+      if(active.telegram||active.mobile){
+       const transport=await transportFactory(env,active);
+       if(primary&&active.mobile){
+        const identity=e=>({...e,id:['ASSTRADES-V10',market,'ENTRY',primary.frame,primary.closed,primary.action,e.channel].join(':')});
+        const mobileLedger={claim:(e,t)=>ledger.claim(identity(e),t),finish:(e,ok)=>ledger.finish(identity(e),ok)};
+        delivery=await coordinateDelivery({monitor:deliveryMonitor,snapshot:result.snapshot,previous:null,ledger:mobileLedger,settings:final,transport,channels:{mobile:true,telegram:false},approved:true,automatic:true,provider:'CLOUD'});
+       }
+       const batch=await deliverCombined629({monitor:result.monitor,snapshot:result.snapshot,prefs:finalMonitor,settings:final,transport,ledger,channels:active,provider:'CLOUD',deliver:coordinateDelivery,primary,deadline:nowMs+300000});
+       delivery={...delivery,sent:delivery.sent||batch.sent,results:[...(delivery.results??[]),...batch.results]};
+      }
+     }
+    }
+   }else{
+    // Compatibility for scanner adapters that do not provide monitor settings.
    if(!muted&&!result.monitor?.report?.silent&&env.CLOUD_DELIVERY_READY==='true'&&typeof transportFactory==='function'&&(channels.mobile||channels.telegram)){
     const transport=await transportFactory(env,channels);
     const latest=await store.read();
@@ -84,48 +111,10 @@ export async function cloudScheduled(controller,env,ctx,{scan=scanCloud,log=cons
      delivery={...delivery,sent:delivery.sent||sent.status==='SENT',results:[...(delivery.results??[]),sent],reason:sent.status};
     }
    }
-   if(!expired()&&latestMonitor&&
-    env.CLOUD_DELIVERY_READY==='true'&&
-    channels.telegram&&
-    standaloneReports629(result.monitor,market,latestMonitor,Date.now()).length){
-
-    const final=await store.read();
-    const prefs=notificationChannels(
-     final,await store.readNotifications(),'CLOUD'
-    );
-    const finalMonitor=await readMonitor(env);
-
-    if(prefs.telegram){
-     const transport=await transportFactory(
-      env,{telegram:true,mobile:false}
-     );
-
-     const standalone=await deliverStandalone629({
-      monitor:result.monitor,
-      snapshot:result.snapshot,
-      prefs:finalMonitor,
-      settings:final,
-      transport,
-      ledger:deliveryLedger(env.CONTROL_DB,'CLOUD'),
-      channels:prefs,
-      provider:'CLOUD',
-      deliver:coordinateDelivery,
-      deadline:nowMs+300000
-     });
-
-     delivery={
-      ...delivery,
-      sent:delivery.sent||standalone.sent,
-      results:[
-       ...(delivery.results??[]),
-       ...standalone.results
-      ]
-     };
-    }
    }
 
    if(recovery)log.log(JSON.stringify({component:'ASSTRADES_RECOVERY',status:recovery.status}));
-   log.log(JSON.stringify({component:'ASSTRADES_CLOUD_CRON',scanned:true,published:true,sent:delivery.sent===true,reason:delivery.reason??null,results:(delivery.results??[]).map(r=>({channel:r.channel,status:r.status,errorCode:r.errorCode??null})),autoOrders:false}));
+   log.log(JSON.stringify({component:'ASSTRADES_CLOUD_CRON',scanned:true,published:true,sent:delivery.sent===true,reason:delivery.reason??null,results:(delivery.results??[]).map(r=>({channel:r.channel,status:r.status,errorCode:r.errorCode??null,...(r.telegramDiagnostic?{telegramDiagnostic:r.telegramDiagnostic}:{}),...(r.telegramParts?{telegramParts:r.telegramParts}:{})})),autoOrders:false}));
         const diagnostics={market,scanMs,elapsedMs:Date.now()-start,plannedImages:result.monitor?.report?.charts?.length??0,
        timing:'wall_ms',dataRequests:requests,cpuMs:null,memoryBytes:null,wait:result.monitor?.dataReasons};
      log.log(JSON.stringify({component:'629_MARKET_SCAN',...diagnostics}));

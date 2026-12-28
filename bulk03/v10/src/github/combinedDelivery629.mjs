@@ -30,7 +30,7 @@ export function combinedReport629({market,claims,prefs,monitor}){
  const messages=prefs.telegramText===true?singleTelegramReport629(heading,market,body):[];
  // No silent truncation of actual events: retain explicit count/overflow warning
  // from singleTelegramReport629; never send a second text or another image.
- return {...first.report,charts,messages,silent:!messages.length&&!charts.length};
+ return {...first.report,compact629:true,charts,messages,silent:!messages.length&&!charts.length};
 }
 
 export async function deliverCombined629({monitor,snapshot,prefs,settings,transport,ledger,channels,provider,deliver,primary,clock=Date.now,deadline=Infinity}){

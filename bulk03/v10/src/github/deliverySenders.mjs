@@ -1,28 +1,41 @@
 import {cleanTelegramText629} from './telegramText629.mjs';
 import {MARKETS} from '../core/constants.mjs';
 import {telegramClient,confirmed} from './telegramClient.mjs';
-export function createDeliverySenders({botToken,chatId,subscription,sendNotification,renderChart,chart,charts,testMode=false,entryDelivery=false,fetchFn=fetch,sleep}={}){
+export function createDeliverySenders({botToken,chatId,subscription,sendNotification,renderChart,chart,charts,testMode=false,entryDelivery=false,compactDelivery=false,fetchFn=fetch,sleep}={}){
  const senders={};
  if(botToken&&chatId){
- const client=telegramClient({botToken,chatId,fetchFn,renderChart,entryRetry:entryDelivery,sleep});
+ const client=telegramClient({botToken,chatId,fetchFn,renderChart,entryRetry:entryDelivery,compactRetry:compactDelivery,sleep});
  senders.telegram=async event=>{
  if(event.channel!=='telegram'||!MARKETS.some(m=>event.id.startsWith('ASSTRADES-V10:'+m+':'))||!Array.isArray(event.messages)||(!event.messages.length&&!charts?.length))throw Error('INVALID_EVENT');
  const testing=testMode||event.messages.some(m=>typeof m==='string'&&m.startsWith('RESEARCH TEST'));
  if(charts?.length&&typeof renderChart!=='function')throw Error('INVALID_EVENT');
+ const frames=typeof renderChart==='function'?(charts??(chart?[chart]:[])):[];
+ const parts=compactDelivery?{text:event.messages.map((_,i)=>({part:i+1,status:'PENDING'})),images:frames.map((frame,i)=>({part:i+1,page:frame.pageNumber??1,status:'PENDING'}))}:null;
+ if(parts)event.telegramParts=parts;
+ const record=async(part,request,photo=false)=>{
+  try{
+   const receipt=await request();
+   if(!confirmed(receipt,photo))throw Object.assign(Error(photo?'PHOTO_UNCONFIRMED':'TEXT_UNCONFIRMED'),{uncertain:true,telegramDiagnostic:{method:photo?'sendPhoto':'sendMessage',reason:'UNCONFIRMED'}});
+   if(part)part.status='SENT';
+   return receipt;
+  }catch(error){
+   if(part)part.status=error.uncertain?'UNCERTAIN':'FAILED';
+   throw error;
+  }
+ };
  await client.verify();
- for(const message of event.messages){
+ for(const [i,message] of event.messages.entries()){
  const allowed=/^(?:RESEARCH TEST — NOT A LIVE SIGNAL|AUTOMATIC RESEARCH — NOT A LIVE SIGNAL|SIGNAL ALERT — FRESH (?:BUY|SELL) — AUTO ORDERS OFF|TRADE MANAGEMENT ALERT — (?:EXIT|SL|TARGET) — NOT A NEW ENTRY — AUTO ORDERS OFF)/;
- if(typeof message!=='string'||!allowed.test(message)||message.length>4096)throw Error('INVALID_MESSAGE');
- const receipt=await client.text(testing?message.replace(/^AUTOMATIC RESEARCH/,'RESEARCH TEST'):cleanTelegramText629(message));
- if(!confirmed(receipt))throw Error('TEXT_UNCONFIRMED');
+ const compactHeading=/^(?:TRADE MANAGEMENT ALERT|MARKET UPDATE) — NOT A NEW ENTRY — AUTO ORDERS OFF(?:\n|$)/;
+ if(typeof message!=='string'||(!allowed.test(message)&&!(compactDelivery&&compactHeading.test(message)))||message.length>4096)throw Error('INVALID_MESSAGE');
+ await record(parts?.text[i],()=>client.text(testing?message.replace(/^AUTOMATIC RESEARCH/,'RESEARCH TEST'):cleanTelegramText629(message)));
  }
  let failed=false;
- if(typeof renderChart==='function')for(const frame of charts??(chart?[chart]:[])){
+ for(const [i,frame] of frames.entries()){
   try{
-   const msg=await client.photo(testing?{...frame,historicalTest:true,caption:('TEST • '+(frame.caption??'')).slice(0,1000)}:frame);
-   if(!confirmed(msg,true))throw Error('PHOTO_UNCONFIRMED');
+   const msg=await record(parts?.images[i],()=>client.photo(testing?{...frame,historicalTest:true,caption:('TEST • '+(frame.caption??'')).slice(0,1000)}:frame),true);
    event.receipts?.push(msg.message_id);
-  }catch(error){if(entryDelivery){if(!error.telegramDiagnostic)error.telegramDiagnostic={method:'sendPhoto',reason:'PHOTO_UNCONFIRMED_OR_RENDER_FAILURE'};throw error;}if(event.receipts)throw Error('PHOTO_FAILED');failed=true;}
+  }catch(error){if(entryDelivery||compactDelivery){if(!error.telegramDiagnostic)error.telegramDiagnostic={method:'sendPhoto',reason:'PHOTO_UNCONFIRMED_OR_RENDER_FAILURE'};throw error;}if(event.receipts)throw Error('PHOTO_FAILED');failed=true;}
  }
  if(failed)throw Error('PHOTO_FAILED');
  };

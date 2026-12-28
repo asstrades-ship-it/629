@@ -1,5 +1,6 @@
 import {MARKETS} from '../core/constants.mjs';
-import {RESOLUTION_MS} from '../core/dataValidator.mjs';
+import {freshEntry} from './freshEntry629.mjs';
+export {freshEntry} from './freshEntry629.mjs';
 import {combinedPreview} from './combinedPreview.mjs';
 import {sharedAlertSnapshot,validateSharedSnapshot} from './sharedAlertSnapshot.mjs';
 import {workerChartPng} from './workerChartPng.mjs';
@@ -14,50 +15,6 @@ import {deliverCombined629} from './combinedDelivery629.mjs';
 const base='https://629.asstrades.workers.dev';
 const slotOf=now=>Math.floor(now/300000)*300000;
 const safe=s=>s?.account==='ASSTRADES'&&s.mode==='GITHUB_ACTIVE'&&s.researchOnly===true&&s.autoOrders===false&&s.liveDelivery===false&&['5m','15m'].includes(s.tf);
-export function freshEntry(monitor,now){
- const d=monitor?.decision;
- const report=monitor?.report;
- const action=d?.action;
- const terminal=['SL','TARGET','EXIT'].includes(action);
- const entry=['BUY','SELL'].includes(action);
-
- if(!entry&&!terminal)return null;
- if(monitor.muted||report?.silent!==false)return null;
-
- const plan=terminal?d.completedPlan:d.plan;
- if(!plan)return null;
-
- const frame=plan.frame;
- const closed=d.closed??(entry?plan.closed:undefined);
- const span=RESOLUTION_MS[frame];
-
- if(!Number.isSafeInteger(closed)||!span||
-    closed%span||closed>now||now-closed>600000)
-   return null;
-
- const reportFrame=report.eventKey?.split(':')[0];
- const reportSpan=RESOLUTION_MS[reportFrame];
-
- if(!reportSpan)return null;
-
- const expected=reportFrame+':'+
-   (closed-reportSpan)+(terminal?':'+action:'');
-
- if(report.eventKey!==expected)return null;
-
- if(!report.messages?.length&&!report.charts?.length)
-   return null;
-
- const heading=entry
-   ?'SIGNAL ALERT \u2014 FRESH '+action+' \u2014 AUTO ORDERS OFF'
-   :'TRADE MANAGEMENT ALERT \u2014 '+action+' \u2014 NOT A NEW ENTRY \u2014 AUTO ORDERS OFF';
-
- if(report.messages?.length&&
-    !report.messages[0].startsWith(heading))
-   return null;
-
- return {action,frame,closed};
-}
 export async function runHybrid(env,{fetchFn=fetch,previewFn=combinedPreview,transportFactory=cloudTransport,deliver=coordinateDelivery,clock=Date.now}={}){
  const token=env.CONTROL_TOKEN;
  const skip=reason=>({scanned:false,reason,autoOrders:false});

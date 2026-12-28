@@ -47,6 +47,8 @@ test('scheduled Worker publishes '+side+' once, authenticates bot and uploads on
   CONTROL_DB.db.exec(readFileSync(new URL('../../migrations/0016_telegram_outbox.sql',import.meta.url),'utf8'));
  }
  const photos=[],messages=[],calls=[];
+ let photoReject=isProduction&&side==='SELL'&&pages.length===1;
+ const testPhotoRetry=photoReject;
  t.mock.method(globalThis,'fetch',async (url,opts)=>{
   const u=new URL(url);
   if(u.hostname==='api.india.delta.exchange'&&u.pathname.startsWith('/v2/products/'))assert.fail('Alert path requested product metadata');
@@ -70,6 +72,7 @@ test('scheduled Worker publishes '+side+' once, authenticates bot and uploads on
   calls.push(method);
   if(method==='sendMessage')messages.push(JSON.parse(opts.body).text);
   if(method==='sendPhoto'){
+   if(photoReject){photoReject=false;return Response.json({ok:false,error_code:429,parameters:{retry_after:1}},{status:429});}
    const form=await new Request(url,opts).formData();
    photos.push([form.get('caption'),Buffer.from(await form.get('photo').arrayBuffer())]);
   }
@@ -79,22 +82,22 @@ test('scheduled Worker publishes '+side+' once, authenticates bot and uploads on
  assert.equal(result.published,true);
  assert.equal(result.delivery.sent,true);
  assert.equal(calls[0],'getMe');
- assert.equal(messages.length,isProduction?1+(result.monitor.eventReports??[]).length:(result.monitor.decision.action==='WAIT'?0:1));
+ assert.equal(messages.length,isProduction?1:(result.monitor.decision.action==='WAIT'?0:1));
  assert.ok(messages.every(m=>m.length<=4096));
  if(isProduction){
-   const expectedCalls=['getMe','sendMessage',...pages.map(()=>'sendPhoto')];
+   const expectedCalls=['getMe','sendMessage',...(testPhotoRetry?['sendPhoto']:[]),...pages.map(()=>'sendPhoto')];
    const mainClose=result.monitor.decision.plan.closed;
    const separate=result.monitor.eventReports??[];
    assert.ok(separate.every(r=>r.frame!=='5m'||r.eventClose!==mainClose));
-   assert.deepEqual(calls,Array.from({length:1+separate.length},()=>expectedCalls).flat());
-   assert.equal(photos.length,pages.length*(1+separate.length));
-   assert.match(messages[0],new RegExp(side==='BUY'?'CROSSOVER ABOVE|crossed ABOVE':'CROSSOVER BELOW|crossed BELOW','i'));
-  assert.match(messages[0],new RegExp(side==='BUY'?'BUY \\/ LONG':'SELL \\/ SHORT'));
-  assert.ok(messages[0].startsWith('SIGNAL ALERT — FRESH '+side+' — AUTO ORDERS OFF'));
+   assert.deepEqual(calls,expectedCalls);
+   assert.equal(photos.length,pages.length);
+   assert.ok(messages[0].startsWith('SIGNAL ALERT — FRESH '+side+' — AUTO ORDERS OFF'));
+   assert.match(messages[0],new RegExp('FRESH '+side+' — (?:RETEST )?ENTRY CONFIRMED'));
+   assert.match(messages[0],/ALL TIMEFRAMES — STATUS ONLY/);
+   assert.ok(result.delivery.results.some(r=>r.status==='SENT'&&r.telegramParts?.text.every(p=>p.status==='SENT')&&r.telegramParts?.images.length===pages.length&&r.telegramParts.images.every(p=>p.status==='SENT')));
   assert.deepEqual(result.monitor.charts.map(c=>c.pageNumber),pages);
   for(const [i,[caption,png]] of photos.slice(0,pages.length).entries()){
    const page=pages[i],chart=result.monitor.charts[i];
-   assert.match(caption,new RegExp(side==='BUY'?'BUY \\/ LONG':'SELL \\/ SHORT'));
    assert.match(caption,new RegExp('FRESH '+side));
    assert.match(caption,/BTCUSD/);
    assert.ok(caption.includes('Image '+page));
@@ -116,12 +119,12 @@ test('scheduled Worker publishes '+side+' once, authenticates bot and uploads on
       assert.ok(p.closedAt<=Date.now());
      }
 
-     assert.match(caption,/Event close: .* IST/);
+     assert.match(caption,/629 BTCUSD \| .* IST/);
      assert.doesNotMatch(caption,/5m \u2022 .* IST \u2022 \d+\.\d{2}/);
    }else if(page===2){
     assert.deepEqual([width,height],[2160,4050]);
     assert.deepEqual(chart.panels.map(p=>p.tf),['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d']);
-    assert.match(caption,/1m \/ 3m \/ 5m/);
+    assert.match(caption,/Image 2/);
    }else{
     assert.equal(width,1440);
     assert.ok(height>1760);
@@ -147,8 +150,11 @@ test('scheduled Worker publishes '+side+' once, authenticates bot and uploads on
  const beforeRepeat={photos:photos.length,messages:messages.length,calls:calls.length};
  assert.equal((await worker.scheduled({},env)).scanned,false);
  assert.deepEqual({photos:photos.length,messages:messages.length,calls:calls.length},beforeRepeat);
- assert.equal(photos.length,isProduction?pages.length*(1+(result.monitor.eventReports??[]).length):pages.length);
- if(pages.length===3){
+ assert.equal(photos.length,pages.length);
+ if(isProduction){
+  assert.ok(CONTROL_DB.db.prepare('SELECT state FROM v10_delivery_ledger').all().every(r=>r.state==='SENT'));
+  if(pages.length===3)assert.equal(CONTROL_DB.db.prepare('SELECT COUNT(*) n FROM v16_telegram_outbox').get().n,0);
+ }else if(pages.length===3){
   const outbox=CONTROL_DB.db.prepare('SELECT state,part FROM v16_telegram_outbox').get();
   assert.equal(outbox.state,'DONE');
   assert.equal(outbox.part,4);
@@ -775,3 +781,4 @@ test('queued actionable report skips disabled image pages without suppressing te
  assert.equal(f.status().state,'DONE');
  f.db.db.close();
 });
+

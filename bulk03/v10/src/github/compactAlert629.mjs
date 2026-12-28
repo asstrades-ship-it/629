@@ -101,6 +101,16 @@ export function compactGroups629({market,claims,monitor,panels,at,prefs}){
    lines.push('New entry: NOT CONFIRMED',original(hold)+' | SL: '+fmt(hold.stop));
    if(Number.isFinite(close))lines.push('Current close: '+fmt(close));
    lines.push(levelsLine(hold));
+   // Only the exact entry's event-time chart can attest previous target hits.
+   const marker=chart?.signalMarker;
+   if(marker?.authorized===true&&marker.closedAt===hold.closed&&marker.side===hold.side){
+    const levels=targetLevels629(hold);
+    for(const m of chart.milestoneMarkers??[]){
+     const level=levels.find(t=>'T'+t.n===m.side&&Math.abs(t.price-m.price)<1e-7);
+     if(level&&Number.isSafeInteger(m.closedAt)&&m.closedAt>hold.closed&&m.closedAt<g.close)
+      lines.push('🟩 T'+level.n+' '+fmt(level.price)+' — Previously reached');
+    }
+   }
   }else if(!pc){
    label+=' — NOT A NEW ENTRY';
   }
