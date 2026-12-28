@@ -1,0 +1,76 @@
+name: 629 colour candidate immutable build and read-only preflight
+on:
+  push:
+    branches: [629-alert-color-format-2026-12-28]
+    paths: ['.github/workflows/629-colour-candidate-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  build-integration:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-alert-color-format-2026-12-28'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 0b59fc5e9199c54b7f330a92508bce24d54edb47
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Exact verified candidate bundle, no deployment
+        working-directory: bulk03/v10
+        run: |
+          [[ "$(git rev-parse HEAD)" == '0b59fc5e9199c54b7f330a92508bce24d54edb47' ]]
+          npm ci
+          npm run build:worker
+          npm run check:worker
+          sha256sum src/worker/production-entry.mjs
+          echo '24226a335f3b6dc8d420d126b445f87e333b1894222b999fc71e7dad724870cb  src/worker/production-entry.mjs' | sha256sum -c -
+      - name: Full production Worker isolated SQLite monitor integration
+        working-directory: bulk03/v10
+        run: |
+          node --test src/worker/monitor.integration.test.mjs > /tmp/629-integration.log 2>&1 || { tail -n 160 /tmp/629-integration.log; exit 1; }
+          tail -n 16 /tmp/629-integration.log
+      - name: Package verified source and compiled Worker without credentials
+        run: |
+          mkdir -p /tmp/629-candidate
+          cp bulk03/v10/src/worker/production-entry.mjs /tmp/629-candidate/production-entry.mjs
+          git archive --format=zip --output=/tmp/629-candidate/source-0b59fc5.zip HEAD
+          cd /tmp/629-candidate
+          sha256sum production-entry.mjs source-0b59fc5.zip > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 629-verified-candidate-0b59fc5
+          path: /tmp/629-candidate/
+          retention-days: 30
+  read-only-production:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-alert-color-format-2026-12-28'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Read only current 629 Worker readiness and alert settings
+        env:
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+          DISPATCH_SECRET_PRESENT: ${{ secrets.DISPATCH_TOKEN_629 != '' }}
+          BACKUP_SECRET_PRESENT: ${{ secrets.BACKUP_KEY != '' }}
+        run: |
+          node --input-type=module <<'JS'
+          if(!process.env.CONTROL_TOKEN||process.env.CONTROL_TOKEN.length<32)throw Error('MISSING_CONTROL_TOKEN');
+          const base='https://629.asstrades.workers.dev/';
+          const get=async path=>{
+            const r=await fetch(base+path,{headers:{Authorization:'Bearer '+process.env.CONTROL_TOKEN},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});
+            if(!r.ok)throw Error('READONLY_HTTP_'+r.status);
+            return r.json();
+          };
+          const health=await get('health');
+          const owner=(await get('background/settings')).settings;
+          const hybrid=await get('background/hybrid');
+          const monitor=(await get('background/monitor')).settings;
+          const notifications=(await get('background/notifications')).preferences;
+          if(owner?.account!=='ASSTRADES'||owner.autoOrders!==false||owner.liveDelivery!==false||owner.researchOnly!==true)throw Error('UNSAFE_OWNER');
+          console.log('629_READONLY_PREFLIGHT '+JSON.stringify({mode:owner.mode,tf:owner.tf,autoOrders:owner.autoOrders,liveDelivery:owner.liveDelivery,healthy:health.status==='ONLINE',hybridReady:hybrid.ready===true,cloudReady:health.cloudReady===true,deliveryReady:health.deliveryReady===true,telegramEnabled:notifications.telegram===true,btcEnabled:monitor.markets?.includes('BTCUSD')===true,image1:monitor.charts===true,image2:monitor.hdChart===true,image3:monitor.darkChart===true,telegramText:monitor.telegramText===true,dispatchSecretPresent:process.env.DISPATCH_SECRET_PRESENT==='true',backupSecretPresent:process.env.BACKUP_SECRET_PRESENT==='true'}));
+          JS
