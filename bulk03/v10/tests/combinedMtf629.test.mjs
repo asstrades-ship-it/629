@@ -13,7 +13,8 @@ test('629 primary and independent events share one text, one photo and individua
  assert.equal((await deliverCombined629(args)).sent,true);
  assert.equal(calls.length,1);assert.equal(calls[0].messages.length,1);assert.equal(calls[0].charts.length,1);
  assert.match(calls[0].messages[0],/Entry: 100/);assert.match(calls[0].messages[0],/WMA12H RETEST CONFIRMED SHORT/);
- assert.match(calls[0].messages[0],/1h \| 🔵 LONG \| 🔴 SELL \| CHART ONLY/);
+ assert.match(calls[0].messages[0],/CHART ONLY \(not new entries\)/);
+ assert.match(calls[0].messages[0],/1h \| 🔵 LONG \/ 🔴 SELL/);
  assert.equal(seen.size,2);assert.equal(done.length,2);
  assert.equal((await deliverCombined629(args)).sent,false);assert.equal(calls.length,1);
 });

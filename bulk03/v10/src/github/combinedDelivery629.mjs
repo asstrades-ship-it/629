@@ -2,12 +2,10 @@ import {standaloneReports629} from './standaloneDelivery629.mjs';
 import {matchesTelegramMarket} from './sharedDelivery.mjs';
 import {enabledAlertPhoto} from './alertOutputPolicy.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
-import {singleTelegramReport629,targetLine629} from './telegramText629.mjs';
-import {statusEmoji629} from './chartStatus629.mjs';
+import {singleTelegramReport629} from './telegramText629.mjs';
+import {compactGroups629,compactMtf629} from './compactAlert629.mjs';
 
-const frames=['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d'];
 const date=t=>Number.isSafeInteger(t)?formatIstTimestamp(t):'WAIT DATA';
-const scope=p=>p.signalScope==='ENTRY'?'ENTRY FRAME':'CHART ONLY';
 export function combinedReport629({market,claims,prefs,monitor}){
  if(!claims.length)return null;
  const first=claims[0], latest=[...claims].sort((a,b)=>b.close-a.close||Number(b.primary)-Number(a.primary))[0];
@@ -17,37 +15,16 @@ export function combinedReport629({market,claims,prefs,monitor}){
  const page=eventCharts.find(c=>c.pageNumber===1)??eventCharts.find(c=>c.pageNumber===2)??eventCharts.find(c=>c.pageNumber===3);
  // Snapshot status is always tied to the event-time image.
  const panels=page?.panels??page?.summary??[];
- const status=frames.map(tf=>{
-  const p=panels.find(x=>x.tf===tf);
-  if(!p||p.missing||!Number.isSafeInteger(p.closedAt)||p.closedAt>at)return tf+' | 🟡 WAIT DATA';
-  const signal=p.signal==='HOLD'?'HOLD '+(p.holdSide??''):p.signal??'WAIT';
-  return tf+' | '+statusEmoji629(p.direction??'WAIT')+' '+(p.direction??'WAIT DATA')+' | '+statusEmoji629(p.signal??'WAIT')+' '+signal.trim()+' | '+scope(p);
- });
- // Combine identical frame/close groups without repeating trade levels or timestamps.
- const groups=new Map();
- for(const claim of claims){
-  const key=claim.frame+':'+claim.close;
-  const group=groups.get(key)??{frame:claim.frame,close:claim.close,lines:[],actions:[]};
-  const actions=claim.report.actions??[claim.report.action??(claim.primary?monitor?.decision?.action:undefined)];
-  group.actions.push(...actions.filter(Boolean));
-  const detail=(claim.report.messages??[]).flatMap(m=>m.split('\n').slice(1))
-   .filter(l=>l&&l!=='629 '+market&&l!=='Auto orders OFF'&&!l.startsWith('Candle close: '));
-  const plan=claim.primary?(monitor?.decision?.completedPlan??monitor?.decision?.plan):null;
-  if(plan&&!detail.some(l=>/^T1:/.test(l))){
-   const i=detail.findIndex(l=>/^Target:/.test(l));
-   detail.splice(i<0?detail.length:i,0,targetLine629(plan));
-  }
-  for(const line of detail)if(!group.lines.includes(line))group.lines.push(line);
-  groups.set(key,group);
- }
- const notes=[...groups.values()].map(g=>
-  g.frame.toUpperCase()+' | '+date(g.close)+' | '+([...new Set(g.actions)].map(a=>statusEmoji629(a)+' '+a.replaceAll('_',' ')).join(' + ')||'FRESH EVENT')+'\n'+g.lines.join('\n'));
- const heading=first.primary?(first.report.messages?.[0]?.split('\n')[0]??'AUTOMATIC RESEARCH — NOT A LIVE SIGNAL'):'AUTOMATIC RESEARCH — NOT A LIVE SIGNAL';
- const prefix=['COMBINED MULTI-TIMEFRAME ALERT','Snapshot: '+date(at),'Auto orders OFF'].join('\n');
- const context=['ALL TIMEFRAMES — STATUS ONLY (not new entries)',...status].join('\n');
- const body=[prefix,...notes,context].join('\n\n');
+ const {notes,labels}=compactGroups629({market,claims,prefs,monitor,panels,at});
+ // Keep existing authenticated primary heading and dedup identities. Only the
+ // user-visible body and per-page caption are simplified.
+ const management=labels.some(l=>l.includes('— EXISTING SIGNAL'))||claims.some(c=>(c.report.actions??[c.report.action]).some(a=>/^TARGET_[123]$/.test(a??'')));
+ const heading=first.primary?(first.report.messages?.[0]?.split('\n')[0]??'SIGNAL UPDATE — AUTO ORDERS OFF'):(management?'TRADE MANAGEMENT ALERT — NOT A NEW ENTRY — AUTO ORDERS OFF':'MARKET UPDATE — NOT A NEW ENTRY — AUTO ORDERS OFF');
+ const prefix='Snapshot: '+date(at);
+ const context=compactMtf629(panels,at).join('\n');
+ const body=[prefix,...notes,context,...(/AUTO ORDERS OFF/i.test(heading)?[]:['Auto orders OFF'])].join('\n\n');
  const charts=eventCharts.filter(c=>enabledAlertPhoto(c,prefs)).map(c=>{
-  const caption=['629 '+market+' | COMBINED MULTI-TIMEFRAME ALERT','Chart snapshot: '+date(at),'Fresh: '+claims.map(x=>x.frame+' '+(x.report.actions??[x.report.action??monitor?.decision?.action]).filter(Boolean).join('+')+' @ '+date(x.close)).join(' / '),({1:'Image 1 • Main Chart',2:'Image 2 • HD MTF',3:'Image 3 • MTF Summary'})[c.pageNumber],'Auto orders OFF'].join('\n').slice(0,970);
+  const caption=['629 '+market+' | '+date(at),...labels,({1:'Image 1 • Main Chart',2:'Image 2 • HD MTF',3:'Image 3 • MTF Summary'})[c.pageNumber],'Auto orders OFF',...(prefs.telegramText===true?[]:notes)].join('\n').slice(0,970);
   return {...c,caption};
  });
  const messages=prefs.telegramText===true?singleTelegramReport629(heading,market,body):[];

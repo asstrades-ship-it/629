@@ -1,0 +1,55 @@
+name: 629 compact retest distinction isolated regression and Telegram UAT
+on:
+  push:
+    branches: [629-compact-retest-uat-2026-12-28]
+    paths: ['.github/workflows/629-compact-retest-uat.yml']
+permissions:
+  contents: read
+concurrency:
+  group: 629-compact-retest-isolated-uat
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-compact-retest-uat-2026-12-28' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Full offline regression, HD renderer and Worker integration
+        working-directory: bulk03/v10
+        run: |
+          npm ci
+          npm run build:worker
+          npm run check:worker
+          npm test > /tmp/629-compact-regression.log 2>&1 || { tail -n 200 /tmp/629-compact-regression.log; exit 1; }
+          tail -n 16 /tmp/629-compact-regression.log
+          node --test src/github/workerChartPng.test.mjs src/worker/v13ControlAdapter.test.mjs
+          node --test src/worker/monitor.integration.test.mjs > /tmp/629-compact-integration.log 2>&1 || { tail -n 160 /tmp/629-compact-integration.log; exit 1; }
+          tail -n 16 /tmp/629-compact-integration.log
+      - name: Package exact verified candidate without credentials
+        run: |
+          mkdir -p /tmp/629-compact-candidate
+          cp bulk03/v10/src/worker/production-entry.mjs /tmp/629-compact-candidate/production-entry.mjs
+          git rev-parse HEAD > /tmp/629-compact-candidate/candidate.sha
+          git archive --format=zip --output=/tmp/629-compact-candidate/source.zip HEAD
+          cd /tmp/629-compact-candidate
+          sha256sum production-entry.mjs candidate.sha source.zip > SHA256SUMS
+          cat SHA256SUMS
+      - name: Save verified candidate (no deployment)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 629-compact-retest-verified-candidate
+          path: /tmp/629-compact-candidate/
+          retention-days: 30
+      - name: Approved isolated Telegram tests only, no live ledger or settings writes
+        env:
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: node bulk03/v10/scripts/629-compact-retest-uat.mjs
+
