@@ -4,8 +4,8 @@ import {readFileSync,writeFileSync,mkdirSync,appendFileSync} from 'node:fs';
 import {gzipSync,gunzipSync} from 'node:zlib';
 import {resolve} from 'node:path';
 const ACCOUNT='0be91e3375cc677d3efbb96d8f97d4a5',DB='f7b694c5-eeac-43d2-87d9-1a0a31e9c7b9';
-const BASELINE_MAIN='6f7e9b37d4efe4e1b6c3dcd5f025a9466aae1329',BASELINE_HTML='5174ec5570097a209754ae966eeebb486c5320a8';
-const CANDIDATE='0b59fc5e9199c54b7f330a92508bce24d54edb47',WORKER_HASH='24226a335f3b6dc8d420d126b445f87e333b1894222b999fc71e7dad724870cb';
+const BASELINE_MAIN='b5b6c556f24d00504ef43e08cfd6da9dbe4d78dd',BASELINE_HTML='5174ec5570097a209754ae966eeebb486c5320a8';
+const CANDIDATE='12bbb8cd20f978b4f02e6a338db6c50e5022b00d',WORKER_HASH='d788ffcb4de0918d5b90e9a3a044ed8ee0d0e869387456d9b11ad2943a8cf015';
 const BASE='https://api.cloudflare.com/client/v4/accounts/'+ACCOUNT+'/',SCRIPT='workers/scripts/629',D1='d1/database/'+DB,URL='https://629.asstrades.workers.dev',CRON='2-59/5 * * * *';
 const expectedMainBlobs={'.github/workflows/v10-background-scheduler.yml':'6d857120da556c39da822b92005340fd66779ea6','index.html':'3471cca4dfc653316d35546073a5c82dfef4f8c0','v12-remote-controls.js':'9672ff5ee0802828e10bd7f3c2c2fc173baaf822'};
 const env=process.env,op=process.argv[2],check=(v,code)=>{if(!v)throw new Error(code);};
@@ -74,7 +74,7 @@ async function githubPublic(path){
  check(r.ok,'GITHUB_PUBLIC_HTTP_'+r.status);return r.json();
 }
 async function verifyBaseFrontend(){
- const main=await githubPublic('/git/ref/heads/main');check(main.object?.sha===BASELINE_MAIN,'BASELINE_MAIN_CHANGED');
+ const main=await github('/git/ref/heads/main');check(main.object?.sha===BASELINE_MAIN,'BASELINE_MAIN_CHANGED');
  const front=await fetch('https://asstrades-ship-it.github.io/629/',{redirect:'error',signal:AbortSignal.timeout(20000),cache:'no-store'});
  check(front.ok&&gitBlob(Buffer.from(await front.arrayBuffer()))===BASELINE_HTML,'BASELINE_PAGES_MISMATCH');
 }
@@ -82,7 +82,7 @@ async function githubReady(){
  const r=await github('');check(r.full_name==='asstrades-ship-it/629'&&r.visibility==='public'&&r.default_branch==='main','GITHUB_REPOSITORY_MISMATCH');
  const w=await github('/actions/workflows/v10-background-scheduler.yml');check(w.state==='active','GITHUB_WORKFLOW_UNAVAILABLE');
 }
-const OLD='4fea1de4-e18a-4db9-acc0-6ec2b249cd12',OLD_PIN='086670369d2b1f9e61f89d4dc814ac6fe80a8784',BACKUP_HASH='448dbf9c3e0968ab452130f82caf407ed1d343fb3fc99699925b55b152bc5df7';
+const OLD='f6368cf0-fbf2-4504-8bfc-e2aec9490f0f',OLD_PIN='0b59fc5e9199c54b7f330a92508bce24d54edb47',BACKUP_HASH='a1a3a0e7ff19e620ee72ff814e58f786a40e0cf9e4ba753643ec4a0b4b8b58e8';
 const isVersion=id=>/^[0-9a-f-]{36}$/i.test(id??'');
 function verifiedBackup(){
  const dir=resolve(env.RUNNER_TEMP,'629-encrypted-backup');
