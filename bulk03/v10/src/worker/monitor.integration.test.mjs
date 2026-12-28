@@ -735,8 +735,8 @@ if(isProduction)test('09 ETH WMA signal needs no product request and text/photo 
   assert.doesNotMatch(text,/BTCUSD/);
  }
  assert.match(sent[0],/^SIGNAL ALERT .*FRESH SELL/);
- assert.match(sent[0],/SELL \/ SHORT/);
- assert.match(sent[1],/SELL \/ SHORT/);
+ assert.match(sent[0],/🔴 FRESH SELL — (?:RETEST )?ENTRY CONFIRMED/);
+ assert.match(sent[1],/🔴 FRESH SELL — (?:RETEST )?ENTRY CONFIRMED/);
  assert.match(sent[1],/Image 1/);
  assert.match(sent[0],/CROSSOVER BELOW|crossed BELOW/i);
  assert.ok((result.monitor.eventReports??[]).every(

@@ -53,3 +53,4 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: node bulk03/v10/scripts/629-image-fallback-uat.mjs
 
+# Verification revision: current compact ETH market-isolation assertions and TEST caption idempotency.

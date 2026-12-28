@@ -82,3 +82,11 @@ test('older timeframe retest never borrows latest active plan or date',()=>{
  assert.match(first,/15M \| 2026-12-28 08:15:00 IST/);
  assert.doesNotMatch(first,/HOLD SELL|FRESH SELL/);
 });
+
+test('previously reached T1 is shown only for the exact active entry milestone marker',()=>{
+ const p=panels.map(x=>x.tf==='5m'?{...x,signalMarker:{authorized:true,closedAt:entryAt,side:'SELL'},milestoneMarkers:[{side:'T1',price:48463.32,closedAt:at-300000}]}:x);
+ const out=holdReport({p,events:[retest],r:report(['RETEST'],[chart(p)])});
+ assert.match(out.messages[0],/T1 48463\.32 — Previously reached/);
+ const unrelated=p.map(x=>x.tf==='5m'?{...x,signalMarker:{...x.signalMarker,closedAt:entryAt-300000}}:x);
+ assert.doesNotMatch(holdReport({p:unrelated,events:[retest],r:report(['RETEST'],[chart(unrelated)])}).messages[0],/Previously reached/);
+});

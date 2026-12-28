@@ -37,7 +37,7 @@ const safeFetch=async(input,init)=>{
   }else{
    const form=init.body;
    check(form instanceof FormData,'PHOTO_PAYLOAD_INVALID');
-   form.set('caption',('TEST • NOT A LIVE SIGNAL • '+label+'\n'+form.get('caption')).slice(0,1024));
+   if(!String(form.get('caption')).startsWith('TEST • NOT A LIVE SIGNAL'))form.set('caption',('TEST • NOT A LIVE SIGNAL • '+label+'\n'+form.get('caption')).slice(0,1024));
    if(injectPhotoReject){
     injectPhotoReject=false;injected++;
     console.log('629_TEST_INJECTED_EXPLICIT_429 '+current);
