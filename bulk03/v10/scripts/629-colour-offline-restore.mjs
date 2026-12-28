@@ -4,7 +4,7 @@ import {resolve} from 'node:path';
 import {createHash,createDecipheriv} from 'node:crypto';
 import {gunzipSync} from 'node:zlib';
 import {DatabaseSync} from 'node:sqlite';
-const candidate='0b59fc5e9199c54b7f330a92508bce24d54edb47',version='4fea1de4-e18a-4db9-acc0-6ec2b249cd12';
+const candidate='12bbb8cd20f978b4f02e6a338db6c50e5022b00d',version='f6368cf0-fbf2-4504-8bfc-e2aec9490f0f';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const check=(ok,code)=>{if(!ok)throw Error(code);};
 try{
@@ -12,7 +12,7 @@ try{
  const dir=resolve(process.argv[2]);
  const manifest=JSON.parse(readFileSync(resolve(dir,'manifest.json'),'utf8'));
  const encrypted=readFileSync(resolve(dir,'629-production-backup.enc'));
- check(manifest.candidate===candidate&&manifest.version===version&&manifest.encryptedSHA256==='448dbf9c3e0968ab452130f82caf407ed1d343fb3fc99699925b55b152bc5df7'&&sha(encrypted)===manifest.encryptedSHA256,'BACKUP_IDENTITY');
+ check(manifest.candidate===candidate&&manifest.version===version&&manifest.encryptedSHA256==='a1a3a0e7ff19e620ee72ff814e58f786a40e0cf9e4ba753643ec4a0b4b8b58e8'&&sha(encrypted)===manifest.encryptedSHA256,'BACKUP_IDENTITY');
  const key=Buffer.from(process.env.BACKUP_KEY_629??'','base64');
  check(key.length===32&&encrypted.subarray(0,5).toString()==='629B1','ENCRYPTION_KEY_OR_FORMAT');
  const d=createDecipheriv('aes-256-gcm',key,encrypted.subarray(5,17));d.setAuthTag(encrypted.subarray(-16));
