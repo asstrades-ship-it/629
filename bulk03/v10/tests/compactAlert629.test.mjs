@@ -150,3 +150,82 @@ test('unrelated target never displays as current HOLD achievement',()=>{
  assert.doesNotMatch(msg,/TARGET 1 REACHED/);
  assert.doesNotMatch(msg,/HIT @/);
 });
+
+
+function terminalPreview(action,wrong=false,sameBar=false){
+ const price=action==='SL'?plan.stop:
+  action==='TARGET'?plan.target:48470;
+
+ const decision={
+  action,completedPlan:plan,price,closed:at
+ };
+
+ const p=panels.map(x=>x.tf==='5m'?{
+  ...x,
+  signal:action,
+  holdSide:null,
+  signalMarker:{
+   authorized:true,
+   side:plan.side,
+   price:plan.entry,
+   closedAt:wrong?entryAt-300000:entryAt
+  },
+  terminalMarker:{
+   side:action,
+   closeSide:plan.side,
+   price,
+   closedAt:at
+  },
+  milestoneMarkers:[
+   {side:'T1',price:48463.32,
+    closedAt:sameBar?at:at-300000}
+  ]
+ }:x);
+
+ const r={
+  ...report([action],[chart(p)]),
+  messages:[
+   'TRADE MANAGEMENT ALERT — '+action+
+   ' — NOT A NEW ENTRY — AUTO ORDERS OFF'
+  ]
+ };
+
+ return combinedReport629({
+  market,claims:[{
+   primary:true,frame:'5m',close:at,report:r
+  }],
+  prefs,monitor:{decision,approvedEvents:[]}
+ });
+}
+
+for(const action of ['SL','EXIT','TARGET']){
+ test('compact closed-cycle '+action,()=>{
+  const out=terminalPreview(action);
+  const msg=out.messages[0];
+
+  assert.equal(out.messages.length,1);
+  assert.equal(out.charts.length,1);
+  assert.match(msg,/CYCLE CLOSED/);
+  assert.match(msg,/NO NEW ENTRY/);
+  assert.match(msg,/Original SELL: 48657\.00/);
+  assert.match(msg,/Closed: 2026-12-28 08:20:00 IST/);
+  assert.match(msg,/T1: 48463\.32 \| HIT @ 2026-12-28 08:15:00 IST/);
+
+  if(action==='TARGET')
+   assert.match(msg,/T3: 48075\.96 \(FINAL\) \| HIT @ 2026-12-28 08:20:00 IST/);
+  else
+   assert.match(msg,/T3: 48075\.96 \(FINAL\) \| NOT CONFIRMED/);
+
+  console.log('\nTEST ONLY — '+action+'\n'+msg+'\n');
+ });
+}
+
+test('terminal ignores milestones from unrelated entry',()=>{
+ const msg=terminalPreview('SL',true).messages[0];
+ assert.match(msg,/T1: 48463\.32 \| NOT CONFIRMED/);
+});
+
+test('same-candle stop loss does not assume target first',()=>{
+ const msg=terminalPreview('SL',false,true).messages[0];
+ assert.match(msg,/T1: 48463\.32 \| NOT CONFIRMED/);
+});

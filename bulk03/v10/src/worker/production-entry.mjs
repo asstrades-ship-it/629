@@ -8133,6 +8133,52 @@ var levelsLine = (p) => {
   return lines.join("\n");
 };
 var original = (p) => "Original " + p.side + ": " + fmt5(p.entry) + " | " + date(p.closed);
+function closedTargetLines629(plan, decision, chart, events, verified) {
+  const levels = targetLevels629(plan);
+  const reached = /* @__PURE__ */ new Map();
+  const marker = chart?.signalMarker;
+  const terminal = chart?.terminalMarker;
+  const samePrice = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) < 1e-7;
+  const exactChart = chart?.closedAt === decision.closed && chart.signalScope === "ENTRY" && marker?.authorized === true && marker.closedAt === plan.closed && marker.side === plan.side && samePrice(marker.price, plan.entry) && terminal?.side === decision.action && terminal.closeSide === plan.side && terminal.closedAt === decision.closed && samePrice(terminal.price, decision.price);
+  if (exactChart) {
+    for (const m of chart.milestoneMarkers ?? []) {
+      const level = levels.find(
+        (x) => m.side === "T" + x.n && samePrice(x.price, m.price)
+      );
+      if (!level || level.final || !Number.isSafeInteger(m.closedAt) || m.closedAt <= plan.closed || m.closedAt > decision.closed || decision.action === "SL" && m.closedAt === decision.closed)
+        continue;
+      const prior = reached.get(level.n);
+      if (!Number.isSafeInteger(prior) || m.closedAt < prior)
+        reached.set(level.n, m.closedAt);
+    }
+  }
+  const finalHit = decision.action === "TARGET" && samePrice(decision.price, plan.target) && Number.isSafeInteger(decision.closed) && decision.closed > plan.closed;
+  if (finalHit) {
+    for (const level of levels)
+      if (level.final) reached.set(level.n, decision.closed);
+  }
+  for (const e of events) {
+    const match = String(e.action).match(/^TARGET_([123])$/);
+    if (!match) continue;
+    const n = Number(match[1]);
+    const level = levels.find((x) => x.n === n);
+    if (!level || reached.get(n) !== e.close) continue;
+    const expected = [
+      "TARGET " + n + " REACHED | " + plan.side + " | NOT A NEW ENTRY",
+      "Original " + plan.side + " candle close: " + date(plan.closed),
+      "Entry: " + fmt5(plan.entry) + " | T" + n + ": " + fmt5(level.price) + " | SL: " + fmt5(plan.stop) + " | Final target: " + fmt5(plan.target)
+    ];
+    const raw = String(e.message ?? "").split("\n").map((x) => x.trim());
+    if (expected.every((line) => raw.includes(line)))
+      verified.add(e);
+  }
+  const lines = levels.map(
+    (level) => "T" + level.n + ": " + fmt5(level.price) + (level.final ? " (FINAL)" : "") + (reached.has(level.n) ? " | HIT @ " + date(reached.get(level.n)) : " | NOT CONFIRMED")
+  );
+  if (!levels.some((x) => x.final))
+    lines.push("Final target: " + fmt5(plan.target) + (finalHit ? " | HIT @ " + date(decision.closed) : " | NOT CONFIRMED"));
+  return lines;
+}
 function oldDetail(claim, market) {
   return (claim.report.messages ?? []).flatMap((m) => String(m).split("\n").slice(1)).filter((l) => l && l !== "629 " + market && l !== "Auto orders OFF" && !l.startsWith("Candle close: ") && !l.startsWith("629 " + market + " | "));
 }
@@ -8194,7 +8240,21 @@ function compactGroups629({ market, claims, monitor, panels, at, prefs }) {
         if (Array.isArray(prefs?.strategies) && prefs.strategies.length) lines.push("Strategy: " + prefs.strategies.join("+"));
       } else {
         label = statusEmoji629(action) + " " + (action === "TARGET" ? "FINAL TARGET" : action === "SL" ? "STOP LOSS" : "EXIT") + " \u2014 " + plan.side + " CLOSED \u2014 NOT A NEW ENTRY";
-        lines.push(original(plan), actionName(action) + " level: " + fmt5(monitor.decision.price) + " | SL: " + fmt5(plan.stop), levelsLine(plan));
+        lines.push(
+          "CYCLE CLOSED",
+          "NO NEW ENTRY",
+          original(plan),
+          "Closed: " + date(monitor.decision.closed),
+          actionName(action) + " level: " + fmt5(monitor.decision.price)
+        );
+        if (action !== "SL") lines.push("SL: " + fmt5(plan.stop));
+        lines.push(...closedTargetLines629(
+          plan,
+          monitor.decision,
+          chart,
+          events,
+          verifiedHoldTargets
+        ));
         if (monitor.decision.reason) lines.push("Reason: " + actionName(monitor.decision.reason));
       }
     } else if (hold) {
@@ -8253,7 +8313,7 @@ function compactGroups629({ market, claims, monitor, panels, at, prefs }) {
       label += " \u2014 NOT A NEW ENTRY";
     }
     if (events.length) lines.push(...events.map(
-      (e) => hold && /^TARGET_[123]$/.test(e.action) && !verifiedHoldTargets.has(e) ? actionName(e.action) + " EVENT | NOT VERIFIED FOR THIS ENTRY | INFORMATION ONLY" : eventLine(e, hold, primary)
+      (e) => (hold || primary && TERMINAL.includes(primary.action)) && /^TARGET_[123]$/.test(e.action) && !verifiedHoldTargets.has(e) ? actionName(e.action) + " EVENT | NOT VERIFIED FOR THIS ENTRY | INFORMATION ONLY" : eventLine(e, hold, primary)
     ));
     for (const c of g.claims) {
       const raw = oldDetail(c, market);
