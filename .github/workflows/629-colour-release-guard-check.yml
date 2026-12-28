@@ -1,0 +1,31 @@
+name: 629 deployment guard preflight no writes
+on:
+  push:
+    branches: [629-alert-color-format-2026-12-28]
+    paths: ['.github/workflows/629-colour-release-guard-check.yml']
+permissions:
+  contents: read
+jobs:
+  guard-check:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-alert-color-format-2026-12-28'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Check production release guard, scheduler pin and variable API access
+        env:
+          RELEASE_ALLOWED: ${{ vars.ALLOW_629_RELEASE }}
+          HYBRID_ALLOWED: ${{ vars.ALLOW_629_HYBRID }}
+          CURRENT_PIN: ${{ vars.ASSTRADES_629_HYBRID_SHA }}
+          DISPATCH_TOKEN_629: ${{ secrets.DISPATCH_TOKEN_629 }}
+        run: |
+          node --input-type=module <<'JS'
+          const pin=process.env.CURRENT_PIN??'';
+          const expected=['086670369d2b1f9e61f89d4dc814ac6fe80a8784','170986f19ede483035aee3595ec29b0b4b204eb8'];
+          const r=await fetch('https://api.github.com/repos/asstrades-ship-it/629/actions/variables/ASSTRADES_629_HYBRID_SHA',{headers:{Authorization:'Bearer '+process.env.DISPATCH_TOKEN_629,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'},redirect:'error',signal:AbortSignal.timeout(15000)});
+          const apiPin=r.ok?(await r.json()).value:null;
+          console.log('629_RELEASE_GUARD '+JSON.stringify({releaseAllowed:process.env.RELEASE_ALLOWED==='true',hybridAllowed:process.env.HYBRID_ALLOWED==='true',pin:expected.includes(pin)?pin:'UNEXPECTED_PIN',variableReadHttp:r.status,variableReadMatches:r.ok&&apiPin===pin,autoOrders:false}));
+          if(process.env.RELEASE_ALLOWED!=='true'||process.env.HYBRID_ALLOWED!=='true'||!expected.includes(pin))throw Error('RELEASE_GUARD_NOT_READY');
+          JS
