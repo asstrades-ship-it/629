@@ -4,8 +4,8 @@ import {readFileSync,writeFileSync,mkdirSync,appendFileSync} from 'node:fs';
 import {gzipSync,gunzipSync} from 'node:zlib';
 import {resolve} from 'node:path';
 const ACCOUNT='0be91e3375cc677d3efbb96d8f97d4a5',DB='f7b694c5-eeac-43d2-87d9-1a0a31e9c7b9';
-const BASELINE_MAIN='b5b6c556f24d00504ef43e08cfd6da9dbe4d78dd',BASELINE_HTML='5174ec5570097a209754ae966eeebb486c5320a8';
-const CANDIDATE='12bbb8cd20f978b4f02e6a338db6c50e5022b00d',WORKER_HASH='d788ffcb4de0918d5b90e9a3a044ed8ee0d0e869387456d9b11ad2943a8cf015';
+const BASELINE_MAIN='17d3804149325d7a87750fb3ac2a5554c4569018',BASELINE_HTML='5174ec5570097a209754ae966eeebb486c5320a8';
+const CANDIDATE='1a61893298d317cfab79661eed22a97b658e44eb',WORKER_HASH='87a48c11059a5653870ac5b3955ab7b4d876da841880499e15d0765ca04b8967';
 const BASE='https://api.cloudflare.com/client/v4/accounts/'+ACCOUNT+'/',SCRIPT='workers/scripts/629',D1='d1/database/'+DB,URL='https://629.asstrades.workers.dev',CRON='2-59/5 * * * *';
 const expectedMainBlobs={'.github/workflows/v10-background-scheduler.yml':'6d857120da556c39da822b92005340fd66779ea6','index.html':'3471cca4dfc653316d35546073a5c82dfef4f8c0','v12-remote-controls.js':'9672ff5ee0802828e10bd7f3c2c2fc173baaf822'};
 const env=process.env,op=process.argv[2],check=(v,code)=>{if(!v)throw new Error(code);};
@@ -103,6 +103,8 @@ async function exportD1(){
 }
 async function preflight(){
  const b=await inspect({requireLatest:true});const h=await health();await verifyBaseFrontend();
+ check(b.version==='8a0107c2-b0c2-4d4f-a83c-c3e12afe253d','UNEXPECTED_ACTIVE_VERSION');
+ check(b.state.mode==='GITHUB_ACTIVE'&&b.state.automatic===1,'UNEXPECTED_CONTROL_STATE');
  const k=(()=>{try{key();return true;}catch{return false;}})();
  const dispatchConfigured=(env.DISPATCH_TOKEN_629??'').length>=32;
  if(dispatchConfigured)await githubReady();

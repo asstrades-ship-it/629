@@ -9,7 +9,7 @@ concurrency:
   group: asstrades-629-production
   cancel-in-progress: false
 env:
-  CANDIDATE_SHA: 12bbb8cd20f978b4f02e6a338db6c50e5022b00d
+  CANDIDATE_SHA: 1a61893298d317cfab79661eed22a97b658e44eb
 jobs:
   backup-only:
     if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-alert-color-format-2026-12-28' && github.run_attempt == 1
@@ -42,7 +42,7 @@ jobs:
         run: node bulk03/v10/scripts/629-colour-guarded-backup.mjs backup
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: 629-encrypted-production-backup-12bbb8cd
+          name: 629-encrypted-production-backup-1a61893
           path: |
             ${{ runner.temp }}/629-private-backup/629-production-backup.enc
             ${{ runner.temp }}/629-private-backup/manifest.json
