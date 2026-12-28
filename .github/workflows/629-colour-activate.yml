@@ -1,0 +1,51 @@
+name: 629 activate exact colour candidate after verified phone pin
+on:
+  push:
+    branches: [629-alert-color-format-2026-12-28]
+    paths: ['.github/workflows/629-colour-activate.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: asstrades-v10-background-research
+  cancel-in-progress: false
+jobs:
+  activate-approved:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-alert-color-format-2026-12-28' && github.run_attempt == 1 && vars.ALLOW_629_RELEASE == 'true' && vars.ALLOW_629_HYBRID == 'true' && vars.ASSTRADES_629_HYBRID_SHA == '0b59fc5e9199c54b7f330a92508bce24d54edb47'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Verify unchanged app shell and exact candidate dashboard on Pages
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 18); do
+            if curl -fsS --max-time 12 -o /tmp/629-index.html https://asstrades-ship-it.github.io/629/ && curl -fsS --max-time 12 -o /tmp/629-dashboard.mjs https://asstrades-ship-it.github.io/629/v10-assets/dashboard.mjs && [[ "$(git hash-object /tmp/629-index.html)" == '5174ec5570097a209754ae966eeebb486c5320a8' ]] && [[ "$(git hash-object /tmp/629-dashboard.mjs)" == '2b953cbde6000798587eb91b41f7135ee7385185' ]]; then
+              echo '629_PAGES_EXACT_ASSETS_VERIFIED'; exit 0
+            fi
+            sleep 10
+          done
+          echo '629_PAGES_NOT_READY'; exit 1
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: 629-encrypted-production-backup-0b59fc5
+          run-id: 52205334027
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/629-encrypted-backup
+      - name: Verify exact new Worker, new scheduler pin, and restore stored settings
+        env:
+          ALLOW_629_RELEASE: ${{ vars.ALLOW_629_RELEASE }}
+          ALLOW_629_HYBRID: ${{ vars.ALLOW_629_HYBRID }}
+          PIN: ${{ vars.ASSTRADES_629_HYBRID_SHA }}
+          CANDIDATE_SHA: 0b59fc5e9199c54b7f330a92508bce24d54edb47
+          EXPECTED_VERSION: f6368cf0-fbf2-4504-8bfc-e2aec9490f0f
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BACKUP_KEY_629: ${{ secrets.BACKUP_KEY_629 }}
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+          DISPATCH_TOKEN_629: ${{ secrets.DISPATCH_TOKEN_629 }}
+        run: node bulk03/v10/scripts/629-colour-release.mjs activate
