@@ -41,7 +41,7 @@ for(const side of ['BUY','SELL'])test(side+' target milestones once, no HOLD or 
  const status=chartStatus629({frame:'5m',selected:true,decision,primary:{action:'WAIT'},settings,bar:rows[0],rows,span});
  assert.equal(status.signal,'HOLD');assert.equal(status.holdSide,side);
  assert.equal(displaySignal629(status).text,side==='BUY'?'HB HOLD':'HS HOLD');
- assert.deepEqual(displaySignal629(status).color,side==='BUY'?[0,128,0]:[255,0,0]);
+ assert.deepEqual(displaySignal629(status).color,[0,128,0]);
 });
 test('multi-target candle, stop priority and no guessed historical hits',()=>{
  const p=plan('BUY'),b={ts:start,high:50350,low:49990};
@@ -55,7 +55,7 @@ test('multi-target candle, stop priority and no guessed historical hits',()=>{
 test('terminal marker and target milestone preserve original side and exact candle',()=>{
  const p=plan('BUY'),bar={ts:start,open:50000,low:49950,high:50120,close:50080};
  const status=chartStatus629({frame:'5m',selected:true,decision:{action:'EXIT',completedPlan:p,closed:close,price:50080},primary:{action:'WAIT'},settings,bar,rows:[bar],span});
- assert.equal(status.terminalMarker.closeSide,'BUY');assert.equal(status.milestoneMarker.closedAt,close);assert.deepEqual(ENTRY_COLORS_629.EXIT,[105,105,105]);
+ assert.equal(status.terminalMarker.closeSide,'BUY');assert.equal(status.milestoneMarker.closedAt,close);assert.deepEqual(ENTRY_COLORS_629.EXIT,[234,88,12]);
  const labels=[];drawChartMarkers629({p:status,rows:[{ts:start-span,close:50000,high:50010,low:49990},bar],span,X:i=>50+i*30,Y:()=>100,rect:()=>{},label:(x,y,tag)=>labels.push(tag),top:10,plotHeight:200,plotWidth:300});
  for(const label of ['B','T1','EX','CB'])assert.ok(labels.includes(label),label);
 });

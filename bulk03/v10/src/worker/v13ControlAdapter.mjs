@@ -8,8 +8,23 @@ import {createDeliverySenders} from "../github/deliverySenders.mjs";
 import {loadCompletedCandles} from '../github/combinedPreview.mjs';
 import {backgroundControlApi} from '../github/backgroundControlApi.mjs';
 import {cloudScheduled} from '../github/cloudScheduled.mjs';
+import {backgroundStore} from '../github/backgroundStore.mjs';
 const paths=new Set(['/background/monitor','/background/settings','/background/claim','/background/notifications','/background/device-session','/background/controls','/background/lock','/background/cron','/background/readiness']);
 const origin='https://asstrades-ship-it.github.io';
+// The persisted owner, not the presence of a hybrid binding, determines
+// which scanner may run. Never silently change provider or bypass its claim.
+export async function scheduledProvider629(event,env,ctx,{
+ dispatch=dispatchHybrid,cloud=cloudScheduled,read=()=>backgroundStore(env.CONTROL_DB).read()
+}={}){
+ if(hybridEnabled(env)){
+  let settings;
+  try{settings=await read();}catch{return {scanned:false,reason:'CONTROL_UNAVAILABLE',autoOrders:false};}
+  if(settings?.mode==='GITHUB_ACTIVE')return dispatch(event,env,ctx);
+  if(settings?.mode!=='CLOUD_ACTIVE')return {scanned:false,reason:'INACTIVE',autoOrders:false};
+ }
+ if(env.CLOUD_SCAN_READY!=='true'||env.CLOUD_DELIVERY_READY!=='true'||env.CLOUD_CRON_READY!=='true')return;
+ return cloud(event,env,ctx);
+}
 export function withV13Controls(existing){
  return {...existing,async fetch(request,env,ctx){
   const path=new URL(request.url).pathname;
@@ -21,6 +36,11 @@ export function withV13Controls(existing){
    if(path==='/background/current-status'&&request.method!=='OPTIONS'){
     const headers={'Access-Control-Allow-Origin':origin,'Cache-Control':'no-store'};
     if(request.method!=='POST'||typeof env.CONTROL_TOKEN!=='string'||env.CONTROL_TOKEN.length<32||request.headers.get('Authorization')!=='Bearer '+env.CONTROL_TOKEN)return Response.json({ok:false},{status:401,headers});
+    // When the user selects the Cloudflare owner, run its own test path;
+    // hybrid dispatch is only appropriate for the GitHub owner.
+    let mode;
+    try{mode=(await backgroundStore(env.CONTROL_DB).read()).mode;}catch{return Response.json({ok:false,error:'CONTROL_UNAVAILABLE'},{status:503,headers});}
+    if(mode==='CLOUD_ACTIVE')return sendCurrentStatus(request,env,headers);
     const result=await dispatchHybrid({scheduledTime:Date.now()},env,ctx,{manualTest:true});
     return Response.json({ok:result.dispatched,queued:result.dispatched,error:result.dispatched?undefined:result.reason,dispatchStatus:result.status??null,diagnostic:result.diagnostic??null},{status:result.dispatched?202:503,headers});
    }
@@ -45,8 +65,6 @@ export function withV13Controls(existing){
   const h=new Headers(r.headers);for(const [k,v] of Object.entries(headers))h.set(k,v);
   return new Response(r.body,{status:r.status,headers:h});
  },async scheduled(event,env,ctx){
-  if(hybridEnabled(env))return dispatchHybrid(event,env,ctx);
-  if(env.CLOUD_SCAN_READY!=='true'||env.CLOUD_DELIVERY_READY!=='true'||env.CLOUD_CRON_READY!=='true')return;
-  return cloudScheduled(event,env,ctx);
+  return scheduledProvider629(event,env,ctx);
  }};
 }

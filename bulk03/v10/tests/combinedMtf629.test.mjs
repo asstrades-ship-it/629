@@ -13,7 +13,7 @@ test('629 primary and independent events share one text, one photo and individua
  assert.equal((await deliverCombined629(args)).sent,true);
  assert.equal(calls.length,1);assert.equal(calls[0].messages.length,1);assert.equal(calls[0].charts.length,1);
  assert.match(calls[0].messages[0],/Entry: 100/);assert.match(calls[0].messages[0],/WMA12H RETEST CONFIRMED SHORT/);
- assert.match(calls[0].messages[0],/1h \| LONG \| SELL \| CHART ONLY/);
+ assert.match(calls[0].messages[0],/1h \| 🔵 LONG \| 🔴 SELL \| CHART ONLY/);
  assert.equal(seen.size,2);assert.equal(done.length,2);
  assert.equal((await deliverCombined629(args)).sent,false);assert.equal(calls.length,1);
 });
@@ -45,4 +45,23 @@ test('629 original target milestones are present for long and short lifecycle te
   for(const n of [1,2,3])assert.ok(message.includes('T'+n+': '+(100+sign*5*n).toFixed(2)));
   assert.ok(message.indexOf('T1:')<message.indexOf('ALL TIMEFRAMES'));
  }
+});
+
+
+test('629 one short block per candle, T123 once, and independent optional images',async()=>{
+ const plan={side:'BUY',entry:100,risk:5,stop:95,target:115,frame:'5m',closed:now};
+ const page2={...chart,pageNumber:2,caption:'629 BTCUSD Image 2'};
+ const page3={...chart,pageNumber:3,caption:'629 BTCUSD Image 3'};
+ const report={...main,charts:[chart,page2,page3],messages:[main.messages[0]+'\nT1: 105.00 | T2: 110.00 | T3: 115.00']};
+ const event={...other,frame:'5m',eventKey:'5m:'+(now-300000)+':EVENTS',charts:[chart,page2,page3],messages:['AUTOMATIC RESEARCH — NOT A LIVE SIGNAL\n629 BTCUSD\nTARGET 1 REACHED\nTARGET 2 REACHED\nTARGET 3 REACHED']};
+ let delivered;
+ const args={monitor:{report,eventReports:[event],decision:{action:'BUY',plan}},snapshot:{market,tf:'5m'},prefs:{...p,charts:false,hdChart:true,darkChart:true},primary:{action:'BUY',frame:'5m',closed:now},channels:{telegram:true},clock:()=>now,ledger:{claim:async()=>true,finish:async()=>{}},deliver:async({monitor})=>{delivered=monitor.report;return {sent:true}}};
+ assert.equal((await deliverCombined629(args)).sent,true);
+ assert.deepEqual(delivered.charts.map(c=>c.pageNumber),[2,3]);
+ assert.equal(delivered.messages.length,1);
+ const msg=delivered.messages[0];
+ assert.equal((msg.match(/T1:/g)??[]).length,1);
+ assert.equal((msg.match(/5M \|/g)??[]).length,1);
+ assert.ok(msg.includes('TARGET 1 REACHED')&&msg.includes('TARGET 2 REACHED')&&msg.includes('TARGET 3 REACHED'));
+ assert.ok(msg.includes('🟡 WAIT'));
 });

@@ -1,7 +1,7 @@
 import {waitReason} from './waitReason.mjs';
 import {targetLevels629,targetMilestones629,ema200Trend629} from './approvedEvents629.mjs';
 
-export const ENTRY_COLORS_629={BUY:[0,0,255],SELL:[255,0,0],WAIT:[255,215,0],HOLD:[0,128,0],SL:[255,0,0],EXIT:[105,105,105],TARGET:[0,128,0],T1:[0,128,0],T2:[0,128,0],T3:[0,128,0]};
+export const ENTRY_COLORS_629={BUY:[0,0,255],SELL:[255,0,0],WAIT:[255,215,0],MIXED:[126,34,206],HOLD:[0,128,0],SL:[255,0,0],EXIT:[234,88,12],RUNNING:[0,128,0],TARGET:[0,128,0],T1:[0,128,0],T2:[0,128,0],T3:[0,128,0]};
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'-';
 const entryType=(side,reason)=>side==='BUY'?(reason==='WMA12_HIGH_BREAKOUT'?'STRONG LONG':'LONG'):(reason==='WMA12_LOW_BREAKDOWN'?'STRONG SHORT':'SHORT');
 
@@ -100,8 +100,14 @@ export function chartNoteLines629(retest,breakout){
 export function displaySignal629(p){
  const signal=p?.signal??'WAIT';
  const text=signal==='HOLD'?(p.holdSide==='SELL'?'HS HOLD':p.holdSide==='BUY'?'HB HOLD':'HOLD'):signal;
- const color=signal==='HOLD'&&p.holdSide==='SELL'?ENTRY_COLORS_629.SELL:ENTRY_COLORS_629[signal]??ENTRY_COLORS_629.WAIT;
+ const color=ENTRY_COLORS_629[signal]??ENTRY_COLORS_629.WAIT;
  return {text,color};
+}
+export function directionColor629(direction){
+ return ENTRY_COLORS_629[direction==='LONG'?'BUY':direction==='SHORT'?'SELL':direction==='MIXED'?'MIXED':'WAIT'];
+}
+export function statusEmoji629(status){
+ return ({BUY:'🔵',LONG:'🔵',SELL:'🔴',SHORT:'🔴',HOLD:'🟢',RUNNING:'🟢',WAIT:'🟡','WAIT DATA':'🟡',MIXED:'🟣',TARGET:'🟩',TARGET_1:'🟩',TARGET_2:'🟩',TARGET_3:'🟩',SL:'🛑',EXIT:'🟠',RETEST:'🔄',MA_CROSSOVER:'🔵 ↗',MA_CROSSUNDER:'🔴 ↘'})[status]??'⚪';
 }
 export function drawChartMarkers629({p,rows,span,X,Y,rect,label,top,plotHeight,plotWidth}){
  const purple=[126,34,206],white=[255,255,255];
@@ -112,7 +118,7 @@ export function drawChartMarkers629({p,rows,span,X,Y,rect,label,top,plotHeight,p
   crosses.add(i);
   const x=X(i),y=Math.max(top+4, Y(rows[i].high)-5);
   if(!String(event.pair??'').startsWith('PRICE/')&&['ABOVE','BELOW'].includes(event.direction)){
-   const up=event.direction==='ABOVE',color=up?[0,128,0]:[255,0,0],tag=up?'CO':'CU';
+   const up=event.direction==='ABOVE',color=up?ENTRY_COLORS_629.BUY:ENTRY_COLORS_629.SELL,tag=up?'CO':'CU';
    const tx=Math.max(8,Math.min(plotWidth-16,x-8));
    rect(tx,y-4,16,10,color);label(tx+2,y-3,tag,white,1);
   }else{rect(x-3,y-2,7,3,purple);rect(x,y-5,1,9,purple);}

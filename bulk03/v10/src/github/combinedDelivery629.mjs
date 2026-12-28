@@ -2,8 +2,8 @@ import {standaloneReports629} from './standaloneDelivery629.mjs';
 import {matchesTelegramMarket} from './sharedDelivery.mjs';
 import {enabledAlertPhoto} from './alertOutputPolicy.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
-import {singleTelegramReport629} from './telegramText629.mjs';
-import {targetLevels629} from './approvedEvents629.mjs';
+import {singleTelegramReport629,targetLine629} from './telegramText629.mjs';
+import {statusEmoji629} from './chartStatus629.mjs';
 
 const frames=['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d'];
 const date=t=>Number.isSafeInteger(t)?formatIstTimestamp(t):'WAIT DATA';
@@ -12,38 +12,44 @@ export function combinedReport629({market,claims,prefs,monitor}){
  if(!claims.length)return null;
  const first=claims[0], latest=[...claims].sort((a,b)=>b.close-a.close||Number(b.primary)-Number(a.primary))[0];
  const at=latest.close;
- const page=(latest.report.charts??[]).find(c=>c.pageNumber===1&&c.eventSnapshotClose===at)
-   ??(latest.report.charts??[]).find(c=>c.pageNumber===1&&c.panels?.every(p=>p.missing===true||(Number.isSafeInteger(p.closedAt)&&p.closedAt<=at)));
- // Status uses the same snapshot as the delivered image, not a newer scan.
- const panels=page?.panels??[];
+ const eventCharts=(latest.report.charts??[]).filter(c=>[1,2,3].includes(c.pageNumber)&&
+   (c.eventSnapshotClose===at||(!c.eventSnapshotClose&&(c.panels??c.summary)?.every(p=>p.missing===true||(Number.isSafeInteger(p.closedAt)&&p.closedAt<=at)))));
+ const page=eventCharts.find(c=>c.pageNumber===1)??eventCharts.find(c=>c.pageNumber===2)??eventCharts.find(c=>c.pageNumber===3);
+ // Snapshot status is always tied to the event-time image.
+ const panels=page?.panels??page?.summary??[];
  const status=frames.map(tf=>{
   const p=panels.find(x=>x.tf===tf);
-  if(!p||p.missing||!Number.isSafeInteger(p.closedAt)||p.closedAt>at)return tf+' | WAIT DATA';
+  if(!p||p.missing||!Number.isSafeInteger(p.closedAt)||p.closedAt>at)return tf+' | 🟡 WAIT DATA';
   const signal=p.signal==='HOLD'?'HOLD '+(p.holdSide??''):p.signal??'WAIT';
-  return tf+' | '+(p.direction??'WAIT DATA')+' | '+signal+' | '+scope(p)+' | '+date(p.closedAt);
+  return tf+' | '+statusEmoji629(p.direction??'WAIT')+' '+(p.direction??'WAIT DATA')+' | '+statusEmoji629(p.signal??'WAIT')+' '+signal.trim()+' | '+scope(p);
  });
- const notes=claims.flatMap(x=>(x.report.messages??[]).map(m=>{
-  const lines=m.split('\n');
-  const detail=lines.slice(1).filter(l=>l!=='629 '+market&&l!=='Auto orders OFF');
-  const plan=x.primary?(monitor?.decision?.completedPlan??monitor?.decision?.plan):null;
-  if(plan){
-   const levels=targetLevels629(plan);
-   const levelsLine=[1,2,3].map(n=>{
-    const level=levels.find(t=>t.n===n);
-    return 'T'+n+': '+(level?level.price.toFixed(2):'N/A');
-   }).join(' | ');
+ // Combine identical frame/close groups without repeating trade levels or timestamps.
+ const groups=new Map();
+ for(const claim of claims){
+  const key=claim.frame+':'+claim.close;
+  const group=groups.get(key)??{frame:claim.frame,close:claim.close,lines:[],actions:[]};
+  const actions=claim.report.actions??[claim.report.action??(claim.primary?monitor?.decision?.action:undefined)];
+  group.actions.push(...actions.filter(Boolean));
+  const detail=(claim.report.messages??[]).flatMap(m=>m.split('\n').slice(1))
+   .filter(l=>l&&l!=='629 '+market&&l!=='Auto orders OFF'&&!l.startsWith('Candle close: '));
+  const plan=claim.primary?(monitor?.decision?.completedPlan??monitor?.decision?.plan):null;
+  if(plan&&!detail.some(l=>/^T1:/.test(l))){
    const i=detail.findIndex(l=>/^Target:/.test(l));
-   detail.splice(i<0?detail.length:i,0,levelsLine);
+   detail.splice(i<0?detail.length:i,0,targetLine629(plan));
   }
-  return x.frame.toUpperCase()+' | '+date(x.close)+' | FRESH EVENT\n'+detail.join('\n');
- }));
+  for(const line of detail)if(!group.lines.includes(line))group.lines.push(line);
+  groups.set(key,group);
+ }
+ const notes=[...groups.values()].map(g=>
+  g.frame.toUpperCase()+' | '+date(g.close)+' | '+([...new Set(g.actions)].map(a=>statusEmoji629(a)+' '+a.replaceAll('_',' ')).join(' + ')||'FRESH EVENT')+'\n'+g.lines.join('\n'));
  const heading=first.primary?(first.report.messages?.[0]?.split('\n')[0]??'AUTOMATIC RESEARCH — NOT A LIVE SIGNAL'):'AUTOMATIC RESEARCH — NOT A LIVE SIGNAL';
- const prefix=['COMBINED MULTI-TIMEFRAME ALERT','Snapshot: '+date(at),'Auto orders OFF','FRESH EVENTS: '+claims.length+' candle group(s)'].join('\n');
+ const prefix=['COMBINED MULTI-TIMEFRAME ALERT','Snapshot: '+date(at),'Auto orders OFF'].join('\n');
  const context=['ALL TIMEFRAMES — STATUS ONLY (not new entries)',...status].join('\n');
- // The fresh trade comes first; reference timeframes remain clearly chart-only.
- const body=[prefix,...(first.primary?notes.slice(0,1):[]),context,...(first.primary?notes.slice(1):notes)].join('\n\n');
- const caption=['629 '+market+' | COMBINED MULTI-TIMEFRAME ALERT','Chart snapshot: '+date(at),'Fresh: '+claims.map(x=>x.frame+' '+(x.report.actions??[x.report.action??monitor?.decision?.action]).filter(Boolean).join('+')+' @ '+date(x.close)).join(' / '),'Image 1 • Main Chart','Auto orders OFF'].join('\n').slice(0,970);
- const charts=page&&enabledAlertPhoto(page,prefs)?[{...page,caption}]:[];
+ const body=[prefix,...notes,context].join('\n\n');
+ const charts=eventCharts.filter(c=>enabledAlertPhoto(c,prefs)).map(c=>{
+  const caption=['629 '+market+' | COMBINED MULTI-TIMEFRAME ALERT','Chart snapshot: '+date(at),'Fresh: '+claims.map(x=>x.frame+' '+(x.report.actions??[x.report.action??monitor?.decision?.action]).filter(Boolean).join('+')+' @ '+date(x.close)).join(' / '),({1:'Image 1 • Main Chart',2:'Image 2 • HD MTF',3:'Image 3 • MTF Summary'})[c.pageNumber],'Auto orders OFF'].join('\n').slice(0,970);
+  return {...c,caption};
+ });
  const messages=prefs.telegramText===true?singleTelegramReport629(heading,market,body):[];
  // No silent truncation of actual events: retain explicit count/overflow warning
  // from singleTelegramReport629; never send a second text or another image.
@@ -55,7 +61,7 @@ export async function deliverCombined629({monitor,snapshot,prefs,settings,transp
  if(channels?.telegram!==true||monitor?.muted||!prefs?.markets?.includes(snapshot.market)||clock()>=deadline)return {sent:false,results};
  const market=snapshot.market,candidates=[];
  if(primary&&monitor.report?.silent===false){
-  const report={...monitor.report,messages:prefs.telegramText===true?monitor.report.messages:[],charts:(monitor.report.charts??[]).filter(c=>c.pageNumber===1&&enabledAlertPhoto(c,prefs))};
+  const report={...monitor.report,messages:prefs.telegramText===true?monitor.report.messages:[],charts:(monitor.report.charts??[]).filter(c=>[1,2,3].includes(c.pageNumber)&&enabledAlertPhoto(c,prefs))};
   if(matchesTelegramMarket(market,report)&&(report.messages.length||report.charts.length))
    candidates.push({primary:true,report,frame:primary.frame,close:primary.closed,event:{channel:'telegram',id:['ASSTRADES-V10',market,'ENTRY',primary.frame,primary.closed,primary.action,'telegram'].join(':')}});
  }

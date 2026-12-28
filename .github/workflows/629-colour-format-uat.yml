@@ -1,0 +1,37 @@
+name: 629 approved colour short format isolated regression and Telegram UAT
+on:
+  push:
+    branches: [629-alert-color-format-2026-12-28]
+    paths: ['.github/workflows/629-colour-format-uat.yml']
+permissions:
+  contents: read
+concurrency:
+  group: 629-colour-format-isolated-uat
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-alert-color-format-2026-12-28' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Full 629 offline regression and Worker bundle verification
+        working-directory: bulk03/v10
+        run: |
+          npm ci
+          npm run build:worker
+          npm run check:worker
+          npm test > /tmp/629-regression.log 2>&1 || { tail -n 180 /tmp/629-regression.log; exit 1; }
+          tail -n 16 /tmp/629-regression.log
+          node --test src/github/workerChartPng.test.mjs src/worker/v13ControlAdapter.test.mjs
+      - name: Approved historical BTCUSD BUY and SELL isolated Telegram TEST only
+        env:
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: node bulk03/v10/scripts/629-colour-format-uat.mjs

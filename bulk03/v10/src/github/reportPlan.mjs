@@ -1,8 +1,9 @@
-import {singleTelegramReport629} from './telegramText629.mjs';
+import {singleTelegramReport629,targetLine629} from './telegramText629.mjs';
 import {sizeNetTrade} from '../engine/backtester.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {classify629Event} from './approvedEvents629.mjs';
+import {statusEmoji629} from './chartStatus629.mjs';
 
 // Research scenarios only. A stop wins when both barriers occur in one bar.
 // Live estimates only. Delta India GST applies to both commissions, not notional or funding.
@@ -174,7 +175,7 @@ export function reportParts({market="BTCUSD",strategies,decision,charts,events=[
  if(!actionable)return {messages:[],charts:[],fallback:'',silent:true};
  const stamp=formatIstTimestamp(decision.closed??plan?.closed??nowMs);
  const side=plan?.side==='BUY'?'🔵 BUY / LONG':plan?.side==='SELL'?'🔴 SELL / SHORT':'';
- const label=action==='BUY'||action==='SELL'?'FRESH '+action+' • '+side:action;
+ const label=action==='BUY'||action==='SELL'?'FRESH '+action+' • '+side:statusEmoji629(action)+' '+action;
  const ids=strategies?.join('+')||'WMA12 HIGH/LOW';
  const names=page?.strategy??'';
  const title='629 '+market+' • '+frame+' • '+label+' • '+ids+(names&&names!==ids&&names.length<=160?' / '+names:'');
@@ -203,7 +204,7 @@ export function reportParts({market="BTCUSD",strategies,decision,charts,events=[
  }
  else lines.push('ENTRY CONFIRMED');
  if(plan)lines.push('Entry: '+plan.entry.toFixed(2),'SL: '+plan.stop.toFixed(2),
-  'Target: '+plan.target.toFixed(2));
+  targetLine629(plan),'Target: '+plan.target.toFixed(2));
  lines.push('Auto orders OFF');
  const updates=[];
  const sameCandle=[...new Map(events.filter(e=>e.frame===(plan?.frame??frame)&&e.close===(decision.closed??plan?.closed)).map(e=>[e.message,e])).values()];

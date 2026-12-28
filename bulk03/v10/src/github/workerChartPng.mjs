@@ -1,4 +1,4 @@
-import {drawChartMarkers629,chartNoteLines629,displaySignal629} from './chartStatus629.mjs';
+import {drawChartMarkers629,chartNoteLines629,displaySignal629,directionColor629,ENTRY_COLORS_629} from './chartStatus629.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {chartLabels} from './chartLabels.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
@@ -87,8 +87,10 @@ export async function workerChartPng(chart){
     const signal=p.signal??'WAIT';
     const {text:signalLabel,color:sc}=displaySignal629(p);
 
-    label(x+180,y+10,signalLabel,sc,3);
-    label(x+420,y+10,p.direction??'MIXED',fg,2);
+    rect(x+175,y+4,225,28,sc);
+    label(x+180,y+10,signalLabel,signal==='WAIT'?ink:[255,255,255],3);
+    rect(x+415,y+4,150,28,directionColor629(p.direction??'MIXED'));
+    label(x+420,y+10,p.direction??'MIXED',String(p.direction??'').startsWith('WAIT')?ink:[255,255,255],2);
 
     const c=p.candle;
     const valid=c&&['open','high','low','close'].every(
@@ -165,10 +167,11 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
    label(114,y+21,marketPrice(p.close));
    label(114,y+46,ist(p.closedAt),muted,1);
    label(258,y+14,p.above+'/'+p.total,[20,120,65]);
-   if(p.direction==='MIXED')rect(254,y+40,78,22,[250,210,75]);
-   label(258,y+44,p.direction??'-',p.direction==='LONG'?[20,120,65]:p.direction==='SHORT'?[180,35,45]:ink,2);
+   rect(254,y+40,98,22,directionColor629(p.direction??'WAIT'));
+   label(258,y+44,p.direction??'-',String(p.direction??'').startsWith('WAIT')?ink:[255,255,255],2);
    label(354,y+14,p.below+'/'+p.total,red);
-   label(390,y+44,p.signal??'-',muted,2);
+   const badge=displaySignal629(p);rect(385,y+40,73,22,badge.color);
+   label(390,y+44,badge.text,(p.signal??'WAIT')==='WAIT'?ink:[255,255,255],1);
    label(462,y+26,fmt(p.atr));
    label(576,y+26,(p.phase??'-').replace('FAILED_','FAIL ').replaceAll('_',' '),ink,p.phase?.length>11?1:2);
   });
@@ -190,12 +193,12 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
    rect(0,top,720,42,[237,243,252]);
    label(10,top+8,p.tf,ink,2);
     if(chart.pageNumber===1)label(10,top+20,chart.market??'BTCUSD',ink,1);
-   rect(65,top+4,100,22,direction==='LONG'?(chart.pageNumber===1?ink:green):direction==='SHORT'?bear:amber);
-   label(72,top+5,'MA TREND',direction==='MIXED'?ink:white,1);
-   label(72,top+12,direction,direction==='MIXED'?ink:white,2);
+   rect(65,top+4,100,22,directionColor629(direction));
+   label(72,top+5,'MA TREND',direction.startsWith('WAIT')?ink:white,1);
+   label(72,top+12,direction,direction.startsWith('WAIT')?ink:white,2);
    const {text:signalLabel,color:signalColor}=displaySignal629(p);
-   rect(170,top+4,100,22,signal==='RUNNING'?[0,128,0]:signalColor);
-   label(176,top+8,signalLabel,['BUY','SELL','HOLD','RUNNING','SL','EXIT','TARGET'].includes(signal)?white:ink,2);
+   rect(170,top+4,100,22,signalColor);
+   label(176,top+8,signalLabel,['BUY','SELL','HOLD','RUNNING','SL','EXIT','TARGET','MIXED','T1','T2','T3'].includes(signal)?white:ink,2);
    const headerReason=p.entryReasonText||('RANGE '+phase);
    rect(275,top+4,205,22,[220,230,240]);label(280,top+9,headerReason.slice(0,32),ink,1);
    label(490,top+7,'C '+marketPrice(end.close),end.close>=end.open?blue:red,2);
@@ -245,7 +248,7 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
   for(const level of levels.filter(v=>v>=lo&&v<=hi))for(let x=10;x<plotWidth+8;x+=12)rect(x,Y(level),7,2,muted);
   for(const [name,value] of p.tradeLevels??[]){
    if(!Number.isFinite(value)||value<lo||value>hi)continue;
-   const color=name==='SL'?[220,38,38]:['T1','TARGET'].includes(name)?[0,128,0]:[0,0,255];
+   const color=name==='ENTRY'?ENTRY_COLORS_629.BUY:ENTRY_COLORS_629[name]??ENTRY_COLORS_629.BUY;
    for(let x=10;x<plotWidth+8;x+=12)rect(x,Y(value),7,1,color);
    label(12,Math.max(top+plotTop, Y(value)-9),name+' '+fmt(value),color,1);
   }

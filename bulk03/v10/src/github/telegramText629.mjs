@@ -1,3 +1,4 @@
+import {targetLevels629} from './approvedEvents629.mjs';
 export function cleanTelegramText629(message) {
   if (typeof message !== 'string') return message;
 
@@ -68,4 +69,13 @@ export function alertDisplayText629(value){
   .replace(/\bRESEARCH ONLY\b/gi,'MARKET UPDATE — NOT AN ENTRY SIGNAL')
   .replace(/\bRESEARCH RETEST\b/gi,'RETEST ALERT')
   .replace(/\bRESEARCH(?=\b|_)/gi,'MARKET');
+}
+
+export function targetLine629(plan){
+ const levels=targetLevels629(plan);
+ return [1,2,3].map(n=>{
+  const level=levels.find(t=>t.n===n);
+  const points=level&&Number.isFinite(plan?.entry)?Math.abs(level.price-plan.entry):null;
+  return 'T'+n+': '+(level?level.price.toFixed(2)+(points!==null?' (+'+points.toFixed(2)+' pts)':''):'N/A');
+ }).join(' | ');
 }
