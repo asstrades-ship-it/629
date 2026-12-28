@@ -55,8 +55,249 @@ function waitReason(decision, settings = {}) {
   return labels[reason] ?? String(reason).replaceAll("_", " ");
 }
 
+// src/core/dataValidator.mjs
+var RESOLUTION_MS = Object.freeze({
+  "1m": 60 * 1e3,
+  "3m": 3 * 60 * 1e3,
+  "5m": 5 * 60 * 1e3,
+  "15m": 15 * 60 * 1e3,
+  "30m": 30 * 60 * 1e3,
+  "1h": 60 * 60 * 1e3,
+  "2h": 2 * 60 * 60 * 1e3,
+  "3h": 3 * 60 * 60 * 1e3,
+  "4h": 4 * 60 * 60 * 1e3,
+  "6h": 6 * 60 * 60 * 1e3,
+  "1d": 24 * 60 * 60 * 1e3,
+  "D": 24 * 60 * 60 * 1e3,
+  "1w": 7 * 24 * 60 * 60 * 1e3,
+  "W": 7 * 24 * 60 * 60 * 1e3,
+  "1M": 30 * 24 * 60 * 60 * 1e3,
+  "M": 30 * 24 * 60 * 60 * 1e3
+});
+function validateCandles(candles, {
+  timeframe = "5m",
+  nowMs = Date.now(),
+  maxStaleMs = null,
+  requireClosed = true,
+  allowSynthetic = false
+} = {}) {
+  const tfMs = RESOLUTION_MS[timeframe];
+  if (!tfMs) return { ok: false, state: "WAIT DATA", reason: `UNSUPPORTED_TIMEFRAME:${timeframe}`, candles: [] };
+  if (!Array.isArray(candles) || candles.length === 0) return { ok: false, state: "WAIT DATA", reason: "EMPTY_CANDLES", candles: [] };
+  const seenTs = /* @__PURE__ */ new Set();
+  const normalized = [];
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    if (!c || typeof c !== "object") return { ok: false, state: "WAIT DATA", reason: `MALFORMED_CANDLE_AT_${i}`, candles: [] };
+    if (!allowSynthetic && (c.synthetic === true || c.mock === true || c.random === true || c.source === "synthetic" || c.source === "mock")) {
+      return { ok: false, state: "WAIT DATA", reason: "SYNTHETIC_OR_MOCK_REJECTED_IN_PROD", candles: [] };
+    }
+    const ts = Number(c.ts ?? c.time ?? c.timestamp);
+    const open = Number(c.open);
+    const high = Number(c.high);
+    const low = Number(c.low);
+    const close = Number(c.close);
+    const volume = Number(c.volume);
+    if (!Number.isFinite(ts) || ts <= 0) return { ok: false, state: "WAIT DATA", reason: `INVALID_TIMESTAMP_AT_${i}`, candles: [] };
+    if (![open, high, low, close, volume].every(Number.isFinite) || open <= 0 || high <= 0 || low <= 0 || close <= 0 || volume < 0) {
+      return { ok: false, state: "WAIT DATA", reason: `MALFORMED_OHLCV_AT_${i}`, candles: [] };
+    }
+    if (high < Math.max(open, close) || low > Math.min(open, close) || high < low) {
+      return { ok: false, state: "WAIT DATA", reason: `INVALID_OHLC_BOUNDS_AT_${i}`, candles: [] };
+    }
+    if (ts % tfMs !== 0) return { ok: false, state: "WAIT DATA", reason: `MISALIGNED_TIMESTAMP_AT_${i}`, candles: [] };
+    if (requireClosed && ts + tfMs > nowMs) return { ok: false, state: "WAIT DATA", reason: `UNCLOSED_OR_FUTURE_CANDLE_AT_${i}`, candles: [] };
+    if (seenTs.has(ts)) return { ok: false, state: "WAIT DATA", reason: `DUPLICATE_CANDLE_TS_${ts}`, candles: [] };
+    seenTs.add(ts);
+    if (i > 0) {
+      const prevTs = normalized[i - 1].ts;
+      if (ts < prevTs) return { ok: false, state: "WAIT DATA", reason: `UNSORTED_CANDLES_AT_${i}`, candles: [] };
+      if (ts - prevTs !== tfMs) return { ok: false, state: "WAIT DATA", reason: `MISSING_GAP_CANDLE_BETWEEN_${prevTs}_AND_${ts}`, candles: [] };
+    }
+    normalized.push({ ts, open, high, low, close, volume });
+  }
+  const lastCandle = normalized[normalized.length - 1];
+  const staleThreshold = maxStaleMs ?? tfMs * 3;
+  if (nowMs - (lastCandle.ts + tfMs) > staleThreshold) {
+    return { ok: false, state: "WAIT DATA", reason: "STALE_CANDLE_FEED", candles: [] };
+  }
+  return { ok: true, state: "OK", reason: "VERIFIED", candles: normalized };
+}
+
+// src/core/istTime.mjs
+var IST_OFFSET_MS = 5.5 * 60 * 60 * 1e3;
+var DAY_MS = 24 * 60 * 60 * 1e3;
+var SESSION_START_MINUTES_IST = 5 * 60 + 30;
+function toIstDate(epochMs) {
+  return new Date(Number(epochMs) + IST_OFFSET_MS);
+}
+function formatIstTimestamp(epochMs) {
+  const d = toIstDate(epochMs);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} IST`;
+}
+function getDailySessionStartMs(epochMs) {
+  return Math.floor(Number(epochMs) / DAY_MS) * DAY_MS;
+}
+function getAvwap15mAnchorMs(epochMs) {
+  const fifteenMinMs = 15 * 60 * 1e3;
+  return Math.floor(Number(epochMs) / fifteenMinMs) * fifteenMinMs;
+}
+function getAvwap1hAnchorMs(epochMs) {
+  return Math.floor(Number(epochMs) / 36e5) * 36e5;
+}
+function getAvwap4hAnchorMs(epochMs) {
+  return Math.floor(Number(epochMs) / 144e5) * 144e5;
+}
+function getCalendarPeriodRange(period, epochMs, offsetPeriods = 0) {
+  const p = String(period).toUpperCase();
+  const offset = Number(offsetPeriods) || 0;
+  const d = toIstDate(epochMs);
+  const y = d.getUTCFullYear();
+  const m = d.getUTCMonth();
+  const day3 = d.getUTCDate();
+  if (p === "D") {
+    const start = getDailySessionStartMs(epochMs) + offset * DAY_MS;
+    return { period: "D", startMs: start, endMs: start + DAY_MS };
+  }
+  if (p === "W") {
+    const istMidnight = Date.UTC(y, m, day3);
+    const dow = new Date(istMidnight).getUTCDay();
+    const daysSinceMonday = dow === 0 ? 6 : dow - 1;
+    let weekStart = istMidnight - daysSinceMonday * DAY_MS - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
+    if (epochMs < weekStart) weekStart -= 7 * DAY_MS;
+    weekStart += offset * 7 * DAY_MS;
+    return { period: "W", startMs: weekStart, endMs: weekStart + 7 * DAY_MS };
+  }
+  if (p === "M") {
+    let monthIdx = m;
+    const firstOfMonthSessionStart = Date.UTC(y, monthIdx, 1) - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
+    if (epochMs < firstOfMonthSessionStart) monthIdx -= 1;
+    monthIdx += offset;
+    const startMs = Date.UTC(y, monthIdx, 1) - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
+    const endMs = Date.UTC(y, monthIdx + 1, 1) - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
+    return { period: "M", startMs, endMs };
+  }
+  if (p === "Y") {
+    let yearVal = y;
+    const jan1SessionStart = Date.UTC(yearVal, 0, 1) - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
+    if (epochMs < jan1SessionStart) yearVal -= 1;
+    yearVal += offset;
+    const startMs = Date.UTC(yearVal, 0, 1) - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
+    const endMs = Date.UTC(yearVal + 1, 0, 1) - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
+    return { period: "Y", startMs, endMs };
+  }
+  throw new Error(`UNSUPPORTED_CALENDAR_PERIOD: ${period}`);
+}
+
+// src/github/approvedEvents629.mjs
+function classify629Event(message) {
+  if (typeof message !== "string") return null;
+  message = message.toUpperCase();
+  if (/^EMA200 ALIGNMENT LONG\b/.test(message)) return "MA_CROSSOVER";
+  if (/^EMA200 ALIGNMENT SHORT\b/.test(message)) return "MA_CROSSUNDER";
+  if (/^RETEST_(BUY|SELL)\b/.test(message) || /^(?:VWAP|VWAPC|WMA(?:12|144)[HCL]|EMA21C|EMA(?:50|200)[HCL]) RETEST CONFIRMED (LONG|SHORT)\b/.test(message))
+    return "RETEST";
+  if (/^TARGET ([123]) REACHED\b/.test(message)) return "TARGET_" + message.match(/^TARGET ([123])/)[1];
+  if (/^(WAIT|HOLD|RECOVERY|HISTORICAL|MISSED)\b/.test(message))
+    return null;
+  if (/^WMA12 CLOSE CROSSOVER (ABOVE|UP|BUY)\b/.test(message) || /^VWAP CROSSOVER ABOVE\b/.test(message) || /^[A-Z0-9]+(?:\s*\/\s*[A-Z0-9]+)+ CROSSED ABOVE\b/.test(message))
+    return "MA_CROSSOVER";
+  if (/^WMA12 CLOSE CROSSOVER (BELOW|DOWN|SELL)\b/.test(message) || /^VWAP CROSSOVER BELOW\b/.test(message) || /^[A-Z0-9]+(?:\s*\/\s*[A-Z0-9]+)+ CROSSED BELOW\b/.test(message))
+    return "MA_CROSSUNDER";
+  return null;
+}
+function approved629Events(events, nowMs) {
+  if (!Number.isFinite(nowMs)) return [];
+  const seen = /* @__PURE__ */ new Set();
+  const result = [];
+  for (const event of events ?? []) {
+    const action = classify629Event(event.message);
+    const span = RESOLUTION_MS[event.frame];
+    if (["1m", "3m"].includes(event.frame) && !/^EMA200 ALIGNMENT (LONG|SHORT)\b/i.test(event.message ?? "") && !/^TARGET_[123]$/.test(action ?? "")) continue;
+    if (!action || !span || !Number.isSafeInteger(event.close) || event.close % span !== 0 || event.close > nowMs || nowMs - event.close > 6e5)
+      continue;
+    const eventKey = [
+      event.frame,
+      event.close - span,
+      action
+    ].join(":");
+    const identity = eventKey + ":" + event.message;
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    result.push({ ...event, action, eventKey });
+  }
+  return result.sort((a, b) => a.close - b.close);
+}
+function targetLevels629(plan) {
+  const sign = plan?.side === "BUY" ? 1 : plan?.side === "SELL" ? -1 : 0;
+  const { entry, risk, target } = plan ?? {};
+  if (!sign || ![entry, risk, target].every(Number.isFinite) || risk <= 0 || entry <= 0 || target <= 0 || sign * (target - entry) <= 0) return [];
+  const tolerance = Math.max(1e-8, Math.abs(target) * 1e-12);
+  return [1, 2, 3].flatMap((n) => {
+    const price = entry + sign * risk * n;
+    return price > 0 && sign * (price - target) <= tolerance ? [{ n, price, final: Math.abs(price - target) <= tolerance }] : [];
+  });
+}
+function targetMilestones629({ plan, rows = [], span, decision }) {
+  if (!Number.isSafeInteger(span) || span <= 0 || !Number.isSafeInteger(plan?.closed) || !Number.isFinite(plan?.stop)) return [];
+  const start = rows.findIndex((c) => c.ts === plan.closed);
+  if (start < 0) return [];
+  const sign = plan.side === "BUY" ? 1 : -1, levels = targetLevels629(plan);
+  if (!levels.length) return [];
+  const hit = /* @__PURE__ */ new Set(), out = [];
+  const terminal = ["SL", "EXIT", "TARGET"].includes(decision?.action) ? decision.closed : null;
+  for (let i = start; i < rows.length; i++) {
+    const c = rows[i], at = c.ts + span;
+    if (c.ts !== plan.closed + (i - start) * span || ![c.high, c.low].every(Number.isFinite) || c.high < c.low) return [];
+    if (Number.isFinite(terminal) && at > terminal) break;
+    if ((sign > 0 ? c.low <= plan.stop : c.high >= plan.stop) || at === terminal && decision.action === "SL") break;
+    for (const level of levels) {
+      if (hit.has(level.n) || !(sign > 0 ? c.high >= level.price : c.low <= level.price)) continue;
+      if (level.final && !(at === terminal && decision.action === "TARGET")) continue;
+      hit.add(level.n);
+      out.push({ ...level, closedAt: at });
+    }
+    if (at === terminal) break;
+  }
+  return out;
+}
+function activeTargetEvents629({ decision, previous, rows, settings, nowMs }) {
+  const plan = decision?.completedPlan ?? decision?.plan, span = RESOLUTION_MS[plan?.frame];
+  if (!plan || !previous || plan.market !== previous.market || plan.side !== previous.side || plan.closed !== previous.closed || !span || /^WAIT.DATA/.test(decision.reason ?? "")) return [];
+  const close = Math.floor(nowMs / span) * span;
+  const cursor = previous.managementClosed ?? previous.closed;
+  return targetMilestones629({ plan, rows, span, decision }).filter((m) => m.closedAt === close && m.closedAt > cursor).map((m) => ({
+    frame: plan.frame,
+    close: m.closedAt,
+    message: "TARGET " + m.n + " REACHED | " + plan.side + " | NOT A NEW ENTRY\nOriginal " + plan.side + " candle close: " + formatIstTimestamp(plan.closed) + "\nEntry: " + plan.entry.toFixed(2) + " | T" + m.n + ": " + m.price.toFixed(2) + " | SL: " + plan.stop.toFixed(2) + " | Final target: " + plan.target.toFixed(2)
+  }));
+}
+var fastAlignmentMa629 = Object.freeze(["WMA12H", "WMA12C", "WMA12L", "WMA144H", "WMA144C", "WMA144L", "EMA21C", "EMA50H", "EMA50C", "EMA50L"]);
+function ema200Trend629({ overlays, indicators = [...fastAlignmentMa629, "EMA200C"], index = -1, length } = {}) {
+  const keys3 = fastAlignmentMa629.filter((k) => indicators.includes(k));
+  if (!keys3.length || !indicators.includes("EMA200C")) return "WAIT DATA";
+  const series = (k) => overlays?.[k]?.values;
+  const ref = series("EMA200C"), ma = keys3.map(series);
+  if (!ref?.length || ma.some((a) => !a?.length || a.length !== ref.length) || Number.isSafeInteger(length) && ref.length !== length) return "WAIT DATA";
+  const base = ref.at(index), values = ma.map((a) => a.at(index));
+  if (!Number.isFinite(base) || !values.every(Number.isFinite)) return "WAIT DATA";
+  return values.every((v) => v > base) ? "LONG" : values.every((v) => v < base) ? "SHORT" : "MIXED";
+}
+function fastAlignmentEvent629({ frame, rows, overlays, indicators, index, span, nowMs }) {
+  if (!["1m", "3m"].includes(frame) || !Number.isSafeInteger(index) || index < 1 || rows?.length <= index || span !== RESOLUTION_MS[frame]) return null;
+  const keys3 = fastAlignmentMa629.filter((k) => indicators?.includes(k));
+  if (!keys3.length || !indicators?.includes("EMA200C")) return null;
+  const current = rows[index], prior = rows[index - 1], close = current.ts + span;
+  if (current.ts !== prior.ts + span || close > nowMs || nowMs - close > 3e5) return null;
+  const side = (i) => ema200Trend629({ overlays, indicators, index: i, length: rows.length });
+  const prev = side(index - 1), next = side(index);
+  if (prev === "WAIT DATA" || !["LONG", "SHORT"].includes(next) || next === prev) return null;
+  return { frame, close, message: "EMA200 ALIGNMENT " + next + " | " + keys3.length + "/" + keys3.length + " selected MAs " + (next === "LONG" ? "ABOVE" : "BELOW") + " EMA200 CLOSE " + overlays.EMA200C.values[index].toFixed(2) + " | NOT A NEW ENTRY" };
+}
+
 // src/github/chartStatus629.mjs
-var ENTRY_COLORS_629 = { BUY: [0, 0, 255], SELL: [255, 0, 0], WAIT: [255, 215, 0], HOLD: [0, 128, 0], SL: [255, 0, 0], EXIT: [255, 0, 0], TARGET: [0, 128, 0] };
+var ENTRY_COLORS_629 = { BUY: [0, 0, 255], SELL: [255, 0, 0], WAIT: [255, 215, 0], MIXED: [126, 34, 206], HOLD: [0, 128, 0], SL: [255, 0, 0], EXIT: [234, 88, 12], RUNNING: [0, 128, 0], TARGET: [0, 128, 0], T1: [0, 128, 0], T2: [0, 128, 0], T3: [0, 128, 0] };
 var fmt = (x) => Number.isFinite(x) ? x.toFixed(2) : "-";
 var entryType = (side, reason) => side === "BUY" ? reason === "WMA12_HIGH_BREAKOUT" ? "STRONG LONG" : "LONG" : reason === "WMA12_LOW_BREAKDOWN" ? "STRONG SHORT" : "SHORT";
 function chartEntryReason629(side, reason) {
@@ -78,7 +319,7 @@ function chartEntryReason629(side, reason) {
   }
   return null;
 }
-function chartStatus629({ frame, selected, decision, primary, settings, bar, span, lastClose = 0, eligible = true }) {
+function chartStatus629({ frame, selected, decision, primary, settings, bar, rows = [], span, lastClose = 0, eligible = true }) {
   const at = bar.ts + span;
   const actual = selected ? decision : primary;
   let signal = actual?.action ?? "WAIT";
@@ -96,24 +337,23 @@ function chartStatus629({ frame, selected, decision, primary, settings, bar, spa
   }
   if (signal === "HOLD" && decision?.plan?.managementState === "EXIT_WARNING") reason = "WAIT FOR EXIT";
   const marker = plan && ["BUY", "SELL"].includes(plan.side) && Number.isFinite(plan.entry) && Number.isSafeInteger(plan.closed) ? { side: plan.side, price: plan.entry, closedAt: plan.closed, fresh: plan.closed > lastClose, authorized: selected, completed: true } : null;
-  const terminal = selected && ["SL", "TARGET", "EXIT"].includes(signal) && Number.isSafeInteger(decision.closed) ? { side: signal, price: decision.price, closedAt: decision.closed, fresh: decision.closed > lastClose } : null;
+  const holdSide = signal === "HOLD" ? plan?.side : null;
+  const terminal = selected && ["SL", "TARGET", "EXIT"].includes(signal) && Number.isSafeInteger(decision.closed) ? { side: signal, closeSide: plan?.side, price: decision.price, closedAt: decision.closed, fresh: decision.closed > lastClose } : null;
   const statusText = [selected ? "ENTRY FRAME" : "CHART ONLY", type, reason ?? (signal === "HOLD" ? "ACTIVE CYCLE" : null)].filter(Boolean).join(" / ");
   const terminalAction = ["SL", "TARGET", "EXIT"].includes(signal);
   const tradePrice = terminalAction ? decision?.price : bar.close;
   const points = selected && plan && ["BUY", "SELL"].includes(plan.side) && Number.isFinite(plan.entry) && Number.isFinite(tradePrice) ? (tradePrice - plan.entry) * (plan.side === "BUY" ? 1 : -1) : null;
-  const sign = plan?.side === "BUY" ? 1 : plan?.side === "SELL" ? -1 : 0;
-  const risk = plan?.risk;
-  const t1 = sign && Number.isFinite(plan?.entry) && Number.isFinite(plan?.target) && Number.isFinite(risk) && risk > 0 && (plan.target - plan.entry) * sign > risk ? plan.entry + sign * risk : null;
-  const tradeLevels = selected && plan && !terminalAction ? [["ENTRY", plan.entry], ["T1", t1], ["TARGET", plan.target], ["SL", plan.stop]].filter(([, value]) => Number.isFinite(value)) : [];
-  const levelText = plan ? "ENTRY " + fmt(plan.entry) + "  SL " + fmt(plan.stop) + (Number.isFinite(t1) ? "  T1 " + fmt(t1) : "") + "  TARGET " + fmt(plan.target) + (points === null ? "" : "  PTS " + (points >= 0 ? "+" : "") + fmt(points)) : "";
+  const levels = selected ? targetLevels629(plan) : [];
+  const hits = selected ? targetMilestones629({ plan, rows, span, decision }) : [];
+  const milestoneMarkers = hits.filter((m) => !m.final).map((m) => ({ side: "T" + m.n, price: m.price, closedAt: m.closedAt }));
+  const milestoneMarker = milestoneMarkers[0] ?? null;
+  const tradeLevels = selected && plan && !terminalAction ? [["ENTRY", plan.entry], ...levels.filter((m) => !m.final).map((m) => ["T" + m.n, m.price]), ["TARGET", plan.target], ["SL", plan.stop]].filter(([, value]) => Number.isFinite(value)) : [];
+  const levelText = plan ? "ENTRY " + fmt(plan.entry) + "  SL " + fmt(plan.stop) + levels.filter((m) => !m.final).map((m) => "  T" + m.n + " " + fmt(m.price)).join("") + "  TARGET " + fmt(plan.target) + (points === null ? "" : "  PTS " + (points >= 0 ? "+" : "") + fmt(points)) : "";
   const entryReasonText = selected && plan?.side === signal ? chartEntryReason629(signal, plan.reason) : null;
-  return { entryReasonText, signal, entryType: type, waitReason: reason, statusText, signalMarker: marker, terminalMarker: terminal, levelText, tradeLevels, points, entryAuthorized: selected && ["BUY", "SELL"].includes(signal), signalScope: selected ? "ENTRY" : "CHART_ONLY", signalFresh: !!marker?.fresh };
+  return { entryReasonText, signal, holdSide, entryType: type, waitReason: reason, statusText, signalMarker: marker, terminalMarker: terminal, milestoneMarker, milestoneMarkers, levelText, tradeLevels, points, entryAuthorized: selected && ["BUY", "SELL"].includes(signal), signalScope: selected ? "ENTRY" : "CHART_ONLY", signalFresh: !!marker?.fresh };
 }
-function chartMaTrend629(overlays) {
-  const values = ["WMA12C", "WMA144C", "EMA21C", "EMA50C", "EMA200C"].map((k) => overlays[k]?.values?.at(-1));
-  if (!values.every(Number.isFinite)) return "WAIT DATA";
-  const base = values[4], mas = values.slice(0, 4);
-  return mas.every((x) => x > base) ? "LONG" : mas.every((x) => x < base) ? "SHORT" : "MIXED";
+function chartMaTrend629(overlays, indicators) {
+  return ema200Trend629({ overlays, indicators });
 }
 function chartCrosses629(rows, overlays, span, latest = []) {
   const out = [...latest];
@@ -150,6 +390,18 @@ function chartNoteLines629(retest, breakout) {
   if (rows.length > 2) rows[1] = rows[1].slice(0, 71) + "...";
   return rows.slice(0, 2);
 }
+function displaySignal629(p) {
+  const signal = p?.signal ?? "WAIT";
+  const text = signal === "HOLD" ? p.holdSide === "SELL" ? "HS HOLD" : p.holdSide === "BUY" ? "HB HOLD" : "HOLD" : signal;
+  const color = ENTRY_COLORS_629[signal] ?? ENTRY_COLORS_629.WAIT;
+  return { text, color };
+}
+function directionColor629(direction) {
+  return ENTRY_COLORS_629[direction === "LONG" ? "BUY" : direction === "SHORT" ? "SELL" : direction === "MIXED" ? "MIXED" : "WAIT"];
+}
+function statusEmoji629(status) {
+  return { BUY: "\u{1F535}", LONG: "\u{1F535}", SELL: "\u{1F534}", SHORT: "\u{1F534}", HOLD: "\u{1F7E2}", RUNNING: "\u{1F7E2}", WAIT: "\u{1F7E1}", "WAIT DATA": "\u{1F7E1}", MIXED: "\u{1F7E3}", TARGET: "\u{1F7E9}", TARGET_1: "\u{1F7E9}", TARGET_2: "\u{1F7E9}", TARGET_3: "\u{1F7E9}", SL: "\u{1F6D1}", EXIT: "\u{1F7E0}", RETEST: "\u{1F504}", MA_CROSSOVER: "\u{1F535} \u2197", MA_CROSSUNDER: "\u{1F534} \u2198" }[status] ?? "\u26AA";
+}
 function drawChartMarkers629({ p, rows, span, X, Y, rect, label, top, plotHeight, plotWidth }) {
   const purple = [126, 34, 206], white = [255, 255, 255];
   const crosses = /* @__PURE__ */ new Set();
@@ -157,23 +409,49 @@ function drawChartMarkers629({ p, rows, span, X, Y, rect, label, top, plotHeight
     const i = exactMarkerIndex629(rows, span, event.closedAt);
     if (i < 0 || crosses.has(i)) continue;
     crosses.add(i);
-    const x = X(i), y = Math.max(top, Y(rows[i].high) - 5);
-    rect(x - 3, y - 2, 7, 3, purple);
-    rect(x, y - 5, 1, 9, purple);
+    const x = X(i), y = Math.max(top + 4, Y(rows[i].high) - 5);
+    if (!String(event.pair ?? "").startsWith("PRICE/") && ["ABOVE", "BELOW"].includes(event.direction)) {
+      const up = event.direction === "ABOVE", color = up ? ENTRY_COLORS_629.BUY : ENTRY_COLORS_629.SELL, tag = up ? "CO" : "CU";
+      const tx = Math.max(8, Math.min(plotWidth - 16, x - 8));
+      rect(tx, y - 4, 16, 10, color);
+      label(tx + 2, y - 3, tag, white, 1);
+    } else {
+      rect(x - 3, y - 2, 7, 3, purple);
+      rect(x, y - 5, 1, 9, purple);
+    }
   }
-  for (const marker of [p.signalMarker, p.terminalMarker]) {
+  for (const at of new Set(p.retestMarkers ?? [])) {
+    const i = exactMarkerIndex629(rows, span, at);
+    if (i < 0) continue;
+    const x = X(i), y = Math.max(top + 2, Math.min(top + plotHeight - 10, Y(rows[i].low) + 6));
+    const tx = Math.max(8, Math.min(plotWidth - 16, x - 8));
+    rect(tx, y, 16, 10, ENTRY_COLORS_629.WAIT);
+    label(tx + 2, y + 1, "RT", [23, 41, 72], 1);
+  }
+  const milestoneByCandle = /* @__PURE__ */ new Map();
+  for (const m of p.milestoneMarkers ?? (p.milestoneMarker ? [p.milestoneMarker] : [])) {
+    if (!milestoneByCandle.has(m.closedAt)) milestoneByCandle.set(m.closedAt, { ...m });
+    else milestoneByCandle.get(m.closedAt).side += "/" + m.side;
+  }
+  for (const marker of [p.signalMarker, ...milestoneByCandle.values(), p.terminalMarker]) {
     if (!marker) continue;
     const i = exactMarkerIndex629(rows, span, marker.closedAt);
     if (i < 0) continue;
     const x = X(i), y = Math.max(top + 2, Math.min(top + plotHeight - 10, Y(rows[i].close)));
-    const color = ENTRY_COLORS_629[marker.side] ?? purple;
+    const color = ENTRY_COLORS_629[marker.side] ?? (/^T[123](?:\/T[123])*$/.test(marker.side) ? ENTRY_COLORS_629.T1 : purple);
     rect(x - 6, y - 6, 13, 2, color);
     rect(x - 6, y + 5, 13, 2, color);
     rect(x - 6, y - 4, 2, 9, color);
     rect(x + 5, y - 4, 2, 9, color);
-    const tag = (marker.authorized === false ? "C" : "") + ({ BUY: "B", SELL: "S", TARGET: "TG", EXIT: "EX", SL: "SL" }[marker.side] ?? marker.side), tx = Math.max(8, Math.min(plotWidth - tag.length * 6 - 6, x - 10)), ty = Math.max(top, y - 17);
+    const tag = marker.authorized === false ? marker.side === "BUY" ? "B?" : "S?" : { BUY: "B", SELL: "S", TARGET: "TG", T1: "T1", EXIT: "EX", SL: "SL" }[marker.side] ?? marker.side, tx = Math.max(8, Math.min(plotWidth - tag.length * 6 - 6, x - 10)), ty = Math.max(top, y - (p.terminalMarker?.closedAt === marker.closedAt && /^T[123]/.test(marker.side) ? 29 : 17));
     rect(tx, ty, tag.length * 6 + 4, 10, color);
     label(tx + 2, ty + 1, tag, white, 1);
+    if (marker.closeSide === "BUY" || marker.closeSide === "SELL") {
+      const closeTag = marker.closeSide === "BUY" ? "CB" : "CS", cx = Math.max(8, Math.min(plotWidth - 18, tx + tag.length * 6 + 6));
+      const closeY = Math.min(top + plotHeight - 10, ty + 11);
+      rect(cx, closeY, 16, 10, ENTRY_COLORS_629[marker.closeSide]);
+      label(cx + 2, closeY + 1, closeTag, white, 1);
+    }
   }
 }
 
@@ -299,77 +577,77 @@ function confirmed(msg, photo = false) {
   return Number.isSafeInteger(msg?.message_id) && msg.message_id > 0 && (!photo || msg.photo?.some((p) => p.file_id && p.width > 0 && p.height > 0));
 }
 __name(confirmed, "confirmed");
-var IST_OFFSET_MS = 5.5 * 60 * 60 * 1e3;
-var DAY_MS = 24 * 60 * 60 * 1e3;
-var SESSION_START_MINUTES_IST = 5 * 60 + 30;
-function toIstDate(epochMs) {
-  return new Date(Number(epochMs) + IST_OFFSET_MS);
+var IST_OFFSET_MS2 = 5.5 * 60 * 60 * 1e3;
+var DAY_MS2 = 24 * 60 * 60 * 1e3;
+var SESSION_START_MINUTES_IST2 = 5 * 60 + 30;
+function toIstDate2(epochMs) {
+  return new Date(Number(epochMs) + IST_OFFSET_MS2);
 }
-__name(toIstDate, "toIstDate");
-function formatIstTimestamp(epochMs) {
-  const d = toIstDate(epochMs);
+__name(toIstDate2, "toIstDate");
+function formatIstTimestamp2(epochMs) {
+  const d = toIstDate2(epochMs);
   const pad = /* @__PURE__ */ __name((n) => String(n).padStart(2, "0"), "pad");
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} IST`;
 }
-__name(formatIstTimestamp, "formatIstTimestamp");
-function getDailySessionStartMs(epochMs) {
-  return Math.floor(Number(epochMs) / DAY_MS) * DAY_MS;
+__name(formatIstTimestamp2, "formatIstTimestamp");
+function getDailySessionStartMs2(epochMs) {
+  return Math.floor(Number(epochMs) / DAY_MS2) * DAY_MS2;
 }
-__name(getDailySessionStartMs, "getDailySessionStartMs");
-function getAvwap15mAnchorMs(epochMs) {
+__name(getDailySessionStartMs2, "getDailySessionStartMs");
+function getAvwap15mAnchorMs2(epochMs) {
   const fifteenMinMs = 15 * 60 * 1e3;
   return Math.floor(Number(epochMs) / fifteenMinMs) * fifteenMinMs;
 }
-__name(getAvwap15mAnchorMs, "getAvwap15mAnchorMs");
-function getAvwap1hAnchorMs(epochMs) {
+__name(getAvwap15mAnchorMs2, "getAvwap15mAnchorMs");
+function getAvwap1hAnchorMs2(epochMs) {
   return Math.floor(Number(epochMs) / 36e5) * 36e5;
 }
-__name(getAvwap1hAnchorMs, "getAvwap1hAnchorMs");
-function getAvwap4hAnchorMs(epochMs) {
+__name(getAvwap1hAnchorMs2, "getAvwap1hAnchorMs");
+function getAvwap4hAnchorMs2(epochMs) {
   return Math.floor(Number(epochMs) / 144e5) * 144e5;
 }
-__name(getAvwap4hAnchorMs, "getAvwap4hAnchorMs");
-function getCalendarPeriodRange(period, epochMs, offsetPeriods = 0) {
+__name(getAvwap4hAnchorMs2, "getAvwap4hAnchorMs");
+function getCalendarPeriodRange2(period, epochMs, offsetPeriods = 0) {
   const p = String(period).toUpperCase();
   const offset = Number(offsetPeriods) || 0;
-  const d = toIstDate(epochMs);
+  const d = toIstDate2(epochMs);
   const y = d.getUTCFullYear();
   const m = d.getUTCMonth();
   const day22 = d.getUTCDate();
   if (p === "D") {
-    const start = getDailySessionStartMs(epochMs) + offset * DAY_MS;
-    return { period: "D", startMs: start, endMs: start + DAY_MS };
+    const start = getDailySessionStartMs2(epochMs) + offset * DAY_MS2;
+    return { period: "D", startMs: start, endMs: start + DAY_MS2 };
   }
   if (p === "W") {
     const istMidnight = Date.UTC(y, m, day22);
     const dow = new Date(istMidnight).getUTCDay();
     const daysSinceMonday = dow === 0 ? 6 : dow - 1;
-    let weekStart = istMidnight - daysSinceMonday * DAY_MS - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
-    if (epochMs < weekStart) weekStart -= 7 * DAY_MS;
-    weekStart += offset * 7 * DAY_MS;
-    return { period: "W", startMs: weekStart, endMs: weekStart + 7 * DAY_MS };
+    let weekStart = istMidnight - daysSinceMonday * DAY_MS2 - IST_OFFSET_MS2 + SESSION_START_MINUTES_IST2 * 60 * 1e3;
+    if (epochMs < weekStart) weekStart -= 7 * DAY_MS2;
+    weekStart += offset * 7 * DAY_MS2;
+    return { period: "W", startMs: weekStart, endMs: weekStart + 7 * DAY_MS2 };
   }
   if (p === "M") {
     let monthIdx = m;
-    const firstOfMonthSessionStart = Date.UTC(y, monthIdx, 1) - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
+    const firstOfMonthSessionStart = Date.UTC(y, monthIdx, 1) - IST_OFFSET_MS2 + SESSION_START_MINUTES_IST2 * 60 * 1e3;
     if (epochMs < firstOfMonthSessionStart) monthIdx -= 1;
     monthIdx += offset;
-    const startMs = Date.UTC(y, monthIdx, 1) - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
-    const endMs = Date.UTC(y, monthIdx + 1, 1) - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
+    const startMs = Date.UTC(y, monthIdx, 1) - IST_OFFSET_MS2 + SESSION_START_MINUTES_IST2 * 60 * 1e3;
+    const endMs = Date.UTC(y, monthIdx + 1, 1) - IST_OFFSET_MS2 + SESSION_START_MINUTES_IST2 * 60 * 1e3;
     return { period: "M", startMs, endMs };
   }
   if (p === "Y") {
     let yearVal = y;
-    const jan1SessionStart = Date.UTC(yearVal, 0, 1) - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
+    const jan1SessionStart = Date.UTC(yearVal, 0, 1) - IST_OFFSET_MS2 + SESSION_START_MINUTES_IST2 * 60 * 1e3;
     if (epochMs < jan1SessionStart) yearVal -= 1;
     yearVal += offset;
-    const startMs = Date.UTC(yearVal, 0, 1) - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
-    const endMs = Date.UTC(yearVal + 1, 0, 1) - IST_OFFSET_MS + SESSION_START_MINUTES_IST * 60 * 1e3;
+    const startMs = Date.UTC(yearVal, 0, 1) - IST_OFFSET_MS2 + SESSION_START_MINUTES_IST2 * 60 * 1e3;
+    const endMs = Date.UTC(yearVal + 1, 0, 1) - IST_OFFSET_MS2 + SESSION_START_MINUTES_IST2 * 60 * 1e3;
     return { period: "Y", startMs, endMs };
   }
   throw new Error(`UNSUPPORTED_CALENDAR_PERIOD: ${period}`);
 }
-__name(getCalendarPeriodRange, "getCalendarPeriodRange");
+__name(getCalendarPeriodRange2, "getCalendarPeriodRange");
 function calcWma(values, period) {
   const out = new Array(values.length).fill(null);
   if (!Array.isArray(values) || period <= 0 || values.length < period) return out;
@@ -558,11 +836,11 @@ function computeIndicatorBundle(candles5m, { projectAnchors = false } = {}) {
   const ema21 = calcEma(closes, 21);
   const ema50 = calcEma(closes, 50);
   const ema200 = calcEma(closes, 200);
-  const dailyVwap = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, getDailySessionStartMs);
-  const avwap15m = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, getAvwap15mAnchorMs);
+  const dailyVwap = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, getDailySessionStartMs2);
+  const avwap15m = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, getAvwap15mAnchorMs2);
   const avwap30m = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, (t) => Math.floor(t / 18e5) * 18e5);
-  const avwap1h = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, getAvwap1hAnchorMs);
-  const avwap4h = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, getAvwap4hAnchorMs);
+  const avwap1h = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, getAvwap1hAnchorMs2);
+  const avwap4h = projectAnchors ? null : calcAnchoredVwapSeries(candles5m, getAvwap4hAnchorMs2);
   const rsi14 = calcRsi(closes, 14);
   const adx14 = calcAdx(candles5m, 14);
   const atr14 = calcAtr(candles5m, 14);
@@ -573,7 +851,7 @@ function computeIndicatorBundle(candles5m, { projectAnchors = false } = {}) {
   const span = candles5m[1]?.ts - candles5m[0]?.ts;
   let session = null, high = -Infinity, low = Infinity, first = 0;
   for (let i = 0; i < candles5m.length; i++) {
-    const c = candles5m[i], start = getDailySessionStartMs(c.ts);
+    const c = candles5m[i], start = getDailySessionStartMs2(c.ts);
     if (start !== session) {
       session = start;
       high = -Infinity;
@@ -629,7 +907,7 @@ function consensus(signals) {
 __name(consensus, "consensus");
 function quietTime(settings, ms) {
   if (!settings?.night) return false;
-  const time = formatIstTimestamp(ms).slice(11, 16);
+  const time = formatIstTimestamp2(ms).slice(11, 16);
   const { nightStart: a, nightEnd: b } = settings;
   return a < b ? time >= a && time < b : time >= a || time < b;
 }
@@ -646,7 +924,7 @@ function sessionStudies(histories, now) {
   const cpr = {};
   let previous;
   for (const period of ["D", "W", "M", "Y"]) {
-    const { startMs, endMs } = getCalendarPeriodRange(period, now, -1);
+    const { startMs, endMs } = getCalendarPeriodRange2(period, now, -1);
     const bar = complete(histories["1d"], startMs, endMs, day);
     if (period === "D") previous = bar;
     if (!bar) {
@@ -658,7 +936,7 @@ function sessionStudies(histories, now) {
   }
   const boundary = Math.floor(now / 144e5) * 144e5;
   const four = complete(histories["4h"], boundary - 144e5, boundary, 144e5);
-  const start = getCalendarPeriodRange("D", now).startMs;
+  const start = getCalendarPeriodRange2("D", now).startMs;
   const orb = now >= start + 36e5 ? complete(histories["1h"], start, start + 36e5, 36e5) : null;
   const fib = previous ? Object.fromEntries([0, 0.236, 0.382, 0.5, 0.618, 0.786, 1].map((r) => [r, previous.high - r * (previous.high - previous.low)])) : null;
   return { previous, four, orb, cpr, fib };
@@ -677,7 +955,7 @@ function studyText(data) {
 }
 __name(studyText, "studyText");
 async function annualHistory(daily, market, now, fetchFn = fetch) {
-  const { startMs } = getCalendarPeriodRange("Y", now, -1);
+  const { startMs } = getCalendarPeriodRange2("Y", now, -1);
   const to = daily?.[0]?.ts;
   if (!to || to <= startMs || to - startMs > 500 * day) return daily;
   const url = new URL("https://api.india.delta.exchange/v2/history/candles");
@@ -987,7 +1265,7 @@ function sizeNetTrade({ side, entry, stop, budget, capital, spec, fx, rr, fundin
   return { qty, target, plannedRiskInr: loss * qty };
 }
 __name(sizeNetTrade, "sizeNetTrade");
-var RESOLUTION_MS = Object.freeze({
+var RESOLUTION_MS2 = Object.freeze({
   "1m": 60 * 1e3,
   "3m": 3 * 60 * 1e3,
   "5m": 5 * 60 * 1e3,
@@ -1005,14 +1283,14 @@ var RESOLUTION_MS = Object.freeze({
   "1M": 30 * 24 * 60 * 60 * 1e3,
   "M": 30 * 24 * 60 * 60 * 1e3
 });
-function validateCandles(candles, {
+function validateCandles2(candles, {
   timeframe = "5m",
   nowMs = Date.now(),
   maxStaleMs = null,
   requireClosed = true,
   allowSynthetic = false
 } = {}) {
-  const tfMs = RESOLUTION_MS[timeframe];
+  const tfMs = RESOLUTION_MS2[timeframe];
   if (!tfMs) return { ok: false, state: "WAIT DATA", reason: `UNSUPPORTED_TIMEFRAME:${timeframe}`, candles: [] };
   if (!Array.isArray(candles) || candles.length === 0) return { ok: false, state: "WAIT DATA", reason: "EMPTY_CANDLES", candles: [] };
   const seenTs = /* @__PURE__ */ new Set();
@@ -1054,7 +1332,7 @@ function validateCandles(candles, {
   }
   return { ok: true, state: "OK", reason: "VERIFIED", candles: normalized };
 }
-__name(validateCandles, "validateCandles");
+__name(validateCandles2, "validateCandles");
 function product09(market, p) {
   const n = (x) => typeof x === "number" || typeof x === "string" && /^\d+(\.\d+)?$/.test(x) ? Number(x) : NaN;
   const reject = (detail) => ({ ok: false, market, reason: "INVALID_PRODUCT_DATA", detail });
@@ -1116,7 +1394,7 @@ function alertSizing(side, entry, stop, rr, spec = legacyBtc09) {
 function reportPlan({ market, product, previous, rows, frame, signal, atr, rr, signalOnly = false, nowMs = Date.now() }) {
   const bar = rows?.at(-1);
   if (!bar) return { action: "WAIT", reason: "WAIT_DATA", plan: previous ?? null };
-  const span = RESOLUTION_MS[frame], closed = bar.ts + span;
+  const span = RESOLUTION_MS2[frame], closed = bar.ts + span;
   if (!Number.isFinite(nowMs) || !span || closed > nowMs || rows.some((c, i) => !Number.isSafeInteger(c.ts) || c.ts % span !== 0 || i > 0 && c.ts !== rows[i - 1].ts + span))
     return { action: "WAIT", reason: "WAIT_DATA", plan: previous ?? null };
   if (previous && previous.frame !== frame)
@@ -1249,7 +1527,7 @@ function reportParts({ market = "BTCUSD", strategies, decision, charts, events =
   const { action } = decision;
   const plan = decision.completedPlan ?? decision.plan;
   const actionable = ["BUY", "SELL", "EXIT", "SL", "TARGET"].includes(action);
-  const stamp = formatIstTimestamp(decision.closed ?? (actionable ? plan?.closed : null) ?? nowMs);
+  const stamp = formatIstTimestamp2(decision.closed ?? (actionable ? plan?.closed : null) ?? nowMs);
   const side = plan?.side === "BUY" ? "\u{1F535} BUY / LONG" : plan?.side === "SELL" ? "\u{1F534} SELL / SHORT" : "";
   const label = action === "BUY" || action === "SELL" ? side : action;
   const ids = strategies?.join("+") || "WMA12 HIGH/LOW";
@@ -1259,11 +1537,11 @@ function reportParts({ market = "BTCUSD", strategies, decision, charts, events =
     const heading = String(c.caption ?? "").split("\n")[0].replace(" \u2022 Research", "").slice(0, 100);
     let caption = [title, stamp, heading].filter(Boolean).join("\n");
     const reasons = page?.reasons ?? (actionable ? [decision.reason] : []);
-    const unique = [...new Set(reasons.filter(Boolean))];
-    for (const [i, reason] of unique.entries()) {
+    const unique2 = [...new Set(reasons.filter(Boolean))];
+    for (const [i, reason] of unique2.entries()) {
       const line = (i ? "\n\u2022 " : "\nWAIT \u2014 ") + reason;
       if (caption.length + line.length > 970) {
-        caption += "\n+" + (unique.length - i) + " more";
+        caption += "\n+" + (unique2.length - i) + " more";
         break;
       }
       caption += line;
@@ -1278,10 +1556,10 @@ function reportParts({ market = "BTCUSD", strategies, decision, charts, events =
     const messages = infoEvents.length ? [[
       "AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL",
       "629 " + market + " \u2022 " + frame + " \u2022 INFORMATION ONLY",
-      ...infoEvents.map((e) => e.frame + " " + formatIstTimestamp(e.close) + " \u2022 " + e.message)
+      ...infoEvents.map((e) => e.frame + " " + formatIstTimestamp2(e.close) + " \u2022 " + e.message)
     ].join("\n").slice(0, 3900)] : [];
     const eventClose2 = infoEvents.at(-1)?.close;
-    const eventKey2 = Number.isSafeInteger(eventClose2) ? [frame, eventClose2 - RESOLUTION_MS[frame], "INFO"].join(":") : void 0;
+    const eventKey2 = Number.isSafeInteger(eventClose2) ? [frame, eventClose2 - RESOLUTION_MS2[frame], "INFO"].join(":") : void 0;
     const silent = !messages.length && !selectedPhotos.length;
     return { messages, charts: selectedPhotos, fallback: "", silent, eventKey: eventKey2, eventClose: eventClose2 };
   }
@@ -1289,7 +1567,7 @@ function reportParts({ market = "BTCUSD", strategies, decision, charts, events =
   const lines = [alertHeading, title, "Candle close: " + stamp];
   if (decision.completedPlan) {
     lines.push(side + " \u2022 " + action + " level: " + decision.price.toFixed(2));
-    lines.push("Entry candle close: " + formatIstTimestamp(plan.closed));
+    lines.push("Entry candle close: " + formatIstTimestamp2(plan.closed));
   } else lines.push("ENTRY CONFIRMED");
   if (plan) lines.push(
     "Entry: " + plan.entry.toFixed(2),
@@ -1301,11 +1579,11 @@ function reportParts({ market = "BTCUSD", strategies, decision, charts, events =
   const updates = [];
   for (const event of [...events].sort((a, b) => a.close - b.close)) {
     const target = /BREAK|BROKE|RETEST|TARGET|EXIT|\bSL\b/.test(event.message) ? lines : updates;
-    target.push(event.frame + " " + formatIstTimestamp(event.close) + " " + event.message);
+    target.push(event.frame + " " + formatIstTimestamp2(event.close) + " " + event.message);
   }
   const context = updates.join("\n");
   const eventClose = decision.closed ?? plan?.closed;
-  const eventKey = Number.isSafeInteger(eventClose) ? [frame, eventClose - RESOLUTION_MS[frame], ...decision.completedPlan ? [action] : []].join(":") : void 0;
+  const eventKey = Number.isSafeInteger(eventClose) ? [frame, eventClose - RESOLUTION_MS2[frame], ...decision.completedPlan ? [action] : []].join(":") : void 0;
   return { eventKey, messages: [lines.join("\n").slice(0, 3900)], charts: charts.map((c, i) => ({
     ...c,
     caption: [title, "Event close: " + stamp, context.slice(i * 650, (i + 1) * 650), c.caption].filter(Boolean).join("\n").slice(0, 1e3)
@@ -1313,9 +1591,9 @@ function reportParts({ market = "BTCUSD", strategies, decision, charts, events =
 }
 var STATUS_TFS = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "1d"];
 function timeframeStatus(candles, tf, nowMs = Date.now()) {
-  const span = RESOLUTION_MS[tf];
+  const span = RESOLUTION_MS2[tf];
   if (!STATUS_TFS.includes(tf)) return null;
-  const v = validateCandles(candles, { timeframe: tf, nowMs });
+  const v = validateCandles2(candles, { timeframe: tf, nowMs });
   if (!v.ok || v.candles.length < 200 || v.candles.at(-1).ts !== Math.floor(nowMs / span) * span - span) return null;
   return statusAt(v.candles, tf, computeIndicatorBundle(v.candles), v.candles.length - 1);
 }
@@ -1336,7 +1614,7 @@ __name(statusTransition, "statusTransition");
 var MA_PAIRS = [["wma12", "wma144"], ["wma12", "ema21"], ["wma12", "ema50"], ["wma12", "ema200"], ["wma12", "dailyVwap"], ["ema21", "ema50"], ["ema21", "ema200"], ["ema50", "ema200"]];
 function maCrossovers(market, tf, candles, nowMs = Date.now(), reference) {
   if (!STATUS_TFS.includes(tf)) return [];
-  const v = validateCandles(candles, { timeframe: tf, nowMs }), span = RESOLUTION_MS[tf];
+  const v = validateCandles2(candles, { timeframe: tf, nowMs }), span = RESOLUTION_MS2[tf];
   if (!v.ok || v.candles.length < 201 || v.candles.at(-1).ts !== Math.floor(nowMs / span) * span - span) return [];
   reference ??= commonVwap(tf === "5m" ? v.candles : [], nowMs);
   const b = applyCommonVwap(computeIndicatorBundle(v.candles), reference, v.candles, span, nowMs);
@@ -1379,7 +1657,7 @@ function hlcOverlays(candles, b = computeIndicatorBundle(candles)) {
   for (const [suffix, source, style] of [["H", "high", "solid"], ["C", "close", "solid"], ["L", "low", "solid"]]) {
     let day22 = null, pv = 0, v = 0;
     const values = candles.map((c) => {
-      const d = getDailySessionStartMs(c.ts);
+      const d = getDailySessionStartMs2(c.ts);
       if (d !== day22) {
         day22 = d;
         pv = 0;
@@ -1505,7 +1783,7 @@ function replayRange(candles, tf, b, overlays, onEvent) {
 __name(replayRange, "replayRange");
 var fastFrames = ["1m", "3m"];
 var fiveMinutes = 3e5;
-var anchors = { VWAP_STANDARD: getDailySessionStartMs, AVWAP15M: getAvwap15mAnchorMs, AVWAP30M: (t) => Math.floor(t / 18e5) * 18e5, AVWAP1H: getAvwap1hAnchorMs, AVWAP4H: getAvwap4hAnchorMs };
+var anchors = { VWAP_STANDARD: getDailySessionStartMs2, AVWAP15M: getAvwap15mAnchorMs2, AVWAP30M: (t) => Math.floor(t / 18e5) * 18e5, AVWAP1H: getAvwap1hAnchorMs2, AVWAP4H: getAvwap4hAnchorMs2 };
 function commonVwap(rows, nowMs) {
   const states = {}, out = /* @__PURE__ */ new Map();
   for (const c of [...rows].sort((a, b) => a.ts - b.ts)) {
@@ -1543,7 +1821,7 @@ var defaultObstacleRR = 3;
 function progress629(decision, saved, rows, frame, strategy) {
   const plan = decision.completedPlan ?? decision.plan;
   if (!plan || plan.frame !== frame) return saved?.frame === frame ? saved : null;
-  const { side, entry, stop, closed } = plan, sign = side === "BUY" ? 1 : -1, span = RESOLUTION_MS[frame];
+  const { side, entry, stop, closed } = plan, sign = side === "BUY" ? 1 : -1, span = RESOLUTION_MS2[frame];
   const same = saved?.closed === closed && saved.frame === frame && saved.side === side && saved.entry === entry;
   const state = same ? { ...saved } : { side, entry, stop, closed, frame, strategy, through: closed, best: 0 };
   if (!rows.length && !same) state.incomplete = true;
@@ -1675,7 +1953,7 @@ function alertPage629(decision, ctx, saved, settings) {
 }
 function entryPrices629(trade) {
   return [
-    "Entry: " + trade.entry + " \u2022 " + formatIstTimestamp(trade.closed),
+    "Entry: " + trade.entry + " \u2022 " + formatIstTimestamp2(trade.closed),
     "Original SL: " + trade.stop,
     ...trade.targets.map((t) => "T" + t.rr + ": " + (Number.isFinite(t.price) ? t.price : "N/A"))
   ];
@@ -1683,7 +1961,7 @@ function entryPrices629(trade) {
 function scheduledReport629({ market = "BTCUSD", page, decision, previousAlert, charts, events, settings, tf, nowMs }) {
   const { frame, trade } = page;
   const { action, completedPlan, plan } = decision;
-  const span = RESOLUTION_MS[tf], slot = Math.floor(nowMs / span) * span;
+  const span = RESOLUTION_MS2[tf], slot = Math.floor(nowMs / span) * span;
   const entry = page.fresh && plan?.closed === page.closed && page.closed > slot - span && page.closed <= nowMs;
   const terminal = completedPlan && ["SL", "TARGET", "EXIT"].includes(action);
   const lines = [];
@@ -1691,7 +1969,7 @@ function scheduledReport629({ market = "BTCUSD", page, decision, previousAlert, 
   if (entry || terminal) {
     eventClose = decision.closed ?? plan.closed;
     headline = entry ? (page.opportunity.startsWith("RE-ENTRY") ? "CONFIRMED RE-ENTRY " : "FRESH ") + action : action === "SL" ? "STOP LOSS HIT" : action === "EXIT" ? "STRATEGY EXIT" : "TARGET HIT";
-    lines.push(headline + (terminal ? " \u2022 " + completedPlan.side + " @ " + decision.price : "") + " \u2022 " + formatIstTimestamp(eventClose));
+    lines.push(headline + (terminal ? " \u2022 " + completedPlan.side + " @ " + decision.price : "") + " \u2022 " + formatIstTimestamp2(eventClose));
     if (entry && decision.warning) lines.push("15m master trend warning \u2022 " + decision.warning);
   }
   if ((plan || terminal) && trade && trade.closed === (completedPlan ?? plan).closed) {
@@ -1701,7 +1979,7 @@ function scheduledReport629({ market = "BTCUSD", page, decision, previousAlert, 
       const label = "T" + t.rr + " HIT";
       headline ??= label;
       eventClose ??= slot;
-      lines.push(label + " @ " + t.price + " \u2022 " + formatIstTimestamp(t.hitAt));
+      lines.push(label + " @ " + t.price + " \u2022 " + formatIstTimestamp2(t.hitAt));
     }
   }
   const retests = /* @__PURE__ */ new Map();
@@ -1709,7 +1987,7 @@ function scheduledReport629({ market = "BTCUSD", page, decision, previousAlert, 
     if (e.close <= slot - span || e.close > nowMs || !settings.alertFrames.includes(e.frame)) continue;
     const match = /^RETEST_(BUY|SELL)\b|^(S\d+) [A-Z0-9_]*RETEST/.exec(e.message);
     if (!match) continue;
-    const key = e.frame + " " + formatIstTimestamp(e.close).slice(11, 16);
+    const key = e.frame + " " + formatIstTimestamp2(e.close).slice(11, 16);
     if (!retests.has(key)) retests.set(key, /* @__PURE__ */ new Set());
     retests.get(key).add(match[1] ?? match[2]);
   }
@@ -1721,19 +1999,19 @@ function scheduledReport629({ market = "BTCUSD", page, decision, previousAlert, 
   const information = events.filter((e) => e.close > slot - span && e.close <= nowMs && (/^(?:ASSTRADES PRO \||WMA12 CLOSE CROSSOVER|BREAKOUT\b|BREAKDOWN\b|FAILED_)/.test(e.message) || /crossed (?:ABOVE|BELOW)\b| → /.test(e.message)) && !/^RETEST_(BUY|SELL)\b|RETEST_/.test(e.message));
   for (const e of information) {
     if (e.message.startsWith("WMA12 CLOSE CROSSOVER") || !lines.some((line) => line === e.message))
-      lines.push("INFORMATION ONLY \u2014 " + e.frame + " \u2022 " + formatIstTimestamp(e.close) + " \u2022 " + e.message);
+      lines.push("INFORMATION ONLY \u2014 " + e.frame + " \u2022 " + formatIstTimestamp2(e.close) + " \u2022 " + e.message);
   }
   const targetHit = lines.some((line) => /\bT[1-5] HIT\b/.test(line));
   const wmaCrossEvent = information.some((e) => /WMA12 CLOSE CROSSOVER/.test(e.message));
   const messages = [], photos = [];
   const grid3 = settings.charts && charts.find((c) => !c.mtfEvent && c.panels?.some((p) => groups[0].includes(p.tf)));
   if (grid3 && (settings.every5mStatus !== false || entry || terminal || targetHit || wmaCrossEvent || retests.size > 0)) {
-    const heading = ["629 " + market, headline ?? action, formatIstTimestamp(slot)].join(" \u2022 ");
+    const heading = ["629 " + market, headline ?? action, formatIstTimestamp2(slot)].join(" \u2022 ");
     photos.push({ ...grid3, caption: (heading + "\n" + grid3.caption).slice(0, 1024) });
   }
   const mtfEvent = charts.find((c) => c.mtfEvent);
   if (mtfEvent && (entry || terminal || targetHit || wmaCrossEvent)) {
-    const heading = ["629 " + market, "MTF EVENT", headline ?? "WMA12 CLOSE CROSSOVER", formatIstTimestamp(slot)].join(" \u2022 ");
+    const heading = ["629 " + market, "MTF EVENT", headline ?? "WMA12 CLOSE CROSSOVER", formatIstTimestamp2(slot)].join(" \u2022 ");
     photos.push({ ...mtfEvent, caption: (heading + "\n" + mtfEvent.caption).slice(0, 1024) });
   }
   if (!lines.length) {
@@ -1750,7 +2028,7 @@ function scheduledReport629({ market = "BTCUSD", page, decision, previousAlert, 
   }
   const body = lines.join("\n");
   const summary = charts.find((c) => Array.isArray(c.summary));
-  const closes = summary?.summary.map((p) => p.tf + " " + (Number.isFinite(p.closedAt) && Number.isFinite(p.close) ? p.close + " " + formatIstTimestamp(p.closedAt).slice(5, 16) : "WAIT DATA " + (p.reason ?? ""))).join(" \u2022 ");
+  const closes = summary?.summary.map((p) => p.tf + " " + (Number.isFinite(p.closedAt) && Number.isFinite(p.close) ? p.close + " " + formatIstTimestamp2(p.closedAt).slice(5, 16) : "WAIT DATA " + (p.reason ?? ""))).join(" \u2022 ");
   const caption = ["629 " + market + " \u2022 " + frame, body, page.strategy, closes && "Candle closes IST \u2022 " + closes].filter(Boolean).join("\n");
   if (summary) photos.push({ ...summary, caption: caption.slice(0, 1024) });
   if (entry || terminal || targetHit) {
@@ -1773,7 +2051,7 @@ function scheduledReport629({ market = "BTCUSD", page, decision, previousAlert, 
   } else if (information.length) {
     messages.push(["AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL", "629 " + market + " \u2022 MTF closed-candle events \u2022 INFORMATION ONLY", ...lines, "No entry authorized by these informational events."].join("\n"));
   }
-  const eventKey = entry || terminal ? [frame, eventClose - RESOLUTION_MS[frame], ...terminal ? [action] : []].join(":") : [tf, slot - span, "UPDATE"].join(":");
+  const eventKey = entry || terminal ? [frame, eventClose - RESOLUTION_MS2[frame], ...terminal ? [action] : []].join(":") : [tf, slot - span, "UPDATE"].join(":");
   return { eventOnly: true, silent: false, eventKey, eventClose, headline, body, messages, charts: photos, fallback: "" };
 }
 function telegramMonitor({ dataReasons = {}, market = "BTCUSD", automatic = false, alertLevels = [], previousAlert, histories, changes, nowMs, bundles, overlaysByFrame, vwapReference = commonVwap(histories["5m"] ?? [], nowMs), tf, settings: s, lastCloses = {}, previousPlan, baseDecision }) {
@@ -1787,16 +2065,16 @@ function telegramMonitor({ dataReasons = {}, market = "BTCUSD", automatic = fals
   let pageContext;
   let decision = { action: "WAIT", reason: "WAIT_DATA", plan: previousPlan ?? null };
   const fastCloses = { ...lastCloses };
-  const fresh = /* @__PURE__ */ __name((frame, ts) => ts + RESOLUTION_MS[frame] > Math.floor(nowMs / RESOLUTION_MS[tf]) * RESOLUTION_MS[tf] - RESOLUTION_MS[tf], "fresh");
+  const fresh = /* @__PURE__ */ __name((frame, ts) => ts + RESOLUTION_MS2[frame] > Math.floor(nowMs / RESOLUTION_MS2[tf]) * RESOLUTION_MS2[tf] - RESOLUTION_MS2[tf], "fresh");
   function change(e) {
-    if (!e || !s.alertFrames.includes(e.tf) || !s.alerts.includes(e.pair ? "cross" : "status") || e.ts + RESOLUTION_MS[e.tf] <= (lastCloses[e.tf] ?? 0)) return;
+    if (!e || !s.alertFrames.includes(e.tf) || !s.alerts.includes(e.pair ? "cross" : "status") || e.ts + RESOLUTION_MS2[e.tf] <= (lastCloses[e.tf] ?? 0)) return;
     const message = formatMtfEvent({ ...e, market: e.market ?? market });
-    events.push({ frame: e.tf, close: e.ts + RESOLUTION_MS[e.tf], message });
+    events.push({ frame: e.tf, close: e.ts + RESOLUTION_MS2[e.tf], message });
   }
   __name(change, "change");
   for (const e of changes) if (!fastFrames.includes(e.tf) && fresh(e.tf, e.ts)) change(e);
   for (const frame of /* @__PURE__ */ new Set([...s.frames, ...fastFrames, s.signalTf, ...s.alertFrames, ...s.summary ? STATUS_TFS : [], ...s.charts ? STATUS_TFS : []])) {
-    const visible = s.frames.includes(frame) || s.charts, span = RESOLUTION_MS[frame];
+    const visible = s.frames.includes(frame) || s.charts, span = RESOLUTION_MS2[frame];
     const source = histories[frame];
     const rows = source?.at(-1)?.ts + span <= nowMs ? source : source?.filter((c2) => c2.ts + span <= nowMs);
     const issue = dataReasons[frame] ?? historyWait09(rows, span, Math.floor(nowMs / span) * span);
@@ -1909,7 +2187,7 @@ function telegramMonitor({ dataReasons = {}, market = "BTCUSD", automatic = fals
             closedAt: c.ts + span,
             levels: entries.map(([, v]) => v),
             missing: !entries.length,
-            caption: name + " \u2022 " + frame + " \u2022 " + formatIstTimestamp(c.ts + span) + "\n" + description
+            caption: name + " \u2022 " + frame + " \u2022 " + formatIstTimestamp2(c.ts + span) + "\n" + description
           });
           continue;
         }
@@ -1922,7 +2200,7 @@ function telegramMonitor({ dataReasons = {}, market = "BTCUSD", automatic = fals
           volume: name === "VOLUME",
           study: name,
           plot: series?.slice(-60),
-          caption: name + " \u2022 " + frame + " \u2022 " + formatIstTimestamp(c.ts + span),
+          caption: name + " \u2022 " + frame + " \u2022 " + formatIstTimestamp2(c.ts + span),
           overlays: overlay ? { [name]: { ...overlay, values: (displaySeries[name] ?? overlay.values).slice(-60), color: s.colors?.[name] ?? overlay.color, style: s.styles?.[name] ?? "solid", width: Math.min(5, s.widths[name] ?? 2) } } : {}
         });
       }
@@ -1941,7 +2219,7 @@ function telegramMonitor({ dataReasons = {}, market = "BTCUSD", automatic = fals
     const display = chartStatus629({ frame, selected: frame === s.signalTf, decision, primary: framePrimary, settings: s, bar: c, span, lastClose: lastCloses[frame] ?? 0, eligible });
     const maTrend = chartMaTrend629(o);
     const latestCross = chartCrosses629(rows, o, span, latestMaCrosses(rows, b, span));
-    const priceCrossText = latestCross.filter((e) => Number.isFinite(e.price) && Number.isFinite(e.value)).map((e) => (e.fresh ? "NEW " : "OLD ") + e.pair + " " + e.direction + " " + formatIstTimestamp(e.closedAt) + " PRICE " + fmt2(e.price) + " LINE " + fmt2(e.value) + " DIFF " + fmt2(e.difference)).join(" | ");
+    const priceCrossText = latestCross.filter((e) => Number.isFinite(e.price) && Number.isFinite(e.value)).map((e) => (e.fresh ? "NEW " : "OLD ") + e.pair + " " + e.direction + " " + formatIstTimestamp2(e.closedAt) + " PRICE " + fmt2(e.price) + " LINE " + fmt2(e.value) + " DIFF " + fmt2(e.difference)).join(" | ");
     const directionOf = (events2) => !events2.length ? "N/A" : events2.every((e) => e.direction === "ABOVE") ? "BULL" : events2.every((e) => e.direction === "BELOW") ? "BEAR" : "MIXED";
     const crossDirection = directionOf(latestCross);
     const freshDirection = directionOf(latestCross.filter((e) => e.fresh));
@@ -1955,7 +2233,7 @@ function telegramMonitor({ dataReasons = {}, market = "BTCUSD", automatic = fals
     const baseline = (s.volumeMA === "SMA20" ? b.volSma20 : b.volEma20).at(-2);
     const sourceLabel = (name) => name.endsWith("H") ? "High source" : name.endsWith("L") ? "Low source" : name === "VWAPC" ? "Close-source daily VWAP" : "Close source";
     const details = [
-      frame + " \u2022 " + formatIstTimestamp(c.ts + RESOLUTION_MS[frame]) + " \u2022 " + marketPrice2(c.close),
+      frame + " \u2022 " + formatIstTimestamp2(c.ts + RESOLUTION_MS2[frame]) + " \u2022 " + marketPrice2(c.close),
       "MA TREND: " + maTrend,
       "SIGNAL: " + display.signal + " / " + display.statusText,
       display.levelText,
@@ -1977,7 +2255,7 @@ function telegramMonitor({ dataReasons = {}, market = "BTCUSD", automatic = fals
       direction: maTrend,
       ...display,
       tf: frame,
-      closedAt: c.ts + RESOLUTION_MS[frame],
+      closedAt: c.ts + RESOLUTION_MS2[frame],
       close: c.close,
       above: displayAbove,
       below: displayBelow,
@@ -1996,7 +2274,7 @@ function telegramMonitor({ dataReasons = {}, market = "BTCUSD", automatic = fals
   }
   if (s.charts) for (const group of [STATUS_TFS]) {
     const selected = group.map((t) => panels.find((p) => p.tf === t)).filter(Boolean);
-    if (selected.length) charts.push({ panels: selected, compact: s.layout === "grid", caption: selected.map((p) => p.tf).join(" / ") + " \u2022 Closed candles IST\n" + selected.map((p) => p.missing ? p.tf + " WAIT DATA \u2014 " + dataReasons[p.tf] : p.tf + " \u2022 " + formatIstTimestamp(p.closedAt) + " \u2022 " + marketPrice2(p.close) + " \u2022 MA " + p.above + "/" + p.below + (s.atr ? " \u2022 ATR " + fmt2(p.atr) : "") + " \u2022 " + (p.phase ?? "MA levels")).join("\n") });
+    if (selected.length) charts.push({ panels: selected, compact: s.layout === "grid", caption: selected.map((p) => p.tf).join(" / ") + " \u2022 Closed candles IST\n" + selected.map((p) => p.missing ? p.tf + " WAIT DATA \u2014 " + dataReasons[p.tf] : p.tf + " \u2022 " + formatIstTimestamp2(p.closedAt) + " \u2022 " + marketPrice2(p.close) + " \u2022 MA " + p.above + "/" + p.below + (s.atr ? " \u2022 ATR " + fmt2(p.atr) : "") + " \u2022 " + (p.phase ?? "MA levels")).join("\n") });
   }
   const wmaCrossEvent = events.some((e) => /WMA12 CLOSE CROSSOVER/.test(e.message));
   const mtfEvent = !!decision.plan || pageContext?.evaluated && ["BUY", "SELL"].includes(decision.action) || ["SL", "TARGET", "EXIT"].includes(decision.action) || wmaCrossEvent;
@@ -2020,12 +2298,12 @@ function telegramMonitor({ dataReasons = {}, market = "BTCUSD", automatic = fals
       chart.caption = prefix + "\n" + (chart.caption ?? "");
     }
   }
-  const close = histories[s.signalTf]?.findLast((c) => c.ts + RESOLUTION_MS[s.signalTf] <= nowMs)?.ts + RESOLUTION_MS[s.signalTf];
+  const close = histories[s.signalTf]?.findLast((c) => c.ts + RESOLUTION_MS2[s.signalTf] <= nowMs)?.ts + RESOLUTION_MS2[s.signalTf];
   const report = automatic ? scheduledReport629({ market, page, decision, previousAlert, charts, events, settings: s, tf, nowMs }) : reportParts({ market, page, strategies: s.strategies, decision, charts, events, frame: s.signalTf, nowMs: Number.isFinite(close) ? close : nowMs, details: lines.join("\n") });
-  const triggers = events.sort((a, b) => a.close - b.close).map((e) => e.frame + " " + formatIstTimestamp(e.close) + " \u2022 " + e.message);
+  const triggers = events.sort((a, b) => a.close - b.close).map((e) => e.frame + " " + formatIstTimestamp2(e.close) + " \u2022 " + e.message);
   const fastEvents = events.filter((e) => fastFrames.includes(e.frame));
   const latest = fastEvents.at(-1);
-  const fastSummary = latest ? fastEvents.length + " fast candle event(s) \u2022 " + latest.frame + " " + formatIstTimestamp(latest.close) + " \u2022 " + latest.message : null;
+  const fastSummary = latest ? fastEvents.length + " fast candle event(s) \u2022 " + latest.frame + " " + formatIstTimestamp2(latest.close) + " \u2022 " + latest.message : null;
   return { dataReasons, alertState: page.trade, report, decision, muted: quietTime(s, nowMs), charts, fastCloses, fastSummary, details: s.details, triggered: triggers.length > 0, text: [...s.strategies.length ? [s.strategies.join(" + ")] : [], s.signalTf + " \u2022 " + decision.action + " \u2022 " + (decision.reason ?? decision.price ?? ""), ...triggers, ...lines].join("\n\n") };
 }
 __name(telegramMonitor, "telegramMonitor");
@@ -2455,7 +2733,7 @@ async function executePortableScanner({ env = {}, fetchFn = fetch, nowMs = Date.
     const events = /* @__PURE__ */ new Map(), results = [];
     for (const market of markets) for (const tf of tfs) {
       try {
-        const span = RESOLUTION_MS[tf], end = Math.floor(nowMs / span) * span;
+        const span = RESOLUTION_MS2[tf], end = Math.floor(nowMs / span) * span;
         const url = new URL("/v2/history/candles", INFRASTRUCTURE.deltaIndiaApiBase);
         for (const [k, v] of Object.entries({ symbol: market, resolution: tf, start: (end - 260 * span) / 1e3, end: end / 1e3 })) url.searchParams.set(k, String(v));
         const response = await fetchFn(url.toString(), { signal: AbortSignal.timeout(15e3) });
@@ -2463,7 +2741,7 @@ async function executePortableScanner({ env = {}, fetchFn = fetch, nowMs = Date.
         const body = await response.json();
         if (!Array.isArray(body.result)) throw Error("INVALID_RESPONSE");
         const rows = body.result.map((c) => ({ ...c, ts: Number(c.time) * (Number(c.time) < 1e12 ? 1e3 : 1) })).sort((a, b) => a.ts - b.ts).filter((c) => c.ts < end);
-        const data = validateCandles(rows, { timeframe: tf, nowMs });
+        const data = validateCandles2(rows, { timeframe: tf, nowMs });
         if (!data.ok) throw Error(data.reason);
         if (data.candles.length < 200) throw Error("INSUFFICIENT_WARMUP");
         const candles = data.candles, i = candles.length - 1, bundle = computeIndicatorBundle(candles);
@@ -2571,7 +2849,7 @@ __name(decisionText, "decisionText");
 function collectMaLevels(histories, nowMs = Date.now(), cached) {
   const levels = [], missing = [];
   for (const tf of STATUS_TFS) {
-    const span = RESOLUTION_MS[tf], v = validateCandles(histories[tf], { timeframe: tf, nowMs });
+    const span = RESOLUTION_MS2[tf], v = validateCandles2(histories[tf], { timeframe: tf, nowMs });
     if (!v.ok || v.candles.length < 200 || v.candles.at(-1).ts !== Math.floor(nowMs / span) * span - span) {
       missing.push(tf);
       continue;
@@ -2585,7 +2863,7 @@ function collectMaLevels(histories, nowMs = Date.now(), cached) {
 }
 __name(collectMaLevels, "collectMaLevels");
 function independentEntries(candles, tf, nowMs = Date.now(), cached) {
-  const span = RESOLUTION_MS[tf], v = validateCandles(candles, { timeframe: tf, nowMs });
+  const span = RESOLUTION_MS2[tf], v = validateCandles2(candles, { timeframe: tf, nowMs });
   if (!span || !v.ok || v.candles.length < 201 || v.candles.at(-1).ts !== Math.floor(nowMs / span) * span - span) return [];
   const o = cached ?? hlcOverlays(v.candles), c = v.candles.at(-1), p = v.candles.at(-2);
   return ["WMA12C", "EMA21C"].flatMap((strategy) => {
@@ -2615,13 +2893,13 @@ function masterTrend(histories, nowMs = Date.now(), frames = STATUS_TFS, aggrega
     return out2;
   };
   for (const tf of frames) {
-    const span = RESOLUTION_MS[tf];
+    const span = RESOLUTION_MS2[tf];
     let source = histories?.[tf]?.filter((c) => c.ts + span <= nowMs);
     if (aggregate && tf === "3m") {
-      const direct = validateCandles(source, { timeframe: tf, nowMs });
+      const direct = validateCandles2(source, { timeframe: tf, nowMs });
       if (!direct.ok || direct.candles.length < 201) source = aggregate3m();
     }
-    const v = validateCandles(source, { timeframe: tf, nowMs });
+    const v = validateCandles2(source, { timeframe: tf, nowMs });
     if (!v.ok || v.candles.length < 201 || v.candles.at(-1).ts !== Math.floor(nowMs / span) * span - span) {
       out[tf] = { status: "PENDING", reason: "WAIT_DATA", missing: true };
       continue;
@@ -2642,8 +2920,8 @@ function masterTrend(histories, nowMs = Date.now(), frames = STATUS_TFS, aggrega
   return out;
 }
 function masterTrend15m(histories, nowMs = Date.now(), bundles) {
-  const tf = "15m", span = RESOLUTION_MS[tf], end = Math.floor(nowMs / span) * span;
-  const v = validateCandles((histories?.[tf] ?? []).filter((c) => c.ts + span <= end), { timeframe: tf, nowMs: end });
+  const tf = "15m", span = RESOLUTION_MS2[tf], end = Math.floor(nowMs / span) * span;
+  const v = validateCandles2((histories?.[tf] ?? []).filter((c) => c.ts + span <= end), { timeframe: tf, nowMs: end });
   if (!v.ok || v.candles.length < 201 || v.candles.at(-1).ts !== end - span) return { status: "WAIT DATA", reason: "WAIT_DATA" };
   const rows = v.candles, b = bundles?.get(tf) ?? computeIndicatorBundle(rows), i = rows.length - 1;
   const current = statusAt(rows, tf, b, i), previous = statusAt(rows, tf, b, i - 1);
@@ -2720,7 +2998,7 @@ function entryChecks({ settings, histories, closed, bar, b, side, rr, bundles })
   check("cprFilter", () => above(sessionStudies(histories, closed - 1).cpr.D?.[sign > 0 ? "top" : "bottom"]));
   check("orbFilter", () => above(last("orbByIndex")?.[sign > 0 ? "high" : "low"]));
   check("obstacleFilter", () => {
-    const inputs = Object.fromEntries(STATUS_TFS.map((tf) => [tf, histories[tf]?.filter((c) => c.ts + RESOLUTION_MS[tf] <= closed)]));
+    const inputs = Object.fromEntries(STATUS_TFS.map((tf) => [tf, histories[tf]?.filter((c) => c.ts + RESOLUTION_MS2[tf] <= closed)]));
     const { levels, missing } = collectMaLevels(inputs, closed);
     const distance = last("atr14") * 1.5 * rr;
     if (!Number.isFinite(distance) || !levels.length) return null;
@@ -2733,10 +3011,10 @@ function entryChecks({ settings, histories, closed, bar, b, side, rr, bundles })
   return { checks, trend, obstacles, blocked: failed.length ? failed.some((k) => checks[k] === "WAIT DATA") ? "WAIT_DATA" : failed[0].startsWith("trend") ? "WAIT_MASTER_TREND_CONFIRMATION" : failed[0] === "volumeFilter" ? "LOW_VOLUME" : "WAIT_" + failed[0].replace("Filter", "").toUpperCase() : null };
 }
 function primaryEntry({ histories, tf = "5m", nowMs = Date.now(), rr = 3, settings = {}, bundle, overlays, bundles, selected }) {
-  const s = { ...entryDefaults, ...settings }, span = RESOLUTION_MS[tf], closed = Math.floor(nowMs / span) * span;
+  const s = { ...entryDefaults, ...settings }, span = RESOLUTION_MS2[tf], closed = Math.floor(nowMs / span) * span;
   if (!STATUS_TFS.includes(tf)) return { action: "WAIT", reason: "INVALID_ENTRY_TIMEFRAME", checks: {}, trend: {}, rr };
   const rows = (histories?.[tf] ?? []).filter((c2) => c2.ts + span <= closed);
-  const v = validateCandles(rows, { timeframe: tf, nowMs: closed });
+  const v = validateCandles2(rows, { timeframe: tf, nowMs: closed });
   if (!v.ok || v.candles.length < 201 || v.candles.at(-1)?.ts !== closed - span)
     return { action: "WAIT", reason: "WAIT_DATA", trend: {}, checks: Object.fromEntries(Object.keys(entryDefaults).map((k) => [k, s[k] ? "WAIT DATA" : "OFF"])), rr };
   const c = rows.at(-1), p = rows.at(-2), o = overlays ?? hlcOverlays(rows, bundle);
@@ -2811,7 +3089,7 @@ __name(smartMaPlan, "smartMaPlan");
 function formatMtfEvent(e) {
   const f = /* @__PURE__ */ __name((n) => Number.isFinite(n) ? n.toFixed(2) : "Unavailable", "f");
   const names = { wma12: "WMA12", wma144: "WMA144", ema21: "EMA21", ema50: "EMA50", ema200: "EMA200", dailyVwap: "VWAP" };
-  return ["ASSTRADES PRO | " + e.market + " | " + e.tf, new Date(e.ts + RESOLUTION_MS[e.tf]).toLocaleString("en-GB", { timeZone: "Asia/Kolkata" }) + " IST (closed)", e.pair ? names[e.pair[0]] + " crossed " + e.direction + " " + names[e.pair[1]] : e.previousStatus + " \u2192 " + e.status, "Price: USD " + f(e.price), ...e.pair ? e.pair.map((p, i) => names[p] + ": " + f(e.values[i])) : ["WMA12: " + f(e.wma12), "EMA21: " + f(e.ema21), "ADX: " + f(e.adx)], "Entry: WAIT \u2014 independent indicator event"].join("\n");
+  return ["ASSTRADES PRO | " + e.market + " | " + e.tf, new Date(e.ts + RESOLUTION_MS2[e.tf]).toLocaleString("en-GB", { timeZone: "Asia/Kolkata" }) + " IST (closed)", e.pair ? names[e.pair[0]] + " crossed " + e.direction + " " + names[e.pair[1]] : e.previousStatus + " \u2192 " + e.status, "Price: USD " + f(e.price), ...e.pair ? e.pair.map((p, i) => names[p] + ": " + f(e.values[i])) : ["WMA12: " + f(e.wma12), "EMA21: " + f(e.ema21), "ADX: " + f(e.adx)], "Entry: WAIT \u2014 independent indicator event"].join("\n");
 }
 __name(formatMtfEvent, "formatMtfEvent");
 function dashboardSnapshot(candles, { tf = "15m", market = "BTCUSD", mtf = {} } = {}) {
@@ -2890,7 +3168,7 @@ async function combinedPreview({ automatic = false, market = "BTCUSD", tf = "15m
     return overlaysByFrame.get(t);
   }
   function projected(t) {
-    if (!bundles.has(t)) bundles.set(t, applyCommonVwap(computeIndicatorBundle(histories[t], { projectAnchors: true }), vwapReference, histories[t], RESOLUTION_MS[t], nowMs));
+    if (!bundles.has(t)) bundles.set(t, applyCommonVwap(computeIndicatorBundle(histories[t], { projectAnchors: true }), vwapReference, histories[t], RESOLUTION_MS2[t], nowMs));
     return bundles.get(t);
   }
   for (const t of STATUS_TFS) {
@@ -2900,7 +3178,7 @@ async function combinedPreview({ automatic = false, market = "BTCUSD", tf = "15m
     mtf[t] = { atr, low: price - atr, high: price + atr };
   }
   const snapshot = dashboardSnapshot(candles, { market, tf, mtf });
-  applyCommonVwap(snapshot.series, vwapReference, candles, RESOLUTION_MS[tf], nowMs);
+  applyCommonVwap(snapshot.series, vwapReference, candles, RESOLUTION_MS2[tf], nowMs);
   bundles.set(tf, snapshot.series);
   snapshot.ma.VWAP = snapshot.series.dailyVwap.at(-1);
   const level = snapshot.ma.VWAP;
@@ -2978,7 +3256,7 @@ function addCompletedBar(history, candle, end, span) {
   history.set(ts, row);
 }
 async function loadCompletedCandles(t, { market = "BTCUSD", fetchFn = fetch, nowMs = Date.now(), referenceRows } = {}) {
-  const span = RESOLUTION_MS[t];
+  const span = RESOLUTION_MS2[t];
   if (!span) throw Error("UNSUPPORTED_TF");
   const end = Math.floor(nowMs / span) * span;
   const count = t === "5m" && referenceRows ? 576 : 500;
@@ -2995,13 +3273,13 @@ async function loadCompletedCandles(t, { market = "BTCUSD", fetchFn = fetch, now
     addCompletedBar(history, candle, end, span);
   }
   const rows = [...history.values()].sort((a, b) => a.ts - b.ts);
-  const d = validateCandles(rows, { timeframe: t, nowMs });
+  const d = validateCandles2(rows, { timeframe: t, nowMs });
   if (!d.ok || d.candles.length < 200 || d.candles.at(-1).ts !== end - span)
     throw Object.assign(Error("INVALID_OR_STALE_HISTORY"), { waitReason: historyWait09(rows, span, end) ?? "INVALID OHLCV" });
   if (t === "5m" && referenceRows) referenceRows.push(...d.candles);
   return d.candles.slice(-500);
 }
-var ist = /* @__PURE__ */ __name((ms) => formatIstTimestamp(ms).slice(5, 16) + " IST", "ist");
+var ist = /* @__PURE__ */ __name((ms) => formatIstTimestamp2(ms).slice(5, 16) + " IST", "ist");
 var u32 = /* @__PURE__ */ __name((n) => new Uint8Array([n >>> 24, n >>> 16, n >>> 8, n]), "u32");
 var join = /* @__PURE__ */ __name((...a) => {
   const b = new Uint8Array(a.reduce((n, x) => n + x.length, 0));
@@ -3093,7 +3371,7 @@ function drawAlert629(page, label, rect, digits) {
   const { trade: t, active: active3, current, action } = page;
   const white = [248, 250, 255], soft = [185, 207, 237], blue3 = [125, 211, 252], red3 = [253, 153, 160], gold = [253, 219, 121], card = [30, 52, 102];
   const num = (n) => Number.isFinite(n) ? n.toFixed(digits) : "--";
-  const time = (n) => Number.isFinite(n) ? formatIstTimestamp(n) : "WAIT DATA";
+  const time = (n) => Number.isFinite(n) ? formatIstTimestamp2(n) : "WAIT DATA";
   const sideColor = (s) => s === "BUY" ? blue3 : s === "SELL" ? red3 : gold;
   function line(x, y, value, color = white, width = 674, size = 2) {
     const text = String(value).replaceAll("_", " ");
@@ -3179,7 +3457,7 @@ async function workerChartPng(chart) {
       const xd = p.crossDirection ?? "N/A";
       label(x + 8, y + 80, "X:" + xd, xd === "BEAR" ? bear : xd === "BULL" ? green : xd === "MIXED" ? amber : soft, 2);
       label(x + 8, y + 98, "NEW:" + (p.freshCount ?? 0), soft, 1);
-      if (Number.isFinite(p.closedAt)) label(x + 48, y + 98, formatIstTimestamp(p.closedAt).slice(5, 16), soft, 1);
+      if (Number.isFinite(p.closedAt)) label(x + 48, y + 98, formatIstTimestamp2(p.closedAt).slice(5, 16), soft, 1);
     });
     if (chart.page) drawAlert629(chart.page, label, rect, digits);
     else {
@@ -3304,7 +3582,7 @@ async function workerChartPng(chart) {
       const vol = Math.round((compact ? 110 : 57) * c.volume / peak);
       if (p.volume && vol > 0) rect(x - 3, top + (compact ? 620 : 398) - vol, 7, vol, color);
     });
-    drawChartMarkers629({ p, rows, span: RESOLUTION_MS[p.tf], X, Y, rect, label, top: top + 58, plotHeight: height, plotWidth });
+    drawChartMarkers629({ p, rows, span: RESOLUTION_MS2[p.tf], X, Y, rect, label, top: top + 58, plotHeight: height, plotWidth });
     if (p.volume) {
       label(compact ? 569 : 604, top + (compact ? 520 : 374), p.volumeMA ?? "VOL", muted);
       if (compact && p.volumeStrength) label(569, top + 540, p.volumeStrength + " " + fmt22(p.volumeRatio) + "X", ink, 1);
@@ -3355,7 +3633,7 @@ async function workerChartPng(chart) {
     if (compact) {
       for (const i of [0, Math.floor((rows.length - 1) / 2), rows.length - 1]) {
         const ts = rows[i].ts;
-        if (Number.isFinite(ts)) label(Math.min(plotWidth - 32, Math.max(10, X(i) - 15)), top + 624, formatIstTimestamp(ts).slice(11, 16), muted, 1);
+        if (Number.isFinite(ts)) label(Math.min(plotWidth - 32, Math.max(10, X(i) - 15)), top + 624, formatIstTimestamp2(ts).slice(11, 16), muted, 1);
       }
     }
     if (compact && p.levelText) label(10, top + 650, p.levelText.slice(0, 116), ink, 1);
@@ -3529,7 +3807,7 @@ function reportLevels(rows) {
 __name(reportLevels, "reportLevels");
 function makeReport(rows, tf, mode, now, market, settings) {
   const state = timeframeStatus(rows, tf, now);
-  if (!state || rows.slice(-22).some((c, i, a) => i && c.ts - a[i - 1].ts !== RESOLUTION_MS[tf]))
+  if (!state || rows.slice(-22).some((c, i, a) => i && c.ts - a[i - 1].ts !== RESOLUTION_MS2[tf]))
     throw Error("INVALID_OR_STALE_HISTORY");
   const b = computeIndicatorBundle(rows);
   const { support, resistance, event } = reportLevels(rows);
@@ -3547,14 +3825,14 @@ function makeReport(rows, tf, mode, now, market, settings) {
   }]));
   const caption = [
     "629 " + market + " \xB7 " + tf + " \xB7 " + mode + " \xB7 research only",
-    "Closed " + formatIstTimestamp(end.ts + RESOLUTION_MS[tf]),
+    "Closed " + formatIstTimestamp2(end.ts + RESOLUTION_MS2[tf]),
     state.status + " \xB7 Close " + fmt32(end.close),
     "ATR14 " + fmt32(b.atr14.at(-1)) + " \xB7 RSI14 " + fmt32(b.rsi14.at(-1)) + " \xB7 ADX14 " + fmt32(state.adx),
     "Volume " + fmt32(end.volume) + " \xB7 " + volume,
     "S " + fmt32(support) + " \xB7 R " + fmt32(resistance) + " \xB7 " + event,
     Object.entries(overlays).map(([k, v]) => k + " " + fmt32(v.values.at(-1))).join(" \xB7 ")
   ].join("\n");
-  return { market, tf, closedAt: end.ts + RESOLUTION_MS[tf], atr: settings.atr ? b.atr14.at(-1) : null, volume: settings.volume, candles: rows.slice(-60), overlays, caption, levels: settings.levels ? [support, resistance] : [] };
+  return { market, tf, closedAt: end.ts + RESOLUTION_MS2[tf], atr: settings.atr ? b.atr14.at(-1) : null, volume: settings.volume, candles: rows.slice(-60), overlays, caption, levels: settings.levels ? [support, resistance] : [] };
 }
 __name(makeReport, "makeReport");
 async function sendReports(request, env, headers) {
@@ -3949,75 +4227,6 @@ function withV13Controls(existing) {
 __name(withV13Controls, "withV13Controls");
 var production_entry_default = withV13Controls(legacy_production_default);
 
-// src/core/dataValidator.mjs
-var RESOLUTION_MS2 = Object.freeze({
-  "1m": 60 * 1e3,
-  "3m": 3 * 60 * 1e3,
-  "5m": 5 * 60 * 1e3,
-  "15m": 15 * 60 * 1e3,
-  "30m": 30 * 60 * 1e3,
-  "1h": 60 * 60 * 1e3,
-  "2h": 2 * 60 * 60 * 1e3,
-  "3h": 3 * 60 * 60 * 1e3,
-  "4h": 4 * 60 * 60 * 1e3,
-  "6h": 6 * 60 * 60 * 1e3,
-  "1d": 24 * 60 * 60 * 1e3,
-  "D": 24 * 60 * 60 * 1e3,
-  "1w": 7 * 24 * 60 * 60 * 1e3,
-  "W": 7 * 24 * 60 * 60 * 1e3,
-  "1M": 30 * 24 * 60 * 60 * 1e3,
-  "M": 30 * 24 * 60 * 60 * 1e3
-});
-function validateCandles2(candles, {
-  timeframe = "5m",
-  nowMs = Date.now(),
-  maxStaleMs = null,
-  requireClosed = true,
-  allowSynthetic = false
-} = {}) {
-  const tfMs = RESOLUTION_MS2[timeframe];
-  if (!tfMs) return { ok: false, state: "WAIT DATA", reason: `UNSUPPORTED_TIMEFRAME:${timeframe}`, candles: [] };
-  if (!Array.isArray(candles) || candles.length === 0) return { ok: false, state: "WAIT DATA", reason: "EMPTY_CANDLES", candles: [] };
-  const seenTs = /* @__PURE__ */ new Set();
-  const normalized = [];
-  for (let i = 0; i < candles.length; i++) {
-    const c = candles[i];
-    if (!c || typeof c !== "object") return { ok: false, state: "WAIT DATA", reason: `MALFORMED_CANDLE_AT_${i}`, candles: [] };
-    if (!allowSynthetic && (c.synthetic === true || c.mock === true || c.random === true || c.source === "synthetic" || c.source === "mock")) {
-      return { ok: false, state: "WAIT DATA", reason: "SYNTHETIC_OR_MOCK_REJECTED_IN_PROD", candles: [] };
-    }
-    const ts = Number(c.ts ?? c.time ?? c.timestamp);
-    const open = Number(c.open);
-    const high = Number(c.high);
-    const low = Number(c.low);
-    const close = Number(c.close);
-    const volume = Number(c.volume);
-    if (!Number.isFinite(ts) || ts <= 0) return { ok: false, state: "WAIT DATA", reason: `INVALID_TIMESTAMP_AT_${i}`, candles: [] };
-    if (![open, high, low, close, volume].every(Number.isFinite) || open <= 0 || high <= 0 || low <= 0 || close <= 0 || volume < 0) {
-      return { ok: false, state: "WAIT DATA", reason: `MALFORMED_OHLCV_AT_${i}`, candles: [] };
-    }
-    if (high < Math.max(open, close) || low > Math.min(open, close) || high < low) {
-      return { ok: false, state: "WAIT DATA", reason: `INVALID_OHLC_BOUNDS_AT_${i}`, candles: [] };
-    }
-    if (ts % tfMs !== 0) return { ok: false, state: "WAIT DATA", reason: `MISALIGNED_TIMESTAMP_AT_${i}`, candles: [] };
-    if (requireClosed && ts + tfMs > nowMs) return { ok: false, state: "WAIT DATA", reason: `UNCLOSED_OR_FUTURE_CANDLE_AT_${i}`, candles: [] };
-    if (seenTs.has(ts)) return { ok: false, state: "WAIT DATA", reason: `DUPLICATE_CANDLE_TS_${ts}`, candles: [] };
-    seenTs.add(ts);
-    if (i > 0) {
-      const prevTs = normalized[i - 1].ts;
-      if (ts < prevTs) return { ok: false, state: "WAIT DATA", reason: `UNSORTED_CANDLES_AT_${i}`, candles: [] };
-      if (ts - prevTs !== tfMs) return { ok: false, state: "WAIT DATA", reason: `MISSING_GAP_CANDLE_BETWEEN_${prevTs}_AND_${ts}`, candles: [] };
-    }
-    normalized.push({ ts, open, high, low, close, volume });
-  }
-  const lastCandle = normalized[normalized.length - 1];
-  const staleThreshold = maxStaleMs ?? tfMs * 3;
-  if (nowMs - (lastCandle.ts + tfMs) > staleThreshold) {
-    return { ok: false, state: "WAIT DATA", reason: "STALE_CANDLE_FEED", candles: [] };
-  }
-  return { ok: true, state: "OK", reason: "VERIFIED", candles: normalized };
-}
-
 // src/github/chartLabels.mjs
 var glyphMasks2 = /* @__PURE__ */ new Map();
 var chartAlphabet2 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.-/: +";
@@ -4064,72 +4273,6 @@ function chartLabels2(raw, stride, pw, ph, scale, offset, ink3) {
       }
     }
   };
-}
-
-// src/core/istTime.mjs
-var IST_OFFSET_MS2 = 5.5 * 60 * 60 * 1e3;
-var DAY_MS2 = 24 * 60 * 60 * 1e3;
-var SESSION_START_MINUTES_IST2 = 5 * 60 + 30;
-function toIstDate2(epochMs) {
-  return new Date(Number(epochMs) + IST_OFFSET_MS2);
-}
-function formatIstTimestamp2(epochMs) {
-  const d = toIstDate2(epochMs);
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} IST`;
-}
-function getDailySessionStartMs2(epochMs) {
-  return Math.floor(Number(epochMs) / DAY_MS2) * DAY_MS2;
-}
-function getAvwap15mAnchorMs2(epochMs) {
-  const fifteenMinMs = 15 * 60 * 1e3;
-  return Math.floor(Number(epochMs) / fifteenMinMs) * fifteenMinMs;
-}
-function getAvwap1hAnchorMs2(epochMs) {
-  return Math.floor(Number(epochMs) / 36e5) * 36e5;
-}
-function getAvwap4hAnchorMs2(epochMs) {
-  return Math.floor(Number(epochMs) / 144e5) * 144e5;
-}
-function getCalendarPeriodRange2(period, epochMs, offsetPeriods = 0) {
-  const p = String(period).toUpperCase();
-  const offset = Number(offsetPeriods) || 0;
-  const d = toIstDate2(epochMs);
-  const y = d.getUTCFullYear();
-  const m = d.getUTCMonth();
-  const day3 = d.getUTCDate();
-  if (p === "D") {
-    const start = getDailySessionStartMs2(epochMs) + offset * DAY_MS2;
-    return { period: "D", startMs: start, endMs: start + DAY_MS2 };
-  }
-  if (p === "W") {
-    const istMidnight = Date.UTC(y, m, day3);
-    const dow = new Date(istMidnight).getUTCDay();
-    const daysSinceMonday = dow === 0 ? 6 : dow - 1;
-    let weekStart = istMidnight - daysSinceMonday * DAY_MS2 - IST_OFFSET_MS2 + SESSION_START_MINUTES_IST2 * 60 * 1e3;
-    if (epochMs < weekStart) weekStart -= 7 * DAY_MS2;
-    weekStart += offset * 7 * DAY_MS2;
-    return { period: "W", startMs: weekStart, endMs: weekStart + 7 * DAY_MS2 };
-  }
-  if (p === "M") {
-    let monthIdx = m;
-    const firstOfMonthSessionStart = Date.UTC(y, monthIdx, 1) - IST_OFFSET_MS2 + SESSION_START_MINUTES_IST2 * 60 * 1e3;
-    if (epochMs < firstOfMonthSessionStart) monthIdx -= 1;
-    monthIdx += offset;
-    const startMs = Date.UTC(y, monthIdx, 1) - IST_OFFSET_MS2 + SESSION_START_MINUTES_IST2 * 60 * 1e3;
-    const endMs = Date.UTC(y, monthIdx + 1, 1) - IST_OFFSET_MS2 + SESSION_START_MINUTES_IST2 * 60 * 1e3;
-    return { period: "M", startMs, endMs };
-  }
-  if (p === "Y") {
-    let yearVal = y;
-    const jan1SessionStart = Date.UTC(yearVal, 0, 1) - IST_OFFSET_MS2 + SESSION_START_MINUTES_IST2 * 60 * 1e3;
-    if (epochMs < jan1SessionStart) yearVal -= 1;
-    yearVal += offset;
-    const startMs = Date.UTC(yearVal, 0, 1) - IST_OFFSET_MS2 + SESSION_START_MINUTES_IST2 * 60 * 1e3;
-    const endMs = Date.UTC(yearVal + 1, 0, 1) - IST_OFFSET_MS2 + SESSION_START_MINUTES_IST2 * 60 * 1e3;
-    return { period: "Y", startMs, endMs };
-  }
-  throw new Error(`UNSUPPORTED_CALENDAR_PERIOD: ${period}`);
 }
 
 // src/engine/indicators.mjs
@@ -4345,10 +4488,10 @@ function computeIndicatorBundle2(candles5m, { projectAnchors = false } = {}) {
   const ema21 = calcEma2(closes, 21);
   const ema50 = calcEma2(closes, 50);
   const ema200 = calcEma2(closes, 200);
-  const dailyVwap = projectAnchors ? null : calcAnchoredVwapSeries2(candles5m, getDailySessionStartMs2);
-  const avwap15m = projectAnchors ? null : calcAnchoredVwapSeries2(candles5m, getAvwap15mAnchorMs2);
-  const avwap1h = projectAnchors ? null : calcAnchoredVwapSeries2(candles5m, getAvwap1hAnchorMs2);
-  const avwap4h = projectAnchors ? null : calcAnchoredVwapSeries2(candles5m, getAvwap4hAnchorMs2);
+  const dailyVwap = projectAnchors ? null : calcAnchoredVwapSeries2(candles5m, getDailySessionStartMs);
+  const avwap15m = projectAnchors ? null : calcAnchoredVwapSeries2(candles5m, getAvwap15mAnchorMs);
+  const avwap1h = projectAnchors ? null : calcAnchoredVwapSeries2(candles5m, getAvwap1hAnchorMs);
+  const avwap4h = projectAnchors ? null : calcAnchoredVwapSeries2(candles5m, getAvwap4hAnchorMs);
   const rsi14 = calcRsi2(closes, 14);
   const adx14 = calcAdx2(candles5m, 14);
   const atr14 = calcAtr2(candles5m, 14);
@@ -4359,7 +4502,7 @@ function computeIndicatorBundle2(candles5m, { projectAnchors = false } = {}) {
   const span = candles5m[1]?.ts - candles5m[0]?.ts;
   let session = null, high = -Infinity, low = Infinity, first = 0;
   for (let i = 0; i < candles5m.length; i++) {
-    const c = candles5m[i], start = getDailySessionStartMs2(c.ts);
+    const c = candles5m[i], start = getDailySessionStartMs(c.ts);
     if (start !== session) {
       session = start;
       high = -Infinity;
@@ -4387,9 +4530,9 @@ function calcSma2(values, period) {
 // src/engine/mtfStatus.mjs
 var STATUS_TFS2 = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "1d"];
 function timeframeStatus2(candles, tf, nowMs = Date.now()) {
-  const span = RESOLUTION_MS2[tf];
+  const span = RESOLUTION_MS[tf];
   if (!STATUS_TFS2.includes(tf)) return null;
-  const v = validateCandles2(candles, { timeframe: tf, nowMs });
+  const v = validateCandles(candles, { timeframe: tf, nowMs });
   if (!v.ok || v.candles.length < 200 || v.candles.at(-1).ts !== Math.floor(nowMs / span) * span - span) return null;
   return statusAt2(v.candles, tf, computeIndicatorBundle2(v.candles), v.candles.length - 1);
 }
@@ -4406,7 +4549,7 @@ function statusTransition2(market, previous, current) {
 }
 
 // src/github/workerChartPng.mjs
-var ist2 = (ms) => formatIstTimestamp2(ms);
+var ist2 = (ms) => formatIstTimestamp(ms);
 var u322 = (n) => new Uint8Array([n >>> 24, n >>> 16, n >>> 8, n]);
 var join2 = (...a) => {
   const b = new Uint8Array(a.reduce((n, x) => n + x.length, 0));
@@ -4512,9 +4655,11 @@ async function workerChartPng2(chart) {
         return;
       }
       const signal = p.signal ?? "WAIT";
-      const sc = signal === "BUY" ? blue2 : signal === "SELL" ? red2 : signal === "HOLD" ? green : yellow;
-      label(x + 180, y2 + 10, signal, sc, 3);
-      label(x + 420, y2 + 10, p.direction ?? "MIXED", fg, 2);
+      const { text: signalLabel, color: sc } = displaySignal629(p);
+      rect(x + 175, y2 + 4, 225, 28, sc);
+      label(x + 180, y2 + 10, signalLabel, signal === "WAIT" ? ink2 : [255, 255, 255], 3);
+      rect(x + 415, y2 + 4, 150, 28, directionColor629(p.direction ?? "MIXED"));
+      label(x + 420, y2 + 10, p.direction ?? "MIXED", String(p.direction ?? "").startsWith("WAIT") ? ink2 : [255, 255, 255], 2);
       const c = p.candle;
       const valid = c && ["open", "high", "low", "close"].every(
         (k) => Number.isFinite(c[k])
@@ -4609,7 +4754,7 @@ async function workerChartPng2(chart) {
       y += 32;
     });
     y += 10;
-    label(12, y, "INDICATOR DETAILS / RESEARCH ONLY", fg, 2);
+    label(12, y, "INDICATOR DETAILS / MARKET UPDATE", fg, 2);
     y += 25;
     for (const line of detailRows) {
       label(12, y, line, fg, 2);
@@ -4628,10 +4773,12 @@ async function workerChartPng2(chart) {
       label(114, y + 21, marketPrice2(p.close));
       label(114, y + 46, ist2(p.closedAt), muted2, 1);
       label(258, y + 14, p.above + "/" + p.total, [20, 120, 65]);
-      if (p.direction === "MIXED") rect(254, y + 40, 78, 22, [250, 210, 75]);
-      label(258, y + 44, p.direction ?? "-", p.direction === "LONG" ? [20, 120, 65] : p.direction === "SHORT" ? [180, 35, 45] : ink2, 2);
+      rect(254, y + 40, 98, 22, directionColor629(p.direction ?? "WAIT"));
+      label(258, y + 44, p.direction ?? "-", String(p.direction ?? "").startsWith("WAIT") ? ink2 : [255, 255, 255], 2);
       label(354, y + 14, p.below + "/" + p.total, red2);
-      label(390, y + 44, p.signal ?? "-", muted2, 2);
+      const badge = displaySignal629(p);
+      rect(385, y + 40, 73, 22, badge.color);
+      label(390, y + 44, badge.text, (p.signal ?? "WAIT") === "WAIT" ? ink2 : [255, 255, 255], 1);
       label(462, y + 26, fmt3(p.atr));
       label(576, y + 26, (p.phase ?? "-").replace("FAILED_", "FAIL ").replaceAll("_", " "), ink2, p.phase?.length > 11 ? 1 : 2);
     });
@@ -4658,11 +4805,12 @@ async function workerChartPng2(chart) {
       rect(0, top, 720, 42, [237, 243, 252]);
       label(10, top + 8, p.tf, ink2, 2);
       if (chart.pageNumber === 1) label(10, top + 20, chart.market ?? "BTCUSD", ink2, 1);
-      rect(65, top + 4, 100, 22, direction === "LONG" ? chart.pageNumber === 1 ? ink2 : green : direction === "SHORT" ? bear : amber);
-      label(72, top + 5, "MA TREND", direction === "MIXED" ? ink2 : white, 1);
-      label(72, top + 12, direction, direction === "MIXED" ? ink2 : white, 2);
-      rect(170, top + 4, 100, 22, signal === "BUY" ? blue2 : signal === "SELL" ? red2 : signal === "HOLD" || signal === "RUNNING" || signal === "TARGET" ? [0, 128, 0] : signal === "SL" || signal === "EXIT" ? red2 : [255, 215, 0]);
-      label(176, top + 8, signal, ["BUY", "SELL", "HOLD", "RUNNING", "SL", "EXIT", "TARGET"].includes(signal) ? white : ink2, 2);
+      rect(65, top + 4, 100, 22, directionColor629(direction));
+      label(72, top + 5, "MA TREND", direction.startsWith("WAIT") ? ink2 : white, 1);
+      label(72, top + 12, direction, direction.startsWith("WAIT") ? ink2 : white, 2);
+      const { text: signalLabel, color: signalColor } = displaySignal629(p);
+      rect(170, top + 4, 100, 22, signalColor);
+      label(176, top + 8, signalLabel, ["BUY", "SELL", "HOLD", "RUNNING", "SL", "EXIT", "TARGET", "MIXED", "T1", "T2", "T3"].includes(signal) ? white : ink2, 2);
       const headerReason = p.entryReasonText || "RANGE " + phase;
       rect(275, top + 4, 205, 22, [220, 230, 240]);
       label(280, top + 9, headerReason.slice(0, 32), ink2, 1);
@@ -4715,7 +4863,7 @@ async function workerChartPng2(chart) {
     for (const level of levels.filter((v) => v >= lo && v <= hi)) for (let x = 10; x < plotWidth + 8; x += 12) rect(x, Y(level), 7, 2, muted2);
     for (const [name, value] of p.tradeLevels ?? []) {
       if (!Number.isFinite(value) || value < lo || value > hi) continue;
-      const color = name === "SL" ? [220, 38, 38] : ["T1", "TARGET"].includes(name) ? [0, 128, 0] : [0, 0, 255];
+      const color = name === "ENTRY" ? ENTRY_COLORS_629.BUY : ENTRY_COLORS_629[name] ?? ENTRY_COLORS_629.BUY;
       for (let x = 10; x < plotWidth + 8; x += 12) rect(x, Y(value), 7, 1, color);
       label(12, Math.max(top + plotTop, Y(value) - 9), name + " " + fmt3(value), color, 1);
     }
@@ -4736,7 +4884,7 @@ async function workerChartPng2(chart) {
         }
       }
     }
-    drawChartMarkers629({ p, rows, span: RESOLUTION_MS2[p.tf], X, Y, rect, label, top: top + plotTop, plotHeight: height, plotWidth });
+    drawChartMarkers629({ p, rows, span: RESOLUTION_MS[p.tf], X, Y, rect, label, top: top + plotTop, plotHeight: height, plotWidth });
     rows.forEach((c, i) => {
       const x = X(i), color = c.close >= c.open ? blue2 : red2;
       rect(x, Y(c.high), 1, Y(c.low) - Y(c.high) + 1, color);
@@ -4805,7 +4953,7 @@ async function workerChartPng2(chart) {
     if (compact && !hd) {
       for (const i of [0, Math.floor((rows.length - 1) / 2), rows.length - 1]) {
         const ts = rows[i].ts;
-        if (Number.isFinite(ts)) label(Math.min(plotWidth - 32, Math.max(10, X(i) - 15)), top + 400, formatIstTimestamp2(ts).slice(11, 16), muted2, 1);
+        if (Number.isFinite(ts)) label(Math.min(plotWidth - 32, Math.max(10, X(i) - 15)), top + 400, formatIstTimestamp(ts).slice(11, 16), muted2, 1);
       }
       rect(0, top + 420, 720, 120, [250, 252, 254]);
       if (chart.historicalTest && index === 0) label(10, top + 532, "629 HISTORICAL TEST - NOT A LIVE SIGNAL", muted2, 1);
@@ -4901,7 +5049,33 @@ var hybridSlot = (now) => Math.floor(now / interval) * interval;
 var hybridEnabled = (env) => env.HYBRID_FREE_MODE === "true";
 var configured = (env) => hybridEnabled(env) && typeof env.GITHUB_DISPATCH_TOKEN === "string" && env.GITHUB_DISPATCH_TOKEN.length >= 32 && typeof env.CONTROL_TOKEN === "string" && env.CONTROL_TOKEN.length >= 32 && !!env.CONTROL_DB;
 var safe = (s) => s?.account === "ASSTRADES" && s.mode === "GITHUB_ACTIVE" && s.researchOnly === true && s.autoOrders === false && s.liveDelivery === false && ["5m", "15m"].includes(s.tf);
-async function dispatchHybrid(event, env, ctx, { fetchFn = fetch, now = Date.now(), manualTest = false } = {}) {
+function classifyDispatch(status) {
+  if (status >= 200 && status < 300) return "ACCEPTED";
+  if (status === 401) return "AUTHENTICATION_REJECTED";
+  if (status === 403) return "PERMISSION_OR_POLICY_REJECTED";
+  if (status === 404) return "REPOSITORY_OR_WORKFLOW_UNAVAILABLE";
+  if (status === 422) return "INVALID_DISPATCH_INPUT";
+  if (status === 429) return "RATE_LIMITED";
+  if (status >= 500 && status < 600) return "GITHUB_UPSTREAM_ERROR";
+  return "HTTP_REJECTED";
+}
+function publishDiagnostic(logFn, slot, manualTest, result) {
+  try {
+    logFn(JSON.stringify({
+      event: "629_HYBRID_DISPATCH",
+      slot,
+      manualTest: !!manualTest,
+      dispatched: result.dispatched,
+      status: result.status ?? null,
+      reason: result.reason,
+      diagnostic: result.diagnostic,
+      autoOrders: false
+    }));
+  } catch {
+  }
+  return result;
+}
+async function dispatchHybrid(event, env, ctx, { fetchFn = fetch, now = Date.now(), manualTest = false, logFn = (message) => console.info(message) } = {}) {
   const task = (async () => {
     if (!configured(env)) return { dispatched: false, reason: "HYBRID_NOT_CONFIGURED" };
     const store = backgroundStore2(env.CONTROL_DB);
@@ -4917,9 +5091,9 @@ async function dispatchHybrid(event, env, ctx, { fetchFn = fetch, now = Date.now
         headers: { Authorization: "Bearer " + env.GITHUB_DISPATCH_TOKEN, Accept: "application/vnd.github+json", "Content-Type": "application/json", "User-Agent": "ASSTRADES-629", "X-GitHub-Api-Version": "2022-11-28" },
         body: JSON.stringify({ ref: "main", inputs: manualTest ? { confirm_telegram_test: "true" } : { hybrid_slot: String(slot) } })
       });
-      return { dispatched: r.ok, status: r.status, reason: r.ok ? "ACCEPTED" : "DISPATCH_REJECTED" };
-    } catch {
-      return { dispatched: false, reason: "DISPATCH_NETWORK_FAILURE" };
+      return publishDiagnostic(logFn, slot, manualTest, { dispatched: r.ok, status: r.status, reason: r.ok ? "ACCEPTED" : "DISPATCH_REJECTED", diagnostic: classifyDispatch(r.status) });
+    } catch (e) {
+      return publishDiagnostic(logFn, slot, manualTest, { dispatched: false, reason: "DISPATCH_NETWORK_FAILURE", diagnostic: e?.name === "TimeoutError" || e?.name === "AbortError" ? "TIMEOUT_OR_ABORT" : "NETWORK_OR_FETCH_ERROR" });
     }
   })();
   ctx?.waitUntil?.(task);
@@ -5116,32 +5290,61 @@ function splitTelegramReport629(heading, market, body, limit = 3900) {
     return prefix + label + "\n" + chunk3;
   });
 }
+function singleTelegramReport629(heading, market, body, limit = 3900) {
+  const prefix = heading + "\n629 " + market + "\n";
+  const suffix = "\nAdditional chart detail omitted.";
+  if (!Number.isSafeInteger(limit) || limit - prefix.length - suffix.length < 100) throw Error("INVALID_REPORT_LIMIT");
+  const text = String(body ?? "");
+  if (prefix.length + text.length <= limit) return [prefix + text];
+  const capacity = limit - prefix.length - suffix.length;
+  let cut = text.lastIndexOf("\n", capacity);
+  if (cut < capacity / 2) cut = capacity;
+  const last = text.charCodeAt(cut - 1);
+  if (last >= 55296 && last <= 56319) cut--;
+  return [prefix + text.slice(0, cut).trimEnd() + suffix];
+}
+function alertDisplayText629(value) {
+  if (typeof value !== "string") return value;
+  return value.replace(/\bRESEARCH TEST\b/gi, "TEST ALERT").replace(/\bAUTOMATIC RESEARCH\b/gi, "629 MARKET ALERT").replace(/\bRESEARCH ONLY\b/gi, "MARKET UPDATE \u2014 NOT AN ENTRY SIGNAL").replace(/\bRESEARCH RETEST\b/gi, "RETEST ALERT").replace(/\bRESEARCH(?=\b|_)/gi, "MARKET");
+}
+function targetLine629(plan) {
+  const levels = targetLevels629(plan);
+  return [1, 2, 3].map((n) => {
+    const level = levels.find((t) => t.n === n);
+    const points = level && Number.isFinite(plan?.entry) ? Math.abs(level.price - plan.entry) : null;
+    return "T" + n + ": " + (level ? level.price.toFixed(2) + (points !== null ? " (+" + points.toFixed(2) + " pts)" : "") : "N/A");
+  }).join(" | ");
+}
 
 // src/github/telegramClient.mjs
-function telegramClient2({ botToken, chatId, fetchFn = fetch, renderChart }) {
+function telegramClient2({ botToken, chatId, fetchFn = fetch, renderChart, entryRetry = false, compactRetry = false, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   const api = "https://api.telegram.org/bot" + encodeURIComponent(String(botToken).trim()) + "/";
-  async function call(method, body) {
+  async function once(method, body) {
     const multipart = body instanceof FormData;
     let response, data;
     try {
       response = await fetchFn(api + method, {
         method: "POST",
         redirect: "manual",
-        signal: AbortSignal.timeout(15e3),
+        signal: AbortSignal.timeout((entryRetry || compactRetry) && method === "sendPhoto" ? 25e3 : 15e3),
         ...multipart ? { body } : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
       });
       data = await response.json();
     } catch {
-      throw Object.assign(Error("TELEGRAM_HTTP_FAILURE"), { uncertain: method !== "getMe", retry: method === "getMe" });
+      throw Object.assign(Error("TELEGRAM_HTTP_FAILURE"), { uncertain: method !== "getMe", retry: method === "getMe", ...entryRetry || compactRetry ? { telegramDiagnostic: { method, reason: "NETWORK_OR_RESPONSE_FAILURE" } } : {} });
     }
     if (!response.ok || data?.ok !== true) {
       const code = Number(data?.error_code ?? response.status);
       const rateLimited = code === 429, serverFailure = code >= 500;
+      const photoProcessing = compactRetry && method === "sendPhoto" && response.status === 400 && data?.ok === false && Number(data.error_code) === 400 && /IMAGE_PROCESS_FAILED|failed to process (?:the )?image/i.test(String(data.description ?? ""));
       throw Object.assign(Error(response.ok ? "TELEGRAM_REJECTED" : "TELEGRAM_HTTP_FAILURE"), {
         // Only an explicit 429 rejection is safe to retry. Network loss and 5xx
         // responses may follow acceptance, so quarantine the current part.
         uncertain: method !== "getMe" && (!data || data?.ok !== false || serverFailure),
-        retry: rateLimited || method === "getMe" && serverFailure,
+        retry: rateLimited || photoProcessing || method === "getMe" && serverFailure,
+        photoProcessing,
+        explicitRateLimit: rateLimited && response.status === 429 && data?.ok === false && Number(data?.error_code) === 429,
+        ...entryRetry || compactRetry ? { telegramDiagnostic: { method, httpStatus: response.status, apiCode: Number.isInteger(code) ? code : void 0, reason: rateLimited ? "RATE_LIMIT" : photoProcessing ? "IMAGE_PROCESSING" : serverFailure ? "SERVER_FAILURE" : "REJECTED" } } : {},
         delay: Math.max(0, Number(data?.parameters?.retry_after) || 0) * 1e3
       });
     }
@@ -5152,18 +5355,42 @@ function telegramClient2({ botToken, chatId, fetchFn = fetch, renderChart }) {
     }
     return data.result;
   }
+  async function call(method, body) {
+    let attempt = 0;
+    for (; ; ) {
+      try {
+        return await once(method, body);
+      } catch (error) {
+        if (!(entryRetry || compactRetry) || attempt >= 1 || !error.retry || error.uncertain || method !== "getMe" && !error.explicitRateLimit && !error.photoProcessing) throw error;
+        const delay = Math.max(1e3, error.delay ?? 0);
+        if (!Number.isFinite(delay) || delay > 15e3) throw error;
+        attempt++;
+        await sleep(delay);
+      }
+    }
+  }
   return {
     async verify() {
       if (!botToken?.trim() || !chatId) throw Object.assign(Error("NOT_CONFIGURED"), { retry: true });
       const bot = await call("getMe", {});
       if (bot?.username?.toLowerCase() !== "asstradesbot") throw Error("BOT_ISOLATION");
     },
-    text: (message) => call("sendMessage", { chat_id: chatId, text: message }),
+    text: (message) => call("sendMessage", { chat_id: chatId, text: alertDisplayText629(message) }),
     async photo(frame) {
-      const png = await renderChart(frame);
+      let png;
+      try {
+        png = await renderChart(frame);
+      } catch (error) {
+        if (!compactRetry) throw error;
+        try {
+          png = await renderChart(frame);
+        } catch {
+          throw Object.assign(Error("PHOTO_RENDER_FAILED"), { telegramDiagnostic: { method: "sendPhoto", reason: "RENDER_FAILURE" } });
+        }
+      }
       const form = new FormData();
       form.set("chat_id", String(chatId));
-      form.set("caption", frame.caption ?? "ASSTRADES " + (frame.market ?? "BTCUSD") + " | Research candle chart");
+      form.set("caption", alertDisplayText629(frame.caption ?? "ASSTRADES " + (frame.market ?? "BTCUSD") + " | Market candle chart").slice(0, 1024));
       form.set("photo", new Blob([png], { type: "image/png" }), "btc-chart.png");
       return call("sendPhoto", form);
     }
@@ -5199,7 +5426,7 @@ function consensus2(signals) {
 }
 function quietTime2(settings, ms) {
   if (!settings?.night) return false;
-  const time = formatIstTimestamp2(ms).slice(11, 16);
+  const time = formatIstTimestamp(ms).slice(11, 16);
   const { nightStart: a, nightEnd: b } = settings;
   return a < b ? time >= a && time < b : time >= a || time < b;
 }
@@ -5214,7 +5441,7 @@ function sessionStudies2(histories, now) {
   const cpr = {};
   let previous;
   for (const period of ["D", "W", "M", "Y"]) {
-    const { startMs, endMs } = getCalendarPeriodRange2(period, now, -1);
+    const { startMs, endMs } = getCalendarPeriodRange(period, now, -1);
     const bar = complete2(histories["1d"], startMs, endMs, day2);
     if (period === "D") previous = bar;
     if (!bar) {
@@ -5226,7 +5453,7 @@ function sessionStudies2(histories, now) {
   }
   const boundary = Math.floor(now / 144e5) * 144e5;
   const four = complete2(histories["4h"], boundary - 144e5, boundary, 144e5);
-  const start = getCalendarPeriodRange2("D", now).startMs;
+  const start = getCalendarPeriodRange("D", now).startMs;
   const orb = now >= start + 36e5 ? complete2(histories["1h"], start, start + 36e5, 36e5) : null;
   const fib = previous ? Object.fromEntries([0, 0.236, 0.382, 0.5, 0.618, 0.786, 1].map((r) => [r, previous.high - r * (previous.high - previous.low)])) : null;
   return { previous, four, orb, cpr, fib };
@@ -5285,42 +5512,6 @@ function volumeStrength2(candles, { tf, nowMs = Date.now(), volumeMA = "SMA20" }
   return { status: "OK", tf, candleTs: closed[20].ts, ratio, averageVolume: baseline, volumeMA, strength: ratio < 0.8 ? "WEAK" : ratio < 1.2 ? "NORMAL" : ratio < 1.5 ? "STRONG" : "VERY_STRONG", informationalOnly: true };
 }
 
-// src/github/approvedEvents629.mjs
-function classify629Event(message) {
-  if (typeof message !== "string") return null;
-  message = message.toUpperCase();
-  if (/^RETEST_(BUY|SELL)\b/.test(message) || /^(?:VWAP|VWAPC|WMA(?:12|144)[HCL]|EMA21C|EMA(?:50|200)[HCL]) RETEST CONFIRMED (LONG|SHORT)\b/.test(message))
-    return "RETEST";
-  if (/^(WAIT|HOLD|RECOVERY|HISTORICAL|MISSED)\b/.test(message))
-    return null;
-  if (/^WMA12 CLOSE CROSSOVER (ABOVE|UP|BUY)\b/.test(message) || /^VWAP CROSSOVER ABOVE\b/.test(message) || /^[A-Z0-9]+(?:\s*\/\s*[A-Z0-9]+)+ CROSSED ABOVE\b/.test(message))
-    return "MA_CROSSOVER";
-  if (/^WMA12 CLOSE CROSSOVER (BELOW|DOWN|SELL)\b/.test(message) || /^VWAP CROSSOVER BELOW\b/.test(message) || /^[A-Z0-9]+(?:\s*\/\s*[A-Z0-9]+)+ CROSSED BELOW\b/.test(message))
-    return "MA_CROSSUNDER";
-  return null;
-}
-function approved629Events(events, nowMs) {
-  if (!Number.isFinite(nowMs)) return [];
-  const seen = /* @__PURE__ */ new Set();
-  const result = [];
-  for (const event of events ?? []) {
-    const action = classify629Event(event.message);
-    const span = RESOLUTION_MS2[event.frame];
-    if (!action || !span || !Number.isSafeInteger(event.close) || event.close % span !== 0 || event.close > nowMs || nowMs - event.close > 6e5)
-      continue;
-    const eventKey = [
-      event.frame,
-      event.close - span,
-      action
-    ].join(":");
-    const identity = eventKey + ":" + event.message;
-    if (seen.has(identity)) continue;
-    seen.add(identity);
-    result.push({ ...event, action, eventKey });
-  }
-  return result.sort((a, b) => a.close - b.close);
-}
-
 // src/github/eventReports629.mjs
 function primaryCandle629(decision, frame) {
   const action = decision?.action;
@@ -5328,7 +5519,7 @@ function primaryCandle629(decision, frame) {
   const plan = decision.completedPlan ?? decision.plan;
   const close = decision.closed ?? plan?.closed;
   const tf = plan?.frame ?? frame;
-  return RESOLUTION_MS2[tf] && Number.isSafeInteger(close) ? { frame: tf, close } : null;
+  return RESOLUTION_MS[tf] && Number.isSafeInteger(close) ? { frame: tf, close } : null;
 }
 function eventReports629({
   market,
@@ -5340,10 +5531,11 @@ function eventReports629({
 }) {
   const groups2 = /* @__PURE__ */ new Map();
   for (const event of approved629Events(events, nowMs)) {
-    const span = RESOLUTION_MS2[event.frame];
-    if (event.close !== Math.floor(nowMs / span) * span) continue;
+    const span = RESOLUTION_MS[event.frame];
+    const fastAlignment = ["1m", "3m"].includes(event.frame) && /^EMA200 ALIGNMENT (LONG|SHORT)\b/i.test(event.message);
+    if (event.close !== Math.floor(nowMs / span) * span && !(fastAlignment && nowMs - event.close <= 3e5)) continue;
     if (primary?.frame === event.frame && primary.close === event.close) continue;
-    const key = [event.frame, event.close - RESOLUTION_MS2[event.frame], "EVENTS"].join(":");
+    const key = [event.frame, event.close - RESOLUTION_MS[event.frame], "EVENTS"].join(":");
     if (!groups2.has(key)) groups2.set(key, []);
     groups2.get(key).push(event);
   }
@@ -5353,7 +5545,7 @@ function eventReports629({
     const actions = [...new Set(items.map((x) => x.action))];
     const heading = "629 " + market + " | " + e.frame.toUpperCase() + " | " + actions.map((a) => a.replaceAll("_", " ")).join(" + ");
     const tradeFrame = settings.signalTf;
-    const higher = RESOLUTION_MS2[e.frame] > RESOLUTION_MS2[tradeFrame];
+    const higher = RESOLUTION_MS[e.frame] > RESOLUTION_MS[tradeFrame];
     const directions = new Set(items.map((x) => {
       if (x.action === "MA_CROSSOVER") return "LONG";
       if (x.action === "MA_CROSSUNDER") return "SHORT";
@@ -5367,7 +5559,7 @@ function eventReports629({
     ] : [];
     const detail = [
       heading,
-      "Candle close: " + formatIstTimestamp2(e.close),
+      "Candle close: " + formatIstTimestamp(e.close),
       ...items.map((x) => x.message),
       ...guidance,
       "Auto orders OFF"
@@ -5380,12 +5572,12 @@ function eventReports629({
       }[c.pageNumber]] === true
     ).map((c) => ({
       ...c,
-      caption: (heading + "\n" + formatIstTimestamp2(e.close) + "\n" + (settings.telegramText !== true ? items.map((x) => x.message).join("\n") + "\n" : "") + c.caption).slice(0, 1e3)
+      caption: (heading + "\n" + formatIstTimestamp(e.close) + "\n" + (settings.telegramText !== true ? items.map((x) => x.message).join("\n") + "\n" : "") + c.caption).slice(0, 1e3)
     }));
     const rawMessages = settings.telegramText === true ? ["AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL\n" + detail] : [];
     const messages = rawMessages.flatMap((message) => {
       const newline = message.indexOf("\n");
-      return splitTelegramReport629(
+      return singleTelegramReport629(
         message.slice(0, newline),
         market,
         message.slice(newline + 1)
@@ -5448,7 +5640,7 @@ function evaluateVolumeFilter2({ volume, volSma20, volEma20, ...cfg }) {
 
 // src/engine/commonVwap.mjs
 var fiveMinutes2 = 3e5;
-var anchors2 = { VWAP_STANDARD: getDailySessionStartMs2, AVWAP15M: getAvwap15mAnchorMs2, AVWAP30M: (t) => Math.floor(t / 18e5) * 18e5, AVWAP1H: getAvwap1hAnchorMs2, AVWAP4H: getAvwap4hAnchorMs2 };
+var anchors2 = { VWAP_STANDARD: getDailySessionStartMs, AVWAP15M: getAvwap15mAnchorMs, AVWAP30M: (t) => Math.floor(t / 18e5) * 18e5, AVWAP1H: getAvwap1hAnchorMs, AVWAP4H: getAvwap4hAnchorMs };
 function commonVwap2(rows, nowMs) {
   const states = {}, out = /* @__PURE__ */ new Map();
   for (const c of [...rows].sort((a, b) => a.ts - b.ts)) {
@@ -5655,7 +5847,7 @@ function alertSizing2(side, entry, stop, rr, spec = legacyBtc092) {
 function reportPlan2({ market, product, previous, rows, frame, signal, atr, rr, signalOnly = false, nowMs = Date.now() }) {
   const bar = rows?.at(-1);
   if (!bar) return { action: "WAIT", reason: "WAIT_DATA", plan: previous ?? null };
-  const span = RESOLUTION_MS2[frame], closed = bar.ts + span;
+  const span = RESOLUTION_MS[frame], closed = bar.ts + span;
   if (!Number.isFinite(nowMs) || !span || closed > nowMs || rows.some((c, i) => !Number.isSafeInteger(c.ts) || c.ts % span !== 0 || i > 0 && c.ts !== rows[i - 1].ts + span))
     return { action: "WAIT", reason: "WAIT_DATA", plan: previous ?? null };
   if (previous && previous.frame !== frame)
@@ -5789,9 +5981,9 @@ function reportParts2({ market = "BTCUSD", strategies, decision, charts, events 
   const plan = decision.completedPlan ?? decision.plan;
   const actionable = ["BUY", "SELL", "EXIT", "SL", "TARGET"].includes(action);
   if (!actionable) return { messages: [], charts: [], fallback: "", silent: true };
-  const stamp = formatIstTimestamp2(decision.closed ?? plan?.closed ?? nowMs);
+  const stamp = formatIstTimestamp(decision.closed ?? plan?.closed ?? nowMs);
   const side = plan?.side === "BUY" ? "\u{1F535} BUY / LONG" : plan?.side === "SELL" ? "\u{1F534} SELL / SHORT" : "";
-  const label = action === "BUY" || action === "SELL" ? "FRESH " + action + " \u2022 " + side : action;
+  const label = action === "BUY" || action === "SELL" ? "FRESH " + action + " \u2022 " + side : statusEmoji629(action) + " " + action;
   const ids = strategies?.join("+") || "WMA12 HIGH/LOW";
   const names = page?.strategy ?? "";
   const title = "629 " + market + " \u2022 " + frame + " \u2022 " + label + " \u2022 " + ids + (names && names !== ids && names.length <= 160 ? " / " + names : "");
@@ -5800,11 +5992,11 @@ function reportParts2({ market = "BTCUSD", strategies, decision, charts, events 
     const heading = c.pageNumber ? fullCaption.slice(0, 880) : fullCaption.split("\n")[0].slice(0, 100);
     let caption = [title, stamp, heading].filter(Boolean).join("\n");
     const reasons = page?.reasons ?? (actionable ? [decision.reason] : []);
-    const unique = [...new Set(reasons.filter(Boolean))];
-    for (const [i, reason] of unique.entries()) {
+    const unique2 = [...new Set(reasons.filter(Boolean))];
+    for (const [i, reason] of unique2.entries()) {
       const line = (i ? "\n\u2022 " : "\nWAIT \u2014 ") + reason;
       if (caption.length + line.length > 970) {
-        caption += "\n+" + (unique.length - i) + " more";
+        caption += "\n+" + (unique2.length - i) + " more";
         break;
       }
       caption += line;
@@ -5815,11 +6007,16 @@ function reportParts2({ market = "BTCUSD", strategies, decision, charts, events 
   const lines = [alertHeading, title, "Candle close: " + stamp].filter(Boolean);
   if (decision.completedPlan) {
     lines.push(side + " \u2022 " + action + " level: " + decision.price.toFixed(2));
-    lines.push("Entry candle close: " + formatIstTimestamp2(plan.closed));
+    lines.push("Entry candle close: " + formatIstTimestamp(plan.closed));
+    lines.push("Exit candle close: " + formatIstTimestamp(decision.closed ?? nowMs));
+    lines.push("Trade status: " + ({ SL: "STOP LOSS HIT", TARGET: "TARGET ACHIEVED", EXIT: "EXIT CONFIRMED" }[action] ?? action));
+    if (decision.reason) lines.push("Exit reason: " + decision.reason);
+    if (plan.reason) lines.push("Entry reason: " + plan.reason);
   } else lines.push("ENTRY CONFIRMED");
   if (plan) lines.push(
     "Entry: " + plan.entry.toFixed(2),
     "SL: " + plan.stop.toFixed(2),
+    targetLine629(plan),
     "Target: " + plan.target.toFixed(2)
   );
   lines.push("Auto orders OFF");
@@ -5828,17 +6025,17 @@ function reportParts2({ market = "BTCUSD", strategies, decision, charts, events 
   const eventNotes = sameCandle.filter((e) => classify629Event(e.message)).map((e) => e.message);
   for (const event of sameCandle.sort((a, b) => a.close - b.close)) {
     const target = classify629Event(event.message) || /BREAK|BROKE|RETEST|TARGET|EXIT|\bSL\b/.test(event.message) ? lines : updates;
-    target.push(event.frame + " " + formatIstTimestamp2(event.close) + " " + event.message);
+    target.push(event.frame + " " + formatIstTimestamp(event.close) + " " + event.message);
   }
   const context = updates.join("\n");
   const fullBody = [
     ...lines.slice(1),
-    ...plan?.reason || decision.reason ? ["Signal reason: " + (plan?.reason ?? decision.reason)] : [],
+    ...!decision.completedPlan && (plan?.reason || decision.reason) ? ["Signal reason: " + (plan?.reason ?? decision.reason)] : [],
     context
   ].filter(Boolean).join("\n");
   const eventClose = decision.closed ?? plan?.closed;
-  const eventKey = Number.isSafeInteger(eventClose) ? [frame, eventClose - RESOLUTION_MS2[frame], ...decision.completedPlan ? [action] : []].join(":") : void 0;
-  return { eventKey, messages: textEnabled ? splitTelegramReport629(alertHeading, market, fullBody) : [], charts: charts.map((c, i) => ({
+  const eventKey = Number.isSafeInteger(eventClose) ? [frame, eventClose - RESOLUTION_MS[frame], ...decision.completedPlan ? [action] : []].join(":") : void 0;
+  return { eventKey, messages: textEnabled ? singleTelegramReport629(alertHeading, market, fullBody) : [], charts: charts.map((c, i) => ({
     ...c,
     caption: [title, "Event close: " + stamp, "Chart: scan context (not event-time snapshot)", ...!textEnabled ? eventNotes : [], c.caption].filter(Boolean).join("\n").slice(0, 1e3)
   })), fallback: "", silent: !textEnabled && !charts.length };
@@ -5876,15 +6073,15 @@ function latestMaCrosses2(rows, b, span) {
 
 // src/engine/hlc.mjs
 function historyBarsForVwap(span, end, minimum = 500) {
-  if (!span || DAY_MS2 % span !== 0) return minimum;
+  if (!span || DAY_MS % span !== 0) return minimum;
   const firstVisible = end - 60 * span;
-  return Math.max(minimum, (end - getDailySessionStartMs2(firstVisible)) / span);
+  return Math.max(minimum, (end - getDailySessionStartMs(firstVisible)) / span);
 }
 function completedCloseVwap(candles, rows, span) {
   const byOpen = /* @__PURE__ */ new Map();
   let day3 = null, next = 0, pv = 0, volume = 0, complete3 = false;
   for (const c of rows) {
-    const session = getDailySessionStartMs2(c.ts);
+    const session = getDailySessionStartMs(c.ts);
     if (session !== day3) {
       day3 = session;
       next = session;
@@ -5909,7 +6106,7 @@ function hlcOverlays2(candles, b = computeIndicatorBundle2(candles), { span, ses
   for (const [suffix, source, style] of [["H", "high", "solid"], ["C", "close", "solid"], ["L", "low", "solid"]]) {
     let day3 = null, pv = 0, v = 0;
     const values = candles.map((c) => {
-      const d = getDailySessionStartMs2(c.ts);
+      const d = getDailySessionStartMs(c.ts);
       if (d !== day3) {
         day3 = d;
         pv = 0;
@@ -5922,7 +6119,7 @@ function hlcOverlays2(candles, b = computeIndicatorBundle2(candles), { span, ses
     out["VWAP" + suffix] = { values, color: "#6A6AFF", style };
   }
   out.VWAP_STANDARD = { values: b.dailyVwap, color: "#6A6AFF", style: "solid" };
-  if (span > 0 && DAY_MS2 % span === 0) out.VWAPC.values = completedCloseVwap(candles, sessionRows, span);
+  if (span > 0 && DAY_MS % span === 0) out.VWAPC.values = completedCloseVwap(candles, sessionRows, span);
   return out;
 }
 function overlayPreferences2(overlays, saved = {}) {
@@ -5963,7 +6160,7 @@ function formatWaitRange2(r) {
 function collectMaLevels2(histories, nowMs = Date.now(), cached) {
   const levels = [], missing = [];
   for (const tf of STATUS_TFS2) {
-    const span = RESOLUTION_MS2[tf], v = validateCandles2(histories[tf], { timeframe: tf, nowMs });
+    const span = RESOLUTION_MS[tf], v = validateCandles(histories[tf], { timeframe: tf, nowMs });
     if (!v.ok || v.candles.length < 200 || v.candles.at(-1).ts !== Math.floor(nowMs / span) * span - span) {
       missing.push(tf);
       continue;
@@ -5976,7 +6173,7 @@ function collectMaLevels2(histories, nowMs = Date.now(), cached) {
   return { levels, missing };
 }
 function independentEntries2(candles, tf, nowMs = Date.now(), cached) {
-  const span = RESOLUTION_MS2[tf], v = validateCandles2(candles, { timeframe: tf, nowMs });
+  const span = RESOLUTION_MS[tf], v = validateCandles(candles, { timeframe: tf, nowMs });
   if (!span || !v.ok || v.candles.length < 201 || v.candles.at(-1).ts !== Math.floor(nowMs / span) * span - span) return [];
   const o = cached ?? hlcOverlays2(v.candles), c = v.candles.at(-1), p = v.candles.at(-2);
   return ["WMA12C", "EMA21C"].flatMap((strategy) => {
@@ -6005,13 +6202,13 @@ function masterTrend2(histories, nowMs = Date.now(), frames = STATUS_TFS2, aggre
     return out2;
   };
   for (const tf of frames) {
-    const span = RESOLUTION_MS2[tf];
+    const span = RESOLUTION_MS[tf];
     let source = histories?.[tf]?.filter((c) => c.ts + span <= nowMs);
     if (aggregate && tf === "3m") {
-      const direct = validateCandles2(source, { timeframe: tf, nowMs });
+      const direct = validateCandles(source, { timeframe: tf, nowMs });
       if (!direct.ok || direct.candles.length < 201) source = aggregate3m();
     }
-    const v = validateCandles2(source, { timeframe: tf, nowMs });
+    const v = validateCandles(source, { timeframe: tf, nowMs });
     if (!v.ok || v.candles.length < 201 || v.candles.at(-1).ts !== Math.floor(nowMs / span) * span - span) {
       out[tf] = { status: "PENDING", reason: "WAIT_DATA", missing: true };
       continue;
@@ -6058,8 +6255,8 @@ var entryDefaults2 = Object.freeze({
   obstacleFilter: false
 });
 function masterTrend15m2(histories, nowMs = Date.now(), bundles) {
-  const tf = "15m", span = RESOLUTION_MS2[tf], end = Math.floor(nowMs / span) * span;
-  const v = validateCandles2((histories?.[tf] ?? []).filter((c) => c.ts + span <= end), { timeframe: tf, nowMs: end });
+  const tf = "15m", span = RESOLUTION_MS[tf], end = Math.floor(nowMs / span) * span;
+  const v = validateCandles((histories?.[tf] ?? []).filter((c) => c.ts + span <= end), { timeframe: tf, nowMs: end });
   if (!v.ok || v.candles.length < 201 || v.candles.at(-1).ts !== end - span) return { status: "WAIT DATA", reason: "WAIT_DATA" };
   const rows = v.candles, b = bundles?.get(tf) ?? computeIndicatorBundle2(rows), i = rows.length - 1;
   const current = statusAt2(rows, tf, b, i), previous = statusAt2(rows, tf, b, i - 1);
@@ -6110,7 +6307,7 @@ function entryChecks2({ settings, histories, closed, bar, b, side, rr, bundles }
   check("cprFilter", () => above(sessionStudies2(histories, closed - 1).cpr.D?.[sign > 0 ? "top" : "bottom"]));
   check("orbFilter", () => above(last("orbByIndex")?.[sign > 0 ? "high" : "low"]));
   check("obstacleFilter", () => {
-    const inputs = Object.fromEntries(STATUS_TFS2.map((tf) => [tf, histories[tf]?.filter((c) => c.ts + RESOLUTION_MS2[tf] <= closed)]));
+    const inputs = Object.fromEntries(STATUS_TFS2.map((tf) => [tf, histories[tf]?.filter((c) => c.ts + RESOLUTION_MS[tf] <= closed)]));
     const { levels, missing } = collectMaLevels2(inputs, closed);
     const distance = last("atr14") * 1.5 * rr;
     if (!Number.isFinite(distance) || !levels.length) return null;
@@ -6123,10 +6320,10 @@ function entryChecks2({ settings, histories, closed, bar, b, side, rr, bundles }
   return { checks, trend, obstacles, blocked: failed.length ? failed.some((k) => checks[k] === "WAIT DATA") ? "WAIT_DATA" : failed[0].startsWith("trend") ? "WAIT_MASTER_TREND_CONFIRMATION" : failed[0] === "volumeFilter" ? "LOW_VOLUME" : "WAIT_" + failed[0].replace("Filter", "").toUpperCase() : null };
 }
 function primaryEntry2({ histories, tf = "5m", nowMs = Date.now(), rr = 3, settings = {}, bundle, overlays, bundles, selected }) {
-  const s = { ...entryDefaults2, ...settings }, span = RESOLUTION_MS2[tf], closed = Math.floor(nowMs / span) * span;
+  const s = { ...entryDefaults2, ...settings }, span = RESOLUTION_MS[tf], closed = Math.floor(nowMs / span) * span;
   if (!STATUS_TFS2.includes(tf)) return { action: "WAIT", reason: "INVALID_ENTRY_TIMEFRAME", checks: {}, trend: {}, rr };
   const rows = (histories?.[tf] ?? []).filter((c2) => c2.ts + span <= closed);
-  const v = validateCandles2(rows, { timeframe: tf, nowMs: closed });
+  const v = validateCandles(rows, { timeframe: tf, nowMs: closed });
   if (!v.ok || v.candles.length < 201 || v.candles.at(-1)?.ts !== closed - span)
     return { action: "WAIT", reason: "WAIT_DATA", trend: {}, checks: Object.fromEntries(Object.keys(entryDefaults2).map((k) => [k, s[k] ? "WAIT DATA" : "OFF"])), rr };
   const c = rows.at(-1), p = rows.at(-2), o = overlays ?? hlcOverlays2(rows, bundle);
@@ -6215,8 +6412,8 @@ function decisionText2(s) {
   const span = { "5m": 3e5, "15m": 9e5, "30m": 18e5, "1h": 36e5 }[s.tf];
   const closeTime = span ? new Date(s.candleTs + span).toLocaleString("en-GB", { timeZone: "Asia/Kolkata", hour12: false }) + " IST" : "N/A";
   const plan = s.plans?.find((p) => p.strategy === "WMA12C");
-  const fmt5 = (v) => Number.isFinite(v) ? v.toFixed(2) : "N/A";
-  const planLines = plan ? ["Candidate plan only: " + plan.status, "Entry: " + fmt5(plan.entry) + " | SL: " + fmt5(plan.sl), ...(plan.fixed ?? []).map((t) => t.rr + "R: " + fmt5(t.price))] : ["Entry / SL / Targets: N/A"];
+  const fmt6 = (v) => Number.isFinite(v) ? v.toFixed(2) : "N/A";
+  const planLines = plan ? ["Candidate plan only: " + plan.status, "Entry: " + fmt6(plan.entry) + " | SL: " + fmt6(plan.sl), ...(plan.fixed ?? []).map((t) => t.rr + "R: " + fmt6(t.price))] : ["Entry / SL / Targets: N/A"];
   const o = d.obstacle;
   const distance = Number.isFinite(o?.price) && Number.isFinite(s.price) ? Math.abs(s.price - o.price).toFixed(2) : "N/A";
   return { decision, text: ["WMA12C FINAL: " + decision, "Candidate: " + (d.candidate ?? "WAIT"), "Market: " + (d.market ?? "WAIT DATA"), "Reason: " + (d.reason ?? "WAIT_DATA"), "Candle: " + candleTime, "Candle close: " + closeTime, "Price: " + Number(s.price).toFixed(2), "Obstacle: " + (o ? o.tf + " " + o.indicator + " " + o.price : "N/A"), "Distance: " + distance, ...planLines, "Research only \u2014 Auto orders OFF"].join("\n") };
@@ -6325,7 +6522,7 @@ function retestCandidate(rows, b, trend) {
   return { action: trend, reason: "RETEST_" + trend, zoneLow: lo, zoneHigh: hi, ts: bar.ts };
 }
 function directionDelivery({ rows, nowMs, settings, previous, vwapReference }) {
-  const span = RESOLUTION_MS2["15m"];
+  const span = RESOLUTION_MS["15m"];
   const closed = (rows ?? []).filter((c) => Number.isFinite(c.ts) && c.ts + span <= nowMs);
   const direction = entryDirection(closed, vwapReference, nowMs);
   const stamp = closed.at(-1)?.ts + span;
@@ -6336,7 +6533,7 @@ function directionDelivery({ rows, nowMs, settings, previous, vwapReference }) {
   return { directionChanged: settings.imageMode !== "entry" && changed, periodicDue: settings.imageMode === "periodic" && (!previous || bucket > previous.bucket), nextState: { direction, stamp, bucket } };
 }
 function pendingEntryCandles(rows, frame, checkpoint) {
-  const span = RESOLUTION_MS2[frame];
+  const span = RESOLUTION_MS[frame];
   if (!span || !rows?.length) return { pending: [], gap: true };
   const last = rows.at(-1).ts + span;
   const after = Number.isFinite(checkpoint) ? checkpoint : last - span;
@@ -6345,10 +6542,10 @@ function pendingEntryCandles(rows, frame, checkpoint) {
   return { pending, gap, last, missed: pending.length > 1 };
 }
 function replayMissedEntries(histories, frame, pending) {
-  const span = RESOLUTION_MS2[frame], events = [];
+  const span = RESOLUTION_MS[frame], events = [];
   for (const candle of pending.slice(0, -1)) {
     const at = candle.ts + span;
-    const historical = Object.fromEntries(STATUS_TFS2.map((t) => [t, (histories[t] ?? []).filter((c) => c.ts + RESOLUTION_MS2[t] <= at)]));
+    const historical = Object.fromEntries(STATUS_TFS2.map((t) => [t, (histories[t] ?? []).filter((c) => c.ts + RESOLUTION_MS[t] <= at)]));
     const rows = historical[frame];
     if (rows.length < 201) continue;
     const direction = entryDirection(historical["15m"], commonVwap2(historical["5m"], at), at);
@@ -6380,16 +6577,16 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", bundles, overla
   const fastCloses = { ...lastCloses };
   let missedEntry = previousMissed ?? null;
   let latest5mClose;
-  const fresh = (frame, ts) => ts + RESOLUTION_MS2[frame] > Math.floor(nowMs / RESOLUTION_MS2[tf]) * RESOLUTION_MS2[tf] - RESOLUTION_MS2[tf];
+  const fresh = (frame, ts) => ts + RESOLUTION_MS[frame] > Math.floor(nowMs / RESOLUTION_MS[tf]) * RESOLUTION_MS[tf] - RESOLUTION_MS[tf];
   function change(e) {
-    if (!e || !s.alertFrames.includes(e.tf) || !s.alerts.includes(e.pair ? "cross" : "status") || e.ts + RESOLUTION_MS2[e.tf] <= (lastCloses[e.tf] ?? 0)) return;
+    if (!e || !s.alertFrames.includes(e.tf) || !s.alerts.includes(e.pair ? "cross" : "status") || e.ts + RESOLUTION_MS[e.tf] <= (lastCloses[e.tf] ?? 0)) return;
     const message = e.pair ? e.pair.join(" / ") + " crossed " + e.direction + " | close " + fmt4(e.price) + " | " + e.pair[0] + " " + fmt4(e.values?.[0]) + " | " + e.pair[1] + " " + fmt4(e.values?.[1]) : e.previousStatus + " \u2192 " + e.status + " | close " + fmt4(e.price) + " | WMA12 " + fmt4(e.wma12) + " | EMA21 " + fmt4(e.ema21);
-    events.push({ frame: e.tf, close: e.ts + RESOLUTION_MS2[e.tf], message });
+    events.push({ frame: e.tf, close: e.ts + RESOLUTION_MS[e.tf], message });
   }
   for (const e of changes) if (!fastFrames2.includes(e.tf) && fresh(e.tf, e.ts)) change(e);
   const summarize = s.darkChart || manualStatus;
   for (const frame of /* @__PURE__ */ new Set([...s.frames, ...fastFrames2, s.signalTf, ...s.alertFrames, ...summarize || s.hdChart || s.charts ? STATUS_TFS2 : []])) {
-    const visible = s.frames.includes(frame) || s.hdChart || s.charts, span = RESOLUTION_MS2[frame];
+    const visible = s.frames.includes(frame) || s.hdChart || s.charts, span = RESOLUTION_MS[frame];
     const source = histories[frame];
     const rows = source?.at(-1)?.ts + span <= nowMs ? source : source?.filter((c2) => c2.ts + span <= nowMs);
     const issue = dataReasons[frame] ?? historyWait092(rows, span, Math.floor(nowMs / span) * span);
@@ -6428,6 +6625,12 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", bundles, overla
       if (close2 > (lastCloses[frame] ?? 0)) events.push({ frame, close: close2, message });
     };
     const enabled = s.alertFrames.includes(frame);
+    if (enabled && s.alerts.includes("cross") && ["1m", "3m"].includes(frame)) {
+      for (let i = first; i < rows.length; i++) {
+        const alignment = fastAlignmentEvent629({ frame, rows, overlays: o, indicators: s.indicators, index: i, span, nowMs });
+        if (alignment && alignment.close > (lastCloses[frame] ?? 0)) events.push(alignment);
+      }
+    }
     if (enabled && s.alerts.includes("retest") && s.retestEntry) {
       for (let i = first; i < rows.length; i++) {
         if (nowMs - (rows[i].ts + span) > 6e5) continue;
@@ -6498,14 +6701,14 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", bundles, overla
         if (s.candleRecovery && recovery.missed && !previousPlan && !s.strategies.length && !s.volumeFilter) {
           for (const missed of replayMissedEntries(histories, frame, recovery.pending)) {
             if (missed.side === direction2) missedEntry = { ...missed, frame };
-            lines.push(frame + " MISSED " + missed.side + " " + formatIstTimestamp2(missed.closedAt) + " " + fmt4(missed.price) + " WAIT FOR RETEST");
+            lines.push(frame + " MISSED " + missed.side + " " + formatIstTimestamp(missed.closedAt) + " " + fmt4(missed.price) + " WAIT FOR RETEST");
           }
         }
         fastCloses[frame] = recovery.last;
       }
       const allowed = (side) => side === "BUY" ? s.buyEntry : side === "SELL" ? s.sellEntry : false;
       const filterBlocked = primary.action === "WAIT" && candidate?.action !== "WAIT";
-      const gated = previousPlan ? candidate : candidate && (candidate.action === "WAIT" || allowed(candidate.action) && !filterBlocked) ? candidate : null;
+      const gated = previousPlan ? candidate : !fastFrames2.includes(frame) && candidate && (candidate.action === "WAIT" || allowed(candidate.action) && !filterBlocked) ? candidate : null;
       const retest2 = !previousPlan && !recovery.gap && recovery.pending.length && first < rows.length ? retestCandidate(rows, b, direction2) : null;
       if (retest2) lines.push(frame + " RESEARCH RETEST " + retest2.action + " " + fmt4(retest2.zoneLow) + " / " + fmt4(retest2.zoneHigh));
       decision = reportPlan2({ market, rows, frame, nowMs, signal: gated, previous: previousPlan, atr: b.atr14.at(-1), rr: s.rr, signalOnly: true });
@@ -6517,8 +6720,8 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", bundles, overla
     if (chartOnly && chartDecision && frame === s.signalTf) decision = chartDecision;
     framePrimary ??= primaryEntry2({ histories, tf: frame, nowMs: c.ts + span, rr: s.rr, settings: s, bundle: b, overlays: o });
     const eligible = enabled && (framePrimary.action === "BUY" ? s.buyEntry : framePrimary.action === "SELL" ? s.sellEntry : true);
-    const display = chartStatus629({ frame, selected: frame === s.signalTf, decision, primary: framePrimary, settings: s, bar: c, span, lastClose: lastCloses[frame] ?? 0, eligible });
-    const maTrend = chartMaTrend629(o);
+    const display = chartStatus629({ frame, selected: frame === s.signalTf && (!fastFrames2.includes(frame) || !!previousPlan), decision, primary: framePrimary, settings: s, bar: c, rows, span, lastClose: lastCloses[frame] ?? 0, eligible });
+    const maTrend = chartMaTrend629(o, s.indicators);
     const channel = channelDirection(c.close, o.WMA12L?.values.at(-1), o.WMA12C?.values.at(-1), o.WMA12H?.values.at(-1), b.ema21.at(-1), entryDirection(histories["15m"]?.filter((c2) => c2.ts + 9e5 <= nowMs), vwapReference, nowMs), previousPlan?.side);
     const displayValues = [...keys2, "AVWAP1H", "AVWAP4H"].map((k) => o[k]?.values.at(-1)).filter(Number.isFinite);
     const displayAbove = displayValues.filter((v) => c.close > v).length, displayBelow = displayValues.filter((v) => c.close < v).length;
@@ -6563,7 +6766,7 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", bundles, overla
       above: displayAbove,
       below: displayBelow,
       total: displayValues.length,
-      direction: displayDirection,
+      direction: maTrend,
       maStates: [...keys2, "AVWAP1H", "AVWAP4H"].map((k) => {
         const v = o[k]?.values.at(-1);
         return !Number.isFinite(v) ? "MISSING" : c.close > v ? "ABOVE" : c.close < v ? "BELOW" : "EQUAL";
@@ -6576,7 +6779,7 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", bundles, overla
     });
     if (!visible) continue;
     const latestCross = chartCrosses629(rows, o, span, latestMaCrosses2(rows, b, span));
-    const priceCrossText = latestCross.filter((e) => Number.isFinite(e.price) && Number.isFinite(e.value)).map((e) => (e.fresh ? "NEW " : "OLD ") + e.pair + " " + e.direction + " " + formatIstTimestamp2(e.closedAt) + " PRICE " + fmt4(e.price) + " LINE " + fmt4(e.value) + " DIFF " + fmt4(e.difference)).join(" | ");
+    const priceCrossText = latestCross.filter((e) => Number.isFinite(e.price) && Number.isFinite(e.value)).map((e) => (e.fresh ? "NEW " : "OLD ") + e.pair + " " + e.direction + " " + formatIstTimestamp(e.closedAt) + " PRICE " + fmt4(e.price) + " LINE " + fmt4(e.value) + " DIFF " + fmt4(e.difference)).join(" | ");
     const visibleIndicators = s.indicators.filter((k) => o[k]?.enabled !== false);
     const indicatorDetails = visibleIndicators.map((name) => {
       const source2 = name.endsWith("H") ? "high" : name.endsWith("L") ? "low" : name === "VWAPC" ? "close" : "close";
@@ -6601,12 +6804,12 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", bundles, overla
       "SIGNAL: " + display.signal + " / " + display.statusText,
       display.levelText,
       priceCrossText,
-      frame + " \u2022 " + formatIstTimestamp2(c.ts + RESOLUTION_MS2[frame]) + " \u2022 " + marketPrice(market, c.close) + " \u2022 OHLC " + fmt4(c.open) + " / " + fmt4(c.high) + " / " + fmt4(c.low) + " / " + fmt4(c.close),
+      frame + " \u2022 " + formatIstTimestamp(c.ts + RESOLUTION_MS[frame]) + " \u2022 " + marketPrice(market, c.close) + " \u2022 OHLC " + fmt4(c.open) + " / " + fmt4(c.high) + " / " + fmt4(c.low) + " / " + fmt4(c.close),
       "MA ALIGNMENT " + indicatorAlignment + " \u2022 price above " + indicatorAbove + " / below " + indicatorBelow + " of " + visibleIndicators.length,
       "INDICATORS: " + indicatorDetails,
       "NEAREST SUPPORTS " + nearestSupports.map((x) => x.name + " " + fmt4(x.value) + " \u0394 " + fmt4(x.value - c.close)).join(" / "),
       "NEAREST RESISTANCES " + nearestResistances.map((x) => x.name + " " + fmt4(x.value) + " \u0394 +" + fmt4(x.value - c.close)).join(" / "),
-      "CROSSOVERS " + (latestCross.slice(0, 3).map((x) => (x.fresh ? "FRESH " : "HISTORICAL ") + x.pair + " " + x.direction + " " + formatIstTimestamp2(x.closedAt)).join(" | ") || "NONE"),
+      "CROSSOVERS " + (latestCross.slice(0, 3).map((x) => (x.fresh ? "FRESH " : "HISTORICAL ") + x.pair + " " + x.direction + " " + formatIstTimestamp(x.closedAt)).join(" | ") || "NONE"),
       "BREAKOUT " + (breakout || (activePhase === "BREAKOUT" ? "ACTIVE" : "NONE")) + " \u2022 BREAKDOWN " + (breakdown || (activePhase === "BREAKDOWN" ? "ACTIVE" : "NONE")) + " \u2022 RETEST " + (retest || (/^RETEST_/.test(activePhase) ? activePhase : "NONE"))
     ].filter(Boolean).join("\n");
     lines.push(details);
@@ -6614,11 +6817,12 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", bundles, overla
     panels.push({
       channel,
       crosses: latestCross,
+      retestMarkers: frameEvents.filter((e) => classify629Event(e.message) === "RETEST").map((e) => e.close),
       detail: details,
       direction: maTrend,
       ...display,
       tf: frame,
-      closedAt: c.ts + RESOLUTION_MS2[frame],
+      closedAt: c.ts + RESOLUTION_MS[frame],
       close: c.close,
       above: indicatorAbove,
       below: indicatorBelow,
@@ -6668,25 +6872,25 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", bundles, overla
   }
   const scanner = { mode: s.rangeMode, range: Number.isFinite(range) && range > 0 ? range : null, reference: Number.isFinite(reference?.close) ? reference.close : null, closedAt: reference?.closedAt ?? null };
   const signalPanel = panels.find((p) => p.tf === s.signalTf);
-  const signalRows = histories[s.signalTf]?.filter((c) => c.ts + RESOLUTION_MS2[s.signalTf] <= nowMs) ?? [];
+  const signalRows = histories[s.signalTf]?.filter((c) => c.ts + RESOLUTION_MS[s.signalTf] <= nowMs) ?? [];
   const current = signalRows.at(-1);
   const plan = decision.completedPlan ?? decision.plan;
   const signal = ["BUY", "SELL"].includes(decision.action) ? decision.action : "WAIT";
   const direction = plan?.side === "BUY" ? 1 : plan?.side === "SELL" ? -1 : 0;
   const risk = plan ? Math.abs(plan.entry - plan.stop) : null;
-  const activeRows = plan ? signalRows.filter((c) => c.ts + RESOLUTION_MS2[s.signalTf] > plan.closed) : [];
+  const activeRows = plan ? signalRows.filter((c) => c.ts + RESOLUTION_MS[s.signalTf] > plan.closed) : [];
   const targetStatus = [1, 2, 3, 5].map((r) => {
     const target = plan && risk > 0 ? plan.entry + direction * risk * r : null;
     const hit = Number.isFinite(target) && activeRows.some((c) => direction > 0 ? c.high >= target : c.low <= target);
     return "T" + r + " " + (Number.isFinite(target) ? fmt4(target) + " " + (hit ? "HIT" : "PENDING") : "N/A");
   }).join(" | ");
   const slHit = !!plan && activeRows.some((c) => direction > 0 ? c.low <= plan.stop : c.high >= plan.stop);
-  const crossDetails = (signalPanel?.crosses ?? []).slice(0, 3).map((x) => (x.fresh ? "FRESH " : "HISTORICAL ") + x.pair + " " + x.direction + " " + formatIstTimestamp2(x.closedAt)).join(" | ") || "NONE";
+  const crossDetails = (signalPanel?.crosses ?? []).slice(0, 3).map((x) => (x.fresh ? "FRESH " : "HISTORICAL ") + x.pair + " " + x.direction + " " + formatIstTimestamp(x.closedAt)).join(" | ") || "NONE";
   const breakoutDetails = signalPanel?.breakout || (signalPanel?.phase === "BREAKOUT" ? "ACTIVE" : "NONE");
   const breakdownDetails = signalPanel?.breakdown || (signalPanel?.phase === "BREAKDOWN" ? "ACTIVE" : "NONE");
   const retestDetails = signalPanel?.retest || (/^RETEST_/.test(signalPanel?.phase ?? "") ? signalPanel.phase : "NONE");
   const sharedDetails = [
-    "MARKET " + market + " \u2022 " + s.signalTf + " \u2022 " + (current ? formatIstTimestamp2(current.ts + RESOLUTION_MS2[s.signalTf]) : "WAIT DATA"),
+    "MARKET " + market + " \u2022 " + s.signalTf + " \u2022 " + (current ? formatIstTimestamp(current.ts + RESOLUTION_MS[s.signalTf]) : "WAIT DATA"),
     "SIGNAL " + signal + " \u2022 STATUS " + decision.action + " \u2022 ENTRY " + (plan ? fmt4(plan.entry) : "WAIT") + " \u2022 CURRENT " + fmt4(current?.close),
     "ORIGINAL SL " + (plan ? fmt4(plan.stop) : "N/A") + " \u2022 SL HIT " + (slHit || decision.action === "SL" ? "YES" : "NO"),
     targetStatus,
@@ -6711,7 +6915,7 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", bundles, overla
         reason: decision.reason,
         sharedDetails,
         studies: summaryPanels.filter((p) => p.maValues).map((p) => p.tf + " " + p.maValues.map((v) => v.name + "(" + v.source + ") " + fmt4(v.price)).join(" | ")).join("\n"),
-        events: events.slice(-5).map((e) => e.frame + " " + formatIstTimestamp2(e.close) + " " + e.message)
+        events: events.slice(-5).map((e) => e.frame + " " + formatIstTimestamp(e.close) + " " + e.message)
       },
       caption: "Image 3 \u2022 Master Summary \u2022 Research"
     });
@@ -6724,23 +6928,16 @@ function telegramMonitor2({ dataReasons = {}, market = "BTCUSD", bundles, overla
     }
   }
   if (chartOnly) return { charts };
-  const close = histories[s.signalTf]?.findLast((c) => c.ts + RESOLUTION_MS2[s.signalTf] <= nowMs)?.ts + RESOLUTION_MS2[s.signalTf];
+  const close = histories[s.signalTf]?.findLast((c) => c.ts + RESOLUTION_MS[s.signalTf] <= nowMs)?.ts + RESOLUTION_MS[s.signalTf];
   const delivery = directionDelivery({ vwapReference, rows: histories["15m"], nowMs, settings: s, previous: previousDirection ?? null }) ?? {};
-  const waitMuted = decision.action === "WAIT" && !s.every5mStatus;
-  if (!s.directionAlerts || waitMuted) {
-    delivery.directionChanged = false;
-    delivery.periodicDue = false;
-  }
-  if (s.every5mStatus && latest5mClose > (lastCloses["5m"] ?? 0)) {
-    delivery.periodicDue = true;
-    delivery.statusClose = latest5mClose;
-    fastCloses["5m"] = latest5mClose;
-  }
+  delivery.directionChanged = false;
+  delivery.periodicDue = false;
+  events.push(...activeTargetEvents629({ decision, previous: previousPlan, rows: signalRows, settings: s, nowMs }));
   const report = reportParts2({ market, strategies: s.strategies, delivery, decision, charts, events, frame: s.signalTf, nowMs: Number.isFinite(close) ? close : nowMs, details: lines.join("\n"), sharedDetails, textEnabled: s.telegramText });
-  const triggers = events.sort((a, b) => a.close - b.close).map((e) => e.frame + " " + formatIstTimestamp2(e.close) + " \u2022 " + e.message);
+  const triggers = events.sort((a, b) => a.close - b.close).map((e) => e.frame + " " + formatIstTimestamp(e.close) + " \u2022 " + e.message);
   const fastEvents = events.filter((e) => fastFrames2.includes(e.frame));
   const latest = fastEvents.at(-1);
-  const fastSummary = latest ? fastEvents.length + " fast candle event(s) \u2022 " + latest.frame + " " + formatIstTimestamp2(latest.close) + " \u2022 " + latest.message : null;
+  const fastSummary = latest ? fastEvents.length + " fast candle event(s) \u2022 " + latest.frame + " " + formatIstTimestamp(latest.close) + " \u2022 " + latest.message : null;
   const eventReports = eventReports629({
     market,
     events,
@@ -6983,16 +7180,20 @@ async function deliverResearchEvents2({ events, tf, ledger, senders, approved: a
       results.push({ channel: event.channel, status: "SKIPPED" });
       continue;
     }
-    let success = false, errorCode;
+    let success = false, errorCode, telegramDiagnostic;
     try {
       await send(event);
       success = true;
     } catch (e) {
       const status = Number(e?.statusCode);
       errorCode = Number.isInteger(status) && status >= 400 && status <= 599 ? "HTTP_" + status : ["PUSH_REDIRECT", "PUSH_EXPIRED", "PUSH_ENCRYPTION", "VAPID_PAIR_INVALID", "PUSH_NETWORK", "PUSH_TIMEOUT", "INVALID_PUSH_KEYS", "PUSH_TOO_LARGE", "INVALID_PUSH_ENDPOINT", "TELEGRAM_DESTINATION_MISMATCH", "INVALID_PUSH_EVENT", "INVALID_EVENT", "BOT_ISOLATION", "INVALID_MESSAGE", "TELEGRAM_HTTP_FAILURE", "TELEGRAM_REJECTED"].includes(e?.message) ? e.message : "TRANSPORT_ERROR";
+      const d = e?.telegramDiagnostic;
+      if (event.channel === "telegram" && ["getMe", "sendMessage", "sendPhoto"].includes(d?.method)) {
+        telegramDiagnostic = { method: d.method, reason: ["NETWORK_OR_RESPONSE_FAILURE", "RATE_LIMIT", "SERVER_FAILURE", "REJECTED", "PHOTO_UNCONFIRMED_OR_RENDER_FAILURE", "IMAGE_PROCESSING", "RENDER_FAILURE"].includes(d.reason) ? d.reason : "UNCONFIRMED", ...Number.isInteger(d.httpStatus) ? { httpStatus: d.httpStatus } : {}, ...Number.isInteger(d.apiCode) ? { apiCode: d.apiCode } : {} };
+      }
     }
     await ledger.finish(event, success);
-    results.push({ channel: event.channel, status: success ? "SENT" : "FAILED", ...!success ? { errorCode } : {} });
+    results.push({ channel: event.channel, status: success ? "SENT" : "FAILED", ...event.telegramParts ? { telegramParts: event.telegramParts } : {}, ...!success ? { errorCode, ...telegramDiagnostic ? { telegramDiagnostic } : {} } : {} });
   }
   return results;
 }
@@ -7008,16 +7209,20 @@ async function deliveryApi2(request, env) {
     if (raw.length > 2048) return reply({ ok: false }, 413);
     const b = JSON.parse(raw);
     if (env.HYBRID_FREE_MODE === "true") {
-      const match2 = typeof b.id === "string" && b.id.match(/^ASSTRADES-V10:([A-Z0-9]+USD):ENTRY:(5m|15m):(\d+):(BUY|SELL):(telegram|push)$/);
-      if (!match2 || !MARKETS2.includes(match2[1]) || match2[5] !== b.channel) return reply({ ok: false }, 400);
+      const entry = typeof b.id === "string" && b.id.match(/^ASSTRADES-V10:([A-Z0-9]+USD):ENTRY:(5m|15m):(\d+):(BUY|SELL|EXIT|SL|TARGET):(telegram|push)$/);
+      const research = typeof b.id === "string" && b.id.match(/^ASSTRADES-V10:([A-Z0-9]+USD):(1m|3m|5m|15m|30m|1h|2h|4h|6h|1d):(\d+):EVENTS:(telegram)$/);
+      const market = entry?.[1] ?? research?.[1], frame = entry?.[2] ?? research?.[2];
+      const stamp = Number(entry?.[3] ?? research?.[3]), channel = entry?.[5] ?? research?.[4];
+      const span = RESOLUTION_MS[frame];
+      if (!market || !MARKETS2.includes(market) || channel !== b.channel || !span || !Number.isSafeInteger(stamp) || stamp <= 0 || stamp % span) return reply({ ok: false }, 400);
       const ledger2 = deliveryLedger2(env.CONTROL_DB), event2 = { id: b.id, channel: b.channel }, path2 = new URL(request.url).pathname;
       if (path2.endsWith("/claim")) {
-        const close = Number(match2[3]), now = Date.now();
-        if (!Number.isSafeInteger(close) || close % RESOLUTION_MS2[match2[2]] || close > now || now - close > 6e5 || !["5m", "15m"].includes(b.tf)) return reply({ ok: false }, 400);
+        const close = research ? stamp + span : stamp, now = Date.now();
+        if (!Number.isSafeInteger(close) || close % span || close > now || now - close > 6e5 || !["5m", "15m"].includes(b.tf)) return reply({ ok: false }, 400);
         const store = backgroundStore2(env.CONTROL_DB), settings = await store.read();
         const channels = notificationChannels2(settings, await store.readNotifications(), "GITHUB");
         const selected = await readMonitor2(env);
-        if (settings.tf !== b.tf || !selected.markets.includes(match2[1]) || !(b.channel === "telegram" ? channels.telegram : channels.mobile)) return reply({ ok: true, claimed: false });
+        if (settings.tf !== b.tf || !selected.markets.includes(market) || !(b.channel === "telegram" ? channels.telegram : channels.mobile)) return reply({ ok: true, claimed: false });
         return reply({ ok: true, claimed: await ledger2.claim(event2, b.tf) });
       }
       if (path2.endsWith("/finish") && typeof b.success === "boolean") return reply({ ok: true, finished: await ledger2.finish(event2, b.success) });
@@ -7041,7 +7246,7 @@ async function deliveryApi2(request, env) {
 function formatMtfEvent2(e) {
   const f = (n) => Number.isFinite(n) ? n.toFixed(2) : "Unavailable";
   const names = { wma12: "WMA12", wma144: "WMA144", ema21: "EMA21", ema50: "EMA50", ema200: "EMA200", dailyVwap: "VWAP" };
-  return ["ASSTRADES PRO | " + e.market + " | " + e.tf, new Date(e.ts + RESOLUTION_MS2[e.tf]).toLocaleString("en-GB", { timeZone: "Asia/Kolkata" }) + " IST (closed)", e.pair ? names[e.pair[0]] + " crossed " + e.direction + " " + names[e.pair[1]] : e.previousStatus + " \u2192 " + e.status, "Price: USD " + f(e.price), ...e.pair ? e.pair.map((p, i) => names[p] + ": " + f(e.values[i])) : ["WMA12: " + f(e.wma12), "EMA21: " + f(e.ema21)], "Entry: WAIT \u2014 independent indicator event"].join("\n");
+  return ["ASSTRADES PRO | " + e.market + " | " + e.tf, new Date(e.ts + RESOLUTION_MS[e.tf]).toLocaleString("en-GB", { timeZone: "Asia/Kolkata" }) + " IST (closed)", e.pair ? names[e.pair[0]] + " crossed " + e.direction + " " + names[e.pair[1]] : e.previousStatus + " \u2192 " + e.status, "Price: USD " + f(e.price), ...e.pair ? e.pair.map((p, i) => names[p] + ": " + f(e.values[i])) : ["WMA12: " + f(e.wma12), "EMA21: " + f(e.ema21)], "Entry: WAIT \u2014 independent indicator event"].join("\n");
 }
 
 // src/engine/dashboardSnapshot.mjs
@@ -7094,11 +7299,11 @@ async function combinedPreview2({ market = "BTCUSD", tf = "15m", chartType = "ca
   const vwapReference = commonVwap2(referenceRows, nowMs);
   const bundles = /* @__PURE__ */ new Map(), overlaysByFrame = /* @__PURE__ */ new Map();
   function frameOverlays(t) {
-    if (!overlaysByFrame.has(t)) overlaysByFrame.set(t, hlcOverlays2(histories[t], projected(t), { span: RESOLUTION_MS2[t], sessionRows: vwapHistory.get(t) }));
+    if (!overlaysByFrame.has(t)) overlaysByFrame.set(t, hlcOverlays2(histories[t], projected(t), { span: RESOLUTION_MS[t], sessionRows: vwapHistory.get(t) }));
     return overlaysByFrame.get(t);
   }
   function projected(t) {
-    if (!bundles.has(t)) bundles.set(t, applyCommonVwap2(computeIndicatorBundle2(histories[t], { projectAnchors: true }), vwapReference, histories[t], RESOLUTION_MS2[t], nowMs));
+    if (!bundles.has(t)) bundles.set(t, applyCommonVwap2(computeIndicatorBundle2(histories[t], { projectAnchors: true }), vwapReference, histories[t], RESOLUTION_MS[t], nowMs));
     return bundles.get(t);
   }
   for (const t of STATUS_TFS2) {
@@ -7108,7 +7313,7 @@ async function combinedPreview2({ market = "BTCUSD", tf = "15m", chartType = "ca
     mtf[t] = { atr, low: price - atr, high: price + atr };
   }
   const snapshot = dashboardSnapshot2(candles, { market, tf, mtf });
-  applyCommonVwap2(snapshot.series, vwapReference, candles, RESOLUTION_MS2[tf], nowMs);
+  applyCommonVwap2(snapshot.series, vwapReference, candles, RESOLUTION_MS[tf], nowMs);
   bundles.set(tf, snapshot.series);
   snapshot.ma.VWAP = snapshot.series.dailyVwap.at(-1);
   const level = snapshot.ma.VWAP;
@@ -7127,7 +7332,7 @@ async function combinedPreview2({ market = "BTCUSD", tf = "15m", chartType = "ca
   const changes = STATUS_TFS2.flatMap((t) => {
     const h = histories[t];
     if (!h) return [];
-    const s = timeframeStatus2(h, t, nowMs), p = timeframeStatus2(h.slice(0, -1), t, nowMs - RESOLUTION_MS2[t]);
+    const s = timeframeStatus2(h, t, nowMs), p = timeframeStatus2(h.slice(0, -1), t, nowMs - RESOLUTION_MS[t]);
     return [statusTransition2(market, p, s), ...crossoversAt2(market, t, h, projected(t), h.length - 1)].filter(Boolean);
   });
   const entryMarket = timeframeStatus2(candles, tf, nowMs)?.status ?? "WAIT DATA";
@@ -7162,18 +7367,18 @@ async function combinedPreview2({ market = "BTCUSD", tf = "15m", chartType = "ca
       if (!Number.isSafeInteger(close) || close > nowMs) return [];
       const key = close + ":" + (decision?.action ?? "research");
       if (cache.has(key)) return cache.get(key);
-      const sliced = Object.fromEntries(Object.entries(histories).filter(([frame2, rows]) => Array.isArray(rows)).map(([frame2, rows]) => [frame2, rows.filter((r) => r.ts + RESOLUTION_MS2[frame2] <= close)]));
+      const sliced = Object.fromEntries(Object.entries(histories).filter(([frame2, rows]) => Array.isArray(rows)).map(([frame2, rows]) => [frame2, rows.filter((r) => r.ts + RESOLUTION_MS[frame2] <= close)]));
       const ref = commonVwap2(referenceRows, close), eventBundles = /* @__PURE__ */ new Map(), eventOverlays = /* @__PURE__ */ new Map();
       for (const [frame2, rows] of Object.entries(sliced)) {
         if (rows.length < 200) continue;
-        const span = RESOLUTION_MS2[frame2], bundle = applyCommonVwap2(computeIndicatorBundle2(rows, { projectAnchors: true }), ref, rows, span, close);
+        const span = RESOLUTION_MS[frame2], bundle = applyCommonVwap2(computeIndicatorBundle2(rows, { projectAnchors: true }), ref, rows, span, close);
         eventBundles.set(frame2, bundle);
         eventOverlays.set(frame2, hlcOverlays2(rows, bundle, { span, sessionRows: vwapHistory.get(frame2)?.filter((r) => r.ts + span <= close) }));
       }
       const prior = previousPlan?.closed <= close ? previousPlan : null;
-      const checkpoints = Object.fromEntries(Object.entries(lastCloses ?? {}).map(([f, t]) => [f, Math.min(t, close - (RESOLUTION_MS2[f] ?? 0))]));
+      const checkpoints = Object.fromEntries(Object.entries(lastCloses ?? {}).map(([f, t]) => [f, Math.min(t, close - (RESOLUTION_MS[f] ?? 0))]));
       const result = telegramMonitor2({ market, nowMs: close, tf, settings: monitorOptions, histories: sliced, changes: [], lastCloses: checkpoints, previousPlan: prior, bundles: eventBundles, overlaysByFrame: eventOverlays, vwapReference: ref, chartOnly: true, chartDecision: decision });
-      const pages = result.charts.filter((p) => [...p.panels ?? [], ...p.summary ?? []].every((panel) => panel.missing === true || Number.isSafeInteger(panel.closedAt) && panel.closedAt <= close && (panel.candles ?? []).every((c) => c.ts + RESOLUTION_MS2[panel.tf] <= close)));
+      const pages = result.charts.filter((p) => [...p.panels ?? [], ...p.summary ?? []].every((panel) => panel.missing === true || Number.isSafeInteger(panel.closedAt) && panel.closedAt <= close && (panel.candles ?? []).every((c) => c.ts + RESOLUTION_MS[panel.tf] <= close)));
       cache.set(key, pages);
       return pages;
     };
@@ -7192,7 +7397,7 @@ async function combinedPreview2({ market = "BTCUSD", tf = "15m", chartType = "ca
         const lines = String(old.caption ?? "").split("\n");
         const heading = lines.slice(0, 2);
         const eventNotes = lines.slice(2).filter((x) => !x.startsWith("Chart:") && !x.startsWith("629 " + market) && !x.startsWith("Image ") && !x.includes("WAIT DATA"));
-        return [{ ...page, eventSnapshotClose: close, caption: [...heading, "Chart snapshot: " + formatIstTimestamp2(close) + " (event-time)", ...eventNotes, page.caption].filter(Boolean).join("\n").slice(0, 1e3) }];
+        return [{ ...page, eventSnapshotClose: close, caption: [...heading, "Chart snapshot: " + formatIstTimestamp(close) + " (event-time)", ...eventNotes, page.caption].filter(Boolean).join("\n").slice(0, 1e3) }];
       });
       if (!report.charts.length && !report.messages?.length) report.silent = true;
     };
@@ -7219,7 +7424,7 @@ function addCompletedBar2(history, candle, end, span) {
   history.set(ts, row);
 }
 async function loadCompletedCandles2(t, { market = "BTCUSD", fetchFn = fetch, nowMs = Date.now(), referenceRows, vwapHistory } = {}) {
-  const span = RESOLUTION_MS2[t];
+  const span = RESOLUTION_MS[t];
   if (!span) throw Error("UNSUPPORTED_TF");
   const end = Math.floor(nowMs / span) * span;
   const minimum = t === "5m" && referenceRows ? 576 : 500;
@@ -7243,7 +7448,7 @@ async function loadCompletedCandles2(t, { market = "BTCUSD", fetchFn = fetch, no
     addCompletedBar2(history, candle, end, span);
   }
   const rows = [...history.values()].sort((a, b) => a.ts - b.ts);
-  const d = validateCandles2(rows.slice(-minimum), { timeframe: t, nowMs });
+  const d = validateCandles(rows.slice(-minimum), { timeframe: t, nowMs });
   if (!d.ok || d.candles.length < 200 || d.candles.at(-1).ts !== end - span)
     throw Object.assign(Error("INVALID_OR_STALE_HISTORY"), { waitReason: historyWait092(rows, span, end) ?? "INVALID OHLCV" });
   if (t === "5m" && referenceRows) referenceRows.push(...d.candles);
@@ -7354,28 +7559,45 @@ async function cloudTransport2(env, channels, { sendNotification, fetchFn = fetc
 }
 
 // src/github/deliverySenders.mjs
-function createDeliverySenders2({ botToken, chatId, subscription, sendNotification, renderChart, chart, charts, testMode = false, fetchFn = fetch } = {}) {
+function createDeliverySenders2({ botToken, chatId, subscription, sendNotification, renderChart, chart, charts, testMode = false, entryDelivery = false, compactDelivery = false, fetchFn = fetch, sleep } = {}) {
   const senders = {};
   if (botToken && chatId) {
-    const client = telegramClient2({ botToken, chatId, fetchFn, renderChart });
+    const client = telegramClient2({ botToken, chatId, fetchFn, renderChart, entryRetry: entryDelivery, compactRetry: compactDelivery, sleep });
     senders.telegram = async (event) => {
       if (event.channel !== "telegram" || !MARKETS2.some((m) => event.id.startsWith("ASSTRADES-V10:" + m + ":")) || !Array.isArray(event.messages) || !event.messages.length && !charts?.length) throw Error("INVALID_EVENT");
       const testing = testMode || event.messages.some((m) => typeof m === "string" && m.startsWith("RESEARCH TEST"));
       if (charts?.length && typeof renderChart !== "function") throw Error("INVALID_EVENT");
+      const frames = typeof renderChart === "function" ? charts ?? (chart ? [chart] : []) : [];
+      const parts = compactDelivery ? { text: event.messages.map((_, i) => ({ part: i + 1, status: "PENDING" })), images: frames.map((frame, i) => ({ part: i + 1, page: frame.pageNumber ?? 1, status: "PENDING" })) } : null;
+      if (parts) event.telegramParts = parts;
+      const record = async (part, request, photo = false) => {
+        try {
+          const receipt = await request();
+          if (!confirmed2(receipt, photo)) throw Object.assign(Error(photo ? "PHOTO_UNCONFIRMED" : "TEXT_UNCONFIRMED"), { uncertain: true, telegramDiagnostic: { method: photo ? "sendPhoto" : "sendMessage", reason: "UNCONFIRMED" } });
+          if (part) part.status = "SENT";
+          return receipt;
+        } catch (error) {
+          if (part) part.status = error.uncertain ? "UNCERTAIN" : "FAILED";
+          throw error;
+        }
+      };
       await client.verify();
-      for (const message of event.messages) {
+      for (const [i, message] of event.messages.entries()) {
         const allowed = /^(?:RESEARCH TEST — NOT A LIVE SIGNAL|AUTOMATIC RESEARCH — NOT A LIVE SIGNAL|SIGNAL ALERT — FRESH (?:BUY|SELL) — AUTO ORDERS OFF|TRADE MANAGEMENT ALERT — (?:EXIT|SL|TARGET) — NOT A NEW ENTRY — AUTO ORDERS OFF)/;
-        if (typeof message !== "string" || !allowed.test(message) || message.length > 4096) throw Error("INVALID_MESSAGE");
-        const receipt = await client.text(testing ? message.replace(/^AUTOMATIC RESEARCH/, "RESEARCH TEST") : cleanTelegramText629(message));
-        if (!confirmed2(receipt)) throw Error("TEXT_UNCONFIRMED");
+        const compactHeading = /^(?:TRADE MANAGEMENT ALERT|MARKET UPDATE) — NOT A NEW ENTRY — AUTO ORDERS OFF(?:\n|$)/;
+        if (typeof message !== "string" || !allowed.test(message) && !(compactDelivery && compactHeading.test(message)) || message.length > 4096) throw Error("INVALID_MESSAGE");
+        await record(parts?.text[i], () => client.text(testing ? message.replace(/^AUTOMATIC RESEARCH/, "RESEARCH TEST") : cleanTelegramText629(message)));
       }
       let failed = false;
-      if (typeof renderChart === "function") for (const frame of charts ?? (chart ? [chart] : [])) {
+      for (const [i, frame] of frames.entries()) {
         try {
-          const msg = await client.photo(testing ? { ...frame, historicalTest: true, caption: ("TEST \u2022 " + (frame.caption ?? "")).slice(0, 1e3) } : frame);
-          if (!confirmed2(msg, true)) throw Error("PHOTO_UNCONFIRMED");
+          const msg = await record(parts?.images[i], () => client.photo(testing ? { ...frame, historicalTest: true, caption: ("TEST \u2022 " + (frame.caption ?? "")).slice(0, 1e3) } : frame), true);
           event.receipts?.push(msg.message_id);
-        } catch {
+        } catch (error) {
+          if (entryDelivery || compactDelivery) {
+            if (!error.telegramDiagnostic) error.telegramDiagnostic = { method: "sendPhoto", reason: "PHOTO_UNCONFIRMED_OR_RENDER_FAILURE" };
+            throw error;
+          }
           if (event.receipts) throw Error("PHOTO_FAILED");
           failed = true;
         }
@@ -7409,21 +7631,21 @@ function reportLevels2(rows) {
 }
 function makeReport2(rows, tf, mode, now, market) {
   const state = timeframeStatus2(rows, tf, now);
-  if (!state || rows.slice(-22).some((c, i, a) => i && c.ts - a[i - 1].ts !== RESOLUTION_MS2[tf]))
+  if (!state || rows.slice(-22).some((c, i, a) => i && c.ts - a[i - 1].ts !== RESOLUTION_MS[tf]))
     throw Error("INVALID_OR_STALE_HISTORY");
   const b = computeIndicatorBundle2(rows);
   const { support, resistance, event } = reportLevels2(rows);
   const end = rows.at(-1);
-  const fmt5 = (n) => Number.isFinite(n) ? n.toFixed(["SOLUSD", "XRPUSD"].includes(market) ? 4 : 2) : "N/A";
+  const fmt6 = (n) => Number.isFinite(n) ? n.toFixed(["SOLUSD", "XRPUSD"].includes(market) ? 4 : 2) : "N/A";
   const overlays = Object.fromEntries(Object.entries(hlcOverlays2(rows, b)).filter(([key]) => mode === "master" ? key === "VWAP_STANDARD" || key.endsWith("C") && key !== "VWAPC" : key === mode));
   const caption = [
     "ASSTRADES " + market + " \xB7 " + tf + " \xB7 " + mode + " \xB7 research only",
-    "Closed " + formatIstTimestamp2(end.ts + RESOLUTION_MS2[tf]),
-    state.status + " \xB7 Close " + fmt5(end.close),
-    "S " + fmt5(support) + " \xB7 R " + fmt5(resistance) + " \xB7 " + event,
-    Object.entries(overlays).filter(([k]) => mode !== "master" || k === "VWAP_STANDARD" || k.endsWith("C") && k !== "VWAPC").map(([k, v]) => k + " " + fmt5(v.values.at(-1))).join(" \xB7 ")
+    "Closed " + formatIstTimestamp(end.ts + RESOLUTION_MS[tf]),
+    state.status + " \xB7 Close " + fmt6(end.close),
+    "S " + fmt6(support) + " \xB7 R " + fmt6(resistance) + " \xB7 " + event,
+    Object.entries(overlays).filter(([k]) => mode !== "master" || k === "VWAP_STANDARD" || k.endsWith("C") && k !== "VWAPC").map(([k, v]) => k + " " + fmt6(v.values.at(-1))).join(" \xB7 ")
   ].join("\n");
-  return { market, tf, closedAt: end.ts + RESOLUTION_MS2[tf], atr: b.atr14.at(-1), volume: false, candles: rows.slice(-60), overlays, caption, levels: [support, resistance] };
+  return { market, tf, closedAt: end.ts + RESOLUTION_MS[tf], atr: b.atr14.at(-1), volume: false, candles: rows.slice(-60), overlays, caption, levels: [support, resistance] };
 }
 async function sendReports2(request, env, headers) {
   const reply = (body, status = 200) => Response.json({ account: "ASSTRADES", autoOrders: false, ...body }, { headers, status });
@@ -7704,7 +7926,7 @@ async function scanCloud2({ env, nowMs = Date.now(), fetchFn = fetch, previewFn 
   if (previous && (previous.account !== "ASSTRADES" || previous.market !== market || previous.tf !== s.tf || previous.autoOrders !== false || previous.researchOnly !== true || previous.liveDelivery !== false)) throw Error("INVALID_SNAPSHOT");
   const saved = previous?.fastCloses;
   const lastCloses = { ...Object.fromEntries(["1m", "3m"].map((frame) => [frame, saved?.[frame] ?? prior?.generated_at ?? nowMs - 3e5])), ...saved };
-  const preview = await previewFn({ market, tf: s.tf, nowMs, fetchFn, monitorOptions, lastCloses, previousPlan: previous?.researchPlan, previousDirection: previous?.directionCheckpoint ?? null, previousMissed: previous?.missedEntry ?? null });
+  const preview = await previewFn({ market, tf: s.tf, nowMs, fetchFn, monitorOptions, lastCloses, previousPlan: previous?.researchPlan, previousDirection: previous?.directionCheckpoint ?? null, previousMissed: previous?.missedEntry ?? null, eventTimeCharts: true });
   const snapshot = sharedAlertSnapshot2(preview, nowMs);
   if (preview.monitor) {
     if (invalid) preview.monitor.muted = true;
@@ -7809,13 +8031,18 @@ function planSharedDelivery2(snapshot, previous, { monitor, nowMs = Date.now() }
 }
 
 // src/github/deliveryCoordinator.mjs
+function lifecycleDeliveryRetry629(monitor) {
+  const action = monitor?.decision?.action, key = monitor?.report?.eventKey ?? "";
+  return ["BUY", "SELL"].includes(action) && /^\w+:\d+$/.test(key) || ["EXIT", "SL", "TARGET"].includes(action) && !!monitor?.decision?.completedPlan && key.match(/^\w+:\d+:(EXIT|SL|TARGET)$/)?.[1] === action;
+}
 async function coordinateDelivery2({ monitor, snapshot, previous, ledger, settings, transport, approved: approved2 = false, channels, automatic = false, provider = "GITHUB", nowMs = Date.now() } = {}) {
   if (approved2 !== true) return { sent: false, reason: "NOT_APPROVED" };
   if (!["GITHUB", "CLOUD"].includes(provider)) return { sent: false, reason: "INVALID_PROVIDER" };
   if (settings?.account !== "ASSTRADES" || settings.mode !== provider + "_ACTIVE" || settings.tf !== snapshot?.tf || settings.researchOnly !== true || settings.autoOrders !== false || settings.liveDelivery !== false) return { sent: false, reason: "INACTIVE_OR_UNSAFE" };
   const events = planSharedDelivery2(snapshot, previous, { nowMs, monitor }).filter((e) => !channels || (e.channel === "push" ? channels.mobile === true : channels.telegram === true)).map((e) => automatic ? e.channel === "push" ? { ...e, payload: { ...e.payload, title: e.payload.title.replace(/ASSTRADES V\d+ TEST/, "ASSTRADES V12 AUTO RESEARCH") } } : { ...e, messages: e.messages.map((m) => m.replace("RESEARCH TEST \u2014 NOT A LIVE SIGNAL", "AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL").replace(/ASSTRADES V\d+ TEST/g, "ASSTRADES V12 AUTO RESEARCH")) } : e);
   if (!events.length) return { sent: false, reason: "NO_CHANGE" };
-  const senders = createDeliverySenders2({ ...transport, testMode: !automatic, charts: monitor?.report?.charts ?? monitor?.charts, chart: snapshot.chart });
+  const entryDelivery = lifecycleDeliveryRetry629(monitor);
+  const senders = createDeliverySenders2({ ...transport, entryDelivery, compactDelivery: monitor?.report?.compact629 === true, testMode: !automatic, charts: monitor?.report?.charts ?? monitor?.charts, chart: snapshot.chart });
   const results = await deliverResearchEvents2({ events, tf: snapshot.tf, ledger, senders, approved: true });
   return { sent: results.some((r) => r.status === "SENT"), results, autoOrders: false, liveDelivery: false };
 }
@@ -7824,14 +8051,17 @@ async function coordinateDelivery2({ monitor, snapshot, previous, ledger, settin
 var approved = /* @__PURE__ */ new Set([
   "RETEST",
   "MA_CROSSOVER",
-  "MA_CROSSUNDER"
+  "MA_CROSSUNDER",
+  "TARGET_1",
+  "TARGET_2",
+  "TARGET_3"
 ]);
 function standaloneReports629(monitor, market, prefs, nowMs) {
   if (monitor?.muted || !prefs?.markets?.includes(market)) return [];
   const seen = /* @__PURE__ */ new Set();
   const result = [];
   for (const r of monitor.eventReports ?? []) {
-    const span = RESOLUTION_MS2[r.frame];
+    const span = RESOLUTION_MS[r.frame];
     const actions = r.actions ?? [r.action];
     if (!Array.isArray(actions) || !actions.length || !actions.every((a) => approved.has(a)) || (actions.length === 1 ? r.action !== actions[0] : r.action !== "EVENTS") || r.silent !== false || !span || !Number.isSafeInteger(r.eventClose) || r.eventClose % span !== 0 || r.eventClose > nowMs || nowMs - r.eventClose > 6e5 || r.eventKey !== [
       r.frame,
@@ -7852,66 +8082,290 @@ function standaloneReports629(monitor, market, prefs, nowMs) {
   }
   return result;
 }
-async function deliverStandalone629({
-  monitor,
-  snapshot,
-  prefs,
-  settings,
-  transport,
-  ledger,
-  channels,
-  provider,
-  deliver,
-  clock = Date.now,
-  deadline = Infinity
-}) {
+
+// src/github/compactAlert629.mjs
+var FRAMES = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "1d"];
+var ENTRY = ["BUY", "SELL"];
+var TERMINAL = ["SL", "TARGET", "EXIT"];
+var fmt5 = (n) => Number.isFinite(n) ? n.toFixed(2) : "N/A";
+var date = (t) => Number.isSafeInteger(t) ? formatIstTimestamp(t) : "WAIT DATA";
+var unique = (lines) => [...new Set(lines.filter(Boolean))];
+var actionName = (a) => String(a ?? "EVENT").replaceAll("_", " ");
+var eventName = (a) => /^TARGET_[123]$/.test(a ?? "") ? actionName(a) + " REACHED" : actionName(a);
+var safePanel = (panels, frame, at) => panels.find((p) => p.tf === frame && !p.missing && Number.isSafeInteger(p.closedAt) && p.closedAt <= at);
+var signalStatus = (p) => {
+  const d = p?.direction ?? "WAIT DATA", s = p?.signal ?? "WAIT";
+  const label = s === "HOLD" ? "HOLD" + (ENTRY.includes(p?.holdSide) ? " " + p.holdSide : "") : s;
+  return statusEmoji629(d) + " " + d + " / " + statusEmoji629(s) + " " + label;
+};
+function compactMtf629(panels, at) {
+  const entries = [], groups2 = /* @__PURE__ */ new Map();
+  for (const tf of FRAMES) {
+    const p = safePanel(panels, tf, at);
+    const status = p ? signalStatus(p) : "\u{1F7E1} WAIT DATA";
+    if (p?.signalScope === "ENTRY") {
+      entries.push(tf + " | " + status + " | ENTRY FRAME");
+      continue;
+    }
+    const list = groups2.get(status) ?? [];
+    list.push(tf);
+    groups2.set(status, list);
+  }
+  return ["ALL TIMEFRAMES \u2014 STATUS ONLY", ...entries, "CHART ONLY (not new entries)", ...[...groups2].map(([status, frames]) => frames.join(", ") + " | " + status)];
+}
+function exactPrimary(claim, decision) {
+  const plan = decision?.completedPlan ?? decision?.plan, action = decision?.action;
+  if (!claim || !plan || ![...ENTRY, ...TERMINAL].includes(action) || plan.frame !== claim.frame) return null;
+  if (ENTRY.includes(action) && (!decision.completedPlan && plan.side === action && plan.closed === claim.close)) return { plan, action };
+  if (TERMINAL.includes(action) && decision.completedPlan === plan && decision.closed === claim.close && ENTRY.includes(plan.side)) return { plan, action };
+  return null;
+}
+function confirmedHold(g, decision, panels, at) {
+  const p = decision?.plan, chart = safePanel(panels, g.frame, at);
+  if (decision?.action !== "WAIT" || !p || !ENTRY.includes(p.side) || p.frame !== g.frame || !Number.isSafeInteger(p.closed) || p.closed >= g.close || g.close !== at || /^WAIT.DATA/.test(decision.reason ?? "")) return null;
+  if (chart && (chart.closedAt !== g.close || chart.signal !== "HOLD" || chart.holdSide !== p.side || chart.signalScope !== "ENTRY")) return null;
+  return p;
+}
+var levelsLine = (p) => {
+  const levels = targetLevels629(p);
+  const lines = levels.map((t) => "T" + t.n + ": " + fmt5(t.price) + (t.final ? " (FINAL)" : ""));
+  if (!levels.some((t) => t.final)) lines.push("Final target: " + fmt5(p.target));
+  return lines.join("\n");
+};
+var original = (p) => "Original " + p.side + ": " + fmt5(p.entry) + " | " + date(p.closed);
+function oldDetail(claim, market) {
+  return (claim.report.messages ?? []).flatMap((m) => String(m).split("\n").slice(1)).filter((l) => l && l !== "629 " + market && l !== "Auto orders OFF" && !l.startsWith("Candle close: ") && !l.startsWith("629 " + market + " | "));
+}
+function eventLine(e, hold, primary) {
+  const raw = String(e.message ?? "");
+  const line = raw.split("\n")[0];
+  const short = line.split(" | ")[0];
+  const a = e.action;
+  if (a === "RETEST") {
+    const dir = line.match(/RETEST CONFIRMED (LONG|SHORT)\b/i)?.[1]?.toUpperCase() ?? (line.match(/^RETEST_(BUY|SELL)\b/i)?.[1]?.toUpperCase() === "BUY" ? "LONG" : /^RETEST_SELL\b/i.test(line) ? "SHORT" : null);
+    const side = dir === "LONG" ? "BUY" : dir === "SHORT" ? "SELL" : null;
+    const entry = primary && ENTRY.includes(primary.action) && primary.plan.reason === "CONFIRMED_RETEST_NO_FRESH_CROSSOVER" && side === primary.action;
+    const active3 = hold && side === hold.side;
+    return "\u{1F504} " + short + (entry ? " | ENTRY RETEST" : active3 ? " | EXISTING SIGNAL" : " | INFORMATION ONLY \u2014 NOT A NEW ENTRY");
+  }
+  if (/^TARGET_[123]$/.test(a ?? "")) return "\u{1F7E9} " + line + " | " + date(e.close) + (hold || primary ? "" : raw.includes("\n") ? "\n" + raw.split("\n").slice(1).join("\n") : "");
+  if (["MA_CROSSOVER", "MA_CROSSUNDER"].includes(a))
+    return statusEmoji629(a) + " " + short.toUpperCase() + " | INFORMATION ONLY";
+  return statusEmoji629(a) + " " + line.replace(/\s*\|\s*information only\s*\|/i, " | ") + " | INFORMATION ONLY";
+}
+function compactGroups629({ market, claims, monitor, panels, at, prefs }) {
+  const groups2 = /* @__PURE__ */ new Map();
+  for (const claim of claims) {
+    const key = claim.frame + ":" + claim.close;
+    const g = groups2.get(key) ?? { frame: claim.frame, close: claim.close, claims: [], actions: [] };
+    g.claims.push(claim);
+    g.actions.push(...(claim.report.actions ?? [claim.report.action ?? (claim.primary ? monitor?.decision?.action : void 0)]).filter(Boolean));
+    groups2.set(key, g);
+  }
+  const notes = [], labels2 = [];
+  const priority = (g) => {
+    const pc = g.claims.find((x) => x.primary);
+    if (exactPrimary(pc, monitor?.decision)) return 0;
+    if (!pc && confirmedHold(g, monitor?.decision, panels, at)) return 1;
+    return 2;
+  };
+  for (const g of [...groups2.values()].sort((a, b) => priority(a) - priority(b))) {
+    const pc = g.claims.find((x) => x.primary), primary = exactPrimary(pc, monitor?.decision);
+    const hold = !pc ? confirmedHold(g, monitor?.decision, panels, at) : null;
+    const actions = unique(g.actions);
+    const events = (monitor?.approvedEvents ?? []).filter((e) => e.frame === g.frame && e.close === g.close && (pc || actions.includes(e.action)));
+    const chart = safePanel(panels, g.frame, at);
+    const close = chart?.closedAt === g.close ? chart.close : null;
+    const lines = [];
+    const verifiedHoldTargets = /* @__PURE__ */ new Set();
+    let label = actions.map((a) => statusEmoji629(a) + " " + eventName(a)).join(" + ") || "EVENT";
+    if (primary) {
+      const { plan, action } = primary;
+      if (ENTRY.includes(action)) {
+        const retest = plan.reason === "CONFIRMED_RETEST_NO_FRESH_CROSSOVER";
+        label = statusEmoji629(action) + " FRESH " + action + " \u2014 " + (retest ? "RETEST ENTRY CONFIRMED" : "ENTRY CONFIRMED");
+        lines.push(
+          "NEW ENTRY CONFIRMED",
+          "Entry: " + fmt5(plan.entry),
+          "SL: " + fmt5(plan.stop),
+          levelsLine(plan)
+        );
+        if (plan.reason && !retest) lines.push("Reason: " + actionName(plan.reason));
+        if (Array.isArray(prefs?.strategies) && prefs.strategies.length) lines.push("Strategy: " + prefs.strategies.join("+"));
+      } else {
+        label = statusEmoji629(action) + " " + (action === "TARGET" ? "FINAL TARGET" : action === "SL" ? "STOP LOSS" : "EXIT") + " \u2014 " + plan.side + " CLOSED \u2014 NOT A NEW ENTRY";
+        lines.push(original(plan), actionName(action) + " level: " + fmt5(monitor.decision.price) + " | SL: " + fmt5(plan.stop), levelsLine(plan));
+        if (monitor.decision.reason) lines.push("Reason: " + actionName(monitor.decision.reason));
+      }
+    } else if (hold) {
+      label = "\u{1F7E2} HOLD " + hold.side + " \u2014 EXISTING SIGNAL";
+      lines.push(
+        "NO NEW ENTRY",
+        original(hold)
+      );
+      if (Number.isFinite(close)) {
+        const movement = Number.isFinite(hold.entry) ? (hold.side === "BUY" ? 1 : -1) * (close - hold.entry) : null;
+        lines.push("Current close: " + fmt5(close) + (movement === null ? "" : " (" + (movement >= 0 ? "+" : "") + fmt5(movement) + " pts)"));
+      }
+      lines.push("SL: " + fmt5(hold.stop));
+      const levels = targetLevels629(hold);
+      const reached = /* @__PURE__ */ new Map();
+      const remember = (n, time) => {
+        const old = reached.get(n);
+        if (!Number.isSafeInteger(old) || time < old)
+          reached.set(n, time);
+      };
+      const marker = chart?.signalMarker;
+      if (marker?.authorized === true && marker.closedAt === hold.closed && marker.side === hold.side) {
+        for (const m of chart.milestoneMarkers ?? []) {
+          const level = levels.find(
+            (t) => "T" + t.n === m.side && Math.abs(t.price - m.price) < 1e-7
+          );
+          if (level && !level.final && Number.isSafeInteger(m.closedAt) && m.closedAt > hold.closed && m.closedAt <= g.close)
+            remember(level.n, m.closedAt);
+        }
+      }
+      for (const e of events) {
+        const match = String(e.action).match(/^TARGET_([123])$/);
+        if (!match) continue;
+        const n = Number(match[1]);
+        const level = levels.find((x) => x.n === n);
+        if (!level || level.final) continue;
+        const raw = String(e.message ?? "");
+        const expected = [
+          "TARGET " + n + " REACHED | " + hold.side + " | NOT A NEW ENTRY",
+          "Original " + hold.side + " candle close: " + date(hold.closed),
+          "Entry: " + fmt5(hold.entry) + " | T" + n + ": " + fmt5(level.price) + " | SL: " + fmt5(hold.stop) + " | Final target: " + fmt5(hold.target)
+        ];
+        const eventLines = raw.split("\n").map((x) => x.trim());
+        if (expected.every((x) => eventLines.includes(x)) && e.close === g.close && e.close > hold.closed) {
+          remember(n, e.close);
+          verifiedHoldTargets.add(e);
+        }
+      }
+      for (const level of levels) {
+        const hit = reached.get(level.n);
+        lines.push("T" + level.n + ": " + fmt5(level.price) + (level.final ? " (FINAL)" : "") + (Number.isSafeInteger(hit) ? " | HIT @ " + date(hit) : " | NOT CONFIRMED"));
+      }
+      if (!levels.some((x) => x.final))
+        lines.push("Final target: " + fmt5(hold.target) + " | NOT CONFIRMED");
+    } else if (!pc) {
+      label += " \u2014 NOT A NEW ENTRY";
+    }
+    if (events.length) lines.push(...events.map(
+      (e) => hold && /^TARGET_[123]$/.test(e.action) && !verifiedHoldTargets.has(e) ? actionName(e.action) + " EVENT | NOT VERIFIED FOR THIS ENTRY | INFORMATION ONLY" : eventLine(e, hold, primary)
+    ));
+    for (const c of g.claims) {
+      const raw = oldDetail(c, market);
+      const claimActions = c.report.actions ?? [c.report.action];
+      const hasStructured = events.some((e) => c.primary || claimActions.includes(e.action));
+      if (!hasStructured && (!c.primary || !primary)) lines.push(...raw);
+      else if (!c.primary) lines.push(...raw.filter((l) => /^HIGHER TF\b/.test(l)));
+    }
+    if (pc && !primary && events.length) lines.push(...oldDetail(pc, market));
+    const header = g.frame.toUpperCase() + " | " + (g.close === at ? "" : date(g.close) + " | ") + label;
+    notes.push([header, ...unique(lines)].join("\n"));
+    labels2.push(g.frame + " " + label + (g.close === at ? "" : " @ " + date(g.close)));
+  }
+  return { notes, labels: labels2 };
+}
+
+// src/github/combinedDelivery629.mjs
+var date2 = (t) => Number.isSafeInteger(t) ? formatIstTimestamp(t) : "WAIT DATA";
+function combinedReport629({ market, claims, prefs, monitor }) {
+  if (!claims.length) return null;
+  const first = claims[0], latest = [...claims].sort((a, b) => b.close - a.close || Number(b.primary) - Number(a.primary))[0];
+  const at = latest.close;
+  const eventCharts = (latest.report.charts ?? []).filter((c) => [1, 2, 3].includes(c.pageNumber) && (c.eventSnapshotClose === at || !c.eventSnapshotClose && (c.panels ?? c.summary)?.every((p) => p.missing === true || Number.isSafeInteger(p.closedAt) && p.closedAt <= at)));
+  const page = eventCharts.find((c) => c.pageNumber === 1) ?? eventCharts.find((c) => c.pageNumber === 2) ?? eventCharts.find((c) => c.pageNumber === 3);
+  const panels = page?.panels ?? page?.summary ?? [];
+  const { notes, labels: labels2 } = compactGroups629({ market, claims, prefs, monitor, panels, at });
+  const management = labels2.some((l) => l.includes("\u2014 EXISTING SIGNAL")) || claims.some((c) => (c.report.actions ?? [c.report.action]).some((a) => /^TARGET_[123]$/.test(a ?? "")));
+  const heading = first.primary ? first.report.messages?.[0]?.split("\n")[0] ?? "SIGNAL UPDATE \u2014 AUTO ORDERS OFF" : management ? "TRADE MANAGEMENT ALERT \u2014 NOT A NEW ENTRY \u2014 AUTO ORDERS OFF" : "MARKET UPDATE \u2014 NOT A NEW ENTRY \u2014 AUTO ORDERS OFF";
+  const prefix = "Snapshot: " + date2(at);
+  const context = compactMtf629(panels, at).join("\n");
+  const body = [prefix, ...notes, context, .../AUTO ORDERS OFF/i.test(heading) ? [] : ["Auto orders OFF"]].join("\n\n");
+  const charts = eventCharts.filter((c) => enabledAlertPhoto(c, prefs)).map((c) => {
+    const caption = ["629 " + market + " | " + date2(at), ...labels2, { 1: "Image 1 \u2022 Main Chart", 2: "Image 2 \u2022 HD MTF", 3: "Image 3 \u2022 MTF Summary" }[c.pageNumber], "Auto orders OFF", ...prefs.telegramText === true ? [] : notes].join("\n").slice(0, 970);
+    return { ...c, caption };
+  });
+  const messages = prefs.telegramText === true ? singleTelegramReport629(heading, market, body) : [];
+  return { ...first.report, compact629: true, charts, messages, silent: !messages.length && !charts.length };
+}
+async function deliverCombined629({ monitor, snapshot, prefs, settings, transport, ledger, channels, provider, deliver, primary, clock = Date.now, deadline = Infinity }) {
   const results = [];
-  let sent = false;
-  if (channels?.telegram !== true)
-    return { sent, results };
-  const candidates = standaloneReports629(monitor, snapshot.market, prefs, clock());
-  if (!candidates.length || clock() >= deadline) return { sent, results };
+  if (channels?.telegram !== true || monitor?.muted || !prefs?.markets?.includes(snapshot.market) || clock() >= deadline) return { sent: false, results };
+  const market = snapshot.market, candidates = [];
+  if (primary && monitor.report?.silent === false) {
+    const report = { ...monitor.report, messages: prefs.telegramText === true ? monitor.report.messages : [], charts: (monitor.report.charts ?? []).filter((c) => [1, 2, 3].includes(c.pageNumber) && enabledAlertPhoto(c, prefs)) };
+    if (matchesTelegramMarket2(market, report) && (report.messages.length || report.charts.length))
+      candidates.push({ primary: true, report, frame: primary.frame, close: primary.closed, event: { channel: "telegram", id: ["ASSTRADES-V10", market, "ENTRY", primary.frame, primary.closed, primary.action, "telegram"].join(":") } });
+  }
+  for (const report of standaloneReports629(monitor, market, prefs, clock())) {
+    candidates.push({ report, frame: report.frame, close: report.eventClose, event: { channel: "telegram", id: "ASSTRADES-V10:" + market + ":" + report.eventKey + ":telegram" } });
+  }
   const claimed = [];
   let finished = false;
-  const finish = async (success) => {
+  const finish = async (ok) => {
     if (finished) return;
     finished = true;
-    for (const { event } of claimed) await ledger.finish(event, success);
+    for (const x of claimed) await ledger.finish(x.event, ok);
   };
   try {
-    for (const report2 of candidates) {
+    for (const c of candidates) {
       if (clock() >= deadline) break;
-      const event = { channel: "telegram", id: "ASSTRADES-V10:" + snapshot.market + ":" + report2.eventKey + ":telegram" };
-      if (await ledger.claim(event, snapshot.tf)) claimed.push({ event, report: report2 });
+      if (await ledger.claim(c.event, snapshot.tf)) claimed.push(c);
       else results.push({ channel: "telegram", status: "SKIPPED" });
     }
-    if (!claimed.length) return { sent, results };
-    if (clock() >= deadline) {
+    if (!claimed.length) return { sent: false, results };
+    const report = combinedReport629({ market, claims: claimed, prefs, monitor });
+    if (clock() >= deadline || !report || report.silent) {
       await finish(false);
-      return { sent, results };
+      return { sent: false, results };
     }
-    const reports = claimed.map((x) => x.report);
-    const first = reports[0];
-    const body = reports.flatMap((r) => r.messages.map((m) => m.split("\n").slice(2).join("\n"))).join("\n\n");
-    const chartByPage = /* @__PURE__ */ new Map();
-    for (const r of reports) for (const c of r.charts) if (!chartByPage.has(c.pageNumber)) chartByPage.set(c.pageNumber, c);
-    const charts = [...chartByPage.values()].map((c) => {
-      const others = reports.flatMap((r) => r.charts.filter((x) => x.pageNumber === c.pageNumber && x !== c));
-      const otherNotes = c.eventSnapshotClose ? others.map((x) => String(x.caption ?? "").split("\n").filter((l) => !l.startsWith("Chart snapshot:") && !l.startsWith("Image ") && !l.startsWith("629 " + snapshot.market + " Image") && !l.includes("WAIT DATA")).join("\n")).filter(Boolean) : others.map((x) => x.caption);
-      const caption = ["629 " + snapshot.market + " | RESEARCH ONLY | " + (c.eventSnapshotClose ? "EVENT-TIME SNAPSHOT" : "SCAN CONTEXT"), c.caption, ...prefs.telegramText === true && c.eventSnapshotClose ? [] : otherNotes.length ? ["Other event details (not shown in this image)", ...otherNotes] : []].join("\n").slice(0, 1e3);
-      return { ...c, caption };
-    });
-    const report = { ...first, messages: body ? splitTelegramReport629("AUTOMATIC RESEARCH \u2014 NOT A LIVE SIGNAL", snapshot.market, body) : [], charts };
-    const batchLedger = { claim: async (e) => e.id === claimed[0].event.id && e.channel === "telegram", finish: async (e, ok) => finish(ok) };
-    const delivery = await deliver({ monitor: { ...monitor, report }, snapshot, previous: null, ledger: batchLedger, settings, transport, channels: { telegram: true, mobile: false }, approved: true, automatic: true, provider, nowMs: clock() });
-    sent = delivery.sent === true;
-    results.push(...delivery.results ?? []);
-    await finish(sent);
-    return { sent, results };
-  } catch (error) {
+    let used = false;
+    const batchLedger = { claim: async (e) => {
+      if (used || e.channel !== "telegram") return false;
+      used = true;
+      return true;
+    }, finish: async (e, ok) => finish(ok) };
+    const combinedMonitor = { ...monitor, report };
+    const outcome = await deliver({ monitor: combinedMonitor, snapshot, previous: null, ledger: batchLedger, settings, transport, channels: { telegram: true, mobile: false }, approved: true, automatic: true, provider, nowMs: clock() });
+    await finish(outcome.sent === true);
+    return { sent: outcome.sent === true, results: [...results, ...outcome.results ?? []] };
+  } catch (e) {
     await finish(false);
-    throw error;
+    throw e;
   }
+}
+
+// src/github/freshEntry629.mjs
+function freshEntry(monitor, now) {
+  const d = monitor?.decision;
+  const report = monitor?.report;
+  const action = d?.action;
+  const terminal = ["SL", "TARGET", "EXIT"].includes(action);
+  const entry = ["BUY", "SELL"].includes(action);
+  if (!entry && !terminal) return null;
+  if (monitor.muted || report?.silent !== false) return null;
+  const plan = terminal ? d.completedPlan : d.plan;
+  if (!plan) return null;
+  const frame = plan.frame;
+  const closed = d.closed ?? (entry ? plan.closed : void 0);
+  const span = RESOLUTION_MS[frame];
+  if (!Number.isSafeInteger(closed) || !span || closed % span || closed > now || now - closed > 6e5)
+    return null;
+  const reportFrame = report.eventKey?.split(":")[0];
+  const reportSpan = RESOLUTION_MS[reportFrame];
+  if (!reportSpan) return null;
+  const expected = reportFrame + ":" + (closed - reportSpan) + (terminal ? ":" + action : "");
+  if (report.eventKey !== expected) return null;
+  if (!report.messages?.length && !report.charts?.length)
+    return null;
+  const heading = entry ? "SIGNAL ALERT \u2014 FRESH " + action + " \u2014 AUTO ORDERS OFF" : "TRADE MANAGEMENT ALERT \u2014 " + action + " \u2014 NOT A NEW ENTRY \u2014 AUTO ORDERS OFF";
+  if (report.messages?.length && !report.messages[0].startsWith(heading))
+    return null;
+  return { action, frame, closed };
 }
 
 // src/github/cloudScheduled.mjs
@@ -7981,7 +8435,7 @@ async function cloudScheduled2(controller, env, ctx, { scan = scanCloud2, log = 
             const latestMonitor = selected ? await readMonitor2(env) : null;
             const muted3 = result.monitor?.muted || !actionableAlert(result.monitor?.decision?.action ?? result.snapshot?.signal?.action) || latestMonitor && !latestMonitor.markets.includes(market);
             const deliveryMonitor = result.monitor?.report && latestMonitor ? { ...result.monitor, report: { ...result.monitor.report, charts: (result.monitor.report.charts ?? []).filter((c) => enabledAlertPhoto(c, latestMonitor)) } } : result.monitor;
-            const report = queued && env.CLOUD_DELIVERY_READY === "true" && channels.telegram && !muted3 && !deliveryMonitor?.report?.silent ? { ...deliveryMonitor.report, action: result.monitor?.decision?.action ?? result.snapshot?.signal?.action } : null;
+            const report = !latestMonitor && queued && env.CLOUD_DELIVERY_READY === "true" && channels.telegram && !muted3 && !deliveryMonitor?.report?.silent ? { ...deliveryMonitor.report, action: result.monitor?.decision?.action ?? result.snapshot?.signal?.action } : null;
             const response = await snapshotApi2(new Request("https://629.asstrades.workers.dev/background/snapshot", { method: "POST", headers: { Authorization: "Bearer " + env.CONTROL_TOKEN, "Content-Type": "application/json" }, body: JSON.stringify(result.snapshot) }), env, "CLOUD", result.expectedGeneration, report);
             if (!response.ok) {
               log.error(JSON.stringify({ component: "ASSTRADES_CLOUD_CRON", stage, status: response.status }));
@@ -7990,53 +8444,40 @@ async function cloudScheduled2(controller, env, ctx, { scan = scanCloud2, log = 
             }
             stage = "DELIVERY";
             let delivery = { sent: false, reason: "TRANSPORT_NOT_READY" };
-            if (!muted3 && !result.monitor?.report?.silent && env.CLOUD_DELIVERY_READY === "true" && typeof transportFactory === "function" && (channels.mobile || channels.telegram)) {
-              const transport = await transportFactory(env, channels);
-              const latest = await store.read();
-              const prefs = notificationChannels2(latest, await store.readNotifications(), "CLOUD");
-              delivery = await coordinateDelivery2({ monitor: deliveryMonitor, snapshot: result.snapshot, previous: result.previous, settings: latest, channels: { mobile: channels.mobile && prefs.mobile, telegram: !queued && channels.telegram && prefs.telegram }, transport, ledger: deliveryLedger2(env.CONTROL_DB, "CLOUD"), approved: true, automatic: true, provider: "CLOUD" });
-              if (report && prefs.telegram && recovery?.status !== "RETRY") {
-                const sent = await drain2(env.CONTROL_DB, transport, Date.now(), env);
-                delivery = { ...delivery, sent: delivery.sent || sent.status === "SENT", results: [...delivery.results ?? [], sent], reason: sent.status };
+            if (latestMonitor) {
+              if (!expired() && env.CLOUD_DELIVERY_READY === "true") {
+                const final = await store.read(), prefs = notificationChannels2(final, await store.readNotifications(), "CLOUD");
+                const finalMonitor = await readMonitor2(env);
+                if (final.mode === "CLOUD_ACTIVE" && final.tf === result.snapshot.tf && finalMonitor.markets.includes(market) && !result.monitor?.muted) {
+                  const active3 = { telegram: channels.telegram && prefs.telegram, mobile: channels.mobile && prefs.mobile };
+                  const primary = freshEntry(result.monitor, Date.now());
+                  const ledger = deliveryLedger2(env.CONTROL_DB, "CLOUD");
+                  if (active3.telegram || active3.mobile) {
+                    const transport = await transportFactory(env, active3);
+                    if (primary && active3.mobile) {
+                      const identity = (e) => ({ ...e, id: ["ASSTRADES-V10", market, "ENTRY", primary.frame, primary.closed, primary.action, e.channel].join(":") });
+                      const mobileLedger = { claim: (e, t) => ledger.claim(identity(e), t), finish: (e, ok) => ledger.finish(identity(e), ok) };
+                      delivery = await coordinateDelivery2({ monitor: deliveryMonitor, snapshot: result.snapshot, previous: null, ledger: mobileLedger, settings: final, transport, channels: { mobile: true, telegram: false }, approved: true, automatic: true, provider: "CLOUD" });
+                    }
+                    const batch = await deliverCombined629({ monitor: result.monitor, snapshot: result.snapshot, prefs: finalMonitor, settings: final, transport, ledger, channels: active3, provider: "CLOUD", deliver: coordinateDelivery2, primary, deadline: nowMs + 3e5 });
+                    delivery = { ...delivery, sent: delivery.sent || batch.sent, results: [...delivery.results ?? [], ...batch.results] };
+                  }
+                }
               }
-            }
-            if (!expired() && latestMonitor && env.CLOUD_DELIVERY_READY === "true" && channels.telegram && standaloneReports629(result.monitor, market, latestMonitor, Date.now()).length) {
-              const final = await store.read();
-              const prefs = notificationChannels2(
-                final,
-                await store.readNotifications(),
-                "CLOUD"
-              );
-              const finalMonitor = await readMonitor2(env);
-              if (prefs.telegram) {
-                const transport = await transportFactory(
-                  env,
-                  { telegram: true, mobile: false }
-                );
-                const standalone = await deliverStandalone629({
-                  monitor: result.monitor,
-                  snapshot: result.snapshot,
-                  prefs: finalMonitor,
-                  settings: final,
-                  transport,
-                  ledger: deliveryLedger2(env.CONTROL_DB, "CLOUD"),
-                  channels: prefs,
-                  provider: "CLOUD",
-                  deliver: coordinateDelivery2,
-                  deadline: nowMs + 3e5
-                });
-                delivery = {
-                  ...delivery,
-                  sent: delivery.sent || standalone.sent,
-                  results: [
-                    ...delivery.results ?? [],
-                    ...standalone.results
-                  ]
-                };
+            } else {
+              if (!muted3 && !result.monitor?.report?.silent && env.CLOUD_DELIVERY_READY === "true" && typeof transportFactory === "function" && (channels.mobile || channels.telegram)) {
+                const transport = await transportFactory(env, channels);
+                const latest = await store.read();
+                const prefs = notificationChannels2(latest, await store.readNotifications(), "CLOUD");
+                delivery = await coordinateDelivery2({ monitor: deliveryMonitor, snapshot: result.snapshot, previous: result.previous, settings: latest, channels: { mobile: channels.mobile && prefs.mobile, telegram: !queued && channels.telegram && prefs.telegram }, transport, ledger: deliveryLedger2(env.CONTROL_DB, "CLOUD"), approved: true, automatic: true, provider: "CLOUD" });
+                if (report && prefs.telegram && recovery?.status !== "RETRY") {
+                  const sent = await drain2(env.CONTROL_DB, transport, Date.now(), env);
+                  delivery = { ...delivery, sent: delivery.sent || sent.status === "SENT", results: [...delivery.results ?? [], sent], reason: sent.status };
+                }
               }
             }
             if (recovery) log.log(JSON.stringify({ component: "ASSTRADES_RECOVERY", status: recovery.status }));
-            log.log(JSON.stringify({ component: "ASSTRADES_CLOUD_CRON", scanned: true, published: true, sent: delivery.sent === true, reason: delivery.reason ?? null, results: (delivery.results ?? []).map((r) => ({ channel: r.channel, status: r.status, errorCode: r.errorCode ?? null })), autoOrders: false }));
+            log.log(JSON.stringify({ component: "ASSTRADES_CLOUD_CRON", scanned: true, published: true, sent: delivery.sent === true, reason: delivery.reason ?? null, results: (delivery.results ?? []).map((r) => ({ channel: r.channel, status: r.status, errorCode: r.errorCode ?? null, ...r.telegramDiagnostic ? { telegramDiagnostic: r.telegramDiagnostic } : {}, ...r.telegramParts ? { telegramParts: r.telegramParts } : {} })), autoOrders: false }));
             const diagnostics = {
               market,
               scanMs,
@@ -8074,6 +8515,24 @@ async function cloudScheduled2(controller, env, ctx, { scan = scanCloud2, log = 
 // src/worker/v13ControlAdapter.mjs
 var paths2 = /* @__PURE__ */ new Set(["/background/monitor", "/background/settings", "/background/claim", "/background/notifications", "/background/device-session", "/background/controls", "/background/lock", "/background/cron", "/background/readiness"]);
 var origin2 = "https://asstrades-ship-it.github.io";
+async function scheduledProvider629(event, env, ctx, {
+  dispatch = dispatchHybrid,
+  cloud = cloudScheduled2,
+  read = () => backgroundStore2(env.CONTROL_DB).read()
+} = {}) {
+  if (hybridEnabled(env)) {
+    let settings;
+    try {
+      settings = await read();
+    } catch {
+      return { scanned: false, reason: "CONTROL_UNAVAILABLE", autoOrders: false };
+    }
+    if (settings?.mode === "GITHUB_ACTIVE") return dispatch(event, env, ctx);
+    if (settings?.mode !== "CLOUD_ACTIVE") return { scanned: false, reason: "INACTIVE", autoOrders: false };
+  }
+  if (env.CLOUD_SCAN_READY !== "true" || env.CLOUD_DELIVERY_READY !== "true" || env.CLOUD_CRON_READY !== "true") return;
+  return cloud(event, env, ctx);
+}
 function withV13Controls2(existing) {
   return { ...existing, async fetch(request, env, ctx) {
     const path = new URL(request.url).pathname;
@@ -8085,8 +8544,15 @@ function withV13Controls2(existing) {
       if (path === "/background/current-status" && request.method !== "OPTIONS") {
         const headers2 = { "Access-Control-Allow-Origin": origin2, "Cache-Control": "no-store" };
         if (request.method !== "POST" || typeof env.CONTROL_TOKEN !== "string" || env.CONTROL_TOKEN.length < 32 || request.headers.get("Authorization") !== "Bearer " + env.CONTROL_TOKEN) return Response.json({ ok: false }, { status: 401, headers: headers2 });
+        let mode;
+        try {
+          mode = (await backgroundStore2(env.CONTROL_DB).read()).mode;
+        } catch {
+          return Response.json({ ok: false, error: "CONTROL_UNAVAILABLE" }, { status: 503, headers: headers2 });
+        }
+        if (mode === "CLOUD_ACTIVE") return sendCurrentStatus2(request, env, headers2);
         const result = await dispatchHybrid({ scheduledTime: Date.now() }, env, ctx, { manualTest: true });
-        return Response.json({ ok: result.dispatched, queued: result.dispatched, error: result.dispatched ? void 0 : result.reason }, { status: result.dispatched ? 202 : 503, headers: headers2 });
+        return Response.json({ ok: result.dispatched, queued: result.dispatched, error: result.dispatched ? void 0 : result.reason, dispatchStatus: result.status ?? null, diagnostic: result.diagnostic ?? null }, { status: result.dispatched ? 202 : 503, headers: headers2 });
       }
       if (["/background/telegram-report", "/background/connectivity"].includes(path) && request.method !== "OPTIONS") return Response.json({ ok: false, error: "HYBRID_RUNNER_REQUIRED" }, { status: 503, headers: { "Access-Control-Allow-Origin": origin2, "Cache-Control": "no-store" } });
     }
@@ -8130,9 +8596,7 @@ function withV13Controls2(existing) {
     for (const [k, v] of Object.entries(headers)) h.set(k, v);
     return new Response(r.body, { status: r.status, headers: h });
   }, async scheduled(event, env, ctx) {
-    if (hybridEnabled(env)) return dispatchHybrid(event, env, ctx);
-    if (env.CLOUD_SCAN_READY !== "true" || env.CLOUD_DELIVERY_READY !== "true" || env.CLOUD_CRON_READY !== "true") return;
-    return cloudScheduled2(event, env, ctx);
+    return scheduledProvider629(event, env, ctx);
   } };
 }
 

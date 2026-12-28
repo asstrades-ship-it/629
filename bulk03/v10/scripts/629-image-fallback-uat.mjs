@@ -9,7 +9,7 @@ import {sharedAlertSnapshot} from '../src/github/sharedAlertSnapshot.mjs';
 import {chartEntryReason629} from '../src/github/chartStatus629.mjs';
 const {CONTROL_TOKEN,TELEGRAM_BOT_TOKEN,TELEGRAM_CHAT_ID,GITHUB_REPOSITORY,GITHUB_REF,GITHUB_RUN_ATTEMPT}=process.env;
 const check=(ok,name)=>{if(!ok)throw Error(name);};
-check(GITHUB_REPOSITORY==='asstrades-ship-it/629'&&GITHUB_REF==='refs/heads/629-image-fallback-uat-2026-12-28'&&GITHUB_RUN_ATTEMPT==='1','GUARD');
+check(GITHUB_REPOSITORY==='asstrades-ship-it/629'&&GITHUB_REF==='refs/heads/629-easy-alert-final-2026-12-28'&&GITHUB_RUN_ATTEMPT==='1','GUARD');
 check(CONTROL_TOKEN?.length>=32&&TELEGRAM_BOT_TOKEN&&TELEGRAM_CHAT_ID,'MISSING_CONFIG');
 const res=await fetch('https://629.asstrades.workers.dev/background/monitor',{headers:{Authorization:'Bearer '+CONTROL_TOKEN},redirect:'error',signal:AbortSignal.timeout(15000)});
 check(res.ok,'CONTROL_READ_FAILED');
@@ -20,6 +20,7 @@ check(control.ok,'CONTROL_READ_FAILED');
 const {settings:owner}=await control.json();
 check(owner?.account==='ASSTRADES'&&owner.autoOrders===false&&owner.liveDelivery===false&&owner.researchOnly===true,'UNSAFE_CONTROL');
 const enabledPages=[1,2,3].filter(n=>settings[{1:'charts',2:'hdChart',3:'darkChart'}[n]]===true);
+check(JSON.stringify(enabledPages)==='[1]','IMAGE_1_ONLY_REQUIRED');
 let current='PREFLIGHT',label='',injectPhotoReject=false,injected=0;
 const accepted=[];
 const safeFetch=async(input,init)=>{
@@ -45,6 +46,9 @@ const safeFetch=async(input,init)=>{
    }
   }
   const visible=method==='sendMessage'?JSON.parse(init.body).text:init.body.get('caption');
+  if(method==='sendMessage')
+   console.log('629_ACTUAL_TEST_TEXT '+JSON.stringify({current,text:visible}));
+
   check(/^TEST\b/.test(visible)&&visible.includes('NOT A LIVE SIGNAL'),'VISIBLE_TEST_LABEL_INVALID');
  }
  check(['getMe','sendPhoto','sendMessage'].includes(method),'UNEXPECTED_TELEGRAM_METHOD');
@@ -94,13 +98,34 @@ if(!freshRetest){
  const monitor={...m,decision:{...m.decision,plan},report:{...m.report,charts:m.report.charts.map(markChart)},eventReports:[],approvedEvents:[]};
  freshRetest={...regular,monitor};
 }
+const buy=await pack(stamp('2026-12-28','11:10'));
+
+check(
+ buy.primary?.action==='BUY'&&
+ buy.monitor.decision?.plan?.entry===48303.5,
+ 'HISTORICAL_BUY_NOT_REPRODUCED'
+);
+
+const buyHold=await pack(
+ stamp('2026-12-28','11:15'),
+ buy.monitor.decision.plan
+);
+
+check(
+ !buyHold.primary&&
+ buyHold.monitor.decision?.action==='WAIT'&&
+ buyHold.monitor.decision?.plan?.side==='BUY'&&
+ buyHold.monitor.decision.plan.closed===buy.monitor.decision.plan.closed,
+ 'HISTORICAL_HOLD_BUY_NOT_REPRODUCED'
+);
+
 let restored=hold;
 try{
  const original=await pack(stamp('2026-12-28','09:40'));
  const target=await pack(stamp('2026-12-28','09:55'),original.monitor.decision.plan);
  if(original.primary?.action==='SELL'&&original.monitor.decision.plan.entry===48410.5&&target.monitor.decision.action==='WAIT'&&target.monitor.decision.plan?.side==='SELL'&&target.monitor.approvedEvents.some(e=>e.frame==='5m'&&e.action==='TARGET_1'&&e.close===target.at))restored=target;
 }catch{console.log('629_0955_REPLAY_UNAVAILABLE_USING_VERIFIED_0820');}
-const cases=[{...regular,provider:'GITHUB',label:'GITHUB HISTORICAL FRESH SELL',kind:'FRESH_SELL'},{...restored,provider:'CLOUD',label:'CLOUDFLARE PATH HISTORICAL HOLD SELL + TARGET 1',kind:'HOLD_SELL'},{...freshRetest,provider:'GITHUB',label:fixture?'SIMULATED FRESH RETEST ENTRY — HISTORICAL PRICE CONTEXT ONLY':'HISTORICAL FRESH RETEST ENTRY',kind:'FRESH_RETEST'}];
+const cases=[{...buy,provider:"GITHUB",label:"HISTORICAL FRESH BUY",kind:"FRESH_BUY"},{...buyHold,provider:"GITHUB",label:"HISTORICAL HOLD BUY",kind:"HOLD_BUY"},{...regular,provider:'GITHUB',label:'GITHUB HISTORICAL FRESH SELL',kind:'FRESH_SELL'},{...hold,provider:'CLOUD',label:'CLOUDFLARE PATH HISTORICAL HOLD SELL + TARGET 1',kind:'HOLD_SELL'},{...freshRetest,provider:'GITHUB',label:fixture?'SIMULATED FRESH RETEST ENTRY — HISTORICAL PRICE CONTEXT ONLY':'HISTORICAL FRESH RETEST ENTRY',kind:'FRESH_RETEST'}];
 
 for(const c of cases){
  const {monitor,primary,now,kind}=c;const others=standaloneReports629(monitor,'BTCUSD',settings,now);
@@ -111,7 +136,19 @@ for(const c of cases){
  check(JSON.stringify(combined.charts.map(c=>c.pageNumber))===JSON.stringify(enabledPages),'IMAGE_CONTROLS_MISMATCH');
  check(msg.includes('ALL TIMEFRAMES')&&!msg.includes('Additional chart detail omitted.'),'TRUNCATED_FORMAT');
  if(kind==='FRESH_SELL')check(msg.includes('FRESH SELL — ENTRY CONFIRMED')&&!msg.includes('RETEST ENTRY CONFIRMED'),'NORMAL_ENTRY_LABEL');
- if(kind==='HOLD_SELL')check(msg.includes('HOLD SELL — EXISTING SIGNAL')&&msg.includes('New entry: NOT CONFIRMED')&&msg.includes('TARGET 1 REACHED')&&!msg.includes('FRESH SELL'),'HOLD_LABEL');
+ if(kind==='HOLD_SELL')check(msg.includes('HOLD SELL — EXISTING SIGNAL')&&msg.includes('NO NEW ENTRY')&&msg.includes('TARGET 1 REACHED')&&!msg.includes('FRESH SELL'),'HOLD_LABEL');
+ if(kind==='FRESH_BUY')
+  check(/FRESH BUY — (?:RETEST )?ENTRY CONFIRMED/.test(msg),'BUY_LABEL');
+
+ if(kind==='HOLD_BUY')
+  check(msg.includes('HOLD BUY — EXISTING SIGNAL')&&
+   msg.includes('NO NEW ENTRY')&&
+   msg.includes('Original BUY: 48303.50')&&
+   !msg.includes('FRESH BUY'),'HOLD_BUY_LABEL');
+
+ if(kind==='HOLD_SELL')
+  check(msg.includes('T1: 48463.32 | HIT @ 2026-12-28 08:20:00 IST'),'TARGET_TIMESTAMP');
+
  if(kind==='FRESH_RETEST')check(msg.includes('FRESH '+primary.action+' — RETEST ENTRY CONFIRMED')&&!msg.includes('EXISTING SIGNAL'),'FRESH_RETEST_LABEL');
  for(const panel of chart.panels.filter(p=>!p.missing)){
   for(const [key,overlay] of Object.entries(panel.overlays??{})){

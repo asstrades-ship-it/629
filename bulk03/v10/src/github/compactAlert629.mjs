@@ -45,23 +45,27 @@ const levelsLine=p=>{
  const levels=targetLevels629(p);
  const lines=levels.map(t=>'T'+t.n+': '+fmt(t.price)+(t.final?' (FINAL)':''));
  if(!levels.some(t=>t.final))lines.push('Final target: '+fmt(p.target));
- return lines.join(' | ');
+ return lines.join('\n');
 };
 const original=p=>'Original '+p.side+': '+fmt(p.entry)+' | '+date(p.closed);
 function oldDetail(claim,market){
  return (claim.report.messages??[]).flatMap(m=>String(m).split('\n').slice(1)).filter(l=>l&&l!=='629 '+market&&l!=='Auto orders OFF'&&!l.startsWith('Candle close: ')&&!l.startsWith('629 '+market+' | '));
 }
 function eventLine(e,hold,primary){
- const raw=String(e.message??''),line=raw.split('\n')[0];
+ const raw=String(e.message??'');
+ const line=raw.split('\n')[0];
+ const short=line.split(' | ')[0];
  const a=e.action;
  if(a==='RETEST'){
   const dir=line.match(/RETEST CONFIRMED (LONG|SHORT)\b/i)?.[1]?.toUpperCase()??(line.match(/^RETEST_(BUY|SELL)\b/i)?.[1]?.toUpperCase()==='BUY'?'LONG':/^RETEST_SELL\b/i.test(line)?'SHORT':null);
   const side=dir==='LONG'?'BUY':dir==='SHORT'?'SELL':null;
   const entry=primary&&ENTRY.includes(primary.action)&&primary.plan.reason==='CONFIRMED_RETEST_NO_FRESH_CROSSOVER'&&side===primary.action;
   const active=hold&&side===hold.side;
-  return '🔄 '+line+(entry?' | ENTRY RETEST':active?' | EXISTING SIGNAL':' | INFORMATION ONLY — NOT A NEW ENTRY');
+  return '🔄 '+short+(entry?' | ENTRY RETEST':active?' | EXISTING SIGNAL':' | INFORMATION ONLY — NOT A NEW ENTRY');
  }
- if(/^TARGET_[123]$/.test(a??''))return '🟩 '+line+(hold||primary?'':(raw.includes('\n')?'\n'+raw.split('\n').slice(1).join('\n'):''));
+ if(/^TARGET_[123]$/.test(a??''))return '🟩 '+line+' | '+date(e.close)+(hold||primary?'':(raw.includes('\n')?'\n'+raw.split('\n').slice(1).join('\n'):''));
+ if(['MA_CROSSOVER','MA_CROSSUNDER'].includes(a))
+  return statusEmoji629(a)+' '+short.toUpperCase()+' | INFORMATION ONLY';
  return statusEmoji629(a)+' '+line.replace(/\s*\|\s*information only\s*\|/i,' | ')+' | INFORMATION ONLY';
 }
 export function compactGroups629({market,claims,monitor,panels,at,prefs}){
@@ -74,7 +78,13 @@ export function compactGroups629({market,claims,monitor,panels,at,prefs}){
   groups.set(key,g);
  }
  const notes=[],labels=[];
- for(const g of groups.values()){
+ const priority=g=>{
+        const pc=g.claims.find(x=>x.primary);
+        if(exactPrimary(pc,monitor?.decision))return 0;
+        if(!pc&&confirmedHold(g,monitor?.decision,panels,at))return 1;
+        return 2;
+    };
+    for(const g of [...groups.values()].sort((a,b)=>priority(a)-priority(b))){
   const pc=g.claims.find(x=>x.primary),primary=exactPrimary(pc,monitor?.decision);
   const hold=!pc?confirmedHold(g,monitor?.decision,panels,at):null;
   const actions=unique(g.actions);
@@ -82,13 +92,17 @@ export function compactGroups629({market,claims,monitor,panels,at,prefs}){
   const chart=safePanel(panels,g.frame,at);
   const close=chart?.closedAt===g.close?chart.close:null;
   const lines=[];
+  const verifiedHoldTargets=new Set();
   let label=actions.map(a=>statusEmoji629(a)+' '+eventName(a)).join(' + ')||'EVENT';
   if(primary){
    const {plan,action}=primary;
    if(ENTRY.includes(action)){
     const retest=plan.reason==='CONFIRMED_RETEST_NO_FRESH_CROSSOVER';
     label=statusEmoji629(action)+' FRESH '+action+' — '+(retest?'RETEST ENTRY CONFIRMED':'ENTRY CONFIRMED');
-    lines.push('Entry: '+fmt(plan.entry)+' | SL: '+fmt(plan.stop),levelsLine(plan));
+    lines.push('NEW ENTRY CONFIRMED',
+      'Entry: '+fmt(plan.entry),
+      'SL: '+fmt(plan.stop),
+      levelsLine(plan));
     if(plan.reason&&!retest)lines.push('Reason: '+actionName(plan.reason));
     if(Array.isArray(prefs?.strategies)&&prefs.strategies.length)lines.push('Strategy: '+prefs.strategies.join('+'));
    }else{
@@ -97,26 +111,94 @@ export function compactGroups629({market,claims,monitor,panels,at,prefs}){
     if(monitor.decision.reason)lines.push('Reason: '+actionName(monitor.decision.reason));
    }
   }else if(hold){
-   label+=' | 🟢 HOLD '+hold.side+' — EXISTING SIGNAL';
-   lines.push('New entry: NOT CONFIRMED',original(hold)+' | SL: '+fmt(hold.stop));
-   if(Number.isFinite(close))lines.push('Current close: '+fmt(close));
-   lines.push(levelsLine(hold));
-   // Only the exact entry's event-time chart can attest previous target hits.
-   const marker=chart?.signalMarker;
-   if(marker?.authorized===true&&marker.closedAt===hold.closed&&marker.side===hold.side){
-    const levels=targetLevels629(hold);
-    for(const m of chart.milestoneMarkers??[]){
-     const level=levels.find(t=>'T'+t.n===m.side&&Math.abs(t.price-m.price)<1e-7);
-     if(level&&Number.isSafeInteger(m.closedAt)&&m.closedAt>hold.closed&&m.closedAt<g.close)
-      lines.push('🟩 T'+level.n+' '+fmt(level.price)+' — Previously reached');
+   label='🟢 HOLD '+hold.side+' — EXISTING SIGNAL';
+   lines.push('NO NEW ENTRY',
+      original(hold));
+   if(Number.isFinite(close)){
+      const movement=Number.isFinite(hold.entry)?
+        (hold.side==='BUY'?1:-1)*(close-hold.entry):null;
+      lines.push('Current close: '+fmt(close)+
+        (movement===null?'':' ('+(movement>=0?'+':'')+
+        fmt(movement)+' pts)'));
     }
-   }
-  }else if(!pc){
+    lines.push('SL: '+fmt(hold.stop));
+
+const levels=targetLevels629(hold);
+const reached=new Map();
+
+const remember=(n,time)=>{
+ const old=reached.get(n);
+ if(!Number.isSafeInteger(old)||time<old)
+  reached.set(n,time);
+};
+
+const marker=chart?.signalMarker;
+
+if(marker?.authorized===true&&
+   marker.closedAt===hold.closed&&
+   marker.side===hold.side){
+ for(const m of chart.milestoneMarkers??[]){
+  const level=levels.find(t=>
+   'T'+t.n===m.side&&
+   Math.abs(t.price-m.price)<1e-7
+  );
+  if(level&&!level.final&&
+     Number.isSafeInteger(m.closedAt)&&
+     m.closedAt>hold.closed&&
+     m.closedAt<=g.close)
+   remember(level.n,m.closedAt);
+ }
+}
+
+for(const e of events){
+ const match=String(e.action).match(/^TARGET_([123])$/);
+ if(!match)continue;
+
+ const n=Number(match[1]);
+ const level=levels.find(x=>x.n===n);
+ if(!level||level.final)continue;
+
+ const raw=String(e.message??'');
+ const expected=[
+  'TARGET '+n+' REACHED | '+hold.side+' | NOT A NEW ENTRY',
+  'Original '+hold.side+' candle close: '+date(hold.closed),
+  'Entry: '+fmt(hold.entry)+' | T'+n+': '+fmt(level.price)+' | SL: '+fmt(hold.stop)+' | Final target: '+fmt(hold.target)
+ ];
+
+ const eventLines=raw.split('\n').map(x=>x.trim());
+
+ if(expected.every(x=>eventLines.includes(x))&&
+    e.close===g.close&&e.close>hold.closed)
+ {
+   remember(n,e.close);
+   verifiedHoldTargets.add(e);
+ }
+}
+
+for(const level of levels){
+ const hit=reached.get(level.n);
+
+ lines.push('T'+level.n+': '+fmt(level.price)+
+  (level.final?' (FINAL)':'')+
+  (Number.isSafeInteger(hit)?
+   ' | HIT @ '+date(hit):
+   ' | NOT CONFIRMED'));
+}
+
+if(!levels.some(x=>x.final))
+ lines.push('Final target: '+fmt(hold.target)+' | NOT CONFIRMED');
+
+}else if(!pc){
    label+=' — NOT A NEW ENTRY';
   }
   // Only actual same-frame, same-close approved events. Their text cannot
   // promote a standalone retest to a fresh entry.
-  if(events.length)lines.push(...events.map(e=>eventLine(e,hold,primary)));
+  if(events.length)lines.push(...events.map(e=>
+   hold&&/^TARGET_[123]$/.test(e.action)&&
+   !verifiedHoldTargets.has(e)
+    ?actionName(e.action)+' EVENT | NOT VERIFIED FOR THIS ENTRY | INFORMATION ONLY'
+    :eventLine(e,hold,primary)
+  ));
   for(const c of g.claims){
    const raw=oldDetail(c,market);
    const claimActions=c.report.actions??[c.report.action];

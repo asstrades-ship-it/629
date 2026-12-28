@@ -20,10 +20,10 @@ test('live 08:20 example: one compact HOLD SELL, target achieved, no new entry',
  const out=holdReport(),msg=out.messages[0];
  assert.equal(out.messages.length,1);assert.equal(out.charts.length,1);
  assert.match(msg,/🟩 TARGET 1 REACHED/);assert.match(msg,/🟢 HOLD SELL — EXISTING SIGNAL/);
- assert.match(msg,/New entry: NOT CONFIRMED/);assert.doesNotMatch(msg,/FRESH SELL/);
+ assert.match(msg,/NO NEW ENTRY/);assert.doesNotMatch(msg,/FRESH SELL/);
  assert.match(msg,/Original SELL: 48657\.00 \| 2026-12-28 08:05:00 IST/);
- assert.match(msg,/Current close: 48465\.50/);
- assert.match(msg,/T1: 48463\.32 \| T2: 48269\.64 \| T3: 48075\.96 \(FINAL\)/);
+ assert.match(msg,/Current close: 48465\.50 \(\+191\.50 pts\)/);
+ assert.match(msg,/T1: 48463\.32 \| HIT @ 2026-12-28 08:20:00 IST\nT2: 48269\.64 \| NOT CONFIRMED\nT3: 48075\.96 \(FINAL\) \| NOT CONFIRMED/);
  assert.equal((msg.match(/Snapshot:/g)??[]).length,1);assert.ok(msg.length<900);
  assert.match(out.charts[0].caption,/HOLD SELL — EXISTING SIGNAL/);
  assert.match(msg,/1m, 1d \| 🔴 SHORT \/ 🟡 WAIT/);
@@ -71,14 +71,18 @@ test('text off: photo still labels HOLD vs new entry; all 10 frames retain same 
  const out=holdReport({options:{...prefs,telegramText:false}});
  assert.equal(out.messages.length,0);assert.equal(out.charts.length,1);
  assert.match(out.charts[0].caption,/HOLD SELL — EXISTING SIGNAL/);
- assert.match(out.charts[0].caption,/New entry: NOT CONFIRMED/);
+ assert.match(out.charts[0].caption,/NO NEW ENTRY/);
  const list=compactMtf629(panels,at).slice(1).filter(l=>l.includes(' | ')).flatMap(l=>l.split(' | ')[0].split(', '));
  assert.deepEqual(list.sort(),[...frames].sort());
 });
 test('older timeframe retest never borrows latest active plan or date',()=>{
  const earlier=at-300000,r={...report(['RETEST']),frame:'15m',eventClose:earlier};
  const out=combinedReport629({market,claims:[{frame:'15m',close:earlier,report:r},{frame:'5m',close:at,report:report(['TARGET_1'])}],prefs,monitor:{decision:{action:'WAIT',reason:'HOLD',plan},approvedEvents:[event('RETEST','EMA200L RETEST CONFIRMED SHORT','15m',earlier),target]}});
- const first=out.messages[0].split('\n5M |')[0];
+ const message=out.messages[0];
+ const start=message.indexOf('15M |');
+ assert.ok(start>=0);
+ assert.ok(message.indexOf('5M |')<start);
+ const first=message.slice(start).split('\n\n')[0];
  assert.match(first,/15M \| 2026-12-28 08:15:00 IST/);
  assert.doesNotMatch(first,/HOLD SELL|FRESH SELL/);
 });
@@ -86,7 +90,63 @@ test('older timeframe retest never borrows latest active plan or date',()=>{
 test('previously reached T1 is shown only for the exact active entry milestone marker',()=>{
  const p=panels.map(x=>x.tf==='5m'?{...x,signalMarker:{authorized:true,closedAt:entryAt,side:'SELL'},milestoneMarkers:[{side:'T1',price:48463.32,closedAt:at-300000}]}:x);
  const out=holdReport({p,events:[retest],r:report(['RETEST'],[chart(p)])});
- assert.match(out.messages[0],/T1 48463\.32 — Previously reached/);
+ assert.match(out.messages[0],/T1: 48463\.32 \| HIT @ 2026-12-28 08:15:00 IST/);
  const unrelated=p.map(x=>x.tf==='5m'?{...x,signalMarker:{...x.signalMarker,closedAt:entryAt-300000}}:x);
- assert.doesNotMatch(holdReport({p:unrelated,events:[retest],r:report(['RETEST'],[chart(unrelated)])}).messages[0],/Previously reached/);
+ assert.doesNotMatch(holdReport({p:unrelated,events:[retest],r:report(['RETEST'],[chart(unrelated)])}).messages[0],/T1: 48463\.32 \| HIT @/);
+});
+
+
+test('target status never infers a hit from current price',()=>{
+ const p=panels.map(x=>x.tf==='5m'?{...x,close:48200}:x);
+ const out=holdReport({
+  p,events:[retest],r:report(['RETEST'],[chart(p)])
+ });
+ assert.match(out.messages[0],/T1: 48463\.32 \| NOT CONFIRMED/);
+ assert.doesNotMatch(out.messages[0],/HIT @/);
+});
+
+test('target status rejects unrelated entry event',()=>{
+ const wrong={
+  ...target,
+  message:target.message.replace('08:05:00','08:00:00')
+ };
+ const out=holdReport({events:[retest,wrong]});
+ assert.match(out.messages[0],/T1: 48463\.32 \| NOT CONFIRMED/);
+ assert.doesNotMatch(out.messages[0],/HIT @/);
+});
+
+test('target hit keeps earliest confirmed timestamp',()=>{
+ const p=panels.map(x=>x.tf==='5m'?{
+  ...x,
+  signalMarker:{
+   authorized:true,closedAt:entryAt,side:'SELL'
+  },
+  milestoneMarkers:[
+   {side:'T1',price:48463.32,closedAt:at-300000},
+   {side:'T1',price:48463.32,closedAt:at}
+  ]
+ }:x);
+ const out=holdReport({p,r:report(['RETEST','TARGET_1'],[chart(p)])});
+ assert.match(out.messages[0],/T1: 48463\.32 \| HIT @ 2026-12-28 08:15:00 IST/);
+});
+
+test('print final generated HOLD alert preview',()=>{
+ const out=holdReport();
+ console.log('\nTEST PREVIEW - NOT A LIVE SIGNAL\n'+out.messages[0]+'\n');
+ assert.equal(out.messages.length,1);
+ assert.equal(out.charts.length,1);
+});
+
+
+test('unrelated target never displays as current HOLD achievement',()=>{
+ const wrong={
+  ...target,
+  message:target.message.replace('08:05:00','08:00:00')
+ };
+ const out=holdReport({events:[retest,wrong]});
+ const msg=out.messages[0];
+ assert.match(msg,/T1: 48463\.32 \| NOT CONFIRMED/);
+ assert.match(msg,/NOT VERIFIED FOR THIS ENTRY/);
+ assert.doesNotMatch(msg,/TARGET 1 REACHED/);
+ assert.doesNotMatch(msg,/HIT @/);
 });
