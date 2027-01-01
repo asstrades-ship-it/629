@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 
-const names=['1_BUY'];
-const hashes=["F9763CBC7805C58E073F963A19D955CBF8C6CD50966AE39E38974FC328811551", "C5B31370C8B84F73E3DD6DDD89CA55716745E05C99231DCD43CE78510A3001F2"];
+const names=['BUY','SELL'];
+const hashes=["0E496830F7719890E5D4F394D682759602559950D65FEDE18F2B394CE7B6FDB7","9FB48561189F8F0A5DDB432DCA4FA26738E812AD73BB9C326B442EA01F188720","9338CE93E8BC82D6107D9AA3BF17B2C09B4729949997805B835A5C69381456D2","6D80190637B202F6179BABF34425AC75C6F57F491ECFE99E85269AEFD09A859B"];
 let index=0;
 const payloads=names.map(name=>{
  const png=readFileSync('payload/'+name+'_OPTION8_HD.png');
@@ -17,8 +17,9 @@ const payloads=names.map(name=>{
   );
  }
 
- const text='TEST ALERT - NOT A LIVE SIGNAL\n629 MA ZONE ON\n🟢 WMA12 > EMA21   🔴 WMA12 < EMA21\n🟡 Close inside band takes priority\n629 | HISTORICAL | NO ZONE ENTRY\n'+raw.toString('utf8');
-
+ const text=raw.toString('utf8');
+ assert(text.includes('ZONE CHECK: '+name+' CONFIRMED'));
+ assert(text.includes('AUTO ORDERS OFF'));
  assert(text.startsWith('TEST ALERT - NOT A LIVE SIGNAL'));
  assert(text.length<=1024);
  assert.equal(png.readUInt32BE(16),2160);
@@ -29,12 +30,12 @@ const payloads=names.map(name=>{
  return {name,png,text};
 });
 
-console.log('1/1 EXACT PAYLOADS VERIFIED');
+console.log('2/2 EXACT PAYLOADS VERIFIED');
 
 if(process.argv.includes('--verify-only'))process.exit(0);
 
 assert.equal(process.env.GITHUB_REPOSITORY,'asstrades-ship-it/629');
-assert.equal(process.env.GITHUB_REF,'refs/heads/629-option8-zone-colours-uat');
+assert.equal(process.env.GITHUB_REF,'refs/heads/629-option8-10b8-send');
 assert.equal(process.env.GITHUB_RUN_ATTEMPT,'1');
 
 const token=String(process.env.TELEGRAM_BOT_TOKEN??'').trim();
@@ -157,7 +158,7 @@ for(const p of payloads){
  await new Promise(r=>setTimeout(r,2000));
 }
 
-console.log('TELEGRAM DELIVERY '+sent+'/1');
+console.log('TELEGRAM DELIVERY '+sent+'/2');
 console.log('AUTO ORDERS OFF');
 console.log('NO PRODUCTION DEPLOYMENT');
 
