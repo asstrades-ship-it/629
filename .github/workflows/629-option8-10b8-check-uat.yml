@@ -1,0 +1,38 @@
+name: 629 Option8 10B8 Historical Check
+on:
+  push:
+    branches:
+      - 629-option8-10b8-check
+    paths:
+      - '.github/workflows/629-option8-10b8-check-uat.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: 629-option8-10b8-check-once
+  cancel-in-progress: false
+
+jobs:
+  telegram-test:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-option8-10b8-check' && github.run_attempt == 1 && github.event.created == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.24.0'
+
+      - run: node --test tests/option8Zone629.test.mjs
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: source
+          ref: b569b99a158fb76788ed2e224a78c22415a3cf27
+          sparse-checkout: bulk03/v10/src
+      - run: node tools/find.mjs
