@@ -41,7 +41,14 @@ export function evaluateZone629({panels,decision,market,at,lastZoneClose=0}) {
   const wmaPanel=panels.find(p=>p.signalScope==='ENTRY'&&p.entryAuthorized===true&&p.signalFresh===true&&p.signalMarker?.authorized===true&&p.signalMarker?.completed===true&&p.signalMarker?.fresh===true&&p.signalMarker?.closedAt===at&&p.closedAt===at&&p.signal===decision?.action&&p.signalMarker.side===decision?.action);
   const plan=decision?.plan;
   const wmaApproved=wmaPanel&&plan&&plan.side===decision.action&&plan.closed===at&&plan.frame===wmaPanel.tf&&(!plan.market||plan.market===market)&&['BUY','SELL'].includes(decision.action)&&[plan.entry,plan.stop,plan.target,plan.risk].every(Number.isFinite)&&plan.risk>0;
-  if (fresh15&&fresh15===current&&five.breakAt!==null&&wmaApproved&&decision.action===fresh15)
+  const p=panels.find(x=>x.tf==='5m'),m=p?.signalMarker;
+  const held=decision?.action==='WAIT'&&!decision.completedPlan&&!/^WAIT.DATA/.test(decision.reason??'')&&
+   plan?.frame==='5m'&&plan.side===fresh15&&(!plan.market||plan.market===market)&&
+   Number.isSafeInteger(plan.closed)&&plan.closed<at&&plan.closed%300000===0&&
+   [plan.entry,plan.stop,plan.target,plan.risk].every(Number.isFinite)&&plan.risk>0&&
+   p.signalScope==='ENTRY'&&p.signal==='HOLD'&&p.holdSide===plan.side&&
+   m?.authorized===true&&m.completed===true&&m.side===plan.side&&m.closedAt===plan.closed&&m.price===plan.entry;
+  if (fresh15&&fresh15===current&&five.breakAt!==null&&five.breakAt<at&&(held||(wmaApproved&&decision.action===fresh15)))
     return {...base,kind:'CONFIRMED',reason:'FRESH 15M BREAK + ACTIVE 5M BREAK + APPROVED WMA',side:fresh15,confirmed:true,entryAuthorized:true,breakAt:five.breakAt};
   if (five.freshSide) return {...base,kind:'EARLY',reason:'5M BREAK - NOT A NEW ENTRY',early:true,side:five.freshSide,breakAt:five.breakAt};
   return {...base,reason:five.state==='INSIDE'?'5M INSIDE ZONE':fresh15?'15M BREAK WITHOUT ALIGNED FRESH WMA / 5M BREAK':'WAIT FOR FRESH 15M BREAK'};

@@ -5,7 +5,7 @@ export function cycleLines629(market,title,cycle){
  const fmt=x=>Number.isFinite(x)?x.toFixed(['XRPUSD','SOLUSD'].includes(market)?4:2):'—';
  if(!p)return [title+' | 🟡 WAIT'];
  const terminal=['EXIT','SL','TARGET'].includes(action);
- const badge={BUY:'🔵 BUY',SELL:'🔴 SELL',SL:'🛑 STOP LOSS',EXIT:'🟠 EXIT',TARGET:'🎯 FINAL TARGET'}[action]??('🟢 HOLD '+p.side);
+ const badge={BUY:'🔵 FRESH BUY',SELL:'🔴 FRESH SELL',SL:'🛑 STOP LOSS',EXIT:'🟠 EXIT',TARGET:'🎯 FINAL TARGET'}[action]??('🟢 HOLD '+p.side);
  const lines=[title+' | '+badge+(terminal?' '+p.side+' CLOSED':''),'Entry '+fmt(p.entry)+' · '+date(p.closed)];
  const pts=(price-p.entry)*(p.side==='BUY'?1:-1);
  if(Number.isFinite(price))lines.push((terminal?'Closed ':'Current ')+fmt(price)+' ('+(pts>=0?'+':'')+fmt(pts)+' pts)'+(terminal?' · '+date(closed):''));

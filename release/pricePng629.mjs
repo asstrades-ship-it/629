@@ -228,7 +228,7 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
    rect(0,0,1440,88,ink);
    label(20,14,(chart.market||'BTCUSD')+'   5M',[255,255,255],4);
    label(20,58,ist(p.closedAt),[255,255,255],2);
-   label(395,15,'WMA  '+(p.signalScope==='ENTRY'?p.signal:'CHART ONLY'),p.signal==='BUY'?[130,190,255]:p.signal==='SELL'?[255,155,155]:[255,255,255],3);
+   label(395,15,'WMA  '+(p.signalScope==='ENTRY'?(p.signal==='HOLD'?'HOLD '+p.holdSide:p.signal):'CHART ONLY'),p.signal==='BUY'?[130,190,255]:p.signal==='SELL'?[255,155,155]:[255,255,255],3);
    label(395,57,'CLOSE  '+fmt(end.close),[255,255,255],2);
    label(780,15,'15M ZONE  '+(panels.find(x=>x.tf==='15m')?.zoneLane||'WAIT'),[255,225,140],3);
    label(780,57,chart.historicalTest?'HISTORICAL TEST / NOT A LIVE SIGNAL':'AUTOMATIC RESEARCH / AUTO ORDERS OFF',[255,255,255],2);
