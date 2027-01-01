@@ -1,7 +1,7 @@
 name: 629 Image Quality V2A mobile only
 on:
   push:
-    branches: [629-v2a-single-retry-01]
+    branches: [629-v2a-single-resend-02]
 permissions:
   contents: read
 jobs:
@@ -39,10 +39,10 @@ jobs:
           node --input-type=module <<'JS'
           import {telegramClient} from './source/bulk03/v10/src/github/telegramClient.mjs';
           import {readFileSync} from 'node:fs';
-          const caption=readFileSync('payload/SELL_TEXT.txt','utf8').replace('OPTION C','HD PHOTO V2A');
-          if(!caption.startsWith('TEST ALERT - NOT A LIVE SIGNAL')||!caption.includes('AUTO ORDERS OFF')||caption.length>1024)throw Error('unsafe caption');
+          const caption='V2A RESEND | '+readFileSync('payload/SELL_TEXT.txt','utf8').replace('OPTION C','HD PHOTO V2A');
+          if(!caption.startsWith('V2A RESEND | TEST ALERT - NOT A LIVE SIGNAL')||!caption.includes('AUTO ORDERS OFF')||caption.length>1024)throw Error('unsafe caption');
           const c=telegramClient({botToken:process.env.TELEGRAM_BOT_TOKEN,chatId:process.env.TELEGRAM_CHAT_ID,compactRetry:true,fetchFn:(url,opts)=>fetch(url,{...opts,signal:AbortSignal.timeout(120000)}),renderChart:async()=>readFileSync('payload/SELL_OPTION8_HD.png')});
           await c.verify();
           const m=await c.photo({dual629:true,market:'BTCUSD',caption});
-          console.log('PHOTO_RECEIPT',JSON.stringify(m.photo.map(({width,height})=>[width,height])),m.caption?.includes('① WMA'),m.caption?.includes('② MA ZONE'));
+          console.log('PHOTO_RECEIPT',m.message_id,m.caption?.startsWith('V2A RESEND'),JSON.stringify(m.photo.map(({width,height})=>[width,height])),m.caption?.includes('① WMA'),m.caption?.includes('② MA ZONE'));
           JS
