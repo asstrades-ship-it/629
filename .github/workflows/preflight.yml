@@ -1,0 +1,44 @@
+name: 629 Image 1 preflight
+on:
+  push:
+    branches: [629-image1-preflight-0101]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ vars.ASSTRADES_629_HYBRID_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Verify the pinned 629 source
+        env:
+          EXPECTED: ${{ vars.ASSTRADES_629_HYBRID_SHA }}
+        run: '[[ "$EXPECTED" =~ ^[0-9a-f]{40}$ ]] && [[ "$(git rev-parse HEAD)" == "$EXPECTED" ]]'
+      - name: Fetch verified 629 Image 1 release
+        if: vars.ASSTRADES_629_HYBRID_SHA == '1a61893298d317cfab79661eed22a97b658e44eb'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 451b70c395a9e56be1a2360af25d6fd3028e50b9
+          path: chart629
+          persist-credentials: false
+          sparse-checkout: release
+      - name: Check and install 629 Image 1 for this runner
+        if: vars.ASSTRADES_629_HYBRID_SHA == '1a61893298d317cfab79661eed22a97b658e44eb'
+        run: |
+          set -euo pipefail
+          test "$(git -C chart629 rev-parse HEAD)" = '451b70c395a9e56be1a2360af25d6fd3028e50b9'
+          sha256sum -c - <<'HASHES'
+          563064810acc8131447ee88eb7127dfea22aa85d4a2fbe42c11f38ffec674221  chart629/release/hybridScheduler.mjs
+          683c8d278459e333b7c756efea34e07404fc048deeca08205dfa616b3d84c6dd  chart629/release/imageOne629.mjs
+          5ff604ec20e85421e0606858a2c8f26a58f485c238ddad565ebacc21e42b2cb0  chart629/release/pricePng629.mjs
+          b2da66d782d64d63faa992c41a5b1230285f949aea04f66292c42eb7c93a5867  chart629/release/zone629.mjs
+          HASHES
+          cp chart629/release/{hybridScheduler,imageOne629,pricePng629,zone629}.mjs bulk03/v10/src/github/
+          node --input-type=module -e "import './bulk03/v10/src/github/hybridScheduler.mjs'"
+          echo '629 clean Image 1 enabled / 2160x5310'
+      - run: test -f chart629/release/imageOne629.mjs && cmp chart629/release/hybridScheduler.mjs bulk03/v10/src/github/hybridScheduler.mjs
