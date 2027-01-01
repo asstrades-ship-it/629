@@ -46,7 +46,7 @@ jobs:
         if: vars.ASSTRADES_629_HYBRID_SHA == '1a61893298d317cfab79661eed22a97b658e44eb'
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 1a962e9d7ab41002dd6d58a0d8b710b638472a00
+          ref: 0d17caf7870989f3a3121e2ea5736290550c61fc
           path: chart629
           persist-credentials: false
           sparse-checkout: release
@@ -54,27 +54,30 @@ jobs:
         if: vars.ASSTRADES_629_HYBRID_SHA == '1a61893298d317cfab79661eed22a97b658e44eb'
         run: |
           set -euo pipefail
-          test "$(git -C chart629 rev-parse HEAD)" = '1a962e9d7ab41002dd6d58a0d8b710b638472a00'
+          test "$(git -C chart629 rev-parse HEAD)" = '0d17caf7870989f3a3121e2ea5736290550c61fc'
           sha256sum -c - <<'HASHES'
-          8bba7f86d4689c81c519807f9ca71625284c688f839d8e47889bb50763af430b  chart629/release/banner.mjs
-          e608e21182f93bb5f8ef36c06701ea5f0b795ecb150b9bf9d50316f00a2fdb2a  chart629/release/combinedDelivery629.mjs
+          765e7e1d3d34e8537935a7304d8e1856f741e649802119864e25305cdadc8f81  chart629/release/banner.mjs
+          2e10a885900a516b95a8f45ded25c5be47a99ddfc6da3dd8db8b6fb5229ac5ee  chart629/release/combinedDelivery629.mjs
           ca804a86aa14fd79fd4dc3f3995e42a43f5913731001982901b7c02c165c9fe7  chart629/release/cycle629.mjs
-          b32bb32eaffff88b8badd9c8a441c284881eac78db0418ce942fb00d5abff9fd  chart629/release/deliverySenders.mjs
+          e01aef87e07186bb6db6486a27d0a06dbc184f733982a8c94bb82d5f3789ca95  chart629/release/deliverySenders.mjs
           32c5c4938a9353774120a3c19c19f01fe46b1f1a0c08bdb5c046f714965fdcdb  chart629/release/dualText629.mjs
           5e38e5c01d98d0bcf2a7a52126342462776e45e75c5f238c05a10ad02ba0e1dc  chart629/release/hybridScheduler.mjs
           f72a7d50ae7ff6146549b12bd5b329ff1c2304c48c7c27dd847cc1b62cae9316  chart629/release/imageOne629.mjs
-          d5bd96432ec7032cba3ca2209dd570292acbb05b5b4acc64d5328f658326b5fd  chart629/release/pricePng629.mjs
-          2867c7acc03a507991f952b4b954b453956fc66c5d107264e0d5b599c7fdf9bd  chart629/release/telegramClient.mjs
+          f7da60f8f8a3d2916ec647e36571fd43b8b31da6e4cacd7e00b0be4d06fa1459  chart629/release/pricePng629.mjs
+          e80c5db7c15492a99cc21998ca445811e0427c3a13e2173b1fe7d6ca292e66ea  chart629/release/telegramClient.mjs
           359f72fe037918e376d0475981adc97b8b68b700cf11a6031749698e82472109  chart629/release/telegramMonitor.mjs
           1e185a9fb728fd20e29b26782607a8b3ef9555291ee6e91899a9e91fd9538aa7  chart629/release/zone629.mjs
+          96fa5e5ab46f3424f229b70c5171b33e3c706b57b0b040c4708d4d3235b2206c  chart629/release/hd629.mjs
+          3e41882dcb11234ad545b6339f5c41fb74ec6bb844aae380824d8a837370ba16  chart629/release/levels629.mjs
           HASHES
-          cp chart629/release/{banner,combinedDelivery629,cycle629,deliverySenders,dualText629,hybridScheduler,imageOne629,pricePng629,telegramClient,telegramMonitor,zone629}.mjs bulk03/v10/src/github/
+          cp chart629/release/{hd629,levels629,banner,combinedDelivery629,cycle629,deliverySenders,dualText629,hybridScheduler,imageOne629,pricePng629,telegramClient,telegramMonitor,zone629}.mjs bulk03/v10/src/github/
           node --input-type=module -e "import './bulk03/v10/src/github/hybridScheduler.mjs'"
           echo '629 Option C installed / 2160x5634'
       - name: Check provider and scan a claimed research slot
         env:
           CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
           ALLOW_629_HYBRID: ${{ vars.ALLOW_629_HYBRID }}
+          HD629_ACTIVE: "true"
           HYBRID_SLOT: ${{ inputs.hybrid_slot }}
           VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
