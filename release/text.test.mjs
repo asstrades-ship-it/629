@@ -21,3 +21,8 @@ test('retests do not imply an entry',()=>{
 test('active WMA with inactive Zone',()=>{
  assert.match(cycleLines629('BTCUSD','② MA ZONE',{}).join(''),/WAIT/);
 });
+for(const side of ['BUY','SELL'])test('Zone '+side+' signed exit with verified target time',()=>{
+ const sign=side==='BUY'?1:-1,plan={side,entry:500,stop:500-sign*10,target:500+sign*30,risk:10,closed:at-900000};
+ const body=cycleLines629('BTCUSD','Zone',{action:'EXIT',price:500+sign*8,closed:at,plan,hits:{1:at-300000}}).join('\n');
+ assert.match(body,/Final \+8.00 pts/);assert.match(body,/T1 .*✅/);assert.match(body,/T2 .*Not Reached/);assert.match(body,/T3 .*Not Reached/);
+});

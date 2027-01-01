@@ -1,4 +1,4 @@
-import {dualBody629} from './dualText629.mjs';
+import {dualBody629,closedNotes629} from './dualText629.mjs';
 import {standaloneReports629} from './standaloneDelivery629.mjs';
 import {matchesTelegramMarket} from './sharedDelivery.mjs';
 import {enabledAlertPhoto} from './alertOutputPolicy.mjs';
@@ -16,7 +16,8 @@ export function combinedReport629({market,claims,prefs,monitor}){
  const page=eventCharts.find(c=>c.pageNumber===1)??eventCharts.find(c=>c.pageNumber===2)??eventCharts.find(c=>c.pageNumber===3);
  // Snapshot status is always tied to the event-time image.
  const panels=page?.panels??page?.summary??[];
- const {notes,labels}=compactGroups629({market,claims,prefs,monitor,panels,at});
+ const {notes:originalNotes,labels}=compactGroups629({market,claims,prefs,monitor,panels,at});
+ const notes=closedNotes629(originalNotes,monitor?.decision,market,panels);
  // Keep existing authenticated primary heading and dedup identities. Only the
  // user-visible body and per-page caption are simplified.
  const management=labels.some(l=>l.includes('— EXISTING SIGNAL'))||claims.some(c=>(c.report.actions??[c.report.action]).some(a=>/^TARGET_[123]$/.test(a??'')));

@@ -1,7 +1,7 @@
 name: 629 isolated release checks
 on:
   push:
-    branches: [629-approved-c-release1]
+    branches: [629-closed-summary-v2]
 permissions:
   contents: read
 jobs:
