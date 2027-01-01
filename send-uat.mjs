@@ -2,28 +2,12 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 
-const names=[
- '01_HISTORICAL_BUY',
- '01_HISTORICAL_SELL',
- '02_COMBINED_BUY',
- '02_COMBINED_SELL'
-];
-
-const hashes=[
- 'E217718C13312D181DE51277E47F80AE60D572A78060728BFE7E7B00DB10C27B',
- 'EB42B0D2339C006B558123192F91A634AC56B8A17C9B7E5BB52311F747DC6CCE',
- '502D4A54D496C93C61D208D0441538F1A68758A405B520840EDA8F77DC519D0B',
- 'BF721075979E5743DD358B335B847166394A9EE59249B9FF42D258F8398AA7D6',
- '65F30356AC771BAC7519B10A15FCEB67E41463C313A5AE112FCACA910AFB210B',
- 'BDB38DAB5BB15DF2808C491AC401DFAC1E305B54697E358E1654E9ED572A94B2',
- '70EDE71060342ABDA7B08DD423CF0DCE670D0433926E2F1AACB56359795F17DE',
- 'C889805DCBDEC8101EF685232E6429F10B7CFB6738C11EF946A0F90A663641DA'
-];
-
+const names=['1_BUY','2_SELL','3_SELL'];
+const hashes=["9E2778332C28614B5D41B03916455BDE1FAA4C16A6ACDA6578FAEE17C342AC17","C5B31370C8B84F73E3DD6DDD89CA55716745E05C99231DCD43CE78510A3001F2","895265A44C039A2CBE6F7302DCC5FE19CB9DF173B51919F9CF4CDD39057D4A0F","F662DE2D8673DCCB0AD9568A5F158668FC66BC8C3589F7350EAE57B6346AFAFC","89ED3CD730ECCF954EA5C1DACA22598BADE0D2D705734D40C9F56D54FCBCC6E0","291BCCD128AE6659F43EF8C83D9E2E15A0C374D5B5B745411AB1FE3A7A458E50"];
 let index=0;
 const payloads=names.map(name=>{
- const png=readFileSync('payload/'+name+'.png');
- const raw=readFileSync('payload/'+name+'.txt');
+ const png=readFileSync('payload/'+name+'_OPTION8_HD.png');
+ const raw=readFileSync('payload/'+name+'_TEXT.txt');
 
  for(const data of [png,raw]){
   assert.equal(
@@ -33,26 +17,24 @@ const payloads=names.map(name=>{
   );
  }
 
- const text=raw.toString('utf8');
+ const text='TEST ALERT - NOT A LIVE SIGNAL\n629 STEP 10B-7 | HISTORICAL | NO ZONE ENTRY\n'+raw.toString('utf8');
 
  assert(text.startsWith('TEST ALERT - NOT A LIVE SIGNAL'));
  assert(text.length<=1024);
  assert.equal(png.readUInt32BE(16),2160);
- assert.equal(png.readUInt32BE(20),5310);
+ assert.equal(png.readUInt32BE(20),4050);
 
- if(name.includes('COMBINED')){
-  assert(text.includes('SYNTHETIC TEST ONLY'));
- }
+
 
  return {name,png,text};
 });
 
-console.log('4/4 EXACT PAYLOADS VERIFIED');
+console.log('3/3 EXACT PAYLOADS VERIFIED');
 
 if(process.argv.includes('--verify-only'))process.exit(0);
 
 assert.equal(process.env.GITHUB_REPOSITORY,'asstrades-ship-it/629');
-assert.equal(process.env.GITHUB_REF,'refs/heads/629-option8-step9d-corrected-uat');
+assert.equal(process.env.GITHUB_REF,'refs/heads/629-option8-step10b7-isolated-uat');
 assert.equal(process.env.GITHUB_RUN_ATTEMPT,'1');
 
 const token=String(process.env.TELEGRAM_BOT_TOKEN??'').trim();
@@ -175,6 +157,7 @@ for(const p of payloads){
  await new Promise(r=>setTimeout(r,2000));
 }
 
-console.log('TELEGRAM DELIVERY '+sent+'/4');
+console.log('TELEGRAM DELIVERY '+sent+'/3');
 console.log('AUTO ORDERS OFF');
 console.log('NO PRODUCTION DEPLOYMENT');
+

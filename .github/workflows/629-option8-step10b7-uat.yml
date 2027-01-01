@@ -1,21 +1,21 @@
-name: 629 Option8 Step9D Corrected Telegram UAT
+name: 629 Option8 Step10B7 Telegram UAT
 on:
   push:
     branches:
-      - 629-option8-step9d-corrected-uat
+      - 629-option8-step10b7-isolated-uat
     paths:
-      - '.github/workflows/629-option8-step9d-uat.yml'
+      - '.github/workflows/629-option8-step10b7-uat.yml'
 
 permissions:
   contents: read
 
 concurrency:
-  group: 629-option8-step9d-once
+  group: 629-option8-step10b7-once
   cancel-in-progress: false
 
 jobs:
   telegram-test:
-    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-option8-step9d-corrected-uat' && github.run_attempt == 1 && github.event.created == true
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-option8-step10b7-isolated-uat' && github.run_attempt == 1 && github.event.created == true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
 
@@ -26,13 +26,16 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: '24.22.3'
+          node-version: '24.24.0'
 
+      - run: node --test tests/option8Zone629.test.mjs
+      - run: node tools/render-option8-offline.mjs fixtures payload
       - name: Verify exact payloads
         run: node send-uat.mjs --verify-only
 
-      - name: Send four approved Telegram tests
+      - name: Send three approved Telegram tests
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: node send-uat.mjs
+

@@ -1,0 +1,31 @@
+import {gunzipSync} from 'node:zlib';
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import {buildOption8Preview629} from '../src/github/option8Zone629.mjs';
+import {workerChartPng} from '../src/github/workerChartPng.mjs';
+const [input,output]=process.argv.slice(2);
+if(!input||!output)throw Error('Provide input fixture folder and output folder');
+fs.mkdirSync(output,{recursive:true});
+const reports=[];
+for(const name of ['1_BUY','2_SELL','3_SELL']){
+  const d=JSON.parse(gunzipSync(fs.readFileSync(path.join(input,name+'.json.gz')))),m=d.monitor;
+  const before=JSON.stringify(m),chart=m.report.charts.find(x=>x.pageNumber===1);
+  const at=chart.panels.find(p=>p.tf==='5m').closedAt;
+  const market=chart.market;
+  const preview=buildOption8Preview629({monitor:m,market,at});
+  assert.equal(JSON.stringify(m),before,'original monitor must remain unchanged');
+  assert.deepEqual(preview.chart.panels.map(p=>p.tf),['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d']);
+  assert.equal(preview.zone.entryAuthorized,false,'none of these original fixtures is a 15m close');
+  assert.equal(preview.wma,m.decision.action);
+  assert.deepEqual(preview.previewCount,{text:1,image:1});
+  const png=Buffer.from(await workerChartPng(preview.chart));
+  assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[2160,4050]);
+  assert.ok(png.length<10000000);
+  fs.writeFileSync(path.join(output,name+'_OPTION8_HD.png'),png);
+  fs.writeFileSync(path.join(output,name+'_TEXT.txt'),preview.text);
+  reports.push({name,market,at,wma:preview.wma,zone:preview.zone,panels:preview.chart.panels.map(p=>({tf:p.tf,zone:p.zoneStatus,signal:p.signal,authorized:p.entryAuthorized})),imageBytes:png.length,previewCount:preview.previewCount});
+  console.log(name,preview.wma,preview.zone.kind,preview.zone.zone5,preview.zone.zone15,png.length,'bytes');
+}
+fs.writeFileSync(path.join(output,'OPTION8_AUDIT.json'),JSON.stringify(reports,null,2));
+console.log('3 historical fixtures rendered; existing monitor unchanged; 30 panels; no network/Telegram.');
