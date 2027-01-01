@@ -2,20 +2,20 @@ name: 629 Option8 10B8 Historical Check
 on:
   push:
     branches:
-      - 629-option8-10b8-send
+      - 629-option8-10b8-pricecheck
     paths:
-      - '.github/workflows/629-option8-10b8-send-uat.yml'
+      - '.github/workflows/629-option8-10b8-pricecheck-uat.yml'
 
 permissions:
   contents: read
 
 concurrency:
-  group: 629-option8-10b8-send-once
+  group: 629-option8-10b8-pricecheck-once
   cancel-in-progress: false
 
 jobs:
   telegram-test:
-    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-option8-10b8-send' && github.run_attempt == 1 && github.event.created == true
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-option8-10b8-pricecheck' && github.run_attempt == 1 && github.event.created == true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
 
@@ -36,9 +36,3 @@ jobs:
           ref: b569b99a158fb76788ed2e224a78c22415a3cf27
           sparse-checkout: bulk03/v10/src
       - run: node tools/find.mjs
-      - run: node send-uat.mjs --verify-only
-      - name: Send two confirmed historical charts
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: node send-uat.mjs

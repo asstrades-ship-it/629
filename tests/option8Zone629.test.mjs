@@ -23,10 +23,10 @@ import {band629} from '../src/github/workerChartPng.mjs';
 test('inside overrides either direction including both edges',()=>{
  for(const [w,e] of [[100,110],[110,100]]){
  for(const c of [100,105,110])assert.deepEqual(band629(c,w,e),[255,224,145]);
- for(const c of [95,115])assert.deepEqual(band629(c,w,e),w>e?[132,229,169]:[255,150,150]);
+ for(const c of [95,115])assert.deepEqual(band629(c,w,e),c>110?[132,229,169]:[255,150,150]);
  }
  assert.equal(band629(null,110,100),null);
- assert.equal(band629(95,100,100),null);
+ assert.equal(band629(95,100,100)[0],255);
 });
 test('default ON and OFF only change shading',async()=>{
  const i=input(),monitor={decision:i.decision,report:{silent:false,messages:['WMA'],charts:[{pageNumber:1,market:'BTCUSD',compact:true,panels:i.panels}]}};

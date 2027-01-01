@@ -20,7 +20,7 @@ for(const name of ['1_BUY','2_SELL','3_SELL']){
   assert.equal(preview.wma,m.decision.action);
   assert.deepEqual(preview.previewCount,{text:1,image:1});
   const png=Buffer.from(await workerChartPng(preview.chart));
-  assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[2160,4050]);
+  assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[2160,5310]);
   assert.ok(png.length<10000000);
   fs.writeFileSync(path.join(output,name+'_OPTION8_HD.png'),png);
   fs.writeFileSync(path.join(output,name+'_TEXT.txt'),preview.text);

@@ -7,7 +7,7 @@ import {formatIstTimestamp as ist} from '../src/core/istTime.mjs';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
-const order=['5m','15m','1m','3m','30m','1h','2h','4h','6h','1d'],market='BTCUSD',settings=monitorSettings(),end=Date.parse('2026-12-31T00:00:00Z');
+const order=['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d'],market='BTCUSD',settings=monitorSettings(),end=Date.parse('2026-12-31T00:00:00Z');
 const cache={},hashes={},found={};
 mkdirSync('payload',{recursive:true});
 async function candles(tf,t,n){
@@ -66,8 +66,8 @@ for(let i=f.length-1;i>=500;i-=3){
  }
  assert.equal(monitor.decision.plan.entry,five[i].close);
  const png=Buffer.from(await workerChartPng(v.chart));
- assert.equal(png.readUInt32BE(16),2160);assert.equal(png.readUInt32BE(20),4050);
- const text='TEST ALERT - NOT A LIVE SIGNAL\n629 STEP 10B-8 | HISTORICAL '+side+'\n5M break '+ist(v.zone.breakAt)+'\n15M confirmed '+ist(at)+'\n'+v.text.replace('HISTORICAL / OFFLINE PREVIEW - NOT LIVE','🟢 Bullish   🔴 Bearish   🟡 Inside');
+ assert.equal(png.readUInt32BE(16),2160);assert.equal(png.readUInt32BE(20),5310);
+ const text='TEST ALERT - NOT A LIVE SIGNAL\n629 PRICE ZONE | HISTORICAL '+side+'\n5M break '+ist(v.zone.breakAt)+'\n15M confirmed '+ist(at)+'\n'+v.text.replace('HISTORICAL / OFFLINE PREVIEW - NOT LIVE','🟢 Above both   🔴 Below both   🟡 Inside');
  hashes[side]=[png,text].map(x=>createHash('sha256').update(x).digest('hex').toUpperCase());
  writeFileSync('payload/'+side+'_OPTION8_HD.png',png);writeFileSync('payload/'+side+'_TEXT.txt',text);
  console.log('MATCH',side,ist(v.zone.breakAt),ist(at),five[i].close,JSON.stringify(hashes[side]));

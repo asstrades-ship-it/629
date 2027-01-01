@@ -23,7 +23,7 @@ const payloads=names.map(name=>{
  assert(text.startsWith('TEST ALERT - NOT A LIVE SIGNAL'));
  assert(text.length<=1024);
  assert.equal(png.readUInt32BE(16),2160);
- assert.equal(png.readUInt32BE(20),4050);
+ assert.equal(png.readUInt32BE(20),5310);
 
 
 
