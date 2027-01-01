@@ -14,7 +14,7 @@ export function advance629({prior,panels,decision,market,at}){
  if(!old.plan){
   const p=decision?.plan;
   if(zone.confirmed&&valid(p)&&p.side===zone.side){
-   const sign=p.side==='BUY'?1:-1,entry=f.close,risk=fifteen.atr*1.5,rr=p.rr??Math.abs(p.target-p.entry)/p.risk;
+   const sign=p.side==='BUY'?1:-1,entry=f.close,risk=(fifteen.zoneAtr??fifteen.atr)*1.5,rr=p.rr??Math.abs(p.target-p.entry)/p.risk;
    if(!Number.isFinite(risk)||risk<=0||!Number.isFinite(rr)||rr<=0)return quiet('WAIT DATA');
    const stop=entry-sign*risk,target=entry+sign*risk*rr;
    if(!(stop>0&&target>0))return quiet('INVALID LEVELS');

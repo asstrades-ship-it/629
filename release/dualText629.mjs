@@ -40,8 +40,9 @@ export function dualBody629({notes,monitor,at,market,claims}){
  const lower=cycleLines629(market,'② MA ZONE · 15M',z.completed??{plan:active,hits:z.state.hits,price,action:active?.closed===at?active.side:'HOLD'});
  if(z.zone){
   const state=z.zone.zone5;
-  lower.push(({ABOVE:'🟢',BELOW:'🔴',INSIDE:'🟡'}[state]??'⚪')+' 5M '+state+' · 15M '+(z.zone.confirmed?z.zone.side+' CONFIRMED':'WAIT'));
+  lower.push(({ABOVE:'🟢',BELOW:'🔴',INSIDE:'🟡'}[state]??'⚪')+' 5M '+state+' · 15M '+(z.completed?'CLOSED':active&&active.closed<at?'HOLD '+active.side:z.zone.confirmed?z.zone.side+' CONFIRMED':'WAIT'));
  }
+ if(z.events?.some(e=>/^T[123]$/.test(e.action)))lower.push('🎯 '+z.events.filter(e=>/^T[123]$/.test(e.action)).map(e=>e.action+' HIT').join(' · '));
  const extra=briefEvents629(events);
  return [date(at),top.join('\n'),lower.join('\n'),extra.length?'Info · '+extra.join(' | '):''].filter(Boolean).join('\n\n');
 }

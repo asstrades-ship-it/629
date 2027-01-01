@@ -8,7 +8,7 @@ export function prepare629(chart,decision,market,shading=true){
  const five=panels[2],at=five.closedAt;
  if(!Number.isSafeInteger(at)||chart.eventSnapshotClose&&chart.eventSnapshotClose<at)return null;
  const z=evaluateZone629({panels,decision,market,at});
- const lane=z.confirmed?z.side+' CONFIRMED':z.reason==='WAIT DATA'?'WAIT DATA':'WAIT';
+ const lane=chart.activeZone629??(z.confirmed?z.side+' CONFIRMED':z.reason==='WAIT DATA'?'WAIT DATA':'WAIT');
  const display=panels.map(p=>({...p,zoneStatus:readZoneFrame629(p,at).state,zoneLane:p.tf==='15m'?lane:undefined}));
  return {...chart,market,panels:display,option8Preview:true,zonePreview:true,maZoneShading:shading};
 }
@@ -17,7 +17,7 @@ export async function imageOne629(chart,decision,market,shading,original){
   const prepared=prepare629(chart,decision,market,shading);
   if(prepared){
    const bytes=await render(prepared);
-   console.log('629 PRICE_ZONE_IMAGE1 2160x5310',prepared.panels[3].zoneLane);
+   console.log('629 PRICE_ZONE_IMAGE1 2160x5634',prepared.panels[3].zoneLane);
    return bytes;
   }
  }catch{console.warn('629 IMAGE1 ORIGINAL RENDERER FALLBACK')}

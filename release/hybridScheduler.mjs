@@ -79,7 +79,12 @@ export async function runHybrid(env,{fetchFn=fetch,previewFn=combinedPreview,tra
    if(!channels.telegram&&!channels.mobile)continue;
    const deliveryMonitor={...monitor,report:{...monitor.report,charts:(monitor.report.charts??[]).filter(c=>[1,2,3].includes(c.pageNumber)&&enabledAlertPhoto(c,finalMonitor))}};
    const transport=await transportFactory(env,channels,{fetchFn});
-   transport.renderChart=chart=>imageOne629(chart,monitor.decision,market,finalMonitor.maZoneShading!==false,workerChartPng);
+   transport.renderChart=chart=>{
+    const cycle=monitor.zone629,active=cycle?.state.plan;
+    const aligned=cycle&&chart.panels?.find(p=>p.tf==='5m')?.closedAt===cycle.state.cursor;
+    const lane=aligned?(cycle.completed?.action??(active&&active.closed<slot?'HOLD '+active.side:null)):null;
+    return imageOne629(lane?{...chart,activeZone629:lane}:chart,monitor.decision,market,finalMonitor.maZoneShading!==false,workerChartPng);
+   };
    const remote=remoteDeliveryLedger({baseUrl:base,token,fetchFn});
    if(entry&&channels.mobile){
    const identity=e=>({...e,id:['ASSTRADES-V10',market,'ENTRY',entry.frame,entry.closed,entry.action,e.channel].join(':')});

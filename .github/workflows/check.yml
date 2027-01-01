@@ -1,12 +1,11 @@
-name: 629 Option C historical mobile1
+name: 629 isolated release checks
 on:
   push:
-    branches: [629-option-c-mobile1]
+    branches: [629-approved-c-release1]
 permissions:
   contents: read
 jobs:
   verify:
-    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-option-c-mobile1' && github.run_attempt == 1 && github.event.created == true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -26,11 +25,5 @@ jobs:
           cp release/*.mjs source/bulk03/v10/src/github/
           cd source/bulk03/v10
           node --test src/github/{text,cycle,integration}.test.mjs
-          find tests src/github -iname '*test.mjs' | grep -Ei 'hybridscheduler|workerchartpng|chartstatus629|deliverysenders|combinedDelivery629|telegramMonitor|compactAlert629' | xargs -r node --test
-      - run: node findC.mjs
-      - run: node sendC.mjs --verify-only
-      - name: Two approved historical Telegram tests
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: node sendC.mjs
+          find tests src/github -iname '*test.mjs' | grep -Ei 'hybridscheduler|workerchartpng|chartstatus629|deliverysenders|combinedDelivery629|telegramMonitor|compactAlert629|telegramClient' | xargs -r node --test
+      - run: node finalHistory.mjs

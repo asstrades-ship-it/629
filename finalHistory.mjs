@@ -10,7 +10,7 @@ import {formatIstTimestamp as ist} from './source/bulk03/v10/src/core/istTime.mj
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
-const order=['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d'],market='BTCUSD',settings={...monitorSettings(),atr:true},end=Date.parse('2026-12-31T00:00:00Z');
+const order=['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d'],market='BTCUSD',settings={...monitorSettings(),atr:false},end=Date.parse('2026-12-31T00:00:00Z');
 const cache={},hashes={},found={};
 mkdirSync('payload',{recursive:true});
 async function candles(tf,t,n){
@@ -81,7 +81,7 @@ for(let i=f.length-1;i>=500;i-=3){
  assert.equal(image.panels[3].zoneLane,side+' CONFIRMED');
  for(const p of image.panels)assert(!p.missing&&p.candles.length===60&&p.closedAt===Math.floor(at/ms[p.tf])*ms[p.tf]);
  const png=Buffer.from(await workerChartPng({...image,historicalTest:true}));
- assert.equal(png.readUInt32BE(16),2160);assert.equal(png.readUInt32BE(20),5310);
+ assert.equal(png.readUInt32BE(16),2160);assert.equal(png.readUInt32BE(20),5634);
  const text='TEST ALERT - NOT A LIVE SIGNAL\n629 BTCUSD | OPTION C | HISTORICAL\n'+report.messages[0].split('\n').slice(2).join('\n')+'\nAUTO ORDERS OFF';
  assert(text.includes('HOLD '+side)&&text.includes('FRESH '+side)&&text.length<=1024);
  console.log('TESTBODY',JSON.stringify(text));

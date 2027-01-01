@@ -1,3 +1,4 @@
+import {banner} from './banner.mjs';
 export function band629(close,wma,ema){
  if(![close,wma,ema].every(Number.isFinite))return null;
  if(close>=Math.min(wma,ema)&&close<=Math.max(wma,ema))return [255,224,145];
@@ -43,7 +44,7 @@ export async function workerChartPng(chart){
  const hero=compact&&!hd&&chart.pageNumber===1&&chart.option8Preview&&panels.length===10;
  const five=hero&&panels.find(p=>p.tf==='5m');
  if(hero&&(!five||five.missing))throw Error('Missing top 5M');
- const logicalWidth=master?1440:compact?1440:720,logicalHeight=hero?3540:hd?2700:540*(compact?Math.ceil(panels.length/2):panels.length);
+ const logicalWidth=master?1440:compact?1440:720,logicalHeight=hero?3756:hd?2700:540*(compact?Math.ceil(panels.length/2):panels.length);
  const w=logicalWidth*scale,h=master?430+Math.ceil(summary.length/2)*280+summary.length*76+detailRows.length*22:summary?120+summary.length*74:logicalHeight*scale,stride=w*3+1; let offsetX=0;
  const raw=new Uint8Array(stride*h).fill(255);
  for(let i=0;i<h;i++)raw[i*stride]=0;
@@ -224,15 +225,6 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
     chartNoteLines629(p.retest,p.breakout).forEach((note,i)=>label(10,top+43+i*8,note,ink,1));
    }
   }
-  if(wide){
-   rect(0,0,1440,88,ink);
-   label(20,14,(chart.market||'BTCUSD')+'   5M',[255,255,255],4);
-   label(20,58,ist(p.closedAt),[255,255,255],2);
-   label(395,15,'WMA  '+(p.signalScope==='ENTRY'?(p.signal==='HOLD'?'HOLD '+p.holdSide:p.signal):'CHART ONLY'),p.signal==='BUY'?[130,190,255]:p.signal==='SELL'?[255,155,155]:[255,255,255],3);
-   label(395,57,'CLOSE  '+fmt(end.close),[255,255,255],2);
-   label(780,15,'15M ZONE  '+(panels.find(x=>x.tf==='15m')?.zoneLane||'WAIT'),[255,225,140],3);
-   label(780,57,chart.historicalTest?'HISTORICAL TEST / NOT A LIVE SIGNAL':'AUTOMATIC RESEARCH / AUTO ORDERS OFF',[255,255,255],2);
-  }
   if(p.plot){
    const values=p.plot.filter(Number.isFinite);
    if(!values.length)return label(20,top+180,'WAIT DATA');
@@ -385,6 +377,14 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
   }
   if(levels.length&&!hd&&!compact)label(10,top+510,'LEVELS '+levels.slice(0,4).map(fmt).join(' / '),muted,1);
  });
+ if(hero){
+  offsetX=0;
+  raw.copyWithin(stride*456,stride*132,stride*5310);
+  const marker=five.milestoneMarkers?.at(-1);
+  const direction=five.holdSide??five.signalMarker?.side;
+  const wma=five.signalScope!=='ENTRY'?'CHART ONLY':five.signal==='HOLD'&&['BUY','SELL'].includes(direction)?'HOLD '+direction:five.signal??'WAIT';
+  banner({rect,label,market:chart.market||'BTCUSD',time:ist(five.closedAt),wma,zone:panels.find(x=>x.tf==='15m')?.zoneLane||'WAIT',close:fmt(five.close),test:chart.historicalTest,hit:marker?marker.side+' HIT '+ist(marker.closedAt).slice(11,16)+' IST':''});
+ }
  const compressed=new Uint8Array(await new Response(new ReadableStream({start(c){c.enqueue(raw);c.close();}}).pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
  const png=join(new Uint8Array([137,80,78,71,13,10,26,10]),chunk('IHDR',join(u32(w),u32(h),new Uint8Array([8,2,0,0,0]))),chunk('IDAT',compressed),chunk('IEND',new Uint8Array()));
  if(png.length>10_000_000)throw Error('TELEGRAM_PHOTO_LIMIT_EXCEEDED');

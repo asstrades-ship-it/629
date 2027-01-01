@@ -25,3 +25,18 @@ test('Zone stop during WMA HOLD, no duplicate send',async()=>{
  }};
  await deliverCombined629(args);await deliverCombined629(args);assert.equal(count,1);
 });
+test('single verified document with WMA and Zone in caption',async()=>{
+ const r=combinedReport629({market,prefs,monitor,claims});
+ const calls=[];
+ const fetchFn=async(url,{body})=>{
+  const op=url.split('/').pop();calls.push(op);
+  if(op==='getMe')return Response.json({ok:true,result:{username:'asstradesbot'}});
+  assert.equal(op,'sendDocument');
+  assert.match(body.get('caption'),/① WMA[\s\S]*② MA ZONE/);
+  return Response.json({ok:true,result:{chat:{id:42},document:{file_id:'mock',file_size:body.get('document').size},message_id:11}});
+ };
+ const s=createDeliverySenders({botToken:'mock',chatId:'42',charts:r.charts,fetchFn,renderChart:async()=>new Uint8Array(202),compactDelivery:true});
+ const event={id:'ASSTRADES-V10:BTCUSD:case',channel:'telegram',messages:r.messages};
+ await s.telegram(event);assert.deepEqual(calls,['getMe','sendDocument']);
+ assert.equal(event.telegramParts.text[0].status,'SENT');assert.equal(event.telegramParts.images[0].status,'SENT');
+});

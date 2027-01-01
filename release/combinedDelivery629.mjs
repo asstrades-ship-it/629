@@ -20,14 +20,14 @@ export function combinedReport629({market,claims,prefs,monitor}){
  // Keep existing authenticated primary heading and dedup identities. Only the
  // user-visible body and per-page caption are simplified.
  const management=labels.some(l=>l.includes('— EXISTING SIGNAL'))||claims.some(c=>(c.report.actions??[c.report.action]).some(a=>/^TARGET_[123]$/.test(a??'')));
- const zoneEntry=monitor.zone629?.events?.find(e=>['BUY','SELL'].includes(e.action));
+ const zoneEntry=monitor.zone629?.state.cursor===at&&monitor.zone629?.events?.find(e=>['BUY','SELL'].includes(e.action));
  const heading=zoneEntry?'SIGNAL ALERT — FRESH '+zoneEntry.action+' — AUTO ORDERS OFF':first.primary?(first.report.messages?.[0]?.split('\n')[0]??'SIGNAL UPDATE — AUTO ORDERS OFF'):(management?'TRADE MANAGEMENT ALERT — NOT A NEW ENTRY — AUTO ORDERS OFF':'MARKET UPDATE — NOT A NEW ENTRY — AUTO ORDERS OFF');
  const prefix='Snapshot: '+date(at);
  const context=compactMtf629(panels,at).join('\n');
  const body=monitor.zone629&&monitor.zone629.state.cursor===at?dualBody629({notes,monitor,at,market,claims}):[prefix,...notes,context,...(/AUTO ORDERS OFF/i.test(heading)?[]:['Auto orders OFF'])].join('\n\n');
  const charts=eventCharts.filter(c=>enabledAlertPhoto(c,prefs)).map(c=>{
   const caption=monitor.zone629&&monitor.zone629.state.cursor===at?("629 "+market+" | "+date(at)+" | Auto orders OFF"+(prefs.telegramText?"":"\n"+body)).slice(0,970):['629 '+market+' | '+date(at),...labels,({1:'Image 1 • Main Chart',2:'Image 2 • HD MTF',3:'Image 3 • MTF Summary'})[c.pageNumber],'Auto orders OFF',...(prefs.telegramText===true?[]:notes)].join('\n').slice(0,970);
-  return {...c,caption};
+  return {...c,caption,dual629:!!monitor.zone629&&monitor.zone629.state.cursor===at&&c.pageNumber===1};
  });
  const messages=prefs.telegramText===true?singleTelegramReport629(heading,market,body):[];
  // No silent truncation of actual events: retain explicit count/overflow warning
