@@ -19,3 +19,21 @@ test('duplicate close is silent, same time one text and image',()=>{const i=inpu
 for(const action of ['SL','TARGET','EXIT','HOLD'])test('existing management '+action+' not gated by zone',()=>{const i=input(),decision={action,completedPlan:action==='HOLD'?undefined:i.decision.plan,plan:action==='HOLD'?i.decision.plan:undefined},monitor={decision,report:{silent:false,messages:[action],charts:[{pageNumber:1,panels:[def('5m',[105,105]),def('15m',[105,105])]}]}};const c=buildOption8Preview629({...i,monitor});assert.equal(c.zone.entryAuthorized,false);assert.equal(c.wma,action);assert.deepEqual(c.previewCount,{text:1,image:1});assert.deepEqual(c.originalReport.messages,[action]);});
 test('missing higher timeframe is advisory, not an entry veto',()=>{const i=input();i.panels.push({tf:'4h',missing:true});assert.equal(evaluateZone629(i).confirmed,true);});
 test('actual PNG shading is opt-in and visible in the pixels',async()=>{const panel=def('5m',[105,105,105]);const raw=png=>inflateSync(png.subarray(41,41+png.readUInt32BE(33)));const c={compact:true,pageNumber:1,panels:[panel]};const old=Buffer.from(await workerChartPng(c));const newPng=Buffer.from(await workerChartPng({...c,zonePreview:true}));assert.notDeepEqual(old,newPng);assert.equal(old.readUInt32BE(16),newPng.readUInt32BE(16));const data=raw(newPng),count=[255,224,145];let hits=0;for(let i=0;i+2<data.length;i++)if(data[i]===count[0]&&data[i+1]===count[1]&&data[i+2]===count[2])hits++;assert.ok(hits>1000,'zone shading visible');});
+import {band629} from '../src/github/workerChartPng.mjs';
+test('inside overrides either direction including both edges',()=>{
+ for(const [w,e] of [[100,110],[110,100]]){
+ for(const c of [100,105,110])assert.deepEqual(band629(c,w,e),[255,224,145]);
+ for(const c of [95,115])assert.deepEqual(band629(c,w,e),w>e?[132,229,169]:[255,150,150]);
+ }
+ assert.equal(band629(null,110,100),null);
+ assert.equal(band629(95,100,100),null);
+});
+test('default ON and OFF only change shading',async()=>{
+ const i=input(),monitor={decision:i.decision,report:{silent:false,messages:['WMA'],charts:[{pageNumber:1,market:'BTCUSD',compact:true,panels:i.panels}]}};
+ const on=buildOption8Preview629({...i,monitor}),off=buildOption8Preview629({...i,monitor,maZoneShading:false});
+ assert.equal(on.chart.maZoneShading,true);
+ assert.equal(off.chart.maZoneShading,false);
+ assert.notDeepEqual(await workerChartPng(on.chart),await workerChartPng(off.chart));
+ on.chart.maZoneShading=false;
+ assert.deepEqual(on,off);
+});

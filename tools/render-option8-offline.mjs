@@ -13,7 +13,7 @@ for(const name of ['1_BUY','2_SELL','3_SELL']){
   const before=JSON.stringify(m),chart=m.report.charts.find(x=>x.pageNumber===1);
   const at=chart.panels.find(p=>p.tf==='5m').closedAt;
   const market=chart.market;
-  const preview=buildOption8Preview629({monitor:m,market,at});
+  const preview=buildOption8Preview629({monitor:m,market,at,maZoneShading:!process.argv.includes('--no-shading')});
   assert.equal(JSON.stringify(m),before,'original monitor must remain unchanged');
   assert.deepEqual(preview.chart.panels.map(p=>p.tf),['1m','3m','5m','15m','30m','1h','2h','4h','6h','1d']);
   assert.equal(preview.zone.entryAuthorized,false,'none of these original fixtures is a 15m close');

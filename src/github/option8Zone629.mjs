@@ -59,7 +59,7 @@ function planLines(p,price) {
 }
 // This builds ONE standalone offline preview envelope, not an outbox record.
 // It keeps the existing monitor unmodified (including its original messages).
-export function buildOption8Preview629({monitor,market,at,lastZoneClose=0}) {
+export function buildOption8Preview629({monitor,market,at,lastZoneClose=0,maZoneShading=true}) {
   const main=monitor?.report?.charts?.find(c=>c.pageNumber===1)??monitor?.charts?.find(c=>c.pageNumber===1);
   if (!main) throw Error('IMAGE 1 MISSING');
   if(main.market&&main.market!==market)throw Error('MARKET MISMATCH');
@@ -74,7 +74,7 @@ export function buildOption8Preview629({monitor,market,at,lastZoneClose=0}) {
   const price=chart.panels.find(p=>p.tf===planFrame)?.close;
   if(original||zone.confirmed)lines.push(...planLines(decision.completedPlan??decision.plan,decision.price??price));
   lines.push('AUTO ORDERS OFF');
-  chart.zonePreview=true; chart.historicalTest=true; chart.option8Preview=true;
+  chart.zonePreview=true; chart.maZoneShading=maZoneShading!==false; chart.historicalTest=true; chart.option8Preview=true;
   for(const p of chart.panels) {
     const v=readZoneFrame629(p,at);
     p.zoneStatus=v.state;

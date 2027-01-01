@@ -1,3 +1,9 @@
+export function band629(close,wma,ema){
+ if(![close,wma,ema].every(Number.isFinite))return null;
+ if(close>=Math.min(wma,ema)&&close<=Math.max(wma,ema))return [255,224,145];
+ if(wma===ema)return null;
+ return wma>ema?[132,229,169]:[255,150,150];
+}
 import {drawChartMarkers629,chartNoteLines629} from './chartStatus629.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {chartLabels} from './chartLabels.mjs';
@@ -242,16 +248,18 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
    rect(8,y,plotWidth+4,1,grid);if(!compact||hd)label(hd?650:602,y-6,fmt(hi-i*span/4),muted,1);
   }
   // Option 8 historical preview: visible band, aligned to each completed candle.
-  if(chart.zonePreview===true){
+  if(chart.zonePreview===true&&chart.maZoneShading!==false){
    const wa=p.overlays?.WMA12C?.values?.slice(-rows.length),ea=p.overlays?.EMA21C?.values?.slice(-rows.length);
    if(wa?.length===rows.length&&ea?.length===rows.length){
     for(let i=0;i<rows.length;i++){
-     if(!Number.isFinite(wa[i])||!Number.isFinite(ea[i]))continue;
+     const fill=band629(rows[i].close,wa[i],ea[i]);
+     if(!fill)continue;
+     const edge=fill[0]===132?[17,152,78]:fill[1]===150?[207,55,55]:[180,120,20];
      const a=Math.max(lo,Math.min(wa[i],ea[i])),b=Math.min(hi,Math.max(wa[i],ea[i]));
      if(b<a)continue;
      const x=10+i*plotWidth/rows.length, width=plotWidth/rows.length+0.5, y=Y(b);
-     rect(x,y,width,Math.max(1,Y(a)-y),[255,224,145]);
-     rect(x,y,width,1,[180,120,20]);rect(x,Y(a),width,1,[180,120,20]);
+     rect(x,y,width,Math.max(1,Y(a)-y),fill);
+     rect(x,y,width,1,edge);rect(x,Y(a),width,1,edge);
     }
    }
   }
