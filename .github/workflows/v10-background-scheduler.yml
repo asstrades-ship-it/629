@@ -46,7 +46,7 @@ jobs:
         if: vars.ASSTRADES_629_HYBRID_SHA == '1a61893298d317cfab79661eed22a97b658e44eb'
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 8b2b7d3c038bf34a60109910f0058e9005962589
+          ref: 1a962e9d7ab41002dd6d58a0d8b710b638472a00
           path: chart629
           persist-credentials: false
           sparse-checkout: release
@@ -54,7 +54,7 @@ jobs:
         if: vars.ASSTRADES_629_HYBRID_SHA == '1a61893298d317cfab79661eed22a97b658e44eb'
         run: |
           set -euo pipefail
-          test "$(git -C chart629 rev-parse HEAD)" = '8b2b7d3c038bf34a60109910f0058e9005962589'
+          test "$(git -C chart629 rev-parse HEAD)" = '1a962e9d7ab41002dd6d58a0d8b710b638472a00'
           sha256sum -c - <<'HASHES'
           8bba7f86d4689c81c519807f9ca71625284c688f839d8e47889bb50763af430b  chart629/release/banner.mjs
           e608e21182f93bb5f8ef36c06701ea5f0b795ecb150b9bf9d50316f00a2fdb2a  chart629/release/combinedDelivery629.mjs
@@ -64,7 +64,7 @@ jobs:
           5e38e5c01d98d0bcf2a7a52126342462776e45e75c5f238c05a10ad02ba0e1dc  chart629/release/hybridScheduler.mjs
           f72a7d50ae7ff6146549b12bd5b329ff1c2304c48c7c27dd847cc1b62cae9316  chart629/release/imageOne629.mjs
           d5bd96432ec7032cba3ca2209dd570292acbb05b5b4acc64d5328f658326b5fd  chart629/release/pricePng629.mjs
-          571825997a6b2ba5801abe9242d83f0bdfcac16cf880becb7e5308c1bce1d2de  chart629/release/telegramClient.mjs
+          2867c7acc03a507991f952b4b954b453956fc66c5d107264e0d5b599c7fdf9bd  chart629/release/telegramClient.mjs
           359f72fe037918e376d0475981adc97b8b68b700cf11a6031749698e82472109  chart629/release/telegramMonitor.mjs
           1e185a9fb728fd20e29b26782607a8b3ef9555291ee6e91899a9e91fd9538aa7  chart629/release/zone629.mjs
           HASHES
