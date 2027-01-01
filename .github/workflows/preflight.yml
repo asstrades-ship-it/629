@@ -1,0 +1,51 @@
+name: 629 HOLD colour preflight
+on:
+  push:
+    branches: [629-hold-colour-pre2]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ vars.ASSTRADES_629_HYBRID_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Verify the pinned 629 source
+        env:
+          EXPECTED: ${{ vars.ASSTRADES_629_HYBRID_SHA }}
+        run: '[[ "$EXPECTED" =~ ^[0-9a-f]{40}$ ]] && [[ "$(git rev-parse HEAD)" == "$EXPECTED" ]]'
+      - name: Fetch verified 629 Image 1 release
+        if: vars.ASSTRADES_629_HYBRID_SHA == '1a61893298d317cfab79661eed22a97b658e44eb'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 8b2b7d3c038bf34a60109910f0058e9005962589
+          path: chart629
+          persist-credentials: false
+          sparse-checkout: release
+      - name: Check and install 629 Image 1 for this runner
+        if: vars.ASSTRADES_629_HYBRID_SHA == '1a61893298d317cfab79661eed22a97b658e44eb'
+        run: |
+          set -euo pipefail
+          test "$(git -C chart629 rev-parse HEAD)" = '8b2b7d3c038bf34a60109910f0058e9005962589'
+          sha256sum -c - <<'HASHES'
+          8bba7f86d4689c81c519807f9ca71625284c688f839d8e47889bb50763af430b  chart629/release/banner.mjs
+          e608e21182f93bb5f8ef36c06701ea5f0b795ecb150b9bf9d50316f00a2fdb2a  chart629/release/combinedDelivery629.mjs
+          ca804a86aa14fd79fd4dc3f3995e42a43f5913731001982901b7c02c165c9fe7  chart629/release/cycle629.mjs
+          b32bb32eaffff88b8badd9c8a441c284881eac78db0418ce942fb00d5abff9fd  chart629/release/deliverySenders.mjs
+          32c5c4938a9353774120a3c19c19f01fe46b1f1a0c08bdb5c046f714965fdcdb  chart629/release/dualText629.mjs
+          5e38e5c01d98d0bcf2a7a52126342462776e45e75c5f238c05a10ad02ba0e1dc  chart629/release/hybridScheduler.mjs
+          f72a7d50ae7ff6146549b12bd5b329ff1c2304c48c7c27dd847cc1b62cae9316  chart629/release/imageOne629.mjs
+          d5bd96432ec7032cba3ca2209dd570292acbb05b5b4acc64d5328f658326b5fd  chart629/release/pricePng629.mjs
+          571825997a6b2ba5801abe9242d83f0bdfcac16cf880becb7e5308c1bce1d2de  chart629/release/telegramClient.mjs
+          359f72fe037918e376d0475981adc97b8b68b700cf11a6031749698e82472109  chart629/release/telegramMonitor.mjs
+          1e185a9fb728fd20e29b26782607a8b3ef9555291ee6e91899a9e91fd9538aa7  chart629/release/zone629.mjs
+          HASHES
+          cp chart629/release/{banner,combinedDelivery629,cycle629,deliverySenders,dualText629,hybridScheduler,imageOne629,pricePng629,telegramClient,telegramMonitor,zone629}.mjs bulk03/v10/src/github/
+          node --input-type=module -e "import './bulk03/v10/src/github/hybridScheduler.mjs'"
+          echo '629 Option C installed / 2160x5634'
+      - run: cmp chart629/release/combinedDelivery629.mjs bulk03/v10/src/github/combinedDelivery629.mjs
