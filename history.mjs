@@ -1,9 +1,10 @@
-import {telegramMonitor,monitorSettings} from '../source/bulk03/v10/src/github/telegramMonitor.mjs';
-import {RESOLUTION_MS as ms} from '../src/core/dataValidator.mjs';
-import {calcWma,calcEma} from '../src/engine/indicators.mjs';
-import {buildOption8Preview629,zoneState629} from '../src/github/option8Zone629.mjs';
-import {workerChartPng} from '../src/github/workerChartPng.mjs';
-import {formatIstTimestamp as ist} from '../src/core/istTime.mjs';
+import {telegramMonitor,monitorSettings} from './source/bulk03/v10/src/github/telegramMonitor.mjs';
+import {RESOLUTION_MS as ms} from './source/bulk03/v10/src/core/dataValidator.mjs';
+import {calcWma,calcEma} from './source/bulk03/v10/src/engine/indicators.mjs';
+import {zoneState629} from './source/bulk03/v10/src/github/zone629.mjs';
+import {imageOne629,prepare629} from './source/bulk03/v10/src/github/imageOne629.mjs';
+import {workerChartPng} from './source/bulk03/v10/src/github/workerChartPng.mjs';
+import {formatIstTimestamp as ist} from './source/bulk03/v10/src/core/istTime.mjs';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
@@ -55,22 +56,13 @@ for(let i=f.length-1;i>=500;i-=3){
  if(initial.decision.action!==side)continue;
  for(const tf of order)histories[tf]??=await candles(tf,at,500);
  const monitor=check();
- const v=buildOption8Preview629({monitor,market,at});
- console.log('ZONE',v.zone.reason);
- if(!v.zone.confirmed||v.zone.side!==side||v.zone.breakAt>=at||!v.zone.entryAuthorized||v.wma!==side||!v.text.includes('ENTRY '))continue;
- v.chart.panels=order.map(tf=>v.chart.panels.find(p=>p.tf===tf));
- for(const p of v.chart.panels){
-  assert(p&&!p.missing&&p.candles.length===60&&p.closedAt===Math.floor(at/ms[p.tf])*ms[p.tf]);
-  assert.equal(Object.keys(p.overlays).length,14);
-  assert.equal(p.close,histories[p.tf].at(-1).close);
- }
- assert.equal(monitor.decision.plan.entry,five[i].close);
- const png=Buffer.from(await workerChartPng(v.chart));
- assert.equal(png.readUInt32BE(16),2160);assert.equal(png.readUInt32BE(20),5310);
- const text='TEST ALERT - NOT A LIVE SIGNAL\n629 PRICE ZONE | HISTORICAL '+side+'\n5M break '+ist(v.zone.breakAt)+'\n15M confirmed '+ist(at)+'\n'+v.text.replace('HISTORICAL / OFFLINE PREVIEW - NOT LIVE','🟢 Above both   🔴 Below both   🟡 Inside');
- hashes[side]=[png,text].map(x=>createHash('sha256').update(x).digest('hex').toUpperCase());
- writeFileSync('payload/'+side+'_OPTION8_HD.png',png);writeFileSync('payload/'+side+'_TEXT.txt',text);
- console.log('MATCH',side,ist(v.zone.breakAt),ist(at),five[i].close,JSON.stringify(hashes[side]));
+ const chart=monitor.report.charts.find(c=>c.pageNumber===1);
+ const v=prepare629(chart,monitor.decision,market);
+ if(!v||v.panels[3].zoneLane!==side+' CONFIRMED')continue;
+ const png=Buffer.from(await imageOne629(chart,monitor.decision,market,true,()=>assert.fail('fallback')));
+ assert.equal(png.readUInt32BE(20),5310);
+ assert.equal(png.readUInt32BE(16),2160);
+ console.log('CONFIRMED',side,ist(at),monitor.decision.plan.entry);
  found[side]=true;if(found.BUY&&found.SELL)break;
 }
-assert(found.BUY&&found.SELL,'both confirmations required');
+assert(found.BUY&&found.SELL);

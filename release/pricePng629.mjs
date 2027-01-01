@@ -3,7 +3,7 @@ export function band629(close,wma,ema){
  if(close>=Math.min(wma,ema)&&close<=Math.max(wma,ema))return [255,224,145];
  return close>Math.max(wma,ema)?[132,229,169]:[255,150,150];
 }
-import {drawChartMarkers629,chartNoteLines629} from './chartStatus629.mjs';
+import {drawChartMarkers629,chartNoteLines629,directionColor629,displaySignal629} from './chartStatus629.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {chartLabels} from './chartLabels.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
@@ -32,6 +32,7 @@ export function samePlotWindow(name,from,to){
 }
 export async function workerChartPng(chart){
  const marketPrice=v=>Number.isFinite(v)?v.toFixed(['XRPUSD','SOLUSD'].includes(chart?.market)?4:2):'-';
+ const fmt=marketPrice;
  const panels=chart?.panels??[chart],summary=chart?.summary;
  if(!panels.length||panels.length>10||summary?.length>10)throw Error('INVALID_CHART');
  const master=summary&&chart.masterDetails;
@@ -199,11 +200,12 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
    rect(0,top,720,42,[237,243,252]);
    label(10,top+8,p.tf,ink,2);
     if(chart.pageNumber===1)label(10,top+20,chart.market??'BTCUSD',ink,1);
-   rect(65,top+4,100,22,direction==='LONG'?(chart.pageNumber===1?ink:green):direction==='SHORT'?bear:amber);
-   label(72,top+5,'MA TREND',direction==='MIXED'?ink:white,1);
-   label(72,top+12,direction,direction==='MIXED'?ink:white,2);
-   rect(170,top+4,100,22,signal==='BUY'?blue:signal==='SELL'?red:signal==='HOLD'||signal==='RUNNING'||signal==='TARGET'?[0,128,0]:signal==='SL'||signal==='EXIT'?red:[255,215,0]);
-   label(176,top+8,chart.option8Preview&&['BUY','SELL'].includes(signal)?'WMA '+signal:signal,['BUY','SELL','HOLD','RUNNING','SL','EXIT','TARGET'].includes(signal)?white:ink,chart.option8Preview&&['BUY','SELL'].includes(signal)?1:2);
+   rect(65,top+4,100,22,directionColor629(direction));
+   label(72,top+5,'MA TREND',direction.startsWith('WAIT')?ink:white,1);
+   label(72,top+12,direction,direction.startsWith('WAIT')?ink:white,2);
+   const {text:signalLabel,color:signalColor}=displaySignal629(p);
+   rect(170,top+4,100,22,signalColor);
+   label(176,top+8,signalLabel,['BUY','SELL','HOLD','RUNNING','SL','EXIT','TARGET','MIXED','T1','T2','T3'].includes(signal)?white:ink,2);
    const headerReason=p.entryReasonText||('RANGE '+phase);
    rect(275,top+4,205,22,[220,230,240]);label(280,top+9,headerReason.slice(0,32),ink,1);
    label(490,top+7,'C '+marketPrice(end.close),end.close>=end.open?blue:red,2);
@@ -226,10 +228,10 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
    rect(0,0,1440,88,ink);
    label(20,14,(chart.market||'BTCUSD')+'   5M',[255,255,255],4);
    label(20,58,ist(p.closedAt),[255,255,255],2);
-   label(395,15,'WMA  '+p.signal,p.signal==='BUY'?[130,190,255]:p.signal==='SELL'?[255,155,155]:[255,255,255],3);
+   label(395,15,'WMA  '+(p.signalScope==='ENTRY'?p.signal:'CHART ONLY'),p.signal==='BUY'?[130,190,255]:p.signal==='SELL'?[255,155,155]:[255,255,255],3);
    label(395,57,'CLOSE  '+fmt(end.close),[255,255,255],2);
    label(780,15,'15M ZONE  '+(panels.find(x=>x.tf==='15m')?.zoneLane||'WAIT'),[255,225,140],3);
-   label(780,57,'HISTORICAL TEST / NOT A LIVE SIGNAL',[255,255,255],2);
+   label(780,57,chart.historicalTest?'HISTORICAL TEST / NOT A LIVE SIGNAL':'AUTOMATIC RESEARCH / AUTO ORDERS OFF',[255,255,255],2);
   }
   if(p.plot){
    const values=p.plot.filter(Number.isFinite);
@@ -253,7 +255,7 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
   const levels=(p.levels??[]).filter(Number.isFinite);
   const values=[...rows.flatMap(c=>[c.high,c.low]),...lines.flatMap(([,o])=>o.values.slice(-rows.length).filter(Number.isFinite)),...(p.study?levels:[])];
   const min=Math.min(...values),max=Math.max(...values),pad=(max-min||1)*0.04; const lo=min-pad,hi=max+pad,span=hi-lo;
-  const height=wide?540:hd?236:p.volume?260:324; const plotWidth=wide?1195:hd?630:compact?475:582,plotTop=wide?106:hd?82:58;
+  const height=wide?580:hero&&!p.volume?446:hd?236:p.volume?260:324; const plotWidth=wide?1195:hd?630:compact?475:582,plotTop=wide?106:hd?82:58;
   const X=i=>Math.round(10+(i+.5)*plotWidth/rows.length),Y=v=>top+plotTop+Math.round((hi-v)*height/span);
   for(let i=0;i<=4;i++){
    const y=top+plotTop+i*height/4;
@@ -338,27 +340,27 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
     });
    }
   }else{
-   if(!wide)if(Number.isFinite(p.closedAt)){label(10,top+(compact?410:407),ist(p.closedAt),muted,1);label(250,top+407,'O '+marketPrice(end.open)+' H '+marketPrice(end.high)+' L '+marketPrice(end.low)+' C '+marketPrice(end.close),muted,1);}
-   if(!wide)Object.entries(p.overlays??{}).filter(([,o])=>o.enabled!==false&&Array.isArray(o.values)).slice(0,15).forEach(([k,o],i)=>{const v=o.values.at(-1),color=/^#[0-9a-f]{6}$/i.test(o.color)?o.color.slice(1).match(/../g).map(x=>parseInt(x,16)):ink;const x=10+(i%3)*236,y=top+425+Math.floor(i/3)*19;rect(x,y+3,10,3,color);label(x+14,y,k+' '+fmt(v)+' '+(end.close>v?'ABOVE':end.close<v?'BELOW':'EQUAL'),v>end.close?red:v<end.close?[0,128,0]:ink,1);});
+   if(!hero&&Number.isFinite(p.closedAt)){label(10,top+(compact?410:407),ist(p.closedAt),muted,1);label(250,top+407,'O '+marketPrice(end.open)+' H '+marketPrice(end.high)+' L '+marketPrice(end.low)+' C '+marketPrice(end.close),muted,1);}
+   if(!hero)Object.entries(p.overlays??{}).filter(([,o])=>o.enabled!==false&&Array.isArray(o.values)).slice(0,15).forEach(([k,o],i)=>{const v=o.values.at(-1),color=/^#[0-9a-f]{6}$/i.test(o.color)?o.color.slice(1).match(/../g).map(x=>parseInt(x,16)):ink;const x=10+(i%3)*236,y=top+425+Math.floor(i/3)*19;rect(x,y+3,10,3,color);label(x+14,y,k+' '+fmt(v)+' '+(end.close>v?'ABOVE':end.close<v?'BELOW':'EQUAL'),v>end.close?red:v<end.close?[0,128,0]:ink,1);});
   }
   if(wide)offsetX=720;
   if(compact&&!hd){const ladder=[{name:'CLOSE',value:end.close,color:end.close>=end.open?blue:red},...Object.entries(p.overlays??{}).filter(([,o])=>o.enabled!==false&&Array.isArray(o.values)).map(([name,o])=>({name,value:o.values.at(-1),color:/^#[0-9a-f]{6}$/i.test(o.color)?o.color.slice(1).match(/../g).map(v=>parseInt(v,16)):ink}))].filter(o=>Number.isFinite(o.value)).sort((a,b)=>b.value-a.value);rect(494,top+(wide?106:48),226,wide?540:300,[245,248,252]);label(500,top+(wide?118:54),'PRICE / DIFF',ink,2);ladder.slice(0,18).forEach((o,i)=>{const large=ladder.length<=10, size=chart.pageNumber===1?1:large?2:1;const y=wide?160+i*30:top+78+i*(large?25:14);if(o.name==='CLOSE')rect(498,y-2,218,large?22:13,[220,235,255]);rect(500,y,8,large?14:7,o.color);label(512,y,o.name.replace('VWAP_STANDARD','VWAP').replace(/^(WMA12|WMA144|EMA21|EMA50|EMA200)C$/,'$1'),ink,size);const val=fmt(o.value);if(chart.pageNumber===1){label(636-val.length*6,y,val,o.name==='CLOSE'?o.color:o.value>end.close?red:o.value<end.close?[0,128,0]:ink,1);const difference=o.name==='CLOSE'?'':(o.value-end.close>=0?'+':'')+fmt(o.value-end.close);label(714-difference.length*6,y,difference,o.value>end.close?red:o.value<end.close?[0,128,0]:ink,1);}else label(714-val.length*6*size,y,val,o.name==='CLOSE'?o.color:o.value>end.close?red:o.value<end.close?[0,128,0]:ink,size);});}
   if(wide){
    offsetX=0;
-   for(const i of [0,15,30,45,59])label(Math.min(1135,Math.max(10,X(i)-24)),660,ist(rows[i].ts).slice(11,16),muted,2);
-   rect(0,694,1440,146,[238,244,250]);
-   label(18,711,'5M CLOSE '+p.zoneStatus+'   WMA12 '+fmt(p.overlays.WMA12C.values.at(-1))+'   EMA21 '+fmt(p.overlays.EMA21C.values.at(-1)),ink,2);
+   for(const i of [0,15,30,45,59])label(Math.min(1135,Math.max(10,X(i)-24)),700,ist(rows[i].ts).slice(11,16),muted,2);
+   rect(0,734,1440,106,[238,244,250]);
+   label(18,751,'5M CLOSE '+p.zoneStatus+'   WMA12 '+fmt(p.overlays.WMA12C.values.at(-1))+'   EMA21 '+fmt(p.overlays.EMA21C.values.at(-1)),ink,2);
    if(chart.maZoneShading!==false){
     [[132,229,169],[255,224,145],[255,150,150]].forEach((rgb,i)=>{
-     rect(830+i*194,704,174,30,rgb);label(850+i*194,712,['ABOVE','INSIDE','BELOW'][i],ink,2);
+     rect(830+i*194,744,174,30,rgb);label(850+i*194,752,['ABOVE','INSIDE','BELOW'][i],ink,2);
     });
    }
-   label(18,754,(p.levelText||p.statusText||'').slice(0,112),ink,2);
-   label(18,800,'5M WMA AND 15M ZONE ARE SEPARATE   /   AUTO ORDERS OFF',muted,2);
+   label(18,794,(p.levelText||p.statusText||'').slice(0,112),ink,2);
    return;
   }
   if(compact&&!hd){
-   for(const i of [0,Math.floor((rows.length-1)/2),rows.length-1]){const ts=rows[i].ts;if(Number.isFinite(ts))label(Math.min(plotWidth-32,Math.max(10,X(i)-15)),top+400,formatIstTimestamp(ts).slice(11,16),muted,1);}
+   for(const i of [0,Math.floor((rows.length-1)/2),rows.length-1]){const ts=rows[i].ts;if(Number.isFinite(ts))label(Math.min(plotWidth-32,Math.max(10,X(i)-15)),top+(hero?516:400),formatIstTimestamp(ts).slice(11,16),muted,1);}
+   if(hero){rect(0,top+537,720,3,[208,218,228]);return;}
    rect(0,top+420,720,120,[250,252,254]);
    if(chart.historicalTest&&index===0)label(10,top+532,'629 HISTORICAL TEST - NOT A LIVE SIGNAL',muted,1);
    if(p.levelText)label(10,top+424,p.levelText.slice(0,112),ink,1);

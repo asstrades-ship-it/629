@@ -1,4 +1,3 @@
-// Offline preview lane. Never modifies the existing WMA plan, scanner, or delivery state.
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {formatIstTimestamp} from '../core/istTime.mjs';
 
@@ -46,50 +45,4 @@ export function evaluateZone629({panels,decision,market,at,lastZoneClose=0}) {
     return {...base,kind:'CONFIRMED',reason:'FRESH 15M BREAK + ACTIVE 5M BREAK + APPROVED WMA',side:fresh15,confirmed:true,entryAuthorized:true,breakAt:five.breakAt};
   if (five.freshSide) return {...base,kind:'EARLY',reason:'5M BREAK - NOT A NEW ENTRY',early:true,side:five.freshSide,breakAt:five.breakAt};
   return {...base,reason:five.state==='INSIDE'?'5M INSIDE ZONE':fresh15?'15M BREAK WITHOUT ALIGNED FRESH WMA / 5M BREAK':'WAIT FOR FRESH 15M BREAK'};
-}
-function planLines(p,price) {
-  if (!p||!['BUY','SELL'].includes(p.side)) return [];
-  const sign=p.side==='BUY'?1:-1;
-  const out=['ENTRY '+fmt(p.entry)+' | SL '+fmt(p.stop)];
-  const ts=[1,2,3].map(r=>[r,p.entry+sign*p.risk*r]).filter(([,v])=>Number.isFinite(v)&&Number.isFinite(p.target)&&p.risk>0&&sign*(p.target-v)>=-0.000001);
-  if(ts.length)out.push(ts.map(([r,v])=>'T'+r+' '+fmt(v)).join(' | '));
-  out.push('FINAL '+fmt(p.target));
-  if(Number.isFinite(price)&&Number.isFinite(p.entry))out.push('POINTS '+fmt(sign*(price-p.entry))+' | Money P&L unavailable (signal only)');
-  return out;
-}
-// This builds ONE standalone offline preview envelope, not an outbox record.
-// It keeps the existing monitor unmodified (including its original messages).
-export function buildOption8Preview629({monitor,market,at,lastZoneClose=0,maZoneShading=true}) {
-  const main=monitor?.report?.charts?.find(c=>c.pageNumber===1)??monitor?.charts?.find(c=>c.pageNumber===1);
-  if (!main) throw Error('IMAGE 1 MISSING');
-  if(main.market&&main.market!==market)throw Error('MARKET MISMATCH');
-  const decision=monitor.decision, chart=structuredClone(main);
-  const zone=evaluateZone629({panels:chart.panels,decision,market,at,lastZoneClose});
-  const wma=decision?.action??'WAIT';
-  const original=monitor.report?.silent===false&&Array.isArray(monitor.report.messages)&&monitor.report.messages.length>0;
-  const event=zone.kind!=='WAIT';
-  const fresh=Number.isSafeInteger(at)&&at%300000===0&&Number.isSafeInteger(lastZoneClose)&&lastZoneClose<at;
-  const lines=['629 '+market+' | '+formatIstTimestamp(at),'HISTORICAL / OFFLINE PREVIEW - NOT LIVE','WMA SIGNAL: '+wma+(original?' (EXISTING REPORT)':''),'ZONE CHECK: '+(zone.kind==='EARLY'?'EARLY '+(zone.side==='BUY'?'UP':'DOWN')+' - NOT ENTRY':zone.kind==='CONFIRMED'?zone.side+' CONFIRMED':'WAIT - '+zone.reason),'5M '+zone.zone5+' | 15M '+zone.zone15];
-  const planFrame=(decision?.completedPlan??decision?.plan)?.frame??'5m';
-  const price=chart.panels.find(p=>p.tf===planFrame)?.close;
-  if(original||zone.confirmed)lines.push(...planLines(decision.completedPlan??decision.plan,decision.price??price));
-  lines.push('AUTO ORDERS OFF');
-  chart.zonePreview=true; chart.maZoneShading=maZoneShading!==false; chart.historicalTest=true; chart.option8Preview=true;
-  for(const p of chart.panels) {
-    const v=readZoneFrame629(p,at);
-    p.zoneStatus=v.state;
-    if(p.tf==='5m'||p.tf==='15m')p.zoneLane=p.tf==='5m'&&zone.kind==='EARLY'?'EARLY '+(zone.side==='BUY'?'UP':'DOWN')+' / NO ENTRY':p.tf==='15m'&&zone.confirmed?zone.side+' CONFIRMED':'WAIT';
-    if(p.signalScope==='ENTRY'&&(decision?.plan||decision?.completedPlan)) {
-      const plan=decision.completedPlan??decision.plan;
-      // Keep original levels and original target; add only recorded risk milestones within that target.
-      const sign=plan.side==='BUY'?1:plan.side==='SELL'?-1:0;
-      const newLevels=[1,2,3].map(r=>['T'+r,plan.entry+sign*plan.risk*r]).filter(([,v])=>sign&&plan.risk>0&&Number.isFinite(v)&&Number.isFinite(plan.target)&&sign*(plan.target-v)>=-0.000001);
-      if(!decision.completedPlan&&Array.isArray(p.tradeLevels)) {
-        p.tradeLevels=[...p.tradeLevels.filter(([k,v])=>!/^T[123]$/.test(k)&&!(k==='TARGET'&&newLevels.some(([,n])=>Math.abs(n-v)<=0.000001))),...newLevels];
-        const text=planLines(plan,p.close).filter(x=>!x.includes('Money')).join(' | ');
-        p.levelText=text+' | PTS '+fmt(p.points);
-      }
-    }
-  }
-  return {zone,wma,chart,text:lines.join('\n'),originalReport:monitor.report,previewCount:fresh&&(original||event)?{text:1,image:1}:{text:0,image:0},key:market+'/'+at,autoOrders:false};
 }
