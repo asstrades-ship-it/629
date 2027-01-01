@@ -325,18 +325,17 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
      return window.length===20&&window.every(Number.isFinite)?window.reduce((a,b)=>a+b,0)/20:null;
     });
     const ratio=avg.at(-1)>0?vs.at(-1)/avg.at(-1):null;
-    const base=top+484,orange=[190,83,0];
+    const base=top+484,black=[0,0,0];
     rect(4,top+386,710,101,[242,246,252]);
     label(12,top+390,'VOL '+(vs.at(-1)??'-'),ink,2.3);
-    label(275,top+390,'MA20',orange,2.3);
-    label(495,top+390,ratio===null?'N/A':ratio.toFixed(2)+'X',ink,2.5);
+    label(275,top+390,'MA20',black,2.5);
+    for(const x of [495,496])label(x,top+390,ratio===null?'N/A':ratio.toFixed(2)+'X',ink,2.5);
     vs.forEach((v,i)=>{
      if(v>0){const h=Math.max(1,Math.round(v/peak*70));rect(X(i)-4,base-h,8,h,rows[i].close>=rows[i].open?blue:red);}
     });
     const y=v=>base-v/peak*70;
-    for(let i=1;i<avg.length;i++)if(avg[i]!=null&&avg[i-1]!=null){
-     strokeSegment(X(i-1),y(avg[i-1]),X(i),y(avg[i]),[255,255,255],6);
-     strokeSegment(X(i-1),y(avg[i-1]),X(i),y(avg[i]),orange,3);
+    for(const [stroke,size] of [[[255,255,255],7],[black,3.5]])for(let i=1;i<avg.length;i++)if(avg[i]!=null&&avg[i-1]!=null){
+     strokeSegment(X(i-1),y(avg[i-1]),X(i),y(avg[i]),stroke,size);
     }
    }
    if(!hero&&p.volume){
