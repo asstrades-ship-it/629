@@ -229,3 +229,4 @@ test('same-candle stop loss does not assume target first',()=>{
  const msg=terminalPreview('SL',false,true).messages[0];
  assert.match(msg,/T1: 48463\.32 \| NOT CONFIRMED/);
 });
+

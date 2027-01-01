@@ -81,3 +81,20 @@ for(const side of ['BUY','SELL'])for(const dual of [true,false])test('Telegram H
   assert.equal(r.messages.length,telegramText?1:0);
  }
 });
+test('one photo, long caption, ten levels and HD button',async()=>{
+ const old={...process.env};Object.assign(process.env,{HD629_ACTIVE:'true',CONTROL_TOKEN:'test',CONTROL_URL:'https://629.asstrades.workers.dev'});
+ try{
+ const r=combinedReport629({market,prefs,monitor,claims}),ops=[];
+ const fetchFn=async(url,{body})=>{
+  if(url.includes('/hd629/store/')){ops.push('store');return new Response(null,{status:204})}
+  const op=url.split('/').pop();ops.push(op);
+  if(op==='getMe')return Response.json({ok:true,result:{username:'asstradesbot'}});
+  assert.equal(op,'sendPhoto');assert(body.get('caption').length<=1024);assert(body.has('photo'));
+  const reply_markup=JSON.parse(body.get('reply_markup'));assert.match(reply_markup.inline_keyboard[0][0].text,/View Original HD/);
+  return Response.json({ok:true,result:{reply_markup,chat:{id:42},photo:[{file_id:'mock',width:981,height:2560}],message_id:11}});
+ };
+ const s=createDeliverySenders({botToken:'mock',chatId:'42',charts:r.charts,fetchFn,renderChart:async()=>new Uint8Array(202),compactDelivery:true});
+ await s.telegram({id:'ASSTRADES-V10:BTCUSD:preview',channel:'telegram',messages:[r.messages[0]+'\n\nInfo · '+'x'.repeat(1100)]});
+ assert.deepEqual(ops,['getMe','store','sendPhoto']);
+ }finally{process.env=old}
+});

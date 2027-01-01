@@ -1,3 +1,4 @@
+import {addHD629} from './hd629.mjs';
 import {alertDisplayText629} from './telegramText629.mjs';
 // A lost reply to a write cannot distinguish delivery from non-delivery.
 export function telegramClient({botToken,chatId,fetchFn=fetch,renderChart,entryRetry=false,compactRetry=false,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
@@ -70,10 +71,15 @@ export function telegramClient({botToken,chatId,fetchFn=fetch,renderChart,entryR
    const form=new FormData();
    form.set('chat_id',String(chatId));
    form.set('caption',alertDisplayText629(frame.caption??('ASSTRADES '+(frame.market??'BTCUSD')+' | Market candle chart')).slice(0,1024));
+   if(compactRetry&&frame.pageNumber===1&&globalThis.process?.env?.HD629_ACTIVE==='true'){
+    const ok=await addHD629(form,png,process.env,fetchFn);
+    console.log(ok?'HD629_SAVED':'HD629_PHOTO_ONLY');
+   }
    if(compactRetry&&frame.dual629===true){
     form.set('photo',new Blob([png],{type:'image/png'}),'629-'+frame.market+'-HD.png');
     const m=await call('sendPhoto',form);
     if(!Number.isSafeInteger(m?.message_id)||!confirmed(m,true)||String(m.chat?.id)!==String(chatId)&&!(String(chatId).startsWith('@')&&('@'+m.chat?.username).toLowerCase()===String(chatId).toLowerCase()))throw Object.assign(Error('UNCONFIRMED_PHOTO'),{uncertain:true});
+    if(form.has('reply_markup'))console.log(m.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data===JSON.parse(form.get('reply_markup')).inline_keyboard[0][0].callback_data?'HD629_BUTTON_CONFIRMED':'HD629_BUTTON_UNVERIFIED');
     return m;
    }
    form.set('photo',new Blob([png],{type:'image/png'}),'btc-chart.png');

@@ -10,7 +10,7 @@ export function createDeliverySenders({botToken,chatId,subscription,sendNotifica
  const testing=testMode||event.messages.some(m=>typeof m==='string'&&m.startsWith('RESEARCH TEST'));
  if(charts?.length&&typeof renderChart!=='function')throw Error('INVALID_EVENT');
  const frames=typeof renderChart==='function'?(charts??(chart?[chart]:[])):[];
- const combined=compactDelivery&&!testing&&frames.length===1&&frames[0].pageNumber===1&&frames[0].dual629===true&&event.messages.length===1&&event.messages[0].length<=1024;
+ const combined=compactDelivery&&!testing&&frames.length===1&&frames[0].pageNumber===1&&(frames[0].dual629===true||globalThis.process?.env?.HD629_ACTIVE==='true')&&event.messages.length===1;
  const parts=compactDelivery?{text:event.messages.map((_,i)=>({part:i+1,status:'PENDING'})),images:frames.map((frame,i)=>({part:i+1,page:frame.pageNumber??1,status:'PENDING'}))}:null;
  if(parts)event.telegramParts=parts;
  const record=async(part,request,photo=false)=>{
@@ -35,7 +35,15 @@ export function createDeliverySenders({botToken,chatId,subscription,sendNotifica
  let failed=false;
  for(const [i,frame] of frames.entries()){
   try{
-   const msg=await record(parts?.images[i],()=>client.photo(testing?{...frame,historicalTest:true,caption:('TEST • '+(frame.caption??'')).slice(0,1000)}:combined?{...frame,caption:cleanTelegramText629(event.messages[0])}:frame),true);
+   let caption=combined?cleanTelegramText629(event.messages[0]):'';
+   if(caption.length>1024)caption=caption.replace(/\n\nInfo · [^\n]*/g,'').replace(/ · pending/g,'');
+   if(caption.length>1024){
+    const warning='\n… Additional details omitted';
+    const lines=caption.split('\n');
+    while(lines.length&&lines.join('\n').length+warning.length>1024)lines.pop();
+    caption=lines.join('\n')+warning;
+   }
+   const msg=await record(parts?.images[i],()=>client.photo(testing?{...frame,historicalTest:true,caption:('TEST • '+(frame.caption??'')).slice(0,1000)}:combined?{...frame,caption}:frame),true);
    if(combined)parts.text[0].status='SENT';
    event.receipts?.push(msg.message_id);
   }catch(error){if(entryDelivery||compactDelivery){if(!error.telegramDiagnostic)error.telegramDiagnostic={method:'sendPhoto',reason:'PHOTO_UNCONFIRMED_OR_RENDER_FAILURE'};throw error;}if(event.receipts)throw Error('PHOTO_FAILED');failed=true;}
