@@ -13,8 +13,12 @@ export function advance629({prior,panels,decision,market,at}){
  const zone=evaluateZone629({panels,decision,market,at,lastZoneClose:old.cursor});
  if(!old.plan){
   const p=decision?.plan;
-  if(zone.confirmed&&valid(p)&&p.entry===f.close&&p.closed===at&&p.side===zone.side){
-   state.plan={side:p.side,closed:at,entry:p.entry,risk:p.risk,stop:p.stop,target:p.target,frame:'15m',market};
+  if(zone.confirmed&&valid(p)&&p.side===zone.side){
+   const sign=p.side==='BUY'?1:-1,entry=f.close,risk=fifteen.atr*1.5,rr=p.rr??Math.abs(p.target-p.entry)/p.risk;
+   if(!Number.isFinite(risk)||risk<=0||!Number.isFinite(rr)||rr<=0)return quiet('WAIT DATA');
+   const stop=entry-sign*risk,target=entry+sign*risk*rr;
+   if(!(stop>0&&target>0))return quiet('INVALID LEVELS');
+   state.plan={side:p.side,closed:at,entry,risk,stop,target,rr,frame:'15m',market};
    state.hits={};events.push({action:p.side,at});
   }
   return {state,events,zone,price:f.close};
