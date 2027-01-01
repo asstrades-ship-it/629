@@ -1,8 +1,8 @@
-name: 629 Option8 Step9D Isolated Telegram UAT
+name: 629 Option8 Step9D Corrected Telegram UAT
 on:
   push:
     branches:
-      - 629-option8-step9d-isolated-uat
+      - 629-option8-step9d-corrected-uat
     paths:
       - '.github/workflows/629-option8-step9d-uat.yml'
 
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   telegram-test:
-    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-option8-step9d-isolated-uat' && github.run_attempt == 1 && github.event.created == true
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-option8-step9d-corrected-uat' && github.run_attempt == 1 && github.event.created == true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
 

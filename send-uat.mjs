@@ -52,38 +52,69 @@ console.log('4/4 EXACT PAYLOADS VERIFIED');
 if(process.argv.includes('--verify-only'))process.exit(0);
 
 assert.equal(process.env.GITHUB_REPOSITORY,'asstrades-ship-it/629');
-assert.equal(process.env.GITHUB_REF,'refs/heads/629-option8-step9d-isolated-uat');
+assert.equal(process.env.GITHUB_REF,'refs/heads/629-option8-step9d-corrected-uat');
 assert.equal(process.env.GITHUB_RUN_ATTEMPT,'1');
 
-const token=process.env.TELEGRAM_BOT_TOKEN;
-const chat=process.env.TELEGRAM_CHAT_ID;
+const token=String(process.env.TELEGRAM_BOT_TOKEN??'').trim();
+const chat=String(process.env.TELEGRAM_CHAT_ID??'').trim();
 
 assert(token&&chat,'TELEGRAM CONFIGURATION MISSING');
 
-const api='https://api.telegram.org/bot'+token+'/';
+const api='https://api.telegram.org/bot'+encodeURIComponent(token)+'/';
+
 
 async function call(method,body){
- try{
-  const r=await fetch(api+method,{
-   method:'POST',
-   body,
-   redirect:'error',
-   signal:AbortSignal.timeout(45000)
-  });
+  let response;
 
-  const j=await r.json();
-
-  if(!r.ok||j.ok!==true){
-   throw Error('TELEGRAM_REJECTED');
+  try {
+    response=await fetch(api+method,{
+      method:'POST',
+      redirect:'error',
+      signal:AbortSignal.timeout(45000),
+      ...(body instanceof FormData
+        ? {body}
+        : {
+            headers:{'Content-Type':'application/json'},
+            body:JSON.stringify(body)
+          })
+    });
+  } catch {
+    console.log(JSON.stringify({
+      method,
+      reason:'NETWORK_OR_TLS_FAILURE'
+    }));
+    throw Error('TELEGRAM NETWORK FAILURE - STOP');
   }
 
-  return j.result;
- }catch{
-  throw Error('TELEGRAM REQUEST FAILED OR UNCERTAIN - DO NOT RETRY');
- }
+  let data;
+
+  try {
+    data=await response.json();
+  } catch {
+    console.log(JSON.stringify({
+      method,
+      httpStatus:response.status,
+      reason:'INVALID_RESPONSE'
+    }));
+    throw Error('INVALID TELEGRAM RESPONSE - STOP');
+  }
+
+  console.log(JSON.stringify({
+    method,
+    httpStatus:response.status,
+    apiCode:Number.isInteger(data.error_code)
+      ? data.error_code : null,
+    ok:data.ok===true
+  }));
+
+  if(!response.ok || data.ok!==true){
+    throw Error('TELEGRAM REJECTED - STOP');
+  }
+
+  return data.result;
 }
 
-const bot=await call('getMe',new FormData());
+const bot=await call('getMe',{});
 
 assert.equal(
  bot.username.toLowerCase(),
@@ -91,7 +122,25 @@ assert.equal(
  'WRONG TELEGRAM BOT'
 );
 
+
+const destination=await call('getChat',{chat_id:chat});
+
+const destinationOK=chat.startsWith('@')
+  ? ('@'+destination.username).toLowerCase()===chat.toLowerCase()
+  : String(destination.id)===chat;
+
+assert(destinationOK,'DESTINATION MISMATCH');
+
+console.log('BOT IDENTITY PASS');
+console.log('DESTINATION PASS');
+
+if(process.argv.includes('--preflight-only')){
+  console.log('PREFLIGHT PASS - NO TELEGRAM SEND');
+  process.exit(0);
+}
+
 let sent=0;
+
 
 for(const p of payloads){
  console.log('SENDING '+p.name);
@@ -99,17 +148,17 @@ for(const p of payloads){
  const form=new FormData();
  form.set('chat_id',chat);
  form.set('caption',p.text);
- form.set('photo',new Blob([p.png],{
+ form.set('document',new Blob([p.png],{
   type:'image/png'
  }),p.name+'.png');
 
- const result=await call('sendPhoto',form);
+ const result=await call('sendDocument',form);
 
  assert(Number.isSafeInteger(result.message_id));
- assert(result.photo?.length);
+ assert(result.document?.file_id); assert.equal(result.document.file_size,p.png.length);
 
  const correctChat=chat.startsWith('@')
-  ? '@'+result.chat.username===chat
+  ? ('@'+result.chat.username).toLowerCase()===chat.toLowerCase()
   : String(result.chat.id)===chat;
 
  assert(correctChat,'DESTINATION MISMATCH');
