@@ -13,5 +13,5 @@ export function banner({rect,label,market,time,wma,zone,close,hit,test}){
  line(700,114,'15M ZONE '+zone,714,7,gold);
  line(32,188,'CLOSE '+close,650,5.8,white);
  if(hit)line(700,188,hit,710,5.8,mint);
- line(32,253,test?'HISTORICAL TEST V2 / NOT A LIVE SIGNAL':'AUTO ORDERS OFF',1370,4.2,sky);
+ line(32,253,test?'HISTORICAL TEST V2B / NOT A LIVE SIGNAL':'AUTO ORDERS OFF',1370,4.2,sky);
 }

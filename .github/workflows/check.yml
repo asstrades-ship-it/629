@@ -1,16 +1,22 @@
-name: 629 Image Quality V2A mobile only
+name: 629 Image Quality V2B mobile only
 on:
   push:
-    branches: [629-quality-v2a-mobile-only]
+    branches: [629-hd-inchat-01]
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          path: preview
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: candidate
+          ref: 080817355b78feec055a4c32a1a62a0408aea8e4
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -22,12 +28,16 @@ jobs:
         with:
           node-version: '24.22.3'
       - run: |
+          cp preview/*.mjs candidate/release/
+          cp -r candidate/{release,tests,finalHistory.mjs} .
           cp release/*.mjs source/bulk03/v10/src/github/
           cp tests/compactAlert629.test.mjs source/bulk03/v10/tests/compactAlert629.test.mjs
           cd source/bulk03/v10
           node --test src/github/{text,cycle,integration}.test.mjs
           find tests src/github -iname '*test.mjs' | grep -Ei 'hybridscheduler|workerchartpng|chartstatus629|deliverysenders|combinedDelivery629|telegramMonitor|compactAlert629|telegramClient' | xargs -r node --test
-      - run: node finalHistory.mjs
+      - run: |
+          sed -i '/const png=Buffer.from/i\ assert.equal(image.panels.length,10);for(const p of image.panels)assert(p.candles.slice(-20).every(c=>Number.isFinite(c.volume)) && p.candles.slice(-20).some(c=>c.volume>0));' finalHistory.mjs
+          node finalHistory.mjs
 
       - name: Send one labelled historical chart to 629
         if: github.run_attempt == 1
@@ -38,10 +48,67 @@ jobs:
           node --input-type=module <<'JS'
           import {telegramClient} from './source/bulk03/v10/src/github/telegramClient.mjs';
           import {readFileSync} from 'node:fs';
-          const caption=readFileSync('payload/SELL_TEXT.txt','utf8').replace('OPTION C','HD PHOTO V2A');
+          const caption=readFileSync('payload/SELL_TEXT.txt','utf8').replace('OPTION C','HD PHOTO V2B');
+          if(!caption.includes('Nearest support / resistance')||caption.split('Nearest support / resistance')[1].trim().split('\n').length<11)throw Error('Missing S/R');
           if(!caption.startsWith('TEST ALERT - NOT A LIVE SIGNAL')||!caption.includes('AUTO ORDERS OFF')||caption.length>1024)throw Error('unsafe caption');
-          const c=telegramClient({botToken:process.env.TELEGRAM_BOT_TOKEN,chatId:process.env.TELEGRAM_CHAT_ID,compactRetry:true,renderChart:async()=>readFileSync('payload/SELL_OPTION8_HD.png')});
-          await c.verify();
-          const m=await c.photo({dual629:true,market:'BTCUSD',caption});
-          console.log('PHOTO_RECEIPT',JSON.stringify(m.photo.map(({width,height})=>[width,height])),m.caption?.includes('① WMA'),m.caption?.includes('② MA ZONE'));
+          import fs from 'node:fs';
+          const chat_id=process.env.TELEGRAM_CHAT_ID;
+          async function api(method,data={}){
+            const form=data instanceof FormData;
+            const r=await fetch('https://api.telegram.org/bot'+process.env.TELEGRAM_BOT_TOKEN+'/'+method,{method:'POST',redirect:'error',signal:AbortSignal.timeout(90000),headers:form?{}:{'content-type':'application/json'},body:form?data:JSON.stringify(data)});
+            const a=await r.json();
+            if(!a.ok)throw Error(method+' failed '+a.error_code);
+            return a.result;
+          }
+          if((await api('getMe')).username.toLowerCase()!=='asstradesbot')throw Error('bot');
+          const hook=await api('getWebhookInfo');
+          if(hook.url||hook.allowed_updates?.length&&!hook.allowed_updates.includes('callback_query'))throw Error('callback unavailable');
+          if((await api('getUpdates',{timeout:0})).length>=95)throw Error('queue busy');
+          if((await api('getChat',{chat_id})).type!=='private')throw Error('private only');
+          const data='hd629-'+crypto.randomUUID();
+          const png=fs.readFileSync('payload/SELL_OPTION8_HD.png');
+          const f=new FormData();
+          f.set('chat_id',chat_id);f.set('photo',new Blob([png],{type:'image/png'}),'629.png');
+          const body='HD BUTTON TEST • 10 MIN • TAP TO REPLACE PHOTO WITH PNG\n'+caption;
+          if(body.length>1024)throw Error('caption');
+          f.set('caption',body);f.set('reply_markup',JSON.stringify({inline_keyboard:[[{text:'View Original HD',callback_data:data}]]}));
+          const m=await api('sendPhoto',f);
+          if(!m.photo?.length||m.reply_markup?.inline_keyboard[0][0].callback_data!==data)throw Error('button not confirmed');
+          fs.writeFileSync('receipt.json',JSON.stringify({message_id:m.message_id,data,caption,end:Date.now()+600000}));
+          console.log('BUTTON_SENT',m.message_id);
+          JS
+      - name: Telegram confirmed photo and button - waiting for tap
+        if: github.run_attempt == 1
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const chat_id=process.env.TELEGRAM_CHAT_ID;
+          async function api(method,data={}){
+            const form=data instanceof FormData;
+            const r=await fetch('https://api.telegram.org/bot'+process.env.TELEGRAM_BOT_TOKEN+'/'+method,{method:'POST',redirect:'error',signal:AbortSignal.timeout(90000),headers:form?{}:{'content-type':'application/json'},body:form?data:JSON.stringify(data)});
+            const a=await r.json();
+            if(!a.ok)throw Error(method+' failed '+a.error_code);
+            return a.result;
+          }
+          const {message_id,data,caption,end}=JSON.parse(fs.readFileSync('receipt.json'));
+          while(Date.now()<end){
+            const updates=await api('getUpdates',{timeout:0});
+            const q=updates.map(u=>u.callback_query).find(q=>q?.data===data&&q.message?.message_id===message_id&&String(q.message.chat.id)===chat_id&&String(q.from.id)===chat_id);
+            if(q){
+              await api('answerCallbackQuery',{callback_query_id:q.id,text:'Loading original PNG in this message'}).catch(()=>{});
+              const f=new FormData(),png=fs.readFileSync('payload/SELL_OPTION8_HD.png');
+              f.set('chat_id',chat_id);f.set('message_id',String(message_id));
+              f.set('media',JSON.stringify({type:'document',media:'attach://original',caption,disable_content_type_detection:true}));
+              f.set('original',new Blob([png],{type:'image/png'}),'629-Original-HD.png');
+              const r=await api('editMessageMedia',f);
+              if(r.message_id!==message_id||r.document?.file_size!==png.length)throw Error('PNG not confirmed');
+              console.log('ORIGINAL_PNG_CONFIRMED',message_id,png.length);process.exit(0);
+            }
+            await new Promise(r=>setTimeout(r,3500));
+          }
+          await api('editMessageCaption',{chat_id,message_id,caption,reply_markup:{inline_keyboard:[]}});
+          console.log('TEST_EXPIRED');
           JS
