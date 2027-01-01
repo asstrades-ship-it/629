@@ -71,10 +71,10 @@ export function telegramClient({botToken,chatId,fetchFn=fetch,renderChart,entryR
    form.set('chat_id',String(chatId));
    form.set('caption',alertDisplayText629(frame.caption??('ASSTRADES '+(frame.market??'BTCUSD')+' | Market candle chart')).slice(0,1024));
    if(compactRetry&&frame.dual629===true){
-    form.set('document',new Blob([png],{type:'image/png'}),'629-'+frame.market+'-HD.png');
-    const m=await call('sendDocument',form);
-    if(!Number.isSafeInteger(m?.message_id)||!m.document?.file_id||m.document.file_size!==png.length||String(m.chat?.id)!==String(chatId)&&!(String(chatId).startsWith('@')&&('@'+m.chat?.username).toLowerCase()===String(chatId).toLowerCase()))throw Object.assign(Error('UNCONFIRMED_DOCUMENT'),{uncertain:true});
-    return {...m,verified629Document:true};
+    form.set('photo',new Blob([png],{type:'image/png'}),'629-'+frame.market+'-HD.png');
+    const m=await call('sendPhoto',form);
+    if(!Number.isSafeInteger(m?.message_id)||!confirmed(m,true)||String(m.chat?.id)!==String(chatId)&&!(String(chatId).startsWith('@')&&('@'+m.chat?.username).toLowerCase()===String(chatId).toLowerCase()))throw Object.assign(Error('UNCONFIRMED_PHOTO'),{uncertain:true});
+    return m;
    }
    form.set('photo',new Blob([png],{type:'image/png'}),'btc-chart.png');
    return call('sendPhoto',form);
@@ -82,5 +82,5 @@ export function telegramClient({botToken,chatId,fetchFn=fetch,renderChart,entryR
  };
 }
 export function confirmed(msg,photo=false){
- return Number.isSafeInteger(msg?.message_id)&&msg.message_id>0&&(!photo||msg.verified629Document===true||msg.photo?.some(p=>p.file_id&&p.width>0&&p.height>0));
+ return Number.isSafeInteger(msg?.message_id)&&msg.message_id>0&&(!photo||msg.photo?.some(p=>p.file_id&&p.width>0&&p.height>0));
 }
