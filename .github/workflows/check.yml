@@ -1,7 +1,7 @@
 name: 629 isolated release checks
 on:
   push:
-    branches: [629-closed-summary-v2]
+    branches: [629-hold-colour-v1]
 permissions:
   contents: read
 jobs:

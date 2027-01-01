@@ -63,3 +63,20 @@ for(const side of ['BUY','SELL'])for(const action of ['EXIT','SL','TARGET']){
  if(action!=='TARGET')assert.match(combinedReport629(input).messages[0],/Unverified/);
  });
 }
+
+for(const side of ['BUY','SELL'])for(const dual of [true,false])test('Telegram HOLD '+side+' dual='+dual,()=>{
+ const m=structuredClone(monitor),cs=structuredClone(claims);
+ if(!dual)delete m.zone629;
+ for(const c of cs)c.report.charts[0].panels[0].holdSide=side;
+ m.charts[0].panels[0].holdSide=side;
+ if(side==='SELL')m.decision.plan={...plan,side,stop:49236.46,target:48590.62};
+ const expected=side==='SELL'?'🔴 HOLD SELL':'🟢 HOLD BUY';
+ for(const telegramText of [true,false]){
+  const r=combinedReport629({market,prefs:{...prefs,telegramText},monitor:m,claims:cs});
+  const text=telegramText?r.messages[0]:r.charts[0].caption;
+  assert.ok(text.includes(expected),text);
+  assert.doesNotMatch(text,/🟢 HOLD SELL|🔴 HOLD BUY/);
+  assert.equal(r.charts.length,1);
+  assert.equal(r.messages.length,telegramText?1:0);
+ }
+});
