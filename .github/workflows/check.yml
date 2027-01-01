@@ -1,47 +1,82 @@
-name: 629 Image Quality V2A mobile only
+name: 629 HD installation and private callback verification
 on:
   push:
-    branches: [629-quality-v2a-mobile-only]
+    branches: [629-hd-activate-01]
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: ${{ vars.ASSTRADES_629_HYBRID_SHA }}
           persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 1a61893298d317cfab79661eed22a97b658e44eb
-          path: source
-          persist-credentials: false
-          sparse-checkout: bulk03/v10
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24.22.3'
-      - run: |
-          cp release/*.mjs source/bulk03/v10/src/github/
-          cp tests/compactAlert629.test.mjs source/bulk03/v10/tests/compactAlert629.test.mjs
-          cd source/bulk03/v10
-          node --test src/github/{text,cycle,integration}.test.mjs
-          find tests src/github -iname '*test.mjs' | grep -Ei 'hybridscheduler|workerchartpng|chartstatus629|deliverysenders|combinedDelivery629|telegramMonitor|compactAlert629|telegramClient' | xargs -r node --test
-      - run: node finalHistory.mjs
-
-      - name: Send one labelled historical chart to 629
-        if: github.run_attempt == 1
+      - name: Verify the pinned 629 source
+        env:
+          EXPECTED: ${{ vars.ASSTRADES_629_HYBRID_SHA }}
+        run: '[[ "$EXPECTED" =~ ^[0-9a-f]{40}$ ]] && [[ "$(git rev-parse HEAD)" == "$EXPECTED" ]]'
+      - name: Fetch verified 629 Image 1 release
+        if: vars.ASSTRADES_629_HYBRID_SHA == '1a61893298d317cfab79661eed22a97b658e44eb'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 0d17caf7870989f3a3121e2ea5736290550c61fc
+          path: chart629
+          persist-credentials: false
+          sparse-checkout: release
+      - name: Check and install 629 Image 1 for this runner
+        if: vars.ASSTRADES_629_HYBRID_SHA == '1a61893298d317cfab79661eed22a97b658e44eb'
+        run: |
+          set -euo pipefail
+          test "$(git -C chart629 rev-parse HEAD)" = '0d17caf7870989f3a3121e2ea5736290550c61fc'
+          sha256sum -c - <<'HASHES'
+          765e7e1d3d34e8537935a7304d8e1856f741e649802119864e25305cdadc8f81  chart629/release/banner.mjs
+          2e10a885900a516b95a8f45ded25c5be47a99ddfc6da3dd8db8b6fb5229ac5ee  chart629/release/combinedDelivery629.mjs
+          ca804a86aa14fd79fd4dc3f3995e42a43f5913731001982901b7c02c165c9fe7  chart629/release/cycle629.mjs
+          e01aef87e07186bb6db6486a27d0a06dbc184f733982a8c94bb82d5f3789ca95  chart629/release/deliverySenders.mjs
+          32c5c4938a9353774120a3c19c19f01fe46b1f1a0c08bdb5c046f714965fdcdb  chart629/release/dualText629.mjs
+          5e38e5c01d98d0bcf2a7a52126342462776e45e75c5f238c05a10ad02ba0e1dc  chart629/release/hybridScheduler.mjs
+          f72a7d50ae7ff6146549b12bd5b329ff1c2304c48c7c27dd847cc1b62cae9316  chart629/release/imageOne629.mjs
+          f7da60f8f8a3d2916ec647e36571fd43b8b31da6e4cacd7e00b0be4d06fa1459  chart629/release/pricePng629.mjs
+          e80c5db7c15492a99cc21998ca445811e0427c3a13e2173b1fe7d6ca292e66ea  chart629/release/telegramClient.mjs
+          359f72fe037918e376d0475981adc97b8b68b700cf11a6031749698e82472109  chart629/release/telegramMonitor.mjs
+          1e185a9fb728fd20e29b26782607a8b3ef9555291ee6e91899a9e91fd9538aa7  chart629/release/zone629.mjs
+          96fa5e5ab46f3424f229b70c5171b33e3c706b57b0b040c4708d4d3235b2206c  chart629/release/hd629.mjs
+          3e41882dcb11234ad545b6339f5c41fb74ec6bb844aae380824d8a837370ba16  chart629/release/levels629.mjs
+          HASHES
+          cp chart629/release/{hd629,levels629,banner,combinedDelivery629,cycle629,deliverySenders,dualText629,hybridScheduler,imageOne629,pricePng629,telegramClient,telegramMonitor,zone629}.mjs bulk03/v10/src/github/
+          node --input-type=module -e "import './bulk03/v10/src/github/hybridScheduler.mjs'"
+          echo '629 Option C installed / 2160x5634'
+      - name: Verify 629 private HD endpoint and activate Telegram callbacks
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          CONTROL_TOKEN: ${{ secrets.CONTROL_TOKEN }}
         run: |
           node --input-type=module <<'JS'
-          import {telegramClient} from './source/bulk03/v10/src/github/telegramClient.mjs';
-          import {readFileSync} from 'node:fs';
-          const caption=readFileSync('payload/SELL_TEXT.txt','utf8').replace('OPTION C','HD PHOTO V2A');
-          if(!caption.startsWith('TEST ALERT - NOT A LIVE SIGNAL')||!caption.includes('AUTO ORDERS OFF')||caption.length>1024)throw Error('unsafe caption');
-          const c=telegramClient({botToken:process.env.TELEGRAM_BOT_TOKEN,chatId:process.env.TELEGRAM_CHAT_ID,compactRetry:true,renderChart:async()=>readFileSync('payload/SELL_OPTION8_HD.png')});
-          await c.verify();
-          const m=await c.photo({dual629:true,market:'BTCUSD',caption});
-          console.log('PHOTO_RECEIPT',JSON.stringify(m.photo.map(({width,height})=>[width,height])),m.caption?.includes('① WMA'),m.caption?.includes('② MA ZONE'));
+          import {createHash} from 'node:crypto';
+          const bot=process.env.TELEGRAM_BOT_TOKEN.trim(),chat_id=process.env.TELEGRAM_CHAT_ID.trim(),base='https://629.asstrades.workers.dev/hd629/',url=base+'telegram';
+          const proof=createHash('sha256').update('629:telegram:hd:v1:'+bot).digest('hex');
+          async function api(method,data={}){
+           const r=await fetch('https://api.telegram.org/bot'+bot+'/'+method,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data),redirect:'error',signal:AbortSignal.timeout(25000)}).catch(()=>{throw Error('Bot unavailable')});
+           const a=await r.json();if(!a.ok)throw Error(method+' failed '+a.error_code);return a.result;
+          }
+          const check=async(endpoint,headers,expected)=>{
+           const r=await fetch(endpoint,{method:'POST',headers,body:'{}',redirect:'error'});
+           if(r.status!==expected)throw Error('HD endpoint status '+r.status);
+          };
+          if((await api('getMe')).username.toLowerCase()!=='asstradesbot'||(await api('getChat',{chat_id})).type!=='private')throw Error('Wrong bot or chat');
+          const old=await api('getWebhookInfo');
+          if(old.url&&old.url!==url)throw Error('Other webhook present');
+          await check(base+'ready',{authorization:'Bearer '+process.env.CONTROL_TOKEN,'X-HD-Proof':proof,'X-HD-Chat':chat_id},204);
+          await check(url,{},403);
+          await check(url,{'X-Telegram-Bot-Api-Secret-Token':proof},200);
+          console.log('HD AUTH AND KV READY');
+          if(!old.url)await api('setWebhook',{url,secret_token:proof,allowed_updates:['callback_query'],drop_pending_updates:false});
+          const now=await api('getWebhookInfo');
+          if(now.url!==url||!now.allowed_updates?.includes('callback_query'))throw Error('Webhook missing');
+          console.log('HD WEBHOOK ACTIVE');
           JS
