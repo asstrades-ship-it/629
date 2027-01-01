@@ -1,3 +1,4 @@
+import {advance629} from './cycle629.mjs';
 import {imageOne629} from './imageOne629.mjs';
 import {MARKETS} from '../core/constants.mjs';
 import {freshEntry} from './freshEntry629.mjs';
@@ -50,6 +51,16 @@ export async function runHybrid(env,{fetchFn=fetch,previewFn=combinedPreview,tra
    const snapshot=sharedAlertSnapshot(preview,begin);
    const {action,reason,plan,checks}=monitor.decision;
    Object.assign(snapshot,{fastCloses:monitor.fastCloses,missedEntry:monitor.missedEntry??null,directionCheckpoint:monitor.nextDirection??previous?.directionCheckpoint??null,entryFrame:selected.signalTf,entryStrategies:selected.strategies,entryChecks:checks??{},researchPlan:plan??null,signal:{action,reason:reason??action},finalDecision:{...snapshot.finalDecision,decision:action,candidate:action,reason:reason??action},summary:monitor.text,mtfSummary:''});
+   const old=previous?.finalDecision?.zone629;
+   const panels=monitor.charts?.find(c=>c.pageNumber===1)?.panels;
+   if(old)snapshot.finalDecision.zone629=old;
+   if(panels){
+    const cycle=advance629({prior:old,market,at:slot,panels,decision:monitor.decision});
+    if(cycle.state.cursor===slot&&!cycle.reason){
+     snapshot.finalDecision.zone629=cycle.state;
+     monitor.zone629=cycle;
+    }else console.warn('629 ZONE WAIT',cycle.reason);
+   }
    if(!validateSharedSnapshot(snapshot,{market,tf,nowMs:clock()}))throw Error('INVALID_SNAPSHOT');
    const {settings:current}=await call('settings'),latest=(await call('monitor')).settings;
    if(!safe(current)||current.tf!==tf||JSON.stringify(selected)!==JSON.stringify(latest)||clock()>=slot+300000){outcomes.push({market,reason:'SETTINGS_CHANGED_OR_EXPIRED'});continue;}
@@ -58,7 +69,7 @@ export async function runHybrid(env,{fetchFn=fetch,previewFn=combinedPreview,tra
    const outcome={market,scanned:true,published:true,elapsedMs:clock()-begin,sent:false};
    outcomes.push(outcome);
    const entry=freshEntry(monitor,clock());
-   if(!entry&&!standaloneReports629(
+   if(!entry&&!monitor.zone629?.events.length&&!standaloneReports629(
     monitor,market,selected,clock()
    ).length)continue;
    const final=(await call('settings')).settings,preferences=(await call('notifications')).preferences;

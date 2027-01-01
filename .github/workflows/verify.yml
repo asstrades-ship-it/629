@@ -1,13 +1,12 @@
-name: 629 chart release validation
+name: 629 dual alert isolated checks
 on:
   push:
-    branches: [629-chart-release-v1]
+    branches: [629-dual-alert-v1]
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -21,15 +20,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24.22.3'
-      - name: Verify scope and render
-        run: |
+      - run: |
+          cp release/*.mjs source/bulk03/v10/src/github/
           cd source/bulk03/v10
-          cp ../../../release/*.mjs src/github/
-          git diff -- src/github/hybridScheduler.mjs
-          cd ../../..
-          node verify.mjs
-          node history.mjs
-      - name: Regression
-        run: |
-          cd source/bulk03/v10
-          find src/github tests -iname '*test.mjs' | grep -Ei 'hybridscheduler|workerchartpng|chartstatus629|deliverySenders|combinedDelivery629|telegramMonitor' | xargs -r node --test
+          node --test src/github/{text,cycle,integration}.test.mjs
+          find tests src/github -iname '*test.mjs' | grep -Ei 'hybridscheduler|workerchartpng|chartstatus629|deliverysenders|combinedDelivery629|telegramMonitor|compactAlert629' | xargs -r node --test

@@ -1,0 +1,44 @@
+import {formatIstTimestamp as date} from '../core/istTime.mjs';
+import {targetLevels629} from './approvedEvents629.mjs';
+export function cycleLines629(market,title,cycle){
+ const {plan:p,action,price,hits={},closed}=cycle;
+ const fmt=x=>Number.isFinite(x)?x.toFixed(['XRPUSD','SOLUSD'].includes(market)?4:2):'—';
+ if(!p)return [title+' | 🟡 WAIT'];
+ const terminal=['EXIT','SL','TARGET'].includes(action);
+ const badge={BUY:'🔵 BUY',SELL:'🔴 SELL',SL:'🛑 STOP LOSS',EXIT:'🟠 EXIT',TARGET:'🎯 FINAL TARGET'}[action]??('🟢 HOLD '+p.side);
+ const lines=[title+' | '+badge+(terminal?' '+p.side+' CLOSED':''),'Entry '+fmt(p.entry)+' · '+date(p.closed)];
+ const pts=(price-p.entry)*(p.side==='BUY'?1:-1);
+ if(Number.isFinite(price))lines.push((terminal?'Closed ':'Current ')+fmt(price)+' ('+(pts>=0?'+':'')+fmt(pts)+' pts)'+(terminal?' · '+date(closed):''));
+ lines.push('SL '+fmt(p.stop));
+ const levels=targetLevels629(p);
+ for(const t of levels)lines.push('T'+t.n+' '+fmt(t.price)+(t.final?' FINAL':'')+(hits[t.n]?' ✅ '+date(hits[t.n]):''));
+ if(!levels.some(t=>t.final))lines.push('Final '+fmt(p.target));
+ return lines;
+}
+export function briefEvents629(events){
+ const groups=new Map();
+ for(const e of events){
+  if(!['RETEST','MA_CROSSOVER','MA_CROSSUNDER'].includes(e.action))continue;
+  const key=e.frame.toUpperCase()+' '+(e.action==='RETEST'?'RETEST':'MA CROSS');
+  const dir=e.action==='MA_CROSSOVER'||/RETEST_BUY|CONFIRMED LONG/.test(e.message)?'BULLISH':e.action==='MA_CROSSUNDER'||/RETEST_SELL|CONFIRMED SHORT/.test(e.message)?'BEARISH':'';
+  const set=groups.get(key)??new Set();if(dir)set.add(dir);groups.set(key,set);
+ }
+ return [...groups].map(([k,d])=>k+' · '+(d.size>1?'MIXED':[...d][0]||'INFO'));
+}
+export function dualBody629({notes,monitor,at,market,claims}){
+ const d=monitor.decision,p=d.completedPlan??d.plan,z=monitor.zone629;
+ const events=(monitor.approvedEvents??[]).filter(e=>claims.some(c=>!c.zone&&c.frame===e.frame&&c.close===e.close));
+ const price=z.price;
+ const head=notes.find(n=>/HOLD (BUY|SELL) — EXISTING SIGNAL|FRESH (BUY|SELL) —|CYCLE CLOSED/.test(n));
+ const plain=n=>n.split('\n').filter(l=>!/^🔄 |^HIGHER TF |^NO NEW ENTRY$|^NEW ENTRY CONFIRMED$|^CYCLE CLOSED$/.test(l)&&!l.includes('CROSSED ABOVE')&&!l.includes('CROSSED BELOW')).map(l=>l.replace(' — EXISTING SIGNAL','').replace(' — NOT A NEW ENTRY','').replace(' | NOT CONFIRMED',' · pending').replace('Current close: ','Current ').replace(/ \| INFORMATION ONLY$/,'')).join('\n');
+ const top=head?['① WMA · '+plain(head)]:cycleLines629(market,'① WMA · '+(p?.frame??'5m').toUpperCase(),{plan:p,action:d.action,price:d.price??price,closed:d.closed});
+ for(const n of notes)if(n!==head&&/TARGET|STOP LOSS|EXIT|NOT VERIFIED/.test(n))top.push(plain(n));
+ const active=z.state.plan;
+ const lower=cycleLines629(market,'② MA ZONE · 15M',z.completed??{plan:active,hits:z.state.hits,price,action:active?.closed===at?active.side:'HOLD'});
+ if(z.zone){
+  const state=z.zone.zone5;
+  lower.push(({ABOVE:'🟢',BELOW:'🔴',INSIDE:'🟡'}[state]??'⚪')+' 5M '+state+' · 15M '+(z.zone.confirmed?z.zone.side+' CONFIRMED':'WAIT'));
+ }
+ const extra=briefEvents629(events);
+ return [date(at),top.join('\n'),lower.join('\n'),extra.length?'Info · '+extra.join(' | '):''].filter(Boolean).join('\n\n');
+}
