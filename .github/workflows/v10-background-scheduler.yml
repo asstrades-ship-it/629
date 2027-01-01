@@ -46,7 +46,7 @@ jobs:
         if: vars.ASSTRADES_629_HYBRID_SHA == '1a61893298d317cfab79661eed22a97b658e44eb'
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: f19a74d2467df60507cd53eff41ed0b7920bc75b
+          ref: 8b2b7d3c038bf34a60109910f0058e9005962589
           path: chart629
           persist-credentials: false
           sparse-checkout: release
@@ -54,10 +54,10 @@ jobs:
         if: vars.ASSTRADES_629_HYBRID_SHA == '1a61893298d317cfab79661eed22a97b658e44eb'
         run: |
           set -euo pipefail
-          test "$(git -C chart629 rev-parse HEAD)" = 'f19a74d2467df60507cd53eff41ed0b7920bc75b'
+          test "$(git -C chart629 rev-parse HEAD)" = '8b2b7d3c038bf34a60109910f0058e9005962589'
           sha256sum -c - <<'HASHES'
           8bba7f86d4689c81c519807f9ca71625284c688f839d8e47889bb50763af430b  chart629/release/banner.mjs
-          7ecf874233c5578e61bac70ff1a581ee0a83421a7fef0152caf66507945f3187  chart629/release/combinedDelivery629.mjs
+          e608e21182f93bb5f8ef36c06701ea5f0b795ecb150b9bf9d50316f00a2fdb2a  chart629/release/combinedDelivery629.mjs
           ca804a86aa14fd79fd4dc3f3995e42a43f5913731001982901b7c02c165c9fe7  chart629/release/cycle629.mjs
           b32bb32eaffff88b8badd9c8a441c284881eac78db0418ce942fb00d5abff9fd  chart629/release/deliverySenders.mjs
           32c5c4938a9353774120a3c19c19f01fe46b1f1a0c08bdb5c046f714965fdcdb  chart629/release/dualText629.mjs
