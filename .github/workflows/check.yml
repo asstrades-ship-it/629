@@ -1,47 +1,67 @@
-name: 629 Image Quality V2A mobile only
+name: 629 private HD photo test
 on:
   push:
-    branches: [629-quality-v2a-mobile-only]
+    branches: [629-hd-button-test-01]
 permissions:
   contents: read
 jobs:
-  verify:
+  photo:
+    if: github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 1a61893298d317cfab79661eed22a97b658e44eb
-          path: source
-          persist-credentials: false
-          sparse-checkout: bulk03/v10
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '24.22.3'
-      - run: |
-          cp release/*.mjs source/bulk03/v10/src/github/
-          cp tests/compactAlert629.test.mjs source/bulk03/v10/tests/compactAlert629.test.mjs
-          cd source/bulk03/v10
-          node --test src/github/{text,cycle,integration}.test.mjs
-          find tests src/github -iname '*test.mjs' | grep -Ei 'hybridscheduler|workerchartpng|chartstatus629|deliverysenders|combinedDelivery629|telegramMonitor|compactAlert629|telegramClient' | xargs -r node --test
-      - run: node finalHistory.mjs
-
-      - name: Send one labelled historical chart to 629
-        if: github.run_attempt == 1
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      - id: key
         run: |
-          node --input-type=module <<'JS'
-          import {telegramClient} from './source/bulk03/v10/src/github/telegramClient.mjs';
-          import {readFileSync} from 'node:fs';
-          const caption=readFileSync('payload/SELL_TEXT.txt','utf8').replace('OPTION C','HD PHOTO V2A');
-          if(!caption.startsWith('TEST ALERT - NOT A LIVE SIGNAL')||!caption.includes('AUTO ORDERS OFF')||caption.length>1024)throw Error('unsafe caption');
-          const c=telegramClient({botToken:process.env.TELEGRAM_BOT_TOKEN,chatId:process.env.TELEGRAM_CHAT_ID,compactRetry:true,renderChart:async()=>readFileSync('payload/SELL_OPTION8_HD.png')});
-          await c.verify();
-          const m=await c.photo({dual629:true,market:'BTCUSD',caption});
-          console.log('PHOTO_RECEIPT',JSON.stringify(m.photo.map(({width,height})=>[width,height])),m.caption?.includes('① WMA'),m.caption?.includes('② MA ZONE'));
+          umask 077
+          node <<'JS'
+          const {publicKey,privateKey}=require('crypto').generateKeyPairSync('x25519'),fs=require('fs')
+          fs.writeFileSync('key.pem',privateKey.export({type:'pkcs8',format:'pem'}))
+          fs.writeFileSync('public.txt',publicKey.export({type:'spki',format:'pem'}))
+          fs.appendFileSync(process.env.GITHUB_OUTPUT,'pub='+publicKey.export({type:'spki',format:'der'}).toString('hex')+'\n')
+          JS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pub-${{ steps.key.outputs.pub }}
+          path: public.txt
+          retention-days: 1
+      - name: Check protected historical PNG and button
+        run: |
+          for i in {1..100}; do
+            if curl -fsS 'https://api.github.com/repos/asstrades-ship-it/629/tarball/629-hd-sealed-01' -L -H "Authorization: Bearer ${{ github.token }}" -o input.tar.gz 2>/dev/null; then break; fi
+            sleep 5
+          done
+          tar -xOzf input.tar.gz --wildcards '*/sealed.txt' > packet
+          node <<'JS'
+          const fs=require('fs'),c=require('crypto'),d=Buffer.from(fs.readFileSync('packet','utf8'),'base64')
+          const key=c.diffieHellman({privateKey:c.createPrivateKey(fs.readFileSync('key.pem')),publicKey:c.createPublicKey({key:d.subarray(0,44),format:'der',type:'spki'})})
+          const decipher=c.createDecipheriv('aes-256-gcm',c.createHash('sha256').update(key).digest(),d.subarray(44,56))
+          decipher.setAuthTag(d.subarray(-16))
+          const data=Buffer.concat([decipher.update(d.subarray(56,-16)),decipher.final()])
+          const n=data.indexOf(10),url=data.subarray(0,n),png=data.subarray(n+1)
+          const hash=x=>c.createHash('sha256').update(x).digest('hex')
+          if(hash(url)!=='67aaac663964e9bc8d9f0946f7d892cf9f26e47d0a22de98444d974725c6871f'||hash(png)!=='891a3fa70ac3896586b7bafb2ad663f90c253440de335940b88ac6ace359e011')throw Error('Mismatch')
+          fs.writeFileSync('url',url);fs.writeFileSync('chart.png',png)
+          JS
+      - name: One labelled historical photo
+        env:
+          TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          node <<'JS'
+          const fs=require('fs'),url=fs.readFileSync('url','utf8')
+          async function api(method,body){
+            const r=await fetch('https://api.telegram.org/bot'+process.env.TOKEN+'/'+method,{method:'POST',body,signal:AbortSignal.timeout(120000),redirect:'error'})
+            const a=await r.json();if(!a.ok)throw Error('Telegram '+r.status);return a.result
+          }
+          async function run(){
+            if((await api('getMe')).username.toLowerCase()!=='asstradesbot')throw Error('Bot mismatch')
+            const f=new FormData()
+            f.set('chat_id',process.env.CHAT)
+            f.set('photo',new Blob([fs.readFileSync('chart.png')],{type:'image/png'}),'629.png')
+            f.set('caption',"TEST ALERT — HISTORICAL ONLY — NOT A LIVE SIGNAL\n629 BTCUSD | V2B MATCHED VOLUME + MA20\n2026-12-25 19:05 IST | AUTO ORDERS OFF\n\n① WMA · 5M | 🔴 SELL — EXISTING REPORT\nEntry 49620.00 · SL 49843.17\nT1 49396.83 · T2 49173.65 · T3 48950.48\n\n② MA ZONE · 15M | 🟡 WAIT\n5M BELOW · 15M BELOW · NO ZONE ENTRY\n\nNearest support / resistance\n5M 49557.28 / 49622.96\n15M 49471.78 / 49677.35\n1H 50196.59 / -\n4H 49978.98 / 51384.65\n1D 48738.41 / 54543.92\n30M 49505.63 / 49857.03\n2H 49982.62 / -\n6H 50120.70 / 55286.63\n3M 49591.76 / 49680.71\n1M 49607.62 / 49738.77\n\nOriginal PNG opens in ChatGPT Library.")
+            f.set('reply_markup',JSON.stringify({inline_keyboard:[[{text:'View Original HD',url}]]}))
+            const m=await api('sendPhoto',f),b=m.reply_markup?.inline_keyboard?.[0]?.[0]
+            console.log('PHOTO_RECEIPT',m.message_id,m.photo?.at(-1)?.width,m.photo?.at(-1)?.height,b?.text,b?.url===url)
+          }
+          run().catch(()=>{console.error('Telegram confirmation unavailable');process.exitCode=1})
           JS
