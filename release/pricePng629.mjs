@@ -184,7 +184,7 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
   });
   }else (hero?[five,...panels]:panels).forEach((p,pos)=>{
   const wide=hero&&pos===0,index=hero?pos-1:pos;
-  offsetX=compact&&!wide?(index%2)*720:0; const top=wide?0:(hero?840:0)+(compact?Math.floor(index/2):index)*540;
+  offsetX=compact&&!wide?(index%2)*720:0; const top=wide?0:(hero?940:0)+(compact?Math.floor(index/2):index)*(hero?520:540);
   rect(0,top,720,42,[237,243,252]);
   if(p?.missing){label(18,top+12,p.tf+' / WAIT DATA');if(p.reason)label(18,top+48,String(p.reason).slice(0,110),muted,1);return;}
   const rows=p?.candles?.slice(-60);
@@ -222,8 +222,21 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
    }else{
     if(!p.statusText&&Number.isFinite(p.atr))label(10,top+30,'ATR '+fmt(p.atr),muted,1);
     // Compact main chart: keep notes above plotTop=58; retest first.
-    chartNoteLines629(p.retest,p.breakout).forEach((note,i)=>label(10,top+43+i*8,note,ink,1));
+    if(!hero)chartNoteLines629(p.retest,p.breakout).forEach((note,i)=>label(10,top+43+i*8,note,ink,1));
    }
+  }
+  if(hero&&!wide){
+   rect(0,top,720,49,[232,240,250]);
+   const dir=p.direction??'MIXED', badge=displaySignal629(p);
+   label(10,top+11,p.tf,ink,3.4);
+   const chip=(x,w,t,c)=>{
+    rect(x,top+6,w,34,c);
+    label(x+8,top+14,t,c[0]*.3+c[1]*.59+c[2]*.11>157?ink:[255,255,255],Math.min(2.6,(w-14)/(6*t.length)));
+   };
+   chip(80,122,dir,directionColor629(dir));
+   chip(210,144,badge.text,badge.color);
+   label(366,top+12,marketPrice(end.close),ink,2.7);
+   if(Number.isFinite(p.closedAt))label(554,top+14,ist(p.closedAt).slice(11,16)+' IST',ink,2.3);
   }
   if(p.plot){
    const values=p.plot.filter(Number.isFinite);
@@ -247,7 +260,7 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
   const levels=(p.levels??[]).filter(Number.isFinite);
   const values=[...rows.flatMap(c=>[c.high,c.low]),...lines.flatMap(([,o])=>o.values.slice(-rows.length).filter(Number.isFinite)),...(p.study?levels:[])];
   const min=Math.min(...values),max=Math.max(...values),pad=(max-min||1)*0.04; const lo=min-pad,hi=max+pad,span=hi-lo;
-  const height=wide?580:hero&&!p.volume?446:hd?236:p.volume?260:324; const plotWidth=wide?1195:hd?630:compact?475:582,plotTop=wide?106:hd?82:58;
+  const height=wide?680:hero&&!p.volume?426:hd?236:p.volume?260:324; const plotWidth=wide?1110:hero?450:hd?630:compact?475:582,plotTop=wide?106:hd?82:58;
   const X=i=>Math.round(10+(i+.5)*plotWidth/rows.length),Y=v=>top+plotTop+Math.round((hi-v)*height/span);
   for(let i=0;i<=4;i++){
    const y=top+plotTop+i*height/4;
@@ -273,14 +286,15 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
   for(const [name,value] of p.tradeLevels??[]){
    if(!Number.isFinite(value)||value<lo||value>hi)continue;
    const color=name==='SL'?[220,38,38]:(chart.option8Preview?['T1','T2','T3','TARGET']:['T1','TARGET']).includes(name)?[0,128,0]:[0,0,255];
-   for(let x=10;x<plotWidth+8;x+=12)rect(x,Y(value),7,1,color);
-   label(12,Math.max(top+plotTop, Y(value)-9),name+' '+fmt(value),color,1);
+   for(let x=10;x<plotWidth+8;x+=12)rect(x,Y(value),7,hero?2:1,color);
+   label(12,Math.max(top+plotTop, Y(value)-(wide?19:12)),name+' '+fmt(value),color,wide?2.2:hero?1.4:1);
   }
   const peak=Math.max(1,...rows.map(c=>c.volume??0),...(p.volumeLine??[]).filter(Number.isFinite));
     for (const [name,o] of lines) {
       const a = o.values.slice(-rows.length), offset = rows.length - a.length;
       const color = /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.slice(1).match(/../g).map((v) => parseInt(v, 16)) : ink;
-      const width = Number.isInteger(o.width) && o.width >= 1 && o.width <= 5 ? o.width : 2;
+      const baseWidth = Number.isInteger(o.width) && o.width >= 1 && o.width <= 5 ? o.width : 2;
+      const width=hero?Math.max(wide?3:2,baseWidth+1):baseWidth;
       for (let i = 1; i < a.length; i++) {
         if (!Number.isFinite(a[i - 1]) || !Number.isFinite(a[i])) continue;
         if (!samePlotWindow(name,rows[i-1+offset].ts,rows[i+offset].ts)) continue;
@@ -297,8 +311,8 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
   drawChartMarkers629({p,rows,span:RESOLUTION_MS[p.tf],X,Y,rect,label,top:top+plotTop,plotHeight:height,plotWidth});
   rows.forEach((c,i)=>{
    const x=X(i),color=c.close>=c.open?blue:red;
-   rect(x,Y(c.high),1,Y(c.low)-Y(c.high)+1,color);
-   rect(x-(wide?6:3),Y(Math.max(c.open,c.close)),wide?13:7,Math.max(2,Math.abs(Y(c.close)-Y(c.open))),color);
+   rect(x,Y(c.high),hero?(wide?3:2):1,Y(c.low)-Y(c.high)+1,color);
+   rect(x-(wide?7:3),Y(Math.max(c.open,c.close)),wide?15:7,Math.max(2,Math.abs(Y(c.close)-Y(c.open))),color);
    const vol=Math.round(57*c.volume/peak);
    if(p.volume&&vol>0)rect(x-3,top+398-vol,7,vol,color);
   });
@@ -336,23 +350,41 @@ label(12,y,'NEAREST MA LEVELS',fg,2);y+=24;
    if(!hero)Object.entries(p.overlays??{}).filter(([,o])=>o.enabled!==false&&Array.isArray(o.values)).slice(0,15).forEach(([k,o],i)=>{const v=o.values.at(-1),color=/^#[0-9a-f]{6}$/i.test(o.color)?o.color.slice(1).match(/../g).map(x=>parseInt(x,16)):ink;const x=10+(i%3)*236,y=top+425+Math.floor(i/3)*19;rect(x,y+3,10,3,color);label(x+14,y,k+' '+fmt(v)+' '+(end.close>v?'ABOVE':end.close<v?'BELOW':'EQUAL'),v>end.close?red:v<end.close?[0,128,0]:ink,1);});
   }
   if(wide)offsetX=720;
-  if(compact&&!hd){const ladder=[{name:'CLOSE',value:end.close,color:end.close>=end.open?blue:red},...Object.entries(p.overlays??{}).filter(([,o])=>o.enabled!==false&&Array.isArray(o.values)).map(([name,o])=>({name,value:o.values.at(-1),color:/^#[0-9a-f]{6}$/i.test(o.color)?o.color.slice(1).match(/../g).map(v=>parseInt(v,16)):ink}))].filter(o=>Number.isFinite(o.value)).sort((a,b)=>b.value-a.value);rect(494,top+(wide?106:48),226,wide?540:300,[245,248,252]);label(500,top+(wide?118:54),'PRICE / DIFF',ink,2);ladder.slice(0,18).forEach((o,i)=>{const large=ladder.length<=10, size=chart.pageNumber===1?1:large?2:1;const y=wide?160+i*30:top+78+i*(large?25:14);if(o.name==='CLOSE')rect(498,y-2,218,large?22:13,[220,235,255]);rect(500,y,8,large?14:7,o.color);label(512,y,o.name.replace('VWAP_STANDARD','VWAP').replace(/^(WMA12|WMA144|EMA21|EMA50|EMA200)C$/,'$1'),ink,size);const val=fmt(o.value);if(chart.pageNumber===1){label(636-val.length*6,y,val,o.name==='CLOSE'?o.color:o.value>end.close?red:o.value<end.close?[0,128,0]:ink,1);const difference=o.name==='CLOSE'?'':(o.value-end.close>=0?'+':'')+fmt(o.value-end.close);label(714-difference.length*6,y,difference,o.value>end.close?red:o.value<end.close?[0,128,0]:ink,1);}else label(714-val.length*6*size,y,val,o.name==='CLOSE'?o.color:o.value>end.close?red:o.value<end.close?[0,128,0]:ink,size);});}
+  if(compact&&!hd){const ladder=[{name:'CLOSE',value:end.close,color:end.close>=end.open?blue:red},...Object.entries(p.overlays??{}).filter(([,o])=>o.enabled!==false&&Array.isArray(o.values)).map(([name,o])=>({name,value:o.values.at(-1),color:/^#[0-9a-f]{6}$/i.test(o.color)?o.color.slice(1).match(/../g).map(v=>parseInt(v,16)):ink}))].filter(o=>Number.isFinite(o.value)).sort((a,b)=>b.value-a.value);if(hero){
+    const x=wide?410:466,w=716-x,y=wide?110:top+56;
+    const step=Math.min(wide?41:28,(wide?630:416)/ladder.length);
+    rect(x,y,w,wide?670:451,[239,244,250]);
+    label(x+10,y+7,'MA     PRICE     DIFF',ink,wide?2.2:1.85);
+    ladder.slice(0,18).forEach((o,i)=>{
+     const row=y+34+step*i,close=o.name==='CLOSE';
+     const name=o.name.replace('VWAP_STANDARD','VWAP').replace(/^(WMA12|WMA144|EMA21|EMA50|EMA200)C$/,'$1');
+     const value=fmt(o.value),diff=close?'':(o.value>=end.close?'+':'')+fmt(o.value-end.close);
+     const size=Math.min(wide?2.05:1.66,(w-19)/(6*(Math.max(7,name.length)+value.length+Math.max(7,diff.length)+1)));
+     const c=close?ink:o.value>end.close?[165,22,36]:[0,100,53];
+     if(close||i%2===0)rect(x,row,w,step,close?[196,224,255]:[250,252,255]);
+     const ty=row+(step-size*7)/2;
+     rect(x+3,ty,8,size*7,o.color);
+     label(x+15,ty,name,ink,size);
+     label(x+15+6*size*(Math.max(7,name.length)+.5),ty,value,c,size);
+     label(712-6*size*diff.length,ty,diff,c,size);
+    });
+   }else{rect(494,top+(wide?106:48),226,wide?540:300,[245,248,252]);label(500,top+(wide?118:54),'PRICE / DIFF',ink,2);ladder.slice(0,18).forEach((o,i)=>{const large=ladder.length<=10, size=chart.pageNumber===1?1:large?2:1;const y=wide?160+i*30:top+78+i*(large?25:14);if(o.name==='CLOSE')rect(498,y-2,218,large?22:13,[220,235,255]);rect(500,y,8,large?14:7,o.color);label(512,y,o.name.replace('VWAP_STANDARD','VWAP').replace(/^(WMA12|WMA144|EMA21|EMA50|EMA200)C$/,'$1'),ink,size);const val=fmt(o.value);if(chart.pageNumber===1){label(636-val.length*6,y,val,o.name==='CLOSE'?o.color:o.value>end.close?red:o.value<end.close?[0,128,0]:ink,1);const difference=o.name==='CLOSE'?'':(o.value-end.close>=0?'+':'')+fmt(o.value-end.close);label(714-difference.length*6,y,difference,o.value>end.close?red:o.value<end.close?[0,128,0]:ink,1);}else label(714-val.length*6*size,y,val,o.name==='CLOSE'?o.color:o.value>end.close?red:o.value<end.close?[0,128,0]:ink,size);});}}
   if(wide){
    offsetX=0;
-   for(const i of [0,15,30,45,59])label(Math.min(1135,Math.max(10,X(i)-24)),700,ist(rows[i].ts).slice(11,16),muted,2);
-   rect(0,734,1440,106,[238,244,250]);
-   label(18,751,'5M CLOSE '+p.zoneStatus+'   WMA12 '+fmt(p.overlays.WMA12C.values.at(-1))+'   EMA21 '+fmt(p.overlays.EMA21C.values.at(-1)),ink,2);
+   for(const i of [0,15,30,45,59])label(Math.min(1050,Math.max(10,X(i)-32)),800,ist(rows[i].ts).slice(11,16),muted,2.6);
+   rect(0,834,1440,106,[238,244,250]);
+   label(18,851,'5M CLOSE '+p.zoneStatus+'   WMA12 '+fmt(p.overlays.WMA12C.values.at(-1))+'   EMA21 '+fmt(p.overlays.EMA21C.values.at(-1)),ink,2.65);
    if(chart.maZoneShading!==false){
     [[132,229,169],[255,224,145],[255,150,150]].forEach((rgb,i)=>{
-     rect(830+i*194,744,174,30,rgb);label(850+i*194,752,['ABOVE','INSIDE','BELOW'][i],ink,2);
+     rect(830+i*194,844,174,30,rgb);label(850+i*194,852,['ABOVE','INSIDE','BELOW'][i],ink,2.5);
     });
    }
-   label(18,794,(p.levelText||p.statusText||'').slice(0,112),ink,2);
+   label(18,894,(p.levelText||p.statusText||'').slice(0,112),ink,2);
    return;
   }
   if(compact&&!hd){
-   for(const i of [0,Math.floor((rows.length-1)/2),rows.length-1]){const ts=rows[i].ts;if(Number.isFinite(ts))label(Math.min(plotWidth-32,Math.max(10,X(i)-15)),top+(hero?516:400),formatIstTimestamp(ts).slice(11,16),muted,1);}
-   if(hero){rect(0,top+537,720,3,[208,218,228]);return;}
+   for(const i of [0,Math.floor((rows.length-1)/2),rows.length-1]){const ts=rows[i].ts;if(Number.isFinite(ts))label(Math.min(plotWidth-54,Math.max(10,X(i)-15)),top+(hero?494:400),formatIstTimestamp(ts).slice(11,16),muted,hero?1.65:1);}
+   if(hero){rect(0,top+517,720,3,[208,218,228]);return;}
    rect(0,top+420,720,120,[250,252,254]);
    if(chart.historicalTest&&index===0)label(10,top+532,'629 HISTORICAL TEST - NOT A LIVE SIGNAL',muted,1);
    if(p.levelText)label(10,top+424,p.levelText.slice(0,112),ink,1);
