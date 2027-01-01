@@ -6,6 +6,8 @@ import {formatIstTimestamp} from '../core/istTime.mjs';
 import {singleTelegramReport629} from './telegramText629.mjs';
 import {compactGroups629,compactMtf629} from './compactAlert629.mjs';
 
+// Normalize the legacy green HOLD badge only at Telegram presentation.
+const holdColour=text=>text.replace(/🟢 HOLD SELL\b/g,'🔴 HOLD SELL');
 const date=t=>Number.isSafeInteger(t)?formatIstTimestamp(t):'WAIT DATA';
 export function combinedReport629({market,claims,prefs,monitor}){
  if(!claims.length)return null;
@@ -28,9 +30,9 @@ export function combinedReport629({market,claims,prefs,monitor}){
  const body=monitor.zone629&&monitor.zone629.state.cursor===at?dualBody629({notes,monitor,at,market,claims}):[prefix,...notes,context,...(/AUTO ORDERS OFF/i.test(heading)?[]:['Auto orders OFF'])].join('\n\n');
  const charts=eventCharts.filter(c=>enabledAlertPhoto(c,prefs)).map(c=>{
   const caption=monitor.zone629&&monitor.zone629.state.cursor===at?("629 "+market+" | "+date(at)+" | Auto orders OFF"+(prefs.telegramText?"":"\n"+body)).slice(0,970):['629 '+market+' | '+date(at),...labels,({1:'Image 1 • Main Chart',2:'Image 2 • HD MTF',3:'Image 3 • MTF Summary'})[c.pageNumber],'Auto orders OFF',...(prefs.telegramText===true?[]:notes)].join('\n').slice(0,970);
-  return {...c,caption,dual629:!!monitor.zone629&&monitor.zone629.state.cursor===at&&c.pageNumber===1};
+  return {...c,caption:holdColour(caption),dual629:!!monitor.zone629&&monitor.zone629.state.cursor===at&&c.pageNumber===1};
  });
- const messages=prefs.telegramText===true?singleTelegramReport629(heading,market,body):[];
+ const messages=prefs.telegramText===true?singleTelegramReport629(heading,market,body).map(holdColour):[];
  // No silent truncation of actual events: retain explicit count/overflow warning
  // from singleTelegramReport629; never send a second text or another image.
  return {...first.report,compact629:true,charts,messages,silent:!messages.length&&!charts.length};
@@ -73,4 +75,3 @@ export async function deliverCombined629({monitor,snapshot,prefs,settings,transp
   return {sent:outcome.sent===true,results:[...results,...(outcome.results??[])]};
  }catch(e){await finish(false);throw e;}
 }
-

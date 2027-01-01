@@ -1,7 +1,7 @@
 name: 629 isolated release checks
 on:
   push:
-    branches: [629-closed-summary-v2]
+    branches: [629-hold-colour-v2]
 permissions:
   contents: read
 jobs:
@@ -23,6 +23,7 @@ jobs:
           node-version: '24.22.3'
       - run: |
           cp release/*.mjs source/bulk03/v10/src/github/
+          cp tests/compactAlert629.test.mjs source/bulk03/v10/tests/compactAlert629.test.mjs
           cd source/bulk03/v10
           node --test src/github/{text,cycle,integration}.test.mjs
           find tests src/github -iname '*test.mjs' | grep -Ei 'hybridscheduler|workerchartpng|chartstatus629|deliverysenders|combinedDelivery629|telegramMonitor|compactAlert629|telegramClient' | xargs -r node --test
