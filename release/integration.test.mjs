@@ -40,3 +40,26 @@ test('single verified document with WMA and Zone in caption',async()=>{
  await s.telegram(event);assert.deepEqual(calls,['getMe','sendDocument']);
  assert.equal(event.telegramParts.text[0].status,'SENT');assert.equal(event.telegramParts.images[0].status,'SENT');
 });
+for(const side of ['BUY','SELL'])for(const action of ['EXIT','SL','TARGET']){
+ test(side+' '+action+' closing summary',()=>{
+ const close=Date.parse('2027-01-01T23:20:00+05:30'),span=300000,sign=side==='BUY'?1:-1;
+ const entry=49137,risk=131.062,stop=entry-sign*risk,target=entry+sign*risk*3;
+ const completedPlan={...plan,side,entry,stop,target,risk,closed:close-10*span};
+ const price=action==='SL'?stop:action==='TARGET'?target:entry+sign*93;
+ const decision={completedPlan,price,action,closed:close,reason:'WMA12_CLOSE_EXIT'};
+ const candles=Array.from({length:10},(_,i)=>({ts:completedPlan.closed+i*span,low:entry-(i===1&&sign<0?135:10),high:entry+(i===1&&sign>0?135:10)}));
+ candles[9][price>entry?'high':'low']=price;
+ const panel={tf:'5m',closedAt:close,candles,signalScope:'ENTRY',signal:action,close:price};
+ const img={...chart,eventSnapshotClose:close,panels:[panel]};
+ const report={action,messages:['TRADE MANAGEMENT ALERT — '+action+' — NOT A NEW ENTRY — AUTO ORDERS OFF'],charts:[img]};
+ const input={market,prefs,monitor:{decision,charts:[img],zone629:{...zone629,price,state:{...zone629.state,cursor:close}}},claims:[{primary:true,frame:'5m',close,report}]};
+ const s=combinedReport629(input).messages[0];
+ assert.match(s,action==='EXIT'?/Final \+93.00 pts/:action==='SL'?/Final -131.06 pts/:/Final \+393.19 pts/);
+ assert.match(s,/T1: .*HIT @ .*22:40:00 IST/);assert.doesNotMatch(s,/pending/i);
+ if(action==='TARGET')assert.doesNotMatch(s,/Not Reached/);
+ else {assert.match(s,/T2: .*Not Reached/);assert.match(s,/T3: .*Not Reached/);}
+ if(action==='EXIT'&&side==='BUY')console.log(s);
+ panel.candles=[];
+ if(action!=='TARGET')assert.match(combinedReport629(input).messages[0],/Unverified/);
+ });
+}

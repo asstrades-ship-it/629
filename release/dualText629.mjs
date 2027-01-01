@@ -1,6 +1,32 @@
 import {formatIstTimestamp as date} from '../core/istTime.mjs';
 import {RESOLUTION_MS} from '../core/dataValidator.mjs';
 import {targetMilestones629,targetLevels629} from './approvedEvents629.mjs';
+function finalPoints629(market,p,price){
+ if(!Number.isFinite(price)||!Number.isFinite(p?.entry)||!['BUY','SELL'].includes(p.side))return 'Final points unavailable';
+ const pts=(price-p.entry)*(p.side==='BUY'?1:-1);
+ const n=pts.toFixed(['SOLUSD','XRPUSD'].includes(market)?4:2);
+ return (Number(n)>0?'🟢 ':Number(n)<0?'🔴 ':'')+'Final '+(Number(n)>0?'+':'')+(Number(n)===0?n.replace('-',''):n)+' pts';
+}
+export function closedNotes629(notes,d,market,panels){
+ const p=d?.completedPlan;
+ if(!p||!['EXIT','SL','TARGET'].includes(d.action))return notes;
+ const span=RESOLUTION_MS[p.frame];
+ const panel=panels.find(x=>x.tf===p.frame);
+ const rows=(panel?.candles??[]).filter(c=>c.ts>=p.closed&&c.ts<d.closed);
+ const full=rows.length>0&&rows.length*span===d.closed-p.closed&&rows.every((c,i)=>c.ts===p.closed+i*span&&Number.isFinite(c.high)&&Number.isFinite(c.low)&&c.high>=c.low);
+ const reached=full?targetMilestones629({plan:p,rows,span,decision:d}):[];
+ return notes.map(note=>{
+  if(!note.includes('CYCLE CLOSED')||!note.startsWith(p.frame.toUpperCase()+' |'))return note;
+  return note.split('\n').flatMap(line=>{
+   if(/^(EXIT|SL|TARGET) level:/.test(line))return [line,finalPoints629(market,p,d.price)];
+   const match=/^(T([123])|Final target): .* \| NOT CONFIRMED$/.exec(line);
+   if(!match)return line;
+   const hit=reached.find(x=>x.n===Number(match[2]));
+   const status=hit?'HIT @ '+date(hit.closedAt):d.action==='TARGET'?'Reached':full?'Not Reached':'Unverified';
+   return line.replace(/NOT CONFIRMED$/,status);
+  }).join('\n');
+ });
+}
 export function cycleLines629(market,title,cycle){
  const {plan:p,action,price,hits={},closed}=cycle;
  const fmt=x=>Number.isFinite(x)?x.toFixed(['XRPUSD','SOLUSD'].includes(market)?4:2):'—';
@@ -9,11 +35,12 @@ export function cycleLines629(market,title,cycle){
  const badge={BUY:'🔵 FRESH BUY',SELL:'🔴 FRESH SELL',SL:'🛑 STOP LOSS',EXIT:'🟠 EXIT',TARGET:'🎯 FINAL TARGET'}[action]??((p.side==='SELL'?'🔴':'🟢')+' HOLD '+p.side);
  const lines=[title+' | '+badge+(terminal?' '+p.side+' CLOSED':''),'Entry '+fmt(p.entry)+' · '+date(p.closed)];
  const pts=(price-p.entry)*(p.side==='BUY'?1:-1);
- if(Number.isFinite(price))lines.push((terminal?'Closed ':'Current ')+fmt(price)+' ('+(pts>=0?'+':'')+fmt(pts)+' pts)'+(terminal?' · '+date(closed):''));
+ if(terminal)lines.push('Closed '+fmt(price)+' · '+date(closed),finalPoints629(market,p,price));
+ else if(Number.isFinite(price))lines.push('Current '+fmt(price)+' ('+(pts>=0?'+':'')+fmt(pts)+' pts)');
  lines.push('SL '+fmt(p.stop));
  const levels=targetLevels629(p);
- for(const t of levels)lines.push('T'+t.n+' '+fmt(t.price)+(t.final?' FINAL':'')+(hits[t.n]?' ✅ '+date(hits[t.n]):''));
- if(!levels.some(t=>t.final))lines.push('Final '+fmt(p.target));
+ for(const t of levels)lines.push('T'+t.n+' '+fmt(t.price)+(t.final?' FINAL':'')+(hits[t.n]?' ✅ '+date(hits[t.n]):terminal?(action==='TARGET'?' · Reached':' · Not Reached'):''));
+ if(!levels.some(t=>t.final))lines.push('Final '+fmt(p.target)+(terminal?(action==='TARGET'?' · Reached':' · Not Reached'):''));
  return lines;
 }
 export function briefEvents629(events){
