@@ -1,12 +1,14 @@
-name: 629 dual alert isolated checks
+name: 629 Option C historical verify2
 on:
   push:
-    branches: [629-dual-alert-v1]
+    branches: [629-option-c-verify2]
 permissions:
   contents: read
 jobs:
   verify:
+    if: github.repository == 'asstrades-ship-it/629' && github.ref == 'refs/heads/629-option-c-verify2' && github.run_attempt == 1 && github.event.created == true
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -25,3 +27,4 @@ jobs:
           cd source/bulk03/v10
           node --test src/github/{text,cycle,integration}.test.mjs
           find tests src/github -iname '*test.mjs' | grep -Ei 'hybridscheduler|workerchartpng|chartstatus629|deliverysenders|combinedDelivery629|telegramMonitor|compactAlert629' | xargs -r node --test
+      - run: node findC.mjs

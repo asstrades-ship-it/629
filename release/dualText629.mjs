@@ -1,11 +1,12 @@
 import {formatIstTimestamp as date} from '../core/istTime.mjs';
-import {targetLevels629} from './approvedEvents629.mjs';
+import {RESOLUTION_MS} from '../core/dataValidator.mjs';
+import {targetMilestones629,targetLevels629} from './approvedEvents629.mjs';
 export function cycleLines629(market,title,cycle){
  const {plan:p,action,price,hits={},closed}=cycle;
  const fmt=x=>Number.isFinite(x)?x.toFixed(['XRPUSD','SOLUSD'].includes(market)?4:2):'—';
  if(!p)return [title+' | 🟡 WAIT'];
  const terminal=['EXIT','SL','TARGET'].includes(action);
- const badge={BUY:'🔵 BUY',SELL:'🔴 SELL',SL:'🛑 STOP LOSS',EXIT:'🟠 EXIT',TARGET:'🎯 FINAL TARGET'}[action]??('🟢 HOLD '+p.side);
+ const badge={BUY:'🔵 FRESH BUY',SELL:'🔴 FRESH SELL',SL:'🛑 STOP LOSS',EXIT:'🟠 EXIT',TARGET:'🎯 FINAL TARGET'}[action]??((p.side==='SELL'?'🔴':'🟢')+' HOLD '+p.side);
  const lines=[title+' | '+badge+(terminal?' '+p.side+' CLOSED':''),'Entry '+fmt(p.entry)+' · '+date(p.closed)];
  const pts=(price-p.entry)*(p.side==='BUY'?1:-1);
  if(Number.isFinite(price))lines.push((terminal?'Closed ':'Current ')+fmt(price)+' ('+(pts>=0?'+':'')+fmt(pts)+' pts)'+(terminal?' · '+date(closed):''));
@@ -31,7 +32,9 @@ export function dualBody629({notes,monitor,at,market,claims}){
  const price=z.price;
  const head=notes.find(n=>/HOLD (BUY|SELL) — EXISTING SIGNAL|FRESH (BUY|SELL) —|CYCLE CLOSED/.test(n));
  const plain=n=>n.split('\n').filter(l=>!/^🔄 |^HIGHER TF |^NO NEW ENTRY$|^NEW ENTRY CONFIRMED$|^CYCLE CLOSED$/.test(l)&&!l.includes('CROSSED ABOVE')&&!l.includes('CROSSED BELOW')).map(l=>l.replace(' — EXISTING SIGNAL','').replace(' — NOT A NEW ENTRY','').replace(' | NOT CONFIRMED',' · pending').replace('Current close: ','Current ').replace(/ \| INFORMATION ONLY$/,'')).join('\n');
- const top=head?['① WMA · '+plain(head)]:cycleLines629(market,'① WMA · '+(p?.frame??'5m').toUpperCase(),{plan:p,action:d.action,price:d.price??price,closed:d.closed});
+ const rows=monitor.charts?.find(c=>c.pageNumber===1)?.panels.find(x=>x.tf===p?.frame)?.candles??[];
+ const hits=Object.fromEntries(targetMilestones629({plan:p,rows,span:RESOLUTION_MS[p?.frame],decision:d}).map(x=>[x.n,x.closedAt]));
+ const top=head?['① WMA · '+plain(head)]:cycleLines629(market,'① WMA · '+(p?.frame??'5m').toUpperCase(),{plan:p,hits,action:d.action,price:d.price??price,closed:d.closed});
  for(const n of notes)if(n!==head&&/TARGET|STOP LOSS|EXIT|NOT VERIFIED/.test(n))top.push(plain(n));
  const active=z.state.plan;
  const lower=cycleLines629(market,'② MA ZONE · 15M',z.completed??{plan:active,hits:z.state.hits,price,action:active?.closed===at?active.side:'HOLD'});
