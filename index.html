@@ -411,6 +411,15 @@
 .group-range{width:100%;border-collapse:separate;border-spacing:0 4px;font-size:clamp(10px,2.8vw,14px);font-variant-numeric:tabular-nums}
 .group-range th,.group-range td{text-align:right;padding:5px 4px;white-space:nowrap}.group-range th:first-child{text-align:left}.group-range tbody tr{background:#131f30}.group-range thead{color:#94a3b8}.group-range td.bear-text{color:#f87171}.group-range td.bull-text{color:#4ade80}
 @media(max-width:600px){.grid-metrics,.range-card-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.metric{min-width:0;padding:8px;overflow-wrap:anywhere}.metric .value{font-size:.95rem}.metric .sub{font-size:.72rem}}
+</style><style>#remember629Label{font-size:13px;align-self:center}#remember629{width:auto;accent-color:#38bdf8}#masterToken[hidden],#lock629[hidden],#remember629Label[hidden]{display:none!important}</style><style>
+#masterStatus{grid-column:1/-1}#alertSwitches{display:grid;grid-template-columns:1fr 1fr;gap:8px;flex:1 0 100%;grid-column:1/-1;padding:4px 0 0;width:100%}
+#alertSwitches button{padding:11px 9px;display:flex;align-items:center;justify-content:space-between;gap:4px;min-height:50px;min-width:0;font-size:clamp(11px,3.2vw,14px)}
+#alertSwitches b{font-size:11px;padding:4px 7px;background:#29374c;color:#cfdaeb;border-radius:14px}
+#alertSwitches button[aria-checked=true]{background:#0b2a30;border-color:#238779}
+#alertSwitches button[aria-checked=true] b{color:#05291e;background:#54e5b4}
+#alertSwitches output{grid-column:1/-1;color:#a6b9d2;font-size:12px}
+#alertSwitches button:disabled{opacity:.65}
+@media(max-width:355px){#alertSwitches button{flex-direction:column}}
 </style></head>
 <body>
 <div class="app">
@@ -418,7 +427,7 @@
   <div class="card">
     <div class="top-bar">
       <div class="title-wrap">
-        <h1>629 — ASSTRADES PRO</h1><small>Build 629-PATCH29-2026.12.26 · ASSTRADES</small>
+        <h1>629 — ASSTRADES PRO</h1><small>Build 629-DUAL-2027.01.02 · ASSTRADES</small>
         <p>12/144 WMA · 21/50/200 EMA · VWAP · RSI 14 · ADX 14 · 15m Trend · Wilder ATR · Volume SMA 20</p>
       </div>
       <div class="actions-row">
@@ -439,6 +448,13 @@
         </select>
         <button type="button" id="monitorAllBtn">Background monitoring</button>
         <input id="masterToken" type="password" autocomplete="current-password" placeholder="Control password" aria-label="Control password"><button type="button" id="pauseAlertsBtn">Unlock alerts</button><span id="masterStatus" role="status"></span>
+        <div id="alertSwitches" role="group" aria-label="Background strategy alerts">
+          <button type="button" disabled role="switch" data-lane="wma" aria-label="WMA 5M alerts"><span>WMA · 5M</span><b>—</b></button>
+          <button type="button" disabled role="switch" data-lane="zone" aria-label="MA Zone 15M alerts"><span>MA Zone · 15M</span><b>—</b></button>
+          <output aria-live="polite">Unlock alerts to check both switches</output>
+        </div>
+        <label id="remember629Label"><input id="remember629" type="checkbox"> Remember for 7 days</label>
+        <button type="button" id="lock629" hidden>Lock controls</button>
         <button type="button" id="testSoundBtn">Test sound</button>
         <button type="button" id="testAlertBtn">Preview alert locally</button>
         <button type="button" id="copyLinkBtn">Copy App Link</button>
@@ -540,7 +556,7 @@
           <button type="button" id="enablePhoneNotifyBtn">Enable Notifications</button>
           <button type="button" id="testPhoneNotifyBtn" hidden style="margin-top:7px;">Test phone notification</button>
           <div id="phoneNotifyStatus" style="font-size:.75rem;color:var(--muted);margin-top:7px;">Permission not checked</div>
-          <a id="enableBackgroundPushBtn" href="./push-setup-v10.html" style="display:none;margin-top:7px;color:#60a5fa">Enable Mobile Push / STOP</a>
+          <a id="enableBackgroundPushBtn" href="./push-setup-v10.html" style="display:block;margin-top:7px;color:#60a5fa">Mobile push setup / repair / stop</a>
           <div id="backgroundPushStatus" style="font-size:.75rem;color:var(--muted);margin-top:7px;">Background delivery is managed in V12 Mobile Alert Controls.</div>
         </div>
         <div style="background:var(--panel-2);padding:12px;border-radius:10px;">
@@ -795,6 +811,7 @@
 <audio id="alertAudioFallback" preload="none"></audio>
 
 <script type="module">
+import {mountAlertSwitches} from './v10-assets/alert-switches.mjs';
 import {annualHistory,quietTime,sessionStudies,studyText} from './v10-assets/engine/studies.mjs';
 import {mountBacktest,chartPlan} from './v10-assets/research.mjs';
 import {calcAtr} from './v10-assets/engine/indicators.mjs';
@@ -1480,9 +1497,9 @@ import {completedIndicators,mountMonitor,MONITOR_MARKETS_CACHE,verifiedMarkets,c
       ctx.fillStyle = bar.c >= bar.o ? '#0000FF' : '#FF0000';
       ctx.fillRect(x, volTop + (volPlotH - vh), barW, vh);
     }
-    // SMA20 overlay in amber so it remains distinguishable from volume bars.
+    // SMA20 overlay in black so it remains distinguishable from volume bars.
     ctx.save();
-    ctx.strokeStyle = '#f59e0b';
+    ctx.strokeStyle = '#000000';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     let started = false;
@@ -1495,7 +1512,7 @@ import {completedIndicators,mountMonitor,MONITOR_MARKETS_CACHE,verifiedMarkets,c
       else ctx.lineTo(x, y);
     }
     if (started) ctx.stroke();
-    ctx.fillStyle = '#b45309';
+    ctx.fillStyle = '#000000';
     ctx.font = '10px Inter, sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText(useEMA?'VOL · EMA 20':'VOL · SMA 20', padLeft + 4, volTop + 10);
@@ -2130,7 +2147,62 @@ import {completedIndicators,mountMonitor,MONITOR_MARKETS_CACHE,verifiedMarkets,c
   monitorButton.addEventListener('click',()=>{monitorPanel.open=true;monitorPanel.scrollIntoView({block:'start'});});
   syncMonitor();
 
-  (()=>{const btn=document.getElementById('pauseAlertsBtn'),input=document.getElementById('masterToken'),status=document.getElementById('masterStatus');let token='',current=null;const base='https://629.asstrades.workers.dev/background/';async function call(path,body){const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('HTTP '+r.status);const j=await r.json();if(j.ok!==true)throw Error('Rejected');return j;}async function read(){const [a,b]=await Promise.all([call('settings'),call('notifications')]);if(a.settings?.account!=='ASSTRADES'||b.preferences?.account!=='ASSTRADES')throw Error('Account mismatch');current={settings:a.settings,prefs:b.preferences,hybrid:a.hybrid===true};state.alertsPaused=!(a.settings.mode!=='STOP'&&b.preferences.automatic);btn.textContent=state.alertsPaused?'Alerts OFF — Turn ON':'Alerts ON — Turn OFF';status.textContent='Verified · '+(a.hybrid===true?'Cloudflare → GitHub · ':'')+a.settings.mode+' · '+a.settings.tf;input.hidden=true;}const loadMonitor=mountMonitor(call,data=>{
+  (()=>{
+    const btn=document.getElementById('pauseAlertsBtn'),input=document.getElementById('masterToken');
+    const status=document.getElementById('masterStatus'),lock=document.getElementById('lock629');
+    const remember=document.getElementById('remember629'),save=document.getElementById('saveMonitor');
+    const base='https://629.asstrades.workers.dev/background/';
+    let token='',current=null,generation=0,temporary=false,authorizing=false;
+    const switches=mountAlertSwitches(call);
+    function reset(message){
+      switches.lock();
+      generation++;
+      current=null;token='';temporary=false;input.value='';
+      state.marketVerified=false;state.alertsPaused=true;syncMonitor();
+      input.hidden=false;remember.parentElement.hidden=false;remember.checked=false;
+      btn.textContent='Unlock alerts';status.textContent=message;
+      monitorPanel.open=false;
+      save.disabled=monitorPanel.querySelector('fieldset').disabled=true;
+      monitorPanel.querySelector('output').textContent='Unlock alerts to load settings';
+      document.getElementById('telegramStatus').textContent='Unlock alerts to test';
+    }
+    async function api(path,body,credential='',legacy=false){
+      const headers={'Content-Type':'application/json'};
+      if(credential)headers.Authorization='Bearer '+credential;
+      if(!legacy)headers['X-629-UI']='629';
+      const r=await fetch(base+(legacy?'':'ui629/')+path,{
+        method:body?'POST':'GET',headers,credentials:legacy?'omit':'include',
+        body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error',
+        signal:AbortSignal.timeout(10000)
+      });
+      if(!r.ok)throw Object.assign(Error('HTTP '+r.status),{status:r.status});
+      const j=await r.json();if(!j.ok)throw Error('Rejected');return j;
+    }
+    async function call(path,body){
+      if(!current&&!authorizing)throw Error('Unlock alerts first');
+      const version=generation;
+      try{
+        const result=await api(path,body,temporary?token:'',temporary&&path!=='switches');
+        if(version!==generation)throw Error('Controls locked');
+        return result;
+      }catch(e){
+        if(e.status===401&&version===generation&&!authorizing){
+          reset('Session expired. Unlock alerts again.');lock.hidden=true;
+        }
+        throw e;
+      }
+    }
+    async function read(){
+      const [a,b]=await Promise.all([call('settings'),call('notifications')]);
+      if(a.settings?.account!=='ASSTRADES'||b.preferences?.account!=='ASSTRADES')throw Error('Account mismatch');
+      current={settings:a.settings,prefs:b.preferences,hybrid:a.hybrid===true};
+      state.alertsPaused=!(a.settings.mode!=='STOP'&&b.preferences.automatic);
+      btn.textContent=state.alertsPaused?'Alerts OFF — Turn ON':'Alerts ON — Turn OFF';
+      status.textContent='Verified · '+(a.hybrid===true?'Cloudflare → GitHub · ':'')+a.settings.mode+' · '+a.settings.tf+
+        (temporary?' · Session cookie unavailable. Unlock again after refresh.':'');
+      input.hidden=true;remember.parentElement.hidden=true;lock.hidden=false;
+    }
+    const loadMonitor=mountMonitor(call,data=>{
       if(current){if(data.interval)current.settings.tf=data.interval;current.prefs.telegram=data.telegram;current.prefs.mobile=data.mobile;}
       storageSet('asstrades.settings',JSON.stringify(data.settings));
       applyMonitorMarkets(data.settings.markets);
@@ -2170,7 +2242,64 @@ import {completedIndicators,mountMonitor,MONITOR_MARKETS_CACHE,verifiedMarkets,c
     window.addEventListener('focus',refreshSharedMarkets);
     document.addEventListener('visibilitychange',refreshSharedMarkets);
     setInterval(refreshSharedMarkets,60000);
-    document.getElementById('testTelegramBtn').onclick=async()=>{const button=document.getElementById('testTelegramBtn'),out=document.getElementById('telegramStatus');if(!current){out.textContent='Unlock alerts first';return;}button.disabled=true;out.textContent='Testing saved strategy and timeframe...';try{const response=await fetch(base+'current-status',{method:'POST',headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(120000)});const data=await response.json();out.textContent=data.queued===true?'Clearly labelled HD TEST queued — check Telegram for receipt':(data.results??[]).map(x=>x.market+': '+(x.ok?'Sent':'Incomplete')+' ('+x.receipts.length+' receipts)').join(' · ')||(data.error==='HYBRID_RUNNER_REQUIRED'?'HD TEST requires the approved GitHub runner':'Status delivery failed');}catch(e){out.textContent='Delivery not verified: '+e.message;}finally{button.disabled=false;}};btn.onclick=async()=>{btn.disabled=true;try{if(!current){token=input.value.trim();input.value='';if(token.length<32)throw Error('Enter control password');await read();if(!await loadMonitor())throw Error('Shared settings not verified');return;}const enable=state.alertsPaused;const p=current.prefs;if(enable&&!(p.telegram||p.mobile))throw Error('No delivery channel enabled');if(enable&&(current.settings.mode==='STOP'||current.hybrid&&current.settings.mode==='CLOUD_ACTIVE'))await call('settings',{mode:current.hybrid?'GITHUB_ACTIVE':'CLOUD_ACTIVE',tf:current.settings.tf??'5m'});await call('notifications',{automatic:enable,telegram:p.telegram,mobile:p.mobile});await read();if(state.alertsPaused===enable)throw Error('Readback mismatch');}catch(e){current=null;token='';state.marketVerified=false;state.alertsPaused=true;syncMonitor();input.hidden=false;btn.textContent='Unlock alerts';status.textContent='Not verified: '+e.message;}finally{btn.disabled=false;}};})();
+    document.getElementById('testTelegramBtn').onclick=async()=>{const button=document.getElementById('testTelegramBtn'),out=document.getElementById('telegramStatus');if(!current){out.textContent='Unlock alerts first';return;}if(!token){out.textContent='For a manual Telegram test, lock controls and unlock with your password first.';return;}button.disabled=true;out.textContent='Testing saved strategy and timeframe...';try{const response=await fetch(base+'current-status',{method:'POST',headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(120000)});const data=await response.json();out.textContent=data.queued===true?'Clearly labelled HD TEST queued — check Telegram for receipt':(data.results??[]).map(x=>x.market+': '+(x.ok?'Sent':'Incomplete')+' ('+x.receipts.length+' receipts)').join(' · ')||(data.error==='HYBRID_RUNNER_REQUIRED'?'HD TEST requires the approved GitHub runner':'Status delivery failed');}catch(e){out.textContent='Delivery not verified: '+e.message;}finally{button.disabled=false;}};
+    async function unlock(restore){
+      if(authorizing)return;
+      authorizing=true;btn.disabled=lock.disabled=input.disabled=true;
+      status.textContent=restore?'Checking device session…':'Verifying…';
+      try{
+        if(!restore){
+          token=input.value.trim();input.value='';
+          if(token.length<32)throw Error('Enter control password');
+          await api('login',{remember:remember.checked},token);
+        }
+        try{await read()}catch(e){
+          if(restore||e.status!==401)throw e;
+          // Keep the existing page-only unlock if the browser rejects partitioned cookies.
+          temporary=true;await read();
+        }
+        if(!await loadMonitor())throw Error('Shared settings not verified');
+        await switches.ready();
+      }catch(e){
+        reset(e.status===401?(restore?'Unlock alerts to manage settings':'Check the control password'):
+          'Unable to verify controls. '+e.message);
+        lock.hidden=e.status===401&&restore;
+      }finally{authorizing=false;btn.disabled=lock.disabled=input.disabled=false;}
+    }
+    lock.onclick=async()=>{
+      btn.disabled=lock.disabled=input.disabled=true;
+      reset('Locking controls…');
+      try{
+        await api('logout',{});
+        lock.hidden=true;status.textContent='Controls locked. Background alerts unchanged.';
+        notifyOtherTabs();
+      }catch{
+        lock.hidden=false;status.textContent='Server lock unconfirmed. Reconnect and tap Lock controls again.';
+      }finally{btn.disabled=lock.disabled=input.disabled=false;}
+    };
+    const notices=typeof BroadcastChannel==='function'?new BroadcastChannel('629-control-lock'):null;
+    function notifyOtherTabs(){notices?.postMessage('lock')}
+    if(notices)notices.onmessage=e=>{
+      if(e.data==='lock'){reset('Controls locked on this browser');lock.hidden=true;}
+    };
+    window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+    btn.onclick=async()=>{
+      if(!current)return unlock(false);
+      btn.disabled=lock.disabled=true;
+      try{
+        const enable=state.alertsPaused,p=current.prefs;
+        if(enable&&!(p.telegram||p.mobile))throw Error('No delivery channel enabled');
+        if(enable&&(current.settings.mode==='STOP'||current.hybrid&&current.settings.mode==='CLOUD_ACTIVE'))
+          await call('settings',{mode:current.hybrid?'GITHUB_ACTIVE':'CLOUD_ACTIVE',tf:current.settings.tf??'5m'});
+        await call('notifications',{automatic:enable,telegram:p.telegram,mobile:p.mobile});
+        await read();
+        if(state.alertsPaused===enable)throw Error('Readback mismatch');
+      }catch(e){reset('Not verified · '+e.message)}
+      finally{btn.disabled=lock.disabled=false;}
+    };
+    unlock(true);
+  })();
+
 
   document.getElementById('testSoundBtn').addEventListener('click', () => playAlertTone('bull'));
   document.getElementById('testAlertBtn').addEventListener('click', () => {
@@ -2187,7 +2316,9 @@ import {completedIndicators,mountMonitor,MONITOR_MARKETS_CACHE,verifiedMarkets,c
       updatePhoneNotifyStatus();
       if (permission !== 'granted') { status.textContent = 'Notification permission: '+permission; return; }
       const reg = await navigator.serviceWorker.register('./sw.js?v=629-patch28-20261226', {scope:'./', updateViaCache:'none'});
-      const sub = await reg.pushManager.getSubscription();
+      const ready = await navigator.serviceWorker.ready;
+      if (!ready.pushManager) throw new Error('Push unavailable. Check browser support.');
+      const sub = await ready.pushManager.getSubscription();
       status.textContent = sub ? 'Permission granted · Device subscription found. Background delivery not yet verified.' : 'Permission granted · Complete secure device registration.';
       if (!sub) window.location.href='./push-setup-v10.html';
       else document.getElementById('enableBackgroundPushBtn').style.display='block';
@@ -2197,7 +2328,7 @@ import {completedIndicators,mountMonitor,MONITOR_MARKETS_CACHE,verifiedMarkets,c
     const status = document.getElementById('phoneNotifyStatus');
     try {
       await sendPhoneNotification('BTC Monitor test notification — no trade placed.', 'test');
-      status.textContent = 'Test notification sent to Android successfully';
+      status.textContent = 'Local notification requested. Background delivery still needs verification.';
     } catch (e) { status.textContent = 'Notification error: '+e.message; }
   });
   document.getElementById('testEmailBtn').addEventListener('click', async () => {
