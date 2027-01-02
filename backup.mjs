@@ -41,7 +41,7 @@ async function active(){
 }
 async function inspect({requireLatest=false}={}){
  const version=await active(),config=await api(SCRIPT+'/settings'),cron=(await api(SCRIPT+'/schedules')).schedules.map(x=>x.cron);
- check(config.bindings.every(x=>['secret_text','plain_text','d1'].includes(x.type)),'UNEXPECTED_BINDING');
+ check(config.bindings.every(x=>['secret_text','plain_text'].includes(x.type)||(x.type==='d1'&&x.name==='CONTROL_DB')||(x.type==='kv_namespace'&&x.name==='HD629')),'UNEXPECTED_BINDING');
  const binding=config.bindings.filter(x=>x.type==='d1'&&x.name==='CONTROL_DB');
  check(binding.length===1&&(binding[0].id??binding[0].database_id)===DB,'D1_BINDING_MISMATCH');
  if(requireLatest)check((await api(SCRIPT+'/versions')).items?.[0]?.id===version,'LATEST_VERSION_MISMATCH');
