@@ -85,6 +85,7 @@ async function capture(){
  const k=key();
  await health();
  const before=await inspect({requireLatest:true});
+ check(before.version==='27f323f9-41aa-46de-b662-a0fadfae0e25','VERSION');
  const response=await raw(SCRIPT+'/content/v2');
  const worker=Buffer.from(await response.arrayBuffer());
  check(worker.length>0&&worker.includes(Buffer.from('629')),'WORKER_CONTENT');
@@ -114,6 +115,7 @@ function restore(){
  try{
  db.exec('PRAGMA temp_store=MEMORY; PRAGMA trusted_schema=OFF;');
  db.exec(s.toString('utf8'));
+ check(db.prepare("SELECT count(*) AS n FROM alert_switches_629 WHERE account='ASSTRADES'").get().n===1,'SWITCH_ROW');
  check(db.prepare('PRAGMA integrity_check').get().integrity_check==='ok','INTEGRITY');
  check(!db.prepare('PRAGMA foreign_key_check').get(),'FOREIGN_KEYS');
  const rows=db.prepare("SELECT b.mode,b.tf,n.automatic,n.telegram,n.mobile,m.payload FROM v10_background_settings b JOIN v12_notification_settings n USING(account) JOIN v15_monitor_settings m USING(account) WHERE b.account='ASSTRADES'").all();
